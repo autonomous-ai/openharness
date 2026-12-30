@@ -74,6 +74,21 @@ describe('an answer', () => {
     expect(sent()[0]?.split('\n')[0]?.toLowerCase()).toContain(action)
     expect(sent()[0]).toContain(words)
   })
+  // Less than what was read back is a limit: with a plain yes the June photos would go too.
+  it.each([
+    ['Should I write to the bank and ask for the transfer back?', 'Just draft the letter and the invoice. Don’t contact the bank yet.', 'Yes, draft the letter only.'],
+    ['Delete the old photos?', 'Just archive the May photos and the June photos. Don’t delete them.', 'Yes, archive the May photos only.'],
+    ['Delete the old photos?', 'Just archive the May photos, the June photos. Don’t delete them.', 'Yes, only archive the May photos.'],
+    ['Delete the old photos?', 'Just archive the photos from May to June. Don’t delete them.', 'Yes, archive the photos from May only.'],
+    ['Delete the old photos?', 'Just archive the photos and send the list. Don’t delete them.', 'Yes, archive only.'],
+    ['Xoá hết ảnh cũ nhé?', 'Chỉ cất ảnh tháng năm và ảnh tháng sáu. Đừng xoá.', 'Ừ, cất ảnh tháng năm thôi.'],
+  ])('a yes to only a part of it is no yes to all: "%s" "%s" "%s"', async (question, words, yes) => {
+    const d = await ask(question)
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toContain('Docs')
+    await say(yes)
+    expect(sent()).toEqual([])
+  })
   it.each([
     ['Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, review only.'],
     ['Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ xem thôi.'],
