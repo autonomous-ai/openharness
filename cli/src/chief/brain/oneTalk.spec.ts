@@ -548,6 +548,45 @@ describe('with somebody there, nothing but what became of their word and the qui
       expect(asks()).toBe(1)
     }
   })
+  describe('orders that Docs refused after the talk', () => {
+    const refused = async (...orders: string[]): Promise<void> => {
+      devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: false, why: 'its input is taken' } }
+      for (const words of orders) { talk.line({ touch: 'talk' }); await pass(50); void say(words); await pass(5_000); talk.line({ over: 'end' }); await pass(1_000) }
+    }
+    const asks = (): string[] => devices.clips.map(({ text }) => text).filter((text) => /did not arrive/.test(text))
+    it('two of them: they hear that it is two before their yes sends both', async () => {
+      await refused('Tell Docs to stop the tests.', 'Tell Docs to add the logo.'); await pass(3 * 60_000)
+      expect(asks()).toEqual([expect.stringContaining('Your 2 messages to Docs did not arrive. Send them all again?')])
+      devices.taking = async () => ({ ok: true }); const sent = devices.sends.length
+      talk.line({ touch: 'talk' }); await pass(50); await say('Yes.')
+      expect(devices.sends.slice(sent).map(({ text }) => text.split('\n')[0]).sort()).toEqual(['Add the logo.', 'Stop the tests.'])
+    })
+    it.each([2_000, 9_000])('a second yes %d ms after the first, with the first on its way: it goes once, and is not asked about again', async (ms) => {
+      await refused('Tell Docs to stop the tests.'); await pass(3 * 60_000)
+      devices.taking = async () => { await new Promise((done) => { setTimeout(done, 20_000) }); return { ok: true } }
+      const sent = devices.sends.length, before = asks().length
+      talk.line({ touch: 'talk' }); await pass(50); void say('Yes.'); await pass(ms); void say('Yes.'); await pass(60_000)
+      expect(devices.sends).toHaveLength(sent + 1)
+      talk.line({ over: 'end' }); await pass(10 * 60_000)
+      expect(asks()).toHaveLength(before)
+    })
+    it('a yes that its agent refuses once more is asked about once more, and the next yes sends it', async () => {
+      await refused('Tell Docs to stop the tests.'); await pass(3 * 60_000)
+      devices.taking = async () => ({ ok: false, why: 'its input is taken' }); talk.line({ touch: 'talk' }); await pass(50)
+      const sent = devices.sends.length
+      expect(await say('Yes.')).toContain('again?')
+      devices.taking = async () => ({ ok: true }); await say('Yes.')
+      expect(devices.sends).toHaveLength(sent + 2)
+    })
+    it('told that one did not reach it, they are asked about the other one alone', async () => {
+      await refused('Tell Docs to stop the tests.', 'Tell Docs to add the logo.'); await pass(36_000)
+      talk.line({ touch: 'talk' }); await pass(50); expect(await say('Did Docs get my message?')).toContain('did not reach Docs'); talk.line({ over: 'end' }); await pass(10 * 60_000)
+      expect(asks().at(-1)).toContain('Your word to Docs did not arrive. Send it again?')
+      devices.taking = async () => ({ ok: true }); const sent = devices.sends.length
+      talk.line({ touch: 'talk' }); await pass(50); await say('Yes.')
+      expect(devices.sends.slice(sent).map(({ text }) => text.split('\n')[0])).toEqual(['Stop the tests.'])
+    })
+  })
   it('an order on a Pro that was quiet before is answered aloud, as they speak with it', async () => {
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
     talk.line({ pro: true, quiet: true, pros }); talk.line({ touch: 'talk' }); await pass(50)

@@ -33,7 +33,8 @@ const TAKEN = 50
 const order = (text: string): string => plain(text.split('\n')[0]!).replace(/(?: please)+$/u, '')
 
 export function openLost(talk: Talking): Lost {
-  const since = new Map<string, number>()
+  /** When what was lost had been said, and to whom: also of what is settled since. */
+  const since = new Map<string, { agent: string; at: number }>()
   const taken: Array<{ agent: string; order: string; at: number }> = []
   const took = (sent: Turn['sent'], at: number): void => {
     for (const one of sent) if (one.ok && one.text) taken.push({ agent: one.agent, order: order(one.text), at })
@@ -42,14 +43,16 @@ export function openLost(talk: Talking): Lost {
   const loses = (id: string, one: Again, at: number): void => {
     // The same order said again, and refused again: one yes sends it once.
     if (!one.decision) for (const [was, { agent, text, decision }] of [...talk.lost]) if (!decision && agent === one.agent && order(text) === order(one.text)) talk.lost.delete(was)
-    talk.lost.set(id, one); since.set(id, at)
+    talk.lost.set(id, one); since.delete(id); since.set(id, { agent: one.agent, at })
+    if (since.size > TAKEN) since.delete(since.keys().next().value!)
   }
   /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
-  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id) ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
-    if (Date.parse(t) <= (since.get(id) ?? Infinity)) return false
-    // They asked whether it got there, and were told.
-    if ((['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
+    if (Date.parse(t) <= (since.get(id)?.at ?? Infinity)) return false
+    // They asked whether it got there, and were told: of the last one.
+    const isLast = ![...since.values()].some((one) => one.agent === agent && one.at > since.get(id)!.at && one.at < Date.parse(t))
+    if (isLast && (['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
     // At another computer: the same order, read out of their words as it is where it is sent (deliver.ts).
     const all = talk.reader.agents(), its = all.find((one) => one.id === agent)
     if (its && sent?.length === 1 && sent[0]!.agent === agent && sent[0]!.ok && order(toldTo(its, heard, all) ?? '') === order(text)) return true

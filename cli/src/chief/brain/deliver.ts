@@ -896,6 +896,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** What went first of an answer they gave before, in [words]. */
   const firstOf = (d: Decision, words: string): string => { const option = typeof d.call === 'number' ? d.options[d.call] : undefined; return option !== undefined && (isYesOrNo(words) || (agrees(option, words) && saysAll(option, words, `${d.spoken} ${d.question}`))) ? option : words }
+  /** Those that they said yes to: a second yes while it is on its way sends nothing more. */
+  const resent = new WeakMap<Again, Promise<Sent>>()
+  const resend = async (turn: Turn, one: Again): Promise<Sent> => {
+    const had = resent.get(one), going = had ?? send(turn, one.agent, one.text)
+    resent.set(one, going)
+    const sent = await going
+    if (had) turn.sent.push(sent)
+    // Refused once more, it goes at the next yes.
+    if (!sent.ok) resent.delete(one)
+    return sent
+  }
   const again: Delivery['again'] = async (turn, all) => {
     if (turn.isPlace && !turn.isTapped) {
       const goes = all.map((one) => { const d = one.decision === undefined ? undefined : decisions.get(one.decision); return { ...(d && !isIdea(d) && { d }), chosen: one.text } })
@@ -908,7 +919,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     for (const id of new Set(all.map((one) => one.decision))) {
       const d = id === undefined ? undefined : decisions.get(id), its = all.filter((one) => one.decision === id)
       if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
-      if (id === undefined) sent.push(...await Promise.all(its.map((one) => send(turn, one.agent, one.text))))
+      if (id === undefined) for (const given of await Promise.all(its.map((one) => once(turn, `again ${one.agent} ${plain(one.text)}`, async () => ({ ok: true, sent: [await resend(turn, one)] }))))) { if (given.ok) sent.push(...given.sent) }
       else if (d && isOpen(d) && d.words !== undefined && !decisions.isAnswering(id)) {
         const given = await give(turn, d, d.call ?? null, { first: firstOf(d, d.words), heard: d.words, words: d.words, same: its })
         if (!given.ok) return given
