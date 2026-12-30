@@ -9,20 +9,20 @@ import { saysNothingYet } from './says.js'
 
 /** What is older is no news. */
 const NEWS_MS = 4 * 60 * 60_000
-/** So many green tiles go to the Pro. */
-const MOST = 100
+/** So many tiles are green at once: one screen of them. */
+const MOST = 9
 /** By then what an agent asks on its screen is read. */
 const SCREEN_MS = 3_000
 /** So many are read at once as it starts. */
 const LANES = 4
 
 /** Something an agent has for them. [of]: the question on its screen, else a message of its. */
-export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen'; /** It stopped on this. */ failure?: string }
+export interface New { agent: string; at: string; text: string; n: number; of: 'message' | 'screen'; /** It waits for their answer. */ asks?: true; /** It stopped on this. */ failure?: string }
 
 export interface NewsOf {
   /** What is new of [agent] for them, or undefined. */
   of(agent: string): New | undefined
-  /** All that have something new, the newest first. */
+  /** Those that have something new: who asks them first, then the newest, and no more than fit on one screen. The next is among them once they have heard one. */
   green(): string[]
   /** The newest that [agent] has written, whoever it was for. */
   last(agent: string): ChiefMessage | undefined
@@ -66,7 +66,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
       // Its screen is read a moment after it stopped, and what it had written before that is not what it asks. Where nothing is read there it wants leave to do
       // something: no other question of an engine's has no words.
       if (!isFresh(agent.at) || (!agent.question && now() - Date.parse(at) < SCREEN_MS) || (upTo.get(id) ?? '') >= at) return undefined
-      return { agent: id, at, text: agent.question?.text ?? '', n: agent.last, of: 'screen' }
+      return { agent: id, at, text: agent.question?.text ?? '', n: agent.last, of: 'screen', asks: true }
     }
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
@@ -77,9 +77,10 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     // What it asks them, or what was for them: that stays so while it works on something else since. It asks in the words that Chief has for it then: what it wrote
     // last is of its work.
     const asks = waits.get(id), its = theirs.get(id)
-    const message = !asks || (its && its.n > asks.message) ? its : newest && newest.n <= asks.message ? newest : { n: asks.message, at: asks.saw?.at ?? asks.t, text: asks.spoken }
+    const isSince = asks !== undefined && its !== undefined && its.n > asks.message
+    const message = !asks || isSince ? its : newest && newest.n <= asks.message ? newest : { n: asks.message, at: asks.saw?.at ?? asks.t, text: asks.spoken }
     if (!message || !isFresh(message.at) || isKnown(agent, message.at) || saysNothingYet(message.text)) return undefined
-    return { agent: id, at: message.at, text: message.text, n: message.n, of: 'message' }
+    return { agent: id, at: message.at, text: message.text, n: message.n, of: 'message', ...(asks && !isSince && { asks: true }) }
   }
   /** Its turn is over, and the last word to it was theirs: what it ended with is for them. */
   const ended = (agent: ChiefAgent): void => {
@@ -88,7 +89,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   }
   return {
     of: (id) => of(id),
-    green: () => { const waits = waiting(); return reader.agents().flatMap(({ id }) => of(id, waits) ?? []).sort((a, b) => (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
+    green: () => { const waits = waiting(); return reader.agents().flatMap(({ id }) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
     last: (id) => latest.get(id),
     heard(id, at) {
       if (at > (upTo.get(id) ?? '')) upTo.set(id, at)

@@ -320,6 +320,21 @@ describe('its answer', () => {
   })
 })
 
+it('no more than one screen of tiles is green: who asks them first, then the newest, and the next one as they have heard one', async () => {
+  const all = Array.from({ length: 12 }, (_, i) => reader.add(`Shelf ${i + 1}`))
+  for (const agent of all) { has(agent, 'Paint it.'); await pass(1_000); await writesTo(agent, `It is painted, number ${agent.name.slice(6)}.`) }
+  const newest = all.toReversed().map(({ id }) => id)
+  expect(devices.green.at(-1)).toEqual(newest.slice(0, 9))
+  // The very first of them asks something: it is before all that are only done.
+  const { n, at } = reader.write(all[0]!, 'agent', 'Blue or red?')
+  open = [{ id: 'd1', agent: all[0]!.id, topic: 'Colour', spoken: 'Blue or red?', question: 'Blue or red?', options: ['Blue', 'Red'], message: n, t: at } as unknown as Decision]
+  await pass(1_000)
+  has(docs, 'Write the page.'); await writesTo(docs, 'It is written.')
+  expect(devices.green.at(-1)).toEqual([all[0]!.id, docs.id, ...newest.slice(0, 7)])
+  await take({ touch: 'next', to: docs.id })
+  await heard()
+  expect(devices.green.at(-1)).toEqual([all[0]!.id, ...newest.slice(0, 8)])
+})
 describe('a press', () => {
   it('on a green tile says what is new, and then it is green no more', async () => {
     has(docs, 'Write the first page.')
@@ -579,14 +594,14 @@ describe('what is news', () => {
     await pass()
     expect(devices.green.at(-1)).toEqual([])
   })
-  it('has its words ready before a press, the newest of many, two at a time', async () => {
+  it('has its words ready before a press, those that are green of many, two at a time', async () => {
     let now = 0, most = 0
     const done: Array<() => void> = []
     vi.stubGlobal('fetch', () => { most = Math.max(most, ++now); return new Promise<Response>((answer) => { done.push(() => { now--; answer(new Response(JSON.stringify({ content: [{ type: 'text', text: 'I am done.' }] }))) }) }) })
     for (let n = 1; n <= 20; n++) { const agent = reader.add(`Agent ${n}`); has(agent, 'Do it.'); reader.write(agent, 'agent', `Done.\n\n- one\n${'More of it. '.repeat(40)}`); await vi.advanceTimersByTimeAsync(5) }
     let made = 0
     while (done.length) { done.shift()!(); made++; await pass() }
-    expect([most <= 2, made >= 12, made < 20]).toEqual([true, true, true])
+    expect([most <= 2, made >= 9, made < 20]).toEqual([true, true, true])
   })
   it('stays so while its agent works on something of another since', async () => {
     has(docs, 'Paint it.')

@@ -38,8 +38,8 @@ const SOON_MS = 5
 const BEHIND_MS = 50
 /** A line that nobody closed, as its Pro is gone without a word. */
 const LEFT_MS = 5 * 60_000
-/** So many green tiles have their words ready before a press, the newest, and so many are made at once. */
-const READY = 12, LANES = 2
+/** The words of so many green tiles are made at once: they are ready before a press. */
+const LANES = 2
 
 export interface LineOptions {
   /** On Chief's folder, and nobody else's: what is read of it here is read by no other. */
@@ -128,7 +128,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** What the green ones would say, a few at a time. */
   let making = 0
   const make = (): void => {
-    const next = isOver || making >= LANES ? undefined : news.green().slice(0, READY).map((id) => news.of(id)).find((item) => item !== undefined && versions.get(item.agent)?.key !== keyOf(item))
+    const next = isOver || making >= LANES ? undefined : news.green().map((id) => news.of(id)).find((item) => item !== undefined && versions.get(item.agent)?.key !== keyOf(item))
     if (!next) return
     making++
     const item = next

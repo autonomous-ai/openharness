@@ -65,7 +65,7 @@ the microphone does not open by itself. `played`, a cut and `last` hold as there
 | `chief.heard` | There are more words: the minute after which a forgotten microphone shuts begins anew. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
-| `chief.news {ids}` | The green tiles, whole each time, 100 at most. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
+| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
 | `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
