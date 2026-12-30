@@ -6,7 +6,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue } from '../heard.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -124,7 +124,8 @@ export function openByModel(talk: Talking): ByModel {
         const whole = option !== leaving(d) ? talk.askWhole(turn, d) : undefined
         if (whole) return await whole
         // The option says nothing of what they said beside it: the model's own question does, or theirs is said back (askOwn).
-        if (option !== undefined && d.id === asked?.id && option !== leaving(d) && limitsIt(heard)) { turn.unclear = option; return }
+        const leans = option ?? (isYes(heard.slice(0, heard.length - afterYes(heard).length)) ? d.yes : undefined)
+        if (leans !== undefined && d.id === asked?.id && leans !== leaving(d) && limitsIt(heard)) { turn.unclear = leans; return }
         const more = option !== undefined ? await talk.delivery.whole(turn, { decision: d.id, option }) : undefined
         if (more) return await talk.askSecond(turn, more)
         if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { put: { option, how: 'back' }, heardBySession: true })
