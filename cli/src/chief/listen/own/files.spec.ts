@@ -585,16 +585,19 @@ describe('files looked at by their size', () => {
   }
 
   it('are looked at by what the events say of the agent', async () => {
-    const rest = await make('rest'), work = await make('work'), untold = await make('untold')
+    const rest = await make('rest'), work = await make('work'), untold = await make('untold'), quiet = await make('quiet')
+    appendFileSync(untold.path, line('to the untold'))
+    await until(() => expect(words().at(-1)).toBe('to the untold'))
     files.standsAt('rest', 'rest')
     files.standsAt('work', 'work')
     // The one that was to come as it came to rest.
     await until(() => expect(timer()).toBeDefined())
     await until(() => expect(work.one.looks).toBeGreaterThanOrEqual(2))
-    const before = [rest, work, untold].map(({ one }) => one.looks!)
+    const before = [rest, work, untold, quiet].map(({ one }) => one.looks!)
     await until(() => expect(work.one.looks! - before[1]).toBeGreaterThanOrEqual(3))
-    // Four times a second for one that was read within 10 s and may be at work for all that is known.
+    // Four times a second for one that was written to within 10 s and may be at work for all that is known.
     expect(untold.one.looks! - before[2]).toBeGreaterThanOrEqual(8)
+    expect(quiet.one.looks! - before[3]).toBeLessThanOrEqual(4)
     expect(rest.one.looks! - before[0]).toBe(0)
     appendFileSync(rest.path, line('at rest'))
     look()
