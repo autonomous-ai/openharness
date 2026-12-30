@@ -76,6 +76,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.begun.times++
       return
     }
+    if (one.over) talk.begun.shutAt = one.by === 'tap' ? at : 0
     const asks = one.stands?.asks ?? one.table
     for (const id of [...(asks === undefined ? [] : [asks]), ...one.told ?? []]) talk.raise(id, at)
     if (!one.heard) return

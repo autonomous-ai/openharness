@@ -45,7 +45,8 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
    Only the questions in `opening.ts` (`ITS_OWN`, `WHATS_NEW`) have a fixed answer. `WHATS_NEW` is written anew with each release.
 3. **An answer that is not said.** Each sentence is held against what the model was told (`borne.ts`), and in some runs one to four of 46 right
    answers were taken for made up; then they hear the bare fact. Compare before you loosen it: without it, wrong ones are said as surely as right ones.
-4. **A talk they tapped shut** is quiet for as long as any other. I would leave them alone for longer after that (`opening.ts`).
+4. **A talk they tapped shut**: mended, Chief begins none for ten minutes after it (`SHUT_MS` in `opening.ts`). The Pro says `tap` as well where they had
+   gone to another screen when the microphone was to open, so that is ten minutes too.
 5. **Ideas need the page to be good.** They see the notes alone: what Think has left out cannot become one. Read the page before you change the prompt.
 6. **DECISIONS after a long night** can get long. The order is right (`list.ts`), but nobody goes through all of it. Several of one project could be one talk.
 

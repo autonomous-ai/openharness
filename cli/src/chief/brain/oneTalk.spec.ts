@@ -1297,6 +1297,24 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  it.each([['tap', [false, true], 10], ['silence', [false], 1]] as const)('over by a %s, after Chief started again too (%s), Chief begins none for %d minutes', async (over, starting, minutes) => {
+    const [phone] = await there('Phone prices')
+    for (const starts of starting) {
+      talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+      talk.line({ over })
+      if (starts) { await talk.close(); await start() }
+      const from = devices.clips.length
+      waits('Button edges'); talk.changed()
+      await pass((minutes - 1) * 60_000 + 30_000)
+      expect(devices.clips).toHaveLength(from)
+      await pass(2 * 60_000)
+      expect(devices.clips.length).toBeGreaterThan(from)
+      talk.line({ over: 'silence' })
+      for (const d of decisions.open()) if (d.id !== phone!.id) decisions.close(d.id, 'moved_on')
+      await pass(11 * 60_000)
+    }
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [phone, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'talk' })

@@ -170,6 +170,8 @@ biggest feature"). `brain/opening.ts`:
   later waits for the end of a talk.
   A decision they never heard of is said as it comes, however short the last talk is ago. What they have heard of, and news, once
   in ten minutes at most, but for a time that they said, as they come back, or when it is urgent.
+- Nor within ten minutes of a talk that they tapped shut, at whichever of their computers, with a decision they never heard of either. Only what is
+  urgent, a time that they said, and their coming back are sooner. Once a later talk has ended by itself it is the 60 s again.
 - Urgent: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago.
 
 **Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:

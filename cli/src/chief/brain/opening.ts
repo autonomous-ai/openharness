@@ -24,6 +24,8 @@ const AFTER_MS = 60_000
  *  does it hold back one that is urgent,
  *  one at the time they said, or any as they come back. */
 const APART_MS = 10 * 60_000
+/** Who tapped a talk shut wants none for as long as who says "be quiet". What is urgent, the time they said and their coming back are as above. */
+const SHUT_MS = 10 * 60_000
 /** "Later" is nothing for so long, and what still waits is brought again after this. */
 export const BUSY_MS = 60 * 60_000
 /** Each time twice as long, up to this. */
@@ -69,7 +71,7 @@ export interface Raised {
   isTheirs?: boolean
 }
 /** What was begun before, on any of their computers. */
-export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number }
+export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
 export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>, now: number): boolean => there || now - Date.parse(lastWord) < NEAR_MS
 /** How long what Chief has begun with so often is let be. */
@@ -146,10 +148,12 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
+    const isPressing = returned !== undefined || ids.some((id) => isUrgent(id) || raised(id)?.isTheirs)
+    if (at < before.shutAt + SHUT_MS && !isPressing) return { why: 'they tapped the last talk shut', until: before.shutAt + SHUT_MS }
     // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
     // for half an hour it had been twenty times "Got a minute?".
     const isLetBe = waits().some(({ id }) => { const was = raised(id); return !isNews(id) && was?.isMissed === true && was.at >= before.at })
-    if (at < before.at + APART_MS && !returned && !ids.some((id) => isUrgent(id) || raised(id)?.isTheirs || (!isNews(id) && !raised(id) && !isLetBe))) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
+    if (at < before.at + APART_MS && !isPressing && !ids.some((id) => !isNews(id) && !raised(id) && !isLetBe)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
     return undefined
   }
   const wait = (ms: number): void => {
