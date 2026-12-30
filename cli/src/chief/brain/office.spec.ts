@@ -115,7 +115,7 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   expect(devices.sends).toEqual([])
   // It is still before them, and what they say to Chief itself is heard as before: read back for their tap, as others were heard.
   odds = 3
-  expect(await say('yes, paste it')).toMatch(/To send it, tap once\.$/)
+  expect(await say('yes, paste it')).toMatch(/tap once\.$/)
 })
 
 /** Made up: an answer of theirs, as long as a call, in the other language. */
@@ -142,7 +142,7 @@ it('and where the model says nothing to it, it was a call: so is each "right" of
   expect([asked.length, devices.clips.length, devices.sends]).toEqual([from + 1, clips, []])
   // The talk is in its own language still.
   odds = 3
-  expect(await say('yes, paste it')).toMatch(/To send it, tap once\.$/)
+  expect(await say('yes, paste it')).toMatch(/tap once\.$/)
 })
 
 it.each([['marks nothing', async (): Promise<string> => 'It is a call.'], ['takes it for an answer, and says nothing then', async (heard: string): Promise<string> => { await decide("I'll paste it to the painters", heard); return '<say></say>' }], ['takes it for an order, and says nothing then', async (heard: string): Promise<string> => { await delivery.tell(talk.turn(), { agents: ['Shelf'], message: heard, words: heard }); return '<say></say>' }]] as const)('nor does code speak for a model that %s: it was a call', async (_, does) => {

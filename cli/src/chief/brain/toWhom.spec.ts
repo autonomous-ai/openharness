@@ -224,7 +224,7 @@ describe('in a talk', () => {
     expect([overheard.length - n, devices.sends]).toEqual([1, []])
     // It is before them all the same: a yes in a place with people is read back for their tap.
     odds = 3
-    expect(await say('yes')).toMatch(/To send it, tap once\.$/)
+    expect(await say('yes')).toMatch(/tap once\.$/)
   })
   it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
     odds = -6
@@ -252,7 +252,7 @@ describe('in a talk', () => {
     expect([devices.sends, decisions.get(beta.id)?.how]).toEqual([[], undefined])
     // And its question stands.
     odds = 3
-    expect(await say('yes')).toMatch(/To send it, tap once\.$/)
+    expect(await say('yes')).toMatch(/tap once\.$/)
   })
   it('knows a call beside the Pro though Chief has just asked something', async () => {
     await say('how is Site')

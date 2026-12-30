@@ -135,14 +135,19 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    In a place with people a tap is asked for too: "Tap me and say yes." (20).
 20. In a place with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
    (`holds` in `brain/deliver.ts`). Chief reads back whole what goes to whom, "Should I ask Docs to use the short title? To send it, tap
-   once.", and the talk ends with it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to
-   8 s after its last word (`TAP_MS` in `brain/talk/talking.ts`) sends just that, once. One while Chief speaks stops it, a later one opens a talk, and
-   neither sends anything; nor does one to a question that has changed or closed since. What cannot be taken back goes at that tap and a yes
-   within 8 s of it. Without a tap it waits on the screen: it is not asked twice in a row, and time makes no yes. "Leave it" sends nothing and
-   needs none.
-   So that Chief does not read the room back to itself all day, silence is all there is, and the question waits on the screen, for what the judge
-   gives to somebody else, though code sees an answer in it, and for what came from much farther away than theirs mostly do. With no verdict it
-   is read back once, and not again before their next touch. Said once more it is read back (`isHushed` in `brain/talk.ts`).
+   once.", or, to a bare yes to what it asked last, with nothing else waiting, one line, "To send that to Docs, tap once." The talk ends with
+   it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to 8 s after its last word
+   (`TAP_MS` in `brain/talk/talking.ts`) sends just that, once. One while Chief speaks stops it, and one that comes too late, or to a question
+   that has changed or closed since, sends nothing. What came of a tap is one sentence, "Sent to Docs!", said at once over the microphone that
+   the tap opened (`taps` in `types.ts`), and the talk is over with it. For half a minute no tap is met with silence: "I couldn't send that to
+   Docs." (`TAP_TOLD_MS`). What cannot be taken back goes at that tap and a yes within 8 s of it. Without a tap it waits on the screen: it is
+   not asked twice in a row, and time makes no yes. "Leave it" sends nothing and needs none.
+   Whatever is said between the read-back and the tap drops what waits, and the tap then opens a talk: a no, a "wait", a question, words
+   nobody can place, those not made out yet, and anything Chief itself says meanwhile. Only a yes, and a whole sentence clearly said to
+   somebody else, leave it (`isElses`).
+   So that Chief does not read the room back to itself all day, silence is all there is, and the question waits on the screen, for what the
+   judge gives to somebody else, though code sees an answer in it, and for what came from much farther away than theirs mostly do. With no
+   verdict it is read back once, and not again before their next touch. Said once more it is read back (`isHushed` in `brain/talk.ts`).
    A place with people is a room of many (below).
 
 ## A talk, and three screens

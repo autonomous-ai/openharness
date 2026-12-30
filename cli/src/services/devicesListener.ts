@@ -1270,12 +1270,12 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SAY_MS,
-      handle: ({ id, text, answers, about, ends, more, quiet }) => {
+      handle: ({ id, text, answers, taps, about, ends, more, quiet }) => {
         // The last piece of a clip may have no text.
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
           || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || (about !== undefined && !isDecisionId(about))
-          || (ends !== undefined && ends !== true) || (more !== undefined && more !== true) || (quiet !== undefined && (typeof quiet !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(quiet)))) return REFUSED
-        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
+          || (taps !== undefined && taps !== true) || (ends !== undefined && ends !== true) || (more !== undefined && more !== true) || (quiet !== undefined && (typeof quiet !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(quiet)))) return REFUSED
+        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(taps && { taps }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
         return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
       },

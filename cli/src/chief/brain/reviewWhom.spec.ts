@@ -179,7 +179,7 @@ describe('a judge that is wrong as it can be', () => {
     odds = 6; if (isFull) await crowd()
   }
   /** Others are heard there: it is read back once, and their tap is the yes to it. */
-  const TAPS = /(?:To send it, tap once\.|Muốn gửi thì chạm một lần\.)$/
+  const TAPS = /(?:tap once\.|thì chạm một lần\.)$/
   const taps = async (): Promise<string> => {
     talk.line({ over: 'end' }); ahead += 1_500
     const from = devices.clips.length; talk.line({ touch: 'talk' })

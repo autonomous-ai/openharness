@@ -18,7 +18,8 @@ import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { nextOf } from '../oneEach.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
-import { asksThemAgain, behindSaid, bothSaid, crowdSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, tellSaid } from '../speech.js'
+import { namesSaid } from '../second.js'
+import { asksThemAgain, behindSaid, bothSaid, crowdSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, tellSaid, notSentTo } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { type Answering, type Before, standsOf, STILL_MS, type Talking, type Words } from './talking.js'
@@ -60,8 +61,8 @@ const TOLD_MS = 300
 /** Nobody says these aloud. */
 const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 
-/** The voice note that a clip answers. A tap for yes is none: what is said to it comes by itself, while the microphone has heard nothing. */
-const noteOf = (turn: Answering): { answers?: string } => (turn.isTap ? {} : { answers: turn.id })
+/** What a clip answers: their voice note, or their tap, which is none. */
+const noteOf = (turn: Answering): { answers?: string; taps?: true } => (turn.isTap ? { taps: true } : { answers: turn.id })
 
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
@@ -183,7 +184,8 @@ export function openSays(talk: Talking): Says {
   /** What they were not told of yet. */
   const outcome = (turn: Answering, isBrought = false): string => {
     const names = handles(talk.reader.agents()), told = turn.sent.slice(turn.told)
-    const became = told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought)
+    const isUnsent = turn.isTapped && told.length > 0 && told.every((one) => !one.ok && !one.unknown && !one.resting && !one.over)
+    const became = isUnsent ? notSentTo(namesSaid([...new Set(told.map((one) => names.get(one.agent) ?? 'it'))], talk.tongue), talk.tongue) : told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought)
       // An idea they want none of: nobody was told, and they hear no more of it.
       : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : '', first = turn.unsent ?? talk.talking?.canceled
     // Told once in a turn; it is off the talk once a clip with it is taken.
@@ -266,6 +268,8 @@ export function openSays(talk: Talking): Says {
     const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined, back = bare && ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
     if (bare && back?.limit !== undefined) return talk.askOptions(turn, bare)
     turn.spoken = true
+    // One sentence, whatever came of it: they had no talk in mind, and the microphone is shut again.
+    if (turn.isTap) ends = true
     if (talk.talking) talk.talking.hasAsked = turn.asksWhat
     if (bare && back) {
       const { offer: _, ...rest } = stands
@@ -383,14 +387,14 @@ export function openSays(talk: Talking): Says {
   }
   /** An agent takes three seconds to take their word (the middle of 2026-12-29, 1.1 to 6.8): they hear at once that Chief has it. */
   const got = (turn: Answering): void => {
-    if (turn.spoken || turn.clip || turn.signal.aborted || !turn.underway) return
+    if (turn.spoken || turn.clip || turn.signal.aborted || !turn.underway || turn.isTap) return
     turn.isGot = true
     early(turn, GOT[talk.tongue][talk.moments++ % GOT[talk.tongue].length]!, 'their word goes to the agent: they hear at once that Chief has it')
   }
   /** Nothing was said yet, or no more than "I'm passing that on.": a few words by code. */
   const hold = (turn: Answering, isLast = false): void => {
     // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
-    if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.isMine && !turn.underway)) return
+    if (turn.spoken || turn.signal.aborted || turn.isTap || (!turn.isOurs && !turn.isMine && !turn.underway)) return
     if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
     if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
     turn.isGot = undefined
@@ -408,13 +412,13 @@ export function openSays(talk: Talking): Says {
     turn.code.push('it is still on its way to the agent: they are told what came of it once that is known')
     const wasShut = talk.talking?.isShut
     if (turn.hush !== undefined) await speak({ text: [turn.clip ? '' : SAID.underway[talk.tongue], hushSaid(turn.hush, talk.now(), talk.tongue)].filter(Boolean).join(' '), ...noteOf(turn), from: [turn.step], ends: true, quiet: talk.iso(turn.hush) }, turn.clip)
-    else await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], ...noteOf(turn), keeps: talk.before, from: [turn.step] }, turn.clip)
+    else await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], ...noteOf(turn), keeps: talk.before, from: [turn.step], ...(turn.isTap && { ends: true }) }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length ? again : undefined })
     talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
     // It is quiet by now: that it got there is seen on the screen.
-    if (turn.hush === undefined && became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step], ...(wasShut && !asks(became) && { ends: true }) })
+    if (turn.hush === undefined && became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step], ...((turn.isTap || (wasShut && !asks(became))) && { ends: true }) })
   }
   /** The clock of [turn], until it is answered. */
   const watch = (turn: Answering): void => {

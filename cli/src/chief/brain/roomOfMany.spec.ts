@@ -95,7 +95,7 @@ describe('people beside the Pro', () => {
   it('no yes sends anything there, however often it is said', async () => {
     await others(...CHAT); later(5 * MINUTE)
     await puts('poster')
-    expect(await say('Yes.')).toMatch(/To send it, tap once\.$/)
+    expect(await say('Yes.')).toMatch(/tap once\.$/)
     await say('Yes.')
     expect(devices.sends).toEqual([])
   })

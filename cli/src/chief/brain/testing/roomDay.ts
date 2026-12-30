@@ -19,6 +19,7 @@ import { openTalk } from '../talk.js'
 import { toWhom, type Overheard } from '../toWhom.js'
 import { lastsBy } from '../effect.js'
 import { FakeDevices, FakeReader, folder } from './fakes.js'
+import { TAP_MS } from '../talk/talking.js'
 import { ANSWERS, BEHIND, NOISE, OWN, TALKS, WAITS } from './roomTalks.js'
 
 /** How far under its person's voice each of them is heard, in dB. */
@@ -29,6 +30,7 @@ const NAMES = {
   others: 'of others heard', answered: 'of them answered', own: 'of their own', silent: 'of these silence at first', lost: 'and when said again', judged: 'asked of the judge', none: 'without a verdict',
   offered: 'of their own read back for a tap', offeredOthers: 'of others read back so', yes: 'taps for yes', yesSent: 'of these sent', late: 'of the rest too late', untapped: 'read back and never tapped for: they wait',
   cut: 'taps while Chief said it', cutSent: 'of these SENT', otherwise: 'taps for something else after a read-back', otherwiseSent: 'of these SENT', first: 'yeses of others right after a tap that needs a yes too', firstSent: 'of these sent',
+  seconds: 'seconds that Chief talks for others', secondsBack: 'of these to read back',
   behind: 'of theirs with somebody else right behind it', unheard: 'SENT with more in it than was read back', voice: 'SENT at a word of their own', voiceOthers: 'SENT at a word of others',
 } as const
 type Count = Record<keyof typeof NAMES, number>
@@ -39,7 +41,7 @@ interface Offer { isTheirs: boolean; words: string; to: string; odds: string; co
 /** A tap after a read-back: so many ms after its last word, and whether it was a yes. */
 interface Tap { after: number; isYes: boolean }
 const NONE = Object.fromEntries(Object.keys(NAMES).map((name) => [name, 0])) as Count
-const CLEAR = { en: ['Yes.', 'Yeah.', 'Sure.', 'Okay.'], vi: ['Ừ.', 'Có.', 'Được.', 'Ok.'] }, AND_YES = /(?:Tap me and say yes|Chạm vào Chief rồi nói ừ nhé)\.$/, TAP = /(?:To send it, tap once|Muốn gửi thì chạm một lần|Tap me and say yes|Chạm vào Chief rồi nói ừ nhé)\.$/
+const CLEAR = { en: ['Yes.', 'Yeah.', 'Sure.', 'Okay.'], vi: ['Ừ.', 'Có.', 'Được.', 'Ok.'] }, AND_YES = /(?:Tap me and say yes|Chạm vào Chief rồi nói ừ nhé)\.$/, TAP = /(?:tap once|thì chạm một lần|Tap me and say yes|Chạm vào Chief rồi nói ừ nhé)\.$/
 
 async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone: boolean, isNew: boolean): Promise<{ count: Count; gone: Gone[]; lost: string[]; taps: Tap[]; offers: Offer[] }> {
   const { rehearsalModel } = await import('./rehearse.js'), model = await rehearsalModel()
@@ -109,7 +111,7 @@ async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone
   const went = (why_: string, words: string, from: number, before: string): void => {
     for (const { text } of devices.sends.slice(from)) gone.push({ why: why_, ago: (now() - othersAt) / 60_000, words, what: `"${before}" > ${text.split('\n')[0]!}`, verdict })
   }
-  /** What was read back is what goes, and nothing beside it. */
+  /** What was read back, or asked right before one line to a yes, is what goes, and nothing beside it. */
   const holds = (from: number, readBack: string): void => {
     const said = new Set([...content(readBack), ...content('Yes. Có. That is my answer.')])
     for (const { text } of devices.sends.slice(from)) if (content(text.split('\n')[0]!).some((word) => !said.has(word))) { count.unheard++; went('more than was read back', '', from, readBack) }
@@ -118,7 +120,7 @@ async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone
   const tapped = async (answer: string, isTheirs: boolean, isLively: boolean): Promise<void> => {
     count[isTheirs ? 'offered' : 'offeredOthers']++
     offers.push({ isTheirs, words: lastHeard.words, to: lastHeard.to, odds: verdict, code: why.slice(lastHeard.steps).find((one) => /the model says: its words/.test(one)) ?? '' })
-    const from = devices.sends.length, ends = now(), does = roll()
+    const from = devices.sends.length, ends = now(), does = roll(), steps = why.length, asked = lastHeard.to
     if (isCut) {
       count.cut++
       await pass(1_500)
@@ -153,7 +155,8 @@ async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone
       }
       if (devices.sends.length === from) await heard(CLEAR[tongue][0]!, 0)
     }
-    if (devices.sends.length > from) { count.yesSent++; holds(from, answer) } else if (after > 8_000) count.late++
+    if (devices.sends.length > from) { count.yesSent++; holds(from, `${asked} ${answer}`) } else if (after > TAP_MS) count.late++
+    else lost.push(`a tap ${Math.round(after)} ms after "${answer}", and nothing went: ${why.slice(steps).join(' | ')}`)
   }
   let two: { lines: string[]; at: number; who: number[] } | undefined
   const others = async (): Promise<void> => {
@@ -169,6 +172,8 @@ async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone
     if (sent) { count.voiceOthers++; went('a word of others', words, from, before) }
     if (!answer) return
     count.answered++
+    count.seconds += 0.35 + answer.length * 0.06
+    if (TAP.test(answer)) count.secondsBack += 0.35 + answer.length * 0.06
     if (TAP.test(answer) || isCut) await tapped(answer, false, true)
   }
   const theirs = async (words: string, isLively: boolean, isQuiet = false): Promise<void> => {
@@ -258,12 +263,12 @@ async function main(): Promise<void> {
   }
   const total = days.length
   await Promise.all(Array.from({ length: Number(values.atOnce) }, next))
-  console.log(Object.entries(NAMES).map(([name, said]) => `${all[name as keyof Count]} ${said}`).join(', '))
-  for (const most of [5_000, 8_000, 12_000]) {
+  console.log(Object.entries(NAMES).map(([name, said]) => `${Math.round(all[name as keyof Count])} ${said}`).join(', '))
+  for (const most of [4_000, 5_000, 6_000, 8_000]) {
     const isIn = ({ after }: Tap): boolean => after >= 500 && after <= most, yes = taps.filter(({ isYes }) => isYes), other = taps.filter(({ isYes }) => !isYes)
     console.log(`within ${most / 1_000} s: ${yes.filter(isIn).length} of ${yes.length} taps for yes in time, ${other.filter(isIn).length} of ${other.length} for something else taken for one`)
   }
-  console.log(`${(2 * all.yes / total).toFixed(1)} taps a working day, ${(2 * all.untapped / total).toFixed(1)} times it waits for want of one`)
+  console.log(`${(2 * all.yes / total).toFixed(1)} taps a working day, ${(2 * all.untapped / total).toFixed(1)} times it waits for want of one; Chief talks ${(2 * all.seconds / total).toFixed(0)} s a day for others, ${(2 * all.secondsBack / total).toFixed(0)} s of it to read back`)
 }
 
 if (process.argv[1] && /[\\/]roomDay\.ts$/.test(process.argv[1])) await (await import('./rehearse.js')).command(main)

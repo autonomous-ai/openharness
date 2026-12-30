@@ -351,7 +351,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const UNTAPPED = 'Others are about, so no word sends anything: it goes at their tap. Nothing was sent: it is read back to them for that.'
   /** In a place with people everything waits: [isListed] what cannot be taken back, by its words, and what of the rest is so the model tells, or nobody in time. */
   const holds = async (turn: Turn, it: Second, isListed: boolean, going: Going): Promise<string | undefined> => {
-    if (isSecond(turn, it)) return undefined
+    // What they tapped for may have been read back with more in it than its option: "wait with it, let it wait".
+    if (isSecond(turn, it) || (turn.isTapped && isReadBack(turn, it))) return undefined
     const andYes = isListed || (lasts !== undefined && await lasts(going, turn.signal) !== false)
     if (turn.signal.aborted) return 'They went on speaking, so nothing was sent.'
     turn.onSecond?.({ ...it, andYes })
@@ -567,14 +568,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     async whole(turn, what) {
       if ('agents' in what) {
         const { agents, words } = what
-        return lastingOf(words, ours()) !== undefined || await cannotTell(turn, { chosen: words }) ? { key: keyOf(agents, words), agents, words } : undefined
+        return lastingOf(words, ours()) !== undefined || await cannotTell(turn, { chosen: words }) ? { key: keyOf(agents, words), agents, words, andYes: true } : undefined
       }
       const { option, to } = what, d = decisions.get(what.decision), chosen = d?.options[option]
       if (!d || chosen === undefined || option === leaving(d) || isResting(chosen) || (option === d.no && isYesOrNo(chosen)) || (isIdea(d) && option !== (d.yes ?? 0))) return undefined
       const isWhole = isIdea(d) ? unsaidOfIdea(d, d.spoken) !== undefined || lastingOfIdea(d, ours()) !== undefined : lastingIn(d, option, ours()) !== undefined
       if (!isWhole && !await cannotTell(turn, isIdea(d) ? { chosen: d.order ?? d.question } : { d, chosen })) return undefined
       const agents = isIdea(d) ? [to ?? turn.put?.to ?? d.agent] : sidesOf(turn, d).map(({ agent }) => agent)
-      return { key: keyOf(agents, chosen, d.id), agents, words: tongueOf(chosen) === 'vi' ? 'Có' : 'Yes', decision: d.id, option, ...(to !== undefined && { to }) }
+      return { key: keyOf(agents, chosen, d.id), agents, words: tongueOf(chosen) === 'vi' ? 'Có' : 'Yes', decision: d.id, option, ...(to !== undefined && { to }), andYes: true }
     },
     async choose(turn, option) {
       const d = turn.table === undefined ? undefined : decisions.get(turn.table)
