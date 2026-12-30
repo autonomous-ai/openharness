@@ -31,7 +31,7 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
 /** [text] has [words] just as they are, one after the other: "but not the ones from May" is nothing but common words, and was taken for a plain yes. */
 export const hasAll = (text: string, words: string): boolean => ` ${plain(text)} `.includes(` ${plain(words)} `)
 /** Beside a yes these say nothing of what is to be done: "yes, mum", "yes, she is here", "yes, that is right". */
-const CHATTER = /^(?:(?:mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she|they|we|it|there|you) (?:is|are|s|re|has|have|can|will|was|were)(?: \S+)*|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
+const CHATTER = /^(?:(?:mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she) (?:is|s|was) (?:here|coming|back|home|asleep|calling|ready|in|out|at \S+|on the (?:phone|way))|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
 const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
@@ -44,12 +44,28 @@ export function limitOf(heard: string): string | undefined {
   if (isYes(head)) return CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
 }
+/** "No, never", "no, leave them", "no, thank you": nothing but a no. */
+const ONLY_NO = /^(?:(?:no|stop|never|nothing|please|leave|keep|it|them|that|this|as|is|are|they|don t|do not|do|bother|thanks|thank you|very much|forget|never mind|not at all|absolutely not|i will|i ll|myself|đừng|thôi|để đó|giữ lại|cảm ơn)(?: |$))+$/u
+export function isOnlyNo(heard: string): boolean {
+  const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all)
+  return then !== all && isNo(all.slice(0, all.length - then.length)) && ONLY_NO.test(plain(then))
+}
+/** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
+export function limitToIdea(heard: string, names: string[]): string | undefined {
+  const limit = limitOf(heard)
+  if (limit !== undefined && !GIVES.test(plain(limit))) return limit
+  const said = afterYes(heard.trim().replace(/[.!?…]+$/, '')), gives = /^(?:(?:please|just|ok|okay) )*(?:do (?:it|that|so)|go ahead(?: with it)?|(?:give|hand|pass) (?:it|that|this) to (\p{L}+)|(?:let|have) (\p{L}+) do (?:it|that))(?=$|[ ,;])[\s,;]*/iu.exec(said)
+  if (!gives || (gives[1] ?? gives[2] ?? names[0]) === undefined) return undefined
+  const rest = said.slice(gives[0].length), plainly = plain(rest)
+  return rest && !CHATTER.test(plainly) && !/^(?:then|now|please|instead|too|right away|at once)$/u.test(plainly) ? inside(rest) : undefined
+}
+const GIVES = /^(?:do (?:it|that|so)|go ahead|(?:give|hand|pass) (?:it|that|this) to|(?:let|have) \S+ do (?:it|that))(?= |$)/u
 /** They say yes with the very thing that was read back: "Yes, publish the guide." A part of it is no yes: "yes, the ones from May" may be the contrary. */
-export function saysWhole(heard: string, before: string): boolean {
-  const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all), said = plain(then), whole = plain(before)
+export function saysWhole(heard: string, before: string, who: string): boolean {
+  const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all), said = plain(then), whole = plain(before), name = plain(who)
   if (then === all || !isYes(all.slice(0, all.length - then.length))) return false
-  const it = /^(\S+) (?:it|them|that|this|nó)$/u.exec(said)?.[1]
-  return whole.endsWith(` to ${said}`) || whole.endsWith(` ${said} đúng không`) || (it !== undefined && !/[,;]/.test(before) && whole.includes(` to ${it} `))
+  const it = /^(\S+) (?:it|them|that|this|nó)$/u.exec(said)?.[1], isOne = !/[,;]| (?:and|then|but|và|rồi|nhưng) /iu.test(before.replace(who, ''))
+  return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
 }
 /** What they say beside their yes. */
 function beside(heard: string, known: string): string {
@@ -58,6 +74,7 @@ function beside(heard: string, known: string): string {
 }
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|cái đó|cái này)(?=[ ,]|$)/iu
+export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tongue): string {
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)

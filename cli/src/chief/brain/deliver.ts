@@ -9,7 +9,7 @@ import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endingIn, endsUnasked } from './ending.js'
-import { lastingIn, lastingOf } from './lasting.js'
+import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { hasAll, keyOf, type Second } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
@@ -18,7 +18,7 @@ import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, S
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
-import { bareOption, isUntold, questionsIn, sentences, takesYes } from './speech.js'
+import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { wantsTime } from './time.js'
 import { unsaidOfIdea } from './unsaid.js'
@@ -315,11 +315,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   }
   /** Whether that answer would have something done that cannot be taken back. A no does not, nor what is neither to an idea. */
   const isLasting = (turn: Turn, d: Decision, picked: number | null, first: string, to?: string): boolean => {
-    if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && turn.isOffered === true && turn.second !== undefined)) && [d.order ?? '', d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].some((one) => lastingOf(one, ours()) !== undefined)
+    if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && turn.isOffered === true && turn.second !== undefined)) && lastingOfIdea(d, ours()) !== undefined
     // The end of a whole project was read back to them already (ending.ts).
     if (picked === null && turn.isOffered && endingIn(first)) return false
-    // "No, on Monday" is a yes to it for another day.
-    if (picked === null && beginsNo(first) && !saysWhen(afterYes(first))) return lastingOf(first, ours()) !== undefined
+    // "No, on Monday" is a yes to it for another day, and "no, just page one" to a part of it.
+    if (picked === null && beginsNo(first) && !saysWhen(afterYes(first)) && !/^(?:just|only|the|this|that one|chỉ)(?= )/u.test(plain(afterYes(first)))) return lastingOf(first, ours()) !== undefined
     return (lastingOf(picked === null ? first : '', ours()) ?? lastingIn(d, picked ?? d.yes, ours())) !== undefined
   }
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
@@ -392,7 +392,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d)) return no('It is not open any more. Nothing was sent.')
       // What would delete or publish is no way to let go of it: "never mind", to "Keep the old photos?", keeps them.
-      const isFree = (at: number): boolean => lastingIn(d, at, ours()) === undefined, no_ = leaving(d), off = no_ === undefined || isFree(no_) ? no_ : isFree(1 - no_) ? 1 - no_ : undefined, isVi = tongueOf(d.spoken) === 'vi'
+      const isFree = (at: number): boolean => lastingIn(d, at, ours()) === undefined, no_ = leaving(d), off = no_ === undefined || isFree(no_) ? no_ : isFree(1 - no_) && isResting(d.options[1 - no_]!) ? 1 - no_ : undefined, isVi = tongueOf(d.spoken) === 'vi'
       // A question on its screen takes one of its own answers.
       return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : saysDone(turn.heard) ? (isVi ? 'Việc này giải quyết xong rồi.' : 'This is settled already.') : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
     },
