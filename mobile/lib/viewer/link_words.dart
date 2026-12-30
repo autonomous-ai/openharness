@@ -34,7 +34,7 @@ String heldBackReason(
   final computer = _inside(name);
   if (row != null && row.heldByKnown && !row.otherKey) {
     return 'Its old key was removed, and another holds its place. '
-        '${scan ? 'Scan $computer’s code to open it.' : 'Open $computer’s page and scan its code.'}';
+        '${scan ? 'Scan $computer’s code to open it.' : scanOnItsPage(name)}';
   }
   final by = _oneLine(row?.heldBy ?? '');
   final why = row?.otherKey ?? false
@@ -63,10 +63,17 @@ String whereItsCodeIs(String name) =>
 
 String doesNotKnowThisPhone(String name) =>
     '${computerName(name)} doesn’t know this phone yet. '
-    'Check that both are signed in to the same account.';
+    'Scan its code to link it.';
 
 String isNotLinked(String name) =>
-    '${computerName(name)} isn’t linked to this phone. Scan its code to link it again.';
+    '${notLinked(name)} Scan its code to link it again.';
+
+/// On the page of its key, which has no scan of its own ([scanOnItsPage]).
+String notLinked(String name) =>
+    '${computerName(name)} isn’t linked to this phone.';
+
+String scanOnItsPage(String name) =>
+    'Open ${_inside(name)}’s page and scan its code.';
 
 String cantReachYet(String name) =>
     'Can’t reach ${_inside(name)} yet. Check that it is signed in to your account.';
@@ -86,7 +93,8 @@ String removeKeyMessage(String name, {required bool listed}) =>
     'Only this key goes. If ${_inside(name)} still uses it, ${_inside(name)} is signed out.'
     '${listed ? ' To remove the whole computer, use Settings ▸ Computers.' : ''}';
 
-/// A removal nobody answered for: it may be done yet, so it is never told as failed. Of an app too.
+/// A removal asked for that is not on the list yet, whatever was answered: it stands here, so it is never told as
+/// failed. Of an app too.
 String removalAskedLine(String name) =>
     'Asked to remove ${_named(name, 'this device')}. Not confirmed yet.';
 

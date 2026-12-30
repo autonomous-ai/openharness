@@ -43,14 +43,19 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   bool _removing = false;
   String? _error;
 
+  /// The device as the list has it now.
+  late DeviceLogRow _row;
+
   /// Its removal was asked for and is not confirmed yet.
   late bool _asked;
   late int _revision;
+  int _reads = 0;
 
   @override
   void initState() {
     super.initState();
-    _asked = widget.row.unconfirmed;
+    _row = widget.row;
+    _asked = _row.unconfirmed;
     _revision = widget.notifier.devicesRevision;
     widget.notifier.addListener(_changed);
   }
@@ -64,43 +69,52 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   void _changed() {
     if (widget.notifier.devicesRevision == _revision) return;
     _revision = widget.notifier.devicesRevision;
-    if (_asked && !_removing) unawaited(_settle());
+    if (!_removing) unawaited(_read());
   }
 
-  /// The list was read again: off it, the device is removed; still on it and no longer waiting, it was
-  /// not.
-  Future<void> _settle() async {
-    final listing = await widget.notifier.deviceListing();
-    if (!mounted || !_asked || _removing) return;
+  /// The list was read again. Once its removal was asked for: off it, the device is removed; still on it and no
+  /// longer waiting, it was not.
+  Future<void> _read() async {
+    final read = ++_reads;
+    final DeviceLogListing listing;
+    try {
+      listing = await widget.notifier.deviceListing();
+    } catch (_) {
+      // The page says what it said.
+      return;
+    }
+    if (!mounted || _removing || read != _reads) return;
     final row = [
       for (final r in listing.members)
-        if (r.member.pub == widget.row.member.pub) r,
+        if (r.member.pub == _row.member.pub) r,
     ].firstOrNull;
     if (row == null) {
-      if (!listing.off.contains(widget.row.member.pub)) return;
+      if (!_asked || !listing.off.contains(_row.member.pub)) return;
       if (ModalRoute.of(context)?.isCurrent ?? false) {
         Navigator.of(context).pop();
       }
-    } else if (!row.unconfirmed) {
-      setState(() => _asked = false);
+    } else {
+      setState(() {
+        _row = row;
+        _asked = _asked && row.unconfirmed;
+      });
     }
   }
 
-  String get _name => widget.row.member.label.trim().isEmpty
-      ? 'Unnamed device'
-      : widget.row.member.label;
+  String get _name =>
+      _row.member.label.trim().isEmpty ? 'Unnamed device' : _row.member.label;
 
   String get _nameInLine =>
-      widget.row.member.label.isEmpty ? 'this device' : widget.row.member.label;
+      _row.member.label.isEmpty ? 'this device' : _row.member.label;
 
   /// What a removal that is asked for, or failed, was of.
   String get _removed => _isMachine ? 'this key' : _nameInLine;
 
-  bool get _isMachine => widget.row.member.kind == 'machine';
+  bool get _isMachine => _row.member.kind == 'machine';
 
   /// What Settings calls the computer; null when it is not there.
   String? get _listedAs => widget.notifier.machines
-      .where((m) => m.machineId == widget.row.member.machineId)
+      .where((m) => m.machineId == _row.member.machineId)
       .firstOrNull
       ?.displayName;
 
@@ -111,7 +125,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       context,
       title: _isMachine ? removeKeyTitle : 'Remove $_nameInLine?',
       message: _isMachine
-          ? removeKeyMessage(widget.row.member.label, listed: _listedAs != null)
+          ? removeKeyMessage(_row.member.label, listed: _listedAs != null)
           : 'It stops reaching your machines on every device, and is signed out. '
                 'Signing in on it again adds it back as a new device.',
       confirmLabel: 'Remove',
@@ -123,9 +137,9 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _error = null;
     });
     final error = await widget.notifier.removeDevice(
-      widget.row.member.pub,
+      _row.member.pub,
       // With another key here the computer itself isn't going.
-      machineId: widget.row.otherKey ? '' : widget.row.member.machineId,
+      machineId: _row.otherKey ? '' : _row.member.machineId,
     );
     if (!mounted) return;
     if (error == null) {
@@ -134,17 +148,18 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
     setState(() {
       _removing = false;
-      _asked = error == 'UNCONFIRMED';
+      _asked = removalAsked(error);
       _error = _asked ? null : 'Couldn’t remove $_removed. Try again.';
     });
+    unawaited(_read());
   }
 
   void _mine() {
     // The suspension is lifted only when this page says there is one: "It's mine" is the person
     // vouching for what is on screen.
     widget.notifier.dismissNewDevice(
-      widget.row.member.pub,
-      liftSuspension: widget.row.suspended,
+      _row.member.pub,
+      liftSuspension: _row.suspended,
     );
     Navigator.of(context).pop();
   }
@@ -153,11 +168,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     final tty = Tty.of(context);
-    final member = widget.row.member;
+    final member = _row.member;
     final isMachine = _isMachine;
     final lastSeen = widget.lastSeen;
     final now = DateTime.now();
-    final fp = widget.row.fingerprint;
+    final fp = _row.fingerprint;
     final canPop = Navigator.of(context).canPop();
     return Scaffold(
       backgroundColor: tty.ground,
@@ -213,7 +228,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                         ),
                       // Another of the person's devices said "It's mine" for it while it was new
                       // here: the page says where it was settled.
-                      if (widget.row.confirmed case final confirmed?)
+                      if (_row.confirmed case final confirmed?)
                         SettingsRow(
                           key: const Key('device-detail-confirmed'),
                           title: 'Confirmed',
@@ -236,7 +251,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       style: tty.style(color: tty.dim),
                     ),
                   ],
-                  if (widget.row.suspended) ...[
+                  if (_row.suspended) ...[
                     const SizedBox(height: 12),
                     Text(
                       'Not trusted here: added after this device’s list and another’s split. '
@@ -244,21 +259,25 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       style: tty.style(color: tty.red),
                     ),
                   ],
-                  if (widget.row.waits) ...[
+                  if (_row.waits) ...[
                     const SizedBox(height: 12),
                     Text(
-                      widget.row.otherKey
-                          ? linkedWithAnotherKey(widget.row.member.label)
-                          : needsNewSignIn(widget.row.member.label),
+                      _row.otherKey
+                          ? linkedWithAnotherKey(_row.member.label)
+                          : _row.removed
+                          ? notLinked(_row.member.label)
+                          : needsNewSignIn(_row.member.label),
                       style: tty.style(color: tty.yellow),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      widget.row.otherKey
+                      _row.otherKey
                           ? removeOldKey
+                          : _row.removed
+                          ? scanOnItsPage(_row.member.label)
                           : heldBackReason(
-                              widget.row.member.label,
-                              widget.row,
+                              _row.member.label,
+                              _row,
                               listedAs: _listedAs,
                             ),
                       style: tty.style(color: tty.dim),
@@ -275,18 +294,22 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 12),
                     Text(error, style: tty.style(color: tty.red)),
                   ],
-                  if (widget.row.pending || !widget.row.self) ...[
+                  if (_row.pending || !_row.self) ...[
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [
-                        // It would not let one in that waits for its link.
-                        if (widget.row.pending && !widget.row.waits)
+                        // It would not let one in that waits for its link. On a page opened without it, it would come up
+                        // where Remove was.
+                        if (widget.row.pending &&
+                            !widget.row.waits &&
+                            _row.pending &&
+                            !_row.waits)
                           SettingsRow(
                             key: const Key('device-detail-mine'),
                             title: kItsMine,
                             onTap: _removing ? null : _mine,
                           ),
-                        if (!widget.row.self)
+                        if (!_row.self)
                           SettingsRow(
                             key: const Key('device-detail-remove'),
                             title: _removing
