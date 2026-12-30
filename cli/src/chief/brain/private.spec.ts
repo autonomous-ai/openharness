@@ -76,12 +76,12 @@ describe('what can be heard', () => {
     due: new Date(2026, 11, 29, 11, 45).toISOString(),
     warning: { plan: text, against: 'Wait until I sign off.' },
   })
-  const report = async (text: string, isPrivate: boolean, alone: boolean) => {
+  const report = async (text: string, isPrivate: boolean, alone: boolean, ordinary?: TalkOptions['ordinary']) => {
     const site = reader.agents()[0]!
     const order = 'Check the latest changes.'
     reader.write(site, 'person', order, { state: 'working' })
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent to Shop!', sent: [{ agent: site.id, ok: true, text: order }] })
-    await start({ text, isPrivate }, alone)
+    await start({ text, isPrivate }, alone, { ordinary })
     reader.write(site, 'agent', text, { state: 'idle' })
     await pass(30_000)
   }
@@ -214,9 +214,33 @@ describe('what can be heard', () => {
     expect(text).toMatch(/new heading/i)
     expect(text).not.toContain('Transfer')
   })
-  it('speaks the count in a public report', async () => {
-    await report('The archive now has three thousand scans.', false, false)
+  it.each(['yes', 'unsure', 'failed', 'late', ''])('only offers a report when one check says "%s"', async answer => {
+    const judge = vi.fn(async () => 'no').mockImplementationOnce(async () => {
+      if (answer === 'failed') throw new Error('unavailable')
+      if (answer === 'late') return new Promise<string>(resolve => setTimeout(() => resolve('no'), 5_500))
+      return answer
+    })
+    await report('Her application is in the folder.', false, false, judge)
+    expect(last()).toBe('Shop finished. Want the details?')
+    expect(judge).toHaveBeenCalledTimes(2)
+    expect(await aloud('Yes.')).toContain('application')
+    expect(devices.sends).toEqual([])
+  })
+  it('offers a report without a judge', async () => {
+    await report('The client has received the letter.', false, false)
+    expect(last()).toBe('Shop finished. Want the details?')
+  })
+  it('speaks the count in a public report after two clear verdicts', async () => {
+    const judge = vi.fn(async () => 'no')
+    await report('The archive now has three thousand scans.', false, false, judge)
+    expect(judge).toHaveBeenCalledTimes(2)
     expect(last()).toContain('three thousand scans')
+  })
+  it('speaks directly at home, without any extra check', async () => {
+    const judge = vi.fn(async () => 'yes')
+    await report('Their forms are ready.', true, true, judge)
+    expect(judge).not.toHaveBeenCalled()
+    expect(last()).toContain('forms are ready')
   })
   it('does not offer a public label when tapped', async () => {
     await start(undefined, false, { ordinary: async () => 'no' })
