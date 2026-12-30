@@ -853,7 +853,13 @@ describe('a file nobody tells of', () => {
     writeFileSync(path, line('two'))
     for (let i = 0; i < 3; i++) { look(); await files.readNow(KEY) }
     expect(words()).toEqual(['one'])
-    expect(logged.filter((one) => one.includes('another user'))).toEqual(['[chief] listen: a conversation of claude is another user\'s · it is not read'])
+    expect(logged.filter((one) => one.startsWith('[chief]'))).toEqual(['[chief] listen: a conversation of claude is another user\'s · it is not read'])
+    // And then it is neither opened nor told of, still or written to.
+    const before = [opened, logged.length]
+    for (let i = 0; i < 5; i++) { appendFileSync(path, line('more')); look(); await files.readNow(KEY) }
+    expect([opened, logged.length]).toEqual(before)
+    rmSync(path)
+    writeFileSync(path, line('two'))
     user.mockRestore()
     await until(() => { look(); expect(words()).toEqual(expect.arrayContaining(['one', 'two', 'of another'])) })
   })

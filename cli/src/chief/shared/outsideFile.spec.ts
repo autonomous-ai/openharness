@@ -155,12 +155,13 @@ it('holds 200 rows at most, on both sides', async () => {
   expect(listen().rows()).toEqual(many.slice(0, 200))
 })
 
-it('drops what nobody asked for, as it is written and as it is read', async () => {
-  const more = { ...row(1), line: COMMAND, question: { id: COMMAND, kind: 'leave', text: COMMAND } } as unknown as OutsideRow
+// One word can be a command too.
+it.each([COMMAND, 'made-up.sh'])('drops what nobody asked for, as it is written and as it is read: %s', async (command) => {
+  const more = { ...row(1), line: command, question: { id: command, kind: 'leave', text: command } } as unknown as OutsideRow
   const keeper = devices()
   keeper.tell([more])
   await until(() => expect(saved()).toHaveLength(1))
-  expect(text()).not.toMatch(/rm -rf|\.\/made-up/)
+  expect(text()).not.toContain(command)
   await keeper.close()
   putRows(more)
   const [read] = listen().rows()!
