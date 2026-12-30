@@ -27699,6 +27699,44 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await port.stop()
   })
 
+  it('a place that comes after the limit counts no second time', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    land(new Map([[4242, 'vscode']]))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(added().filter((name) => name.startsWith('dial_hooked_'))).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_other'])
+    await port.stop()
+  })
+
+  // A short run: off the list with its place still looked up, it was on no page and not on the Other one.
+  it('a hooked agent that left while its place was looked up is not counted as unknown', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('session-end', { hostHints: {} }))
+    readers.ended.add(4242)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+    land(new Map())
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))).toEqual([])
+    vi.useRealTimers()
+    await port.stop()
+  })
+
   it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {
     readers.apps.mockImplementationOnce(() => new Promise(() => {}))
     const { port } = start({ faults: ['fleet'] })

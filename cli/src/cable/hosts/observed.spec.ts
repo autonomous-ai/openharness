@@ -1492,6 +1492,47 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.placing(id)).toBeUndefined()
   })
 
+  it('placing waits for the host that made its terminal, whose pane is held until then', async () => {
+    let answer!: (owner: string) => void
+    const { src, ev } = setup({ ptyOwner: () => new Promise((resolve) => { answer = resolve }) })
+    src.ingest(ev('turn-start', { hostHints: { TERM_PROGRAM: 'ghostty', ZELLIJ: '0', ZELLIJ_SESSION_NAME: 's', ZELLIJ_PANE_ID: '1' } }))
+    const id = src.list()[0].id
+    expect(src.placing(id)).toBeDefined()
+    answer('zellij')
+    await src.placing(id)
+    expect(src.placing(id)).toBeUndefined()
+  })
+
+  it('placing waits for the nested lookup of a session the scan found', async () => {
+    let answer!: (place: NestedPlace) => void
+    const rows: ProcessName[] = [{ pid: 11, ppid: 90, executable: 'claude' }, { pid: 90, ppid: 80, executable: 'zsh' }, { pid: 80, ppid: 1, executable: 'zellij' }]
+    const s = setup({
+      table: async () => rows, madeBy: async () => new Map([[11, { host: 'zellij', maker: 80, tty: 'ttys010' }]]),
+      nested: () => new Promise((resolve) => { answer = resolve }),
+    })
+    s.open.set('a', 'terminal')
+    s.owners.set('a', { pid: 11, engine: 'claude' })
+    s.externals.set('a', { cwd: '/x/a', transcriptPath: '/t/a.jsonl' })
+    const scan = s.src.scanOpen()
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    const id = s.src.list()[0].id
+    expect(s.src.placing(id)).toBeDefined()
+    answer({ app: 'ghostty' })
+    await s.src.placing(id)
+    await scan
+    expect(s.src.list()[0].app).toBe('ghostty')
+  })
+
+  // Its landing tells the listeners, one of which may throw.
+  it('a lookup whose landing throws says so, and placing ends', async () => {
+    const { src, ev, logs } = setup({ apps: async (pids) => new Map([[pids[0], 'vscode']]) })
+    src.ingest(ev('turn-start', { hostHints: {} }))
+    const id = src.list()[0].id
+    src.onChange(() => { throw new TypeError('private') })
+    await src.placing(id)
+    expect(logs.filter((line) => line.includes('not landed'))).toEqual(['[observed] place · not landed · TypeError'])
+  })
+
   it('placing ends when a lookup fails', async () => {
     const { src, ev } = setup({ served: async () => { throw new Error('no') } })
     src.ingest(ev('turn-start', { engine: 'codex' }))
