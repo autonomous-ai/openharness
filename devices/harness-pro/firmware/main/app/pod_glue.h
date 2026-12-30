@@ -52,6 +52,7 @@ typedef struct {
     cable_tile_t sw_tiles[SWARM_TILES_MAX];
     int sw_n, sw_tile_n;
     uint32_t seen_revision;
+    uint32_t seen_talk;          // the same of what Live shows of a talk or a note (talk_of)
     uint32_t clock_stamp;
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice on Live (a refused start, say).

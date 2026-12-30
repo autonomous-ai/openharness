@@ -409,6 +409,37 @@ static void what_wakes_the_glass(void)
     CHECK(pictures >= 14 && pictures <= 26);   // thirty a second while the lamp comes and goes, and none in between
 }
 
+// Live is not drawn again by itself where nothing moves. So whatever of a talk or a note changes, wherever that is done, asks for a picture, once.
+static void a_still_live_misses_nothing(void)
+{
+    live(6, 1);
+    pod_ui_question(&U, "a03", "Which branch?");
+    CHECK(pod_ui_take_changed(&U));
+    render();
+#define DRAWN(change) do { change; CHECK(pod_ui_take_changed(&U)); render(); CHECK(!pod_ui_take_changed(&U)); } while (0)
+    CHECK(!pod_ui_take_changed(&U));
+    C->ready = true;                 // it still knows no lines: who asks is green, as before
+    CHECK(!pod_ui_take_changed(&U));
+    DRAWN(C->lines = true);          // from here on the computer tells who is green
+    DRAWN(C->ready = false);
+    DRAWN(C->ready = true);
+    DRAWN(C->lines = false);
+    DRAWN((snprintf(C->direct, sizeof C->direct, "a01"), C->recording = true));
+    DRAWN(C->sending = true);
+    DRAWN(pod_ui_note_over(&U, true, now));
+    DRAWN(C->sent_until = 0);
+    DRAWN((C->ready = C->lines = C->talk = true, snprintf(C->line, sizeof C->line, "a02")));
+    DRAWN(C->line[2] = '4');
+    DRAWN(C->talk = false);
+    DRAWN((snprintf(C->told, sizeof C->told, "a02"), C->told_until = 5));
+    DRAWN(C->told_until = 0);
+    DRAWN(C->heard_by = 7);
+    DRAWN(C->heard_by = 0);
+#undef DRAWN
+    C->last_sound = C->said_at = C->turn_at = 77;   // what is not on the glass asks for none
+    CHECK(!pod_ui_take_changed(&U));
+}
+
 // ---- the roster at its cap ----------------------------------------------------------------------------------------------
 static void roster_rows_carry_host_and_caps(void) {
     fresh();
@@ -525,6 +556,7 @@ int main(void)
     a_note_stays_in_sight();
     a_contact_is_its_pages();
     what_wakes_the_glass();
+    a_still_live_misses_nothing();
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
     full_roster_keeps_the_list_order();

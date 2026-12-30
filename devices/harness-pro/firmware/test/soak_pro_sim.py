@@ -61,6 +61,7 @@ class Day:
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
+        self.going = False   # Chief is about to go
         self.finger, self.touched, self.on, self.on_at = False, 0, set(), 0   # a finger is on the glass, and when it last came or went; whom they were with at the last look, and since when
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
@@ -183,7 +184,7 @@ class Day:
             self.rule(b["in"] < 11 or self.finger or self.shown - self.touched < 150, f"the key of {k} is held, and by no finger")
         green = {k for k, b in keys.items() if b["look"] == "green"}
         self.rule(len({b["lamp"] for b in keys.values() if b["look"] == "green" and b["in"] == 0}) < 2, "they do not blink together")
-        if self.chief and self.welcomed and self.lines:
+        if self.chief and self.welcomed and self.lines and not self.going:
             self.rule(green <= set(s["news"]) and len({*s["news"]} & {*keys} - green - on) < 2, f"green are {green} of {set(keys)}, and new is {s['news']}")
 
     @staticmethod
@@ -307,9 +308,9 @@ class Day:
     def chief_gone(self):
         if self.session and self.chief and not self.held:
             self.count("Chief ended")
-            self.fresh = []   # what is new is his to say
+            self.fresh, self.going = [], True   # what is new is his to say, and from here on green is who asks
             self.rx({"t": "chief.gone"})   # first: with it comes what the Pro still said
-            self.chief = self.talk = False
+            self.chief = self.talk = self.going = False
             self.think = None
             self.at(R.randint(500, 20000), self.chief_ready)
 
@@ -653,6 +654,7 @@ class Day:
 
     def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
         at = self.t
+        self.cmd()   # up to now: the glass may have changed by itself since it was last looked at
         before = self.screen()
         self.rows_seen = {r["id"] for r in before["rows"]}
         self.mode_seen = self.mode_word(before)

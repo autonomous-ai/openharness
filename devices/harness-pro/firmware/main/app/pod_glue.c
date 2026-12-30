@@ -46,6 +46,7 @@ int pod_ui_take_outs(pod_ui_t *u, pod_out_t out[], int max)
 static bool on_line(const struct pod_chief *c) { return c->talk && c->line[0]; }
 
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
+static uint32_t talk_of(const pod_ui_t *u);
 static bool at_top(const pod_ui_t *u) { return !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y); }
 
 // A key of Live that a finger is on goes in at once. It comes up again as that turns into a stroke or a swipe, or the finger leaves.
@@ -144,6 +145,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         ht_pro_text(scene, (POD_W - w) / 2, POD_NOTICE_Y + 7, w, font, ht_rgb(0xffffff), u->notice);
     }
     u->seen_revision = u->model.revision;
+    u->seen_talk = talk_of(u);
     u->dirty = false;
 }
 
@@ -317,11 +319,26 @@ void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
     synced(u);
 }
 
+// What Live's keys show of a talk or a note, in one number. It changes in many places, and a Live on which nothing moves is not drawn again by itself.
+static uint32_t talk_of(const pod_ui_t *u)
+{
+    const struct pod_chief *c = &u->model.chief;
+    const char *const whom[] = {c->talk ? c->line : "", c->recording || c->sent_until ? c->direct : "", c->told_until ? c->told : "", c->heard_by ? c->line : ""};
+    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2;
+    for (size_t i = 0; i < sizeof whom / sizeof whom[0]; i++) {
+        for (const char *p = whom[i]; *p; p++) all = (all ^ (unsigned char)*p) * 16777619u;
+        all = (all ^ 0x100u) * 16777619u;
+    }
+    return all;
+}
+
 bool pod_ui_take_changed(pod_ui_t *u)
 {
-    if (u->dirty) { u->dirty = false; u->seen_revision = u->model.revision; return true; }
-    if (u->model.revision == u->seen_revision) return false;
+    const uint32_t talk = u->nav.screen == POD_LIVE ? talk_of(u) : u->seen_talk;
+    if (!u->dirty && u->model.revision == u->seen_revision && talk == u->seen_talk) return false;
+    u->dirty = false;
     u->seen_revision = u->model.revision;
+    u->seen_talk = talk;
     return true;
 }
 

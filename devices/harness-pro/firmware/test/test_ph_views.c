@@ -439,6 +439,19 @@ static void a_key_goes_in_and_comes_up(void)
     N.screen = POD_LIVE;
     render(NOW + 9000200);
     CHECK(key_of("a2").in == 0 && !F.moves);
+    people(14);              // and one that was off the glass meanwhile, on another page of them, is up as it comes back
+    C->talk = C->recording = true;
+    snprintf(C->line, sizeof C->line, "a1");
+    render(NOW + 9001000);
+    CHECK(key_of("a1").in == POD_KEY_LINE);
+    N.live_y = POD_LIVE_STEP;
+    render(NOW + 9001100);
+    CHECK(!hit_of("a1"));
+    C->talk = C->recording = false;
+    render(NOW + 9001200);
+    N.live_y = 0;
+    render(NOW + 9001300);
+    CHECK(key_of("a1").in == 0 && !F.moves);
 }
 
 // Whatever changes on Live, what is on the glass is what is so: only what differs is painted, as the Pro does it, and it comes to the same as painting all of it.

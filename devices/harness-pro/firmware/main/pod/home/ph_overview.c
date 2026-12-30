@@ -48,6 +48,7 @@ static int key_in(pod_out_frame_t *f, const char *id, bool on, uint32_t now)
     const int to = !strcmp(f->finger, id) ? POD_KEY_DEEP : on ? POD_KEY_LINE : 0;
     int k = 0, spare = 0;
     while (k < SLOTS && strcmp(f->keys[k].id, id)) k++;
+    if (k < SLOTS) f->keys[k].seen = true;
     if (k < SLOTS && f->keys[k].in > to) {
         if (f->keys[k].held) {   // let go since the last picture, and a step up in this one
             f->keys[k].held = false;
@@ -65,7 +66,7 @@ static int key_in(pod_out_frame_t *f, const char *id, bool on, uint32_t now)
     if (k == SLOTS) k = spare;
     pod_copy_str(f->keys[k].id, sizeof f->keys[k].id, to ? id : "");
     f->keys[k].in = (uint8_t)to;
-    f->keys[k].held = true;
+    f->keys[k].held = f->keys[k].seen = true;
     f->keys[k].at = now;
     return to;
 }
@@ -168,6 +169,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     const int n = pod_members(nav, m, list), offset = nav->team_id[0] ? nav->members_y : nav->live_y, limit = pod_live_max(n);
     const int scroll = offset > limit ? limit : offset, partial = scroll % POD_LIVE_STEP, first = scroll / POD_LIVE_STEP * POD_LIVE_COLS;
     const int end = first + POD_LIVE_COLS * (POD_LIVE_COLS + (partial ? 1 : 0));
+    for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) f->keys[k].seen = false;
     pod_board(s, 0, POD_W);
     for (int i = first; i < end && i < n; i++) {
         const pod_agent_t *a = list[i];
@@ -184,6 +186,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         f->works |= works && !talks;
         if (!partial) pod_hit_add_id(f, x, y, ACROSS, POD_LIVE_STEP, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
+    for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) if (!f->keys[k].seen) f->keys[k].id[0] = 0;
     pod_board(s, 0, STRIP);
     filters(f, nav, m);
     further(s, m, list, n, first, end);
