@@ -1726,7 +1726,8 @@ describe('by itself', () => {
       }, start)
       await turn(-135)
       expect(made).toHaveLength(1)
-      expect(made[0]).toMatchObject({ how: 'moved_on', warning: { against: word, did } })
+      expect(made[0]).toMatchObject({ warning: { against: word, did } })
+      expect(made[0].how).toBeUndefined()
     })
   })
 

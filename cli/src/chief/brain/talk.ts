@@ -890,7 +890,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const told = gone.length ? [] : news().filter(({ id }) => ids.includes(id)), leaves = gone.length ? [] : ids.filter(isLeave)
       const asks = ids.filter((id) => !told.some((one) => one.id === id) && !leaves.includes(id))
       // Who talked with Chief since they came back has been met: no welcome then.
-      const isBack = back !== undefined && !talk.past.some((one) => one.heard && Date.parse(one.t) >= talk.backAt)
+      const isBack = back !== undefined && !back.isQuiet && !talk.past.some((one) => one.heard && Date.parse(one.t) >= talk.backAt)
       const rows = talk.waits(), needs = asks.flatMap((id) => rows.filter((one) => one.id === id))
       // The first topic and the question heard after a yes must use the same order.
       if (needs.length && deadline(needs[0].id) !== undefined) {

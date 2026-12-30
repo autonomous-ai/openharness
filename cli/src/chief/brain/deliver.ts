@@ -208,7 +208,7 @@ export interface Delivery {
   letGo(turn: Turn, decision: string): Promise<Delivered>
   /** What the model says they chose, held to what they said. */
   decide(turn: Turn | undefined, input: { decision: string; option?: string | number; words: string; reason?: string; /** The model's own doubt that it heard them right. */ clear?: boolean }): Promise<Delivered>
-  tell(turn: Turn | undefined, input: { agents: string[]; message: string; words: string; /** They said yes to how many get it. */ isSure?: true; /** [words] are all that is for them: the rest is another order. */ isOwn?: true }): Promise<Delivered>
+  tell(turn: Turn | undefined, input: { agents: string[]; message: string; words: string; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true; /** [words] are all that is for them: the rest is another order. */ isOwn?: true }): Promise<Delivered>
   /** The same words once more, to those they did not reach: they said yes to that. */
   again(turn: Turn, all: Again[]): Promise<Delivered>
 }
@@ -781,8 +781,16 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!isByWords) { const why = await mayWait(said.turn, second, { chosen: own }); if (why) return no(why) }
       if (turn?.currentFact && !turn.currentFact()) return no('The plan changed. Nothing was sent.')
       // A yes to "Shall I ask Site?" adds nothing to what is asked.
-      const what = (!turn?.currentFact && to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
-      const text = turn?.currentFact ? message : plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
+      let what = (!turn?.currentFact && to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
+      if (input.warning) {
+        // The yes is to Wait alone. Attach the exact plan and the person's instruction so the agent knows what must wait.
+        const d = decisions.get(input.warning)
+        if (!isOffered || !d || d.how || !d.warning?.plan || d.warning.did || to.length !== 1 || to[0]!.id !== d.agent
+          || (what !== 'Wait' && what !== 'Chờ') || (d.due && Date.parse(d.due) <= Date.now())) return no('The plan changed. Nothing was sent.')
+        const wait = what === 'Chờ' ? 'Chờ việc này' : 'Wait on this plan'
+        what = `${wait}: “${d.warning.plan}” ${d.warning.against}`
+      }
+      const text = input.warning ? what : turn?.currentFact ? message : plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
       const order = turn?.currentFact ? message : what
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, forYou(text, order, agent, reader.agents()))] }))))
       said.turn.onSent?.(words)

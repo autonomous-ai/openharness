@@ -101,6 +101,29 @@ describe('Chief says who it is, once', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each(['planned', 'done'])('says a %s warning as its first words and never introduces itself over it later', async (kind) => {
+    const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
+    const plan = 'I will switch the gift cards on at 11:45.'
+    const did = 'I switched the gift cards on.'
+    const d = decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', kind === 'done' ? did : plan, { state: 'working' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against, ...(kind === 'done' ? { did } : { plan }) },
+      ...(kind === 'planned' && { due: new Date(2026, 11, 30, 11, 45).toISOString() }),
+    })
+    await pass(25_000)
+    expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    await talk.close()
+    await start()
+    await pass(22 * 60_000)
+    waits('Disk space', 1)
+    await pass(2 * 60_000 + 100)
+    expect(last()).toMatch(/disk space/i)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain(INTRO)
+    expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
+  })
+
   it('names the warning first when another agent needs an answer at the same time', async () => {
     vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
     await pass(25_000)

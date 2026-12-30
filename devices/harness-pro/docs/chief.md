@@ -206,9 +206,11 @@ biggest feature"). `brain/opening.ts`:
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
   available. If they are away or busy, Chief waits for their return and checks that there is still time.
   “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
-  Should I tell Shop to wait?” A yes sends only “Wait” to Shop. Chief checks the name, the act and its time.
-  If it cannot use the two sentences from the look, it quotes the agent and the person instead.
-  A greeting gives a count only. It never counts as telling someone about the warning, even if they did not answer.
+  Should I tell Shop to wait?” A yes tells Shop to wait on that plan, quoting the plan and the instruction
+  so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
+  two sentences from the look, it quotes the agent and the person instead.
+  A greeting gives a count only. If a warning comes first, it takes the place of the introduction.
+  Chief remembers which warning it spoke, even after a restart.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
