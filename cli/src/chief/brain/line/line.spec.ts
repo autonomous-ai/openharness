@@ -243,6 +243,23 @@ describe('its answer', () => {
     // Why it did not get them comes first, and on one tile: both are of the same agent.
     expect(devices.green.at(-1)).toEqual([site.id])
   })
+  it.each([['with it', true], ['with another by then', false]])('that is read all at once, as its turn is over, is what it ended with, and not how it began: they are %s', async (_, isWithIt) => {
+    await press(site)
+    await says(site, 'Draw the harbor.')
+    if (!isWithIt) await press(docs)
+    has(site, 'Draw the harbor.')
+    const at = new Date().toISOString(), both = ['I have the map open.', 'The harbor is drawn, on the left.'].map((text, i) => ({ n: reader.agent(site.id)!.last + 1 + i, at, from: 'agent' as const, text }))
+    reader.change(site, { state: 'idle', last: both[1]!.n, at }, both)
+    await pass()
+    if (!isWithIt) {
+      expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
+      await take({ over: 'tap' })
+      await take({ touch: 'next', to: site.id })
+    }
+    expect(devices.clips.map((clip) => clip.text)).toEqual(['The harbor is drawn, on the left.'])
+    await heard()
+    expect(devices.green.at(-1) ?? []).toEqual([])
+  })
   it('is spoken by itself for a minute after their last word to it, though they are back from another screen', async () => {
     await press(site)
     await says(site, 'How is the lamp?')
