@@ -32,7 +32,7 @@ const bounded = (text: string): string => (text.length <= READ ? text : `${text.
 const squeezed = (text: string): string => text.split(/\s/).filter(Boolean).join(' ')
 const LINK = /!?\[([^\][\n]{0,300})\]\([^()\s]{0,2000}\)/g
 /** An address, or a place on a disk or in git: never "and/or", "50/50" or a date. */
-const PATH = String.raw`(?:https?:\/\/[^\s,()<>]+(?<![.,;:!?])|(?<![\w/])(?:~|\.{1,2})?\/[\w@.-]+(?:\/[\w@.-]+)*\/?|(?<![\w/])(?=[\w@./-]*[a-z])[\w@.-]+(?:\/[\w@.-]+){2,}|(?<![\w/])[\w@.-]+\/[\w@.-]+\.\w{1,5}\b|\b(?:feat|fix|chore|docs|release|refactor|test)\/[\w.-]+|\b[\w-]+\.(?:[cm]?[jt]sx?|py|md|json|ya?ml|sh|swift|dart|rs|go|css|html|txt|log|toml|c|h)\b)`
+const PLACE = String.raw`(?:https?:\/\/[^\s,()<>]+(?<![.,;:!?])|(?<![\w/])(?:~|\.{1,2})?\/[\w@.-]+(?:\/[\w@.-]+)*\/?|(?<![\w/])(?=[\w@./-]*[a-z])[\w@.-]+(?:\/[\w@.-]+){2,}|(?<![\w/])[\w@.-]+\/[\w@.-]+\.\w{1,5}\b|\b(?:feat|fix|chore|docs|release|refactor|test)\/[\w.-]+|\b[\w-]+\.(?:[cm]?[jt]sx?|py|md|json|ya?ml|sh|swift|dart|rs|go|css|html|txt|log|toml|c|h)\b)`
 const ID = String.raw`(?:#\d+|\b\d{7,}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b)`
 const CARRIES = '(?:pull requests?|PRs?|MRs?|issues?|commits?|messages?|comments?|runs?|jobs?|builds?|tickets?|branch(?:es)?|files?)'
 const TO = '(?:in|on|at|from|for|of|via|see|with|by|to|as|under|through|since|after|until|before|into)'
@@ -40,7 +40,7 @@ const TO = '(?:in|on|at|from|for|of|via|see|with|by|to|as|under|through|since|af
 const HOLE = '\uE000'
 // One way to read each gap, in a text with single blanks: two would be tried in turn at each of a thousand.
 const HOLES = `${HOLE}(?:(?: ?[,/&]| and| to)? ?(?:${CARRIES} )?${HOLE})*`
-const FOUND = new RegExp(`${PATH}|${ID}`, 'gi')
+const FOUND = new RegExp(`${PLACE}|${ID}`, 'gi')
 const IN_BRACKETS = new RegExp(String.raw`\s?\(\s*(?:${TO}\s+)?(?:${CARRIES}\s+)?${HOLES}\s*\)`, 'gi')
 const CARRIED = new RegExp(String.raw`\s?\b${TO}\s+(?:(?:the|its|my|this|that)\s+)?(?:${CARRIES}:?\s+)?${HOLES}`, 'gi')
 const NAMED = new RegExp(String.raw`\b(${CARRIES}):?\s+${HOLES}`, 'gi')
@@ -53,7 +53,7 @@ export function unnumbered(text: string): string {
   const left = squeezed(bare.replace(FOUND, HOLE).replace(IN_BRACKETS, '').replace(CARRIED, '').replace(NAMED, '$1').replace(SUBJECT, '$1It').replace(LEFT, ''))
     .replace(/ ([.,;:!?])/g, '$1').replace(/[,;:](?=[.!?])/g, '').replace(/\(\s?\)| [–—-](?= ?(?:[.!?]|$))/g, '').trim()
   // Nothing is left to say where it is: then the file's own name says it.
-  return /\b(?:is|are|was|were|be|lives|see)[.!?]?$/i.test(left) ? bare.replace(new RegExp(PATH, 'gi'), (path) => path.split('/').filter(Boolean).at(-1) ?? path) : left
+  return /\b(?:is|are|was|were|be|lives|see)[.!?]?$/i.test(left) ? bare.replace(new RegExp(PLACE, 'gi'), (path) => path.split('/').filter(Boolean).at(-1) ?? path) : left
 }
 
 /** Openings with nothing in them, and what is too short to say something. */
