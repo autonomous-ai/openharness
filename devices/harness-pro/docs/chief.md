@@ -533,6 +533,19 @@ Chief to devices:
   back once. One that does not run gets nothing, and neither does another in its place. What ends a
   whole project ("scrap the project", "delete everything") is said back first and goes with their yes, unless the question
   before them was just that (`brain/ending.ts`).
+- **An idea of Chief's own** (`brain/initiative.ts`; what thinks one up is `brain/ideas.ts`) is a decision with an `order`, of kind
+  `idea`: nobody asked for it, and nobody waits.
+  - A yes sends the `order` to its agent, and under it that the idea was Chief's and they said yes to it, with all they said where that is
+    more than a yes. "Give it to Docs instead" sends it to Docs. What comes of it is told as with any order.
+  - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
+    one up again." "Not yet", "not today" and "tomorrow" put it off. What is none of these ("no, the page order first") is the model's.
+  - It blocks nothing: to all that looks at an agent, weighs what is typed or written, picks or counts, there is none (`decisions.all()`
+    has none, `decisions.ideas()` has them). No look can open one.
+  - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits
+    Chief asks for a minute for it, once, and once more as they come back where nobody had answered. In a talk it comes when nothing else
+    waits, one in a talk: "And I had an idea. …" After that it lies in DECISIONS.
+  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing I would bring you right now." With an agent's question
+    before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
 - **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
@@ -932,13 +945,15 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "topic": "Beta launch", "due": "…", "because": "Only you can say who sees it first.",
   "about": "It's the first version of your app that others can use. It waits only for your word.",
   "proposed": 0, "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "brought": "…", "beside": 16, "still": "…",
-  "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
+  "order": "…", "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
 
 A decision is a line each time it changes, from any computer: `on`, `n` and `w` say where and when it was written. The one
 where `how` is `said` stands; with none, the one with the greatest `w`. `message` is the number the message has on the computer
 that wrote the line, 0 where it had not read it; `saw` is the same message for every other, in `also` too.
+
+`order` is there only on an idea of Chief's own (`kind` `idea`): what `agent` is asked to do on a yes.
 
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
 unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the

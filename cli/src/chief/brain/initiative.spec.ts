@@ -113,6 +113,12 @@ describe('a no', () => {
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1 })
     expect(decisions.open()).toEqual([])
   })
+  it.each(['Bye.', 'Cảm ơn em, chào nhé.', 'Thế thôi nhé.', 'Enough for now.', 'Got it, bye.'])('"%s" ends the talk, and says nothing to it', async (words) => {
+    const d = idea(); await put(d)
+    await say(words)
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
   it('and later is as with others', async () => {
     const d = idea(); await put(d)
     expect(await say('Later.')).toMatch(/remind you/)
