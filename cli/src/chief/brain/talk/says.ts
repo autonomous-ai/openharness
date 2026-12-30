@@ -191,7 +191,7 @@ export function openSays(talk: Talking): Says {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
     if (talk.talking) talk.talking.hasAsked = turn.asksWhat
-    const bare = ideaOf(turn, stands.offer)
+    const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined
     if (bare) {
       const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
       turn.code.push("it is an idea of Chief's own, and no agent waits for their words: the idea itself is asked back")
@@ -256,7 +256,7 @@ export function openSays(talk: Talking): Says {
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? (stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)

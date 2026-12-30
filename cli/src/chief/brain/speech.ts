@@ -12,7 +12,7 @@ import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './hear
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
-const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
+export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
 /** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
 export const MOST_LETTERS = 14 * 15
 

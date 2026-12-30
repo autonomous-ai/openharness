@@ -249,7 +249,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     since = world.pro.heard.length
     world.tell('Next.')
     expect((await world.pro.says(since)).text).toBe('The guide is written. Publish it now, or wait?')
+    // That cannot be taken back: it goes at their yes to the whole of it.
+    since = world.pro.heard.length
     world.tell('Publish it')
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect(world.allGiven(docs)).toEqual([])
+    world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)
     await world.pro.light(1)
     since = world.pro.heard.length

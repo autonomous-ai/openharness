@@ -169,6 +169,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'no' && SAYS_SENT.test(last) && !last.includes('?') && agent === latestThen) continue
         // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
         if ((kind === 'yes' || kind === 'no') && !last.includes('?') && !(kind === 'yes' && last.startsWith("I'd go with"))) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
+        // What cannot be taken back goes at their yes to the whole of it, read back, and at no other.
+        if (/^(?:Yes, )?(?:delete|order) it\b/i.test(text) && !/\bshould I ask [^?]+ to (?:delete|order)\b[^?]*\?$/i.test(last)) amiss(`“${words}” sent “${text}”, which was not read back`)
         // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
         const its = things.get(thingOf(text) ?? '')
         if (kind === 'no' && (/^yes\b/i.test(text) || (its && text.startsWith(its.yes)))) amiss(`“${words}” arrived as “${text}”`)

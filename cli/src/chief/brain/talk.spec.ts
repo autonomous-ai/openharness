@@ -330,7 +330,7 @@ describe('a decision', () => {
   it('says back what cannot be undone when it is more than they were told', async () => {
     open(docs, 'Publish?', { kind: 'ship', options: ['Yes, publish and drop the old tables', 'No'], spoken: 'The docs are ready. Publish them now?', pick: 0 })
     await tap()
-    expect(await say('yes')).toMatchObject({ text: 'Publish and drop the old tables, yes?' })
+    expect(await say('yes')).toMatchObject({ text: 'The docs are ready. Should I ask Docs to publish and drop the old tables?' })
     expect(devices.sends).toEqual([])
     expect((await say('yeah')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Yes, publish and drop the old tables\n/)
@@ -364,7 +364,7 @@ describe('a decision', () => {
   })
 
   it('takes "okay do that" for its view, whatever other words that shares', async () => {
-    open(site, 'Who adds the key to the pump?', { kind: 'access', options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: 'They hold its password.' })
+    open(site, 'Who adds the key to the pump?', { kind: 'order', options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: 'They hold its password.' })
     await tap()
     mind = () => "I'd have the hardware team add it - they hold the pump's password, and there's still time before tonight's build."
     expect(await say('what do you think?')).toHaveProperty('text')
@@ -673,7 +673,7 @@ describe('the questions a chief of staff is asked', () => {
 
 it('gives its view when they leave it to Chief, and sends it only at their next yes', async () => {
   for (const [words, kind, view, yes, said] of [
-    ['you decide', 'access', "I'd have the hardware team add it: they hold the password.", 'okay', WENT], ['em quyết đi', 'order', 'Nên để nhóm phần cứng thêm, họ giữ mật khẩu.', 'ừ', WENT_VI],
+    ['you decide', 'design', "I'd have the hardware team add it: they hold the password.", 'okay', WENT], ['em quyết đi', 'order', 'Nên để nhóm phần cứng thêm, họ giữ mật khẩu.', 'ừ', WENT_VI],
   ] as const) {
     const key = open(site, 'Who adds the key?', { kind, options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: "They hold the pump's password." })
     await tap()
@@ -847,7 +847,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
     expect(devices.sends).toHaveLength(1)
 
-    const guide = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
+    const guide = open(docs, 'Print the guide?', { options: ['Yes', 'No'] })
     talk.line({ touch: 'next', decision: guide.id })
     await pass(10)
     hear('yes, but without the video')

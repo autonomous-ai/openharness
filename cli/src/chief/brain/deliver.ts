@@ -8,8 +8,10 @@ import { isIdea, isOpen } from './check.js'
 import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
-import { endsUnasked } from './ending.js'
-import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { endingIn, endsUnasked } from './ending.js'
+import { lastingIn, lastingOf } from './lasting.js'
+import { hasAll, keyOf, type Second } from './second.js'
+import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
@@ -118,6 +120,10 @@ export interface Turn {
   onUnread?: (decision: Decision, goes: number | 'own' | 'over', reading: Reading) => void
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
   onUnclear?: (decision: Decision, option?: number) => void
+  /** What was read back to them, whole, just now. */
+  second?: { key: string; agents: string[] }
+  /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
+  onSecond?: (second: Second) => void
   /** Told when an idea's order holds more than they heard, with whom they gave it to. */
   onUnheard?: (decision: Decision, to?: string) => void
   /** Told when nobody can say whom they mean, with those it could be. */
@@ -224,6 +230,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     const quoted = theirWords(turn.heard, words) ?? (turn.earlier ? theirWords(turn.earlier, words) : undefined)
     return quoted === undefined ? { ok: false, why: `They did not say that, so nothing was sent. words is a part of what they just said: "${turn.heard}"` } : { ok: true, turn, words: quoted }
   }
+  /** Whether [it] waits for a second yes: this one is to something else, or is no plain yes. */
+  const waits = (turn: Turn, it: Second): boolean => {
+    if (turn.second?.key === it.key && ((isYes(turn.heard) && isYesOrNo(turn.heard)) || agrees_(turn.heard))) return false
+    turn.onSecond?.(it)
+    return true
+  }
+  const SECOND = 'That cannot be taken back, so it needs their yes to the whole of it. Nothing was sent: they are asked.'
   const once = (turn: Turn, key: string, run: () => Promise<Delivered>): Promise<Delivered> => {
     const before = turn.done.get(key)
     if (before) return before
@@ -296,9 +309,27 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     turn.onSent?.(words)
     return { ok: true, sent: [sent] }
   }
+  /** Whether that answer would have something done that cannot be taken back. A no does not, nor what is neither to an idea. */
+  const isLasting = (turn: Turn, d: Decision, picked: number | null, first: string, to?: string): boolean => {
+    if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && turn.isOffered === true && turn.second !== undefined)) && lastingOf(d.order ?? '') !== undefined
+    // The end of a whole project was read back to them already (ending.ts).
+    if (picked === null && turn.isOffered && endingIn(first)) return false
+    if (picked === null && beginsNo(first)) return lastingOf(first) !== undefined
+    return (lastingOf(picked === null ? first : '') ?? lastingIn(d, picked ?? d.yes)) !== undefined
+  }
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
    *  what they said that made it. */
   const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
+    // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
+    const asked = turn.table === d.id, heardOf = (side: { since?: string }): boolean => !asked || turn.tableAt === undefined || side.since === undefined || Date.parse(side.since) <= turn.tableAt
+    const its = [d.agent, ...d.also?.filter(heardOf).map((side) => side.agent) ?? []]
+    const needsSecond = !same && !isOver && isLasting(turn, d, picked, first, to)
+    if (needsSecond) {
+      const agents = isIdea(d) ? [to ?? turn.put?.to ?? (picked === null ? turn.second?.agents[0] : undefined) ?? d.agent] : its, beside = afterYes(first), isYesAlone = picked === null && beside !== first && hasAll(`${d.question} ${d.spoken}`, beside)
+      const what = picked === null ? (isYesAlone && d.yes !== undefined ? d.options[d.yes]! : first) : d.options[picked]!
+      const option = picked ?? (isYesAlone ? d.yes : undefined)
+      if (waits(turn, { key: keyOf(agents, what, d.id), agents, words: turn.isOffered && turn.earlier ? turn.earlier : heard, decision: d.id, ...(option !== undefined && { option }), ...(to !== undefined && { to }) })) return no(SECOND)
+    }
     // Two readers, or none: each wrong send rested on one.
     const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) || (isOver && saysDoneBySelf(turn.heard)) ? undefined : await turn.reading?.(d)
     if (read && !isSame(read, goes)) {
@@ -317,13 +348,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
       // into its free answer.
       const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))
-      const asked = turn.table === d.id
       // All of it, with what led up to it (lead.ts).
       const said = asSaid({ heard, whole: turn.whole })
-      // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
-      const heardOf = (side: { since?: string }): boolean => !asked || turn.tableAt === undefined || side.since === undefined || Date.parse(side.since) <= turn.tableAt
-      if (isIdea(d)) return await ideaGoes(turn, d, picked, { said, words, why, same, isOver, to })
-      const sent = await Promise.all([d.agent, ...d.also?.filter(heardOf).map((side) => side.agent) ?? []]
+      if (isIdea(d)) return await ideaGoes(turn, d, picked, { said, words, why, same, isOver, to: to ?? (needsSecond && picked === null ? turn.second?.agents[0] : undefined) })
+      const sent = await Promise.all(its
         .map((agent) => send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? (onScreen(agent) && alone ? first : answerText(d, first, picked === null ? heard : said)), { decision: d.id, ...(!asked && { name: true as const }) })))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
@@ -563,6 +591,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const faithful = message !== '' && isTheirs && (isOffered || tellsWhat(message, named)) && message.length <= 2_000 && within(message, `${heard} ${before} ${earlier ?? ''} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       // "Site" only says who gets it: the order is in what they had said before.
       const own = faithful ? message : its
+      if ((faithful || saysWhat(own)) && lastingOf(own) && waits(said.turn, { key: keyOf(to.map((agent) => agent.id), own), agents: to.map((agent) => agent.id), words: own })) return no(SECOND)
       if (!input.isSure && !isOffered && isShaky(heard, said.turn.unsure)) {
         return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: ${said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }

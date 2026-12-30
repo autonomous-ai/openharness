@@ -7,7 +7,7 @@ import { NO_OPTION, plain } from './heard.js'
 
 export type Lasting = 'delete' | 'pay' | 'publish' | 'write' | 'access'
 
-const OF_THINGS = '(?: \\S+){0,4}? (?:photos?|pictures?|images?|files?|folders?|data|database|tables|records?|recordings?|history|backups?|accounts?|users?|customers?|messages?|mails?|emails?|drafts?|notes|documents?|posts?|branch(?:es)?|logs?|repo|repository|orders|everything|all of (?:it|them)|signs?|videos?|disk|drive)'
+const OF_THINGS = '(?: \\S+){0,4}? (?:photos?|pictures?|images?|files?|folders?|data|database|tables|records?|recordings?|history|backups?|accounts?|users?|customers?|messages?|mails?|emails?|drafts?|notes|documents?|posts?|branch(?:es)?|logs?|repo|repository|orders|everything|all of (?:it|them)|signs?|disk|drive)'
 const PEOPLE = '(?:customers?|clients?|users?|subscribers?|guests?|visitors?|members?|drivers?|neighbou?rs?|parents?|everyone|everybody|people|(?:the )?(?:press|public|plumber|landlord|bank|supplier|suppliers|list))'
 const LETTER = '(?:letters?|e ?mails?|mails?|newsletters?|invitations?|invites?|sms|offers?|invoices?|quotes?|contracts?|surveys?|reminders? to)'
 const THING = '(?: \\S+){1,5}?'

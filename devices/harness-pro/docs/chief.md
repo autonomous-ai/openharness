@@ -115,6 +115,12 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    said back first in its own words, "Install the helper, yes?", and goes at their next yes (`brain/unsaid.ts`). What is too long to be said
    does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
    a no nobody hears of it.
+19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
+   (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Chief reads the whole of it back, with whom it goes to,
+   "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). A limit of
+   theirs ("only in Europe") is part of it from then on, and it is read back again; what is no limit ("yes, mum") has it asked as it was. What
+   came in between begins it anew. It is one rule for answers, orders and ideas, held where all of them are sent
+   (`brain/deliver.ts`). What is too long to follow by ear does not go: it is looked at on the computer.
 
 ## A talk, and three screens
 
