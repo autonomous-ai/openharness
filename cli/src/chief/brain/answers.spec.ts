@@ -71,11 +71,21 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   mind = async () => '<say></say>'
   expect(await say('why is Site so slow today')).toMatch(/Site/)
   expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
-  expect(await say('tell me a joke')).toBe("I couldn't make that out. Once more?")
+  // It had heard them well: "I couldn't make that out. Once more?" was no answer to a question.
+  expect(await say('tell me a joke')).toBe('I have no answer to that.')
   expect(await say('I had such a long day')).toBe('Noted.')
   await puts()
   // With a question before them an "Okay." could be taken for its answer.
   expect(await say('I had such a long day')).toBe("I couldn't make that out. Once more?")
+  expect(await say('could we go to the sea')).toBe('I have no answer to that.')
+  expect(devices.sends).toEqual([])
+})
+it('is asked for an answer with no tool to choose where it had nothing to say to them', async () => {
+  const plain: Array<boolean | undefined> = []
+  mind = async () => { plain.push(talk.turn()?.isPlain); return plain.length > 1 ? '<say>[calm] Perhaps on Sunday.</say>' : '<say></say>' }
+  await puts()
+  expect(await say('could we go to the sea')).toBe('Perhaps on Sunday.')
+  expect([plain.length, plain.at(-1), asked.at(-1)!.startsWith('They speak to you')]).toEqual([2, true, true])
 })
 it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
   mind = async () => '<say></say>'

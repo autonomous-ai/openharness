@@ -228,6 +228,11 @@ export function openByModel(talk: Talking): ByModel {
       talk.unheard = []
       return ask(`${text}\n\n${more}`, timeoutMs)
     }
+    /** The same with no tool to choose: nothing is sent or looked up by it. */
+    const askPlain = async (more: string): ReturnType<typeof ask> => {
+      turn.isPlain = true
+      try { return await askMore(more) } finally { turn.isPlain = false }
+    }
     let reply: Awaited<ReturnType<typeof ask>>
     // Who wants to know something is answered from what stands before the model, with no tool: the first sentence is there within a second.
     turn.isPlain = wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier
@@ -255,6 +260,11 @@ export function openByModel(talk: Talking): ByModel {
       talk.log('talk: the model marked nothing to be heard')
       code.push('it marked nothing to be heard, so nothing of it is: it is asked once more')
       reply = await askMore(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)
+    }
+    // It thinks on, told so or not: with no tool to choose it begins with its answer (door.ts). What is to be done needs one.
+    if (!reply.isMarked && !turn.spoken && !did() && !acting && !maybe && !turn.mayBeCall) {
+      code.push('it only thought: it is asked once more, with no tool to choose')
+      reply = await askPlain(`They heard nothing of that, and they are waiting. Answer what they said now, in one short sentence. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
     }
     if (turn.left && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
@@ -408,7 +418,7 @@ export function openByModel(talk: Talking): ByModel {
     const isMute = !reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall
     if (isMute && (await isMeant() || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
-      reply = await askMore(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
+      reply = await askPlain(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')
       reply.text ||= await lastWord(turn, isChat)
     }
@@ -451,11 +461,11 @@ export function openByModel(talk: Talking): ByModel {
   }
 
   /** The model had nothing for them, however often it was asked: what code knows of the one they ask about, that Chief has seen nothing of it, or
-   *  that they may say it once more. What only tells something gets "Noted.". With a question before them it is neither: "okay" could be taken
-   *  for its answer, and whether they had meant that one nobody knows. */
+   *  that it has no answer. "I couldn't make that out. Once more?" had them say again what was heard well (2026-12-30). What only tells something
+   *  gets "Noted."; with a question before them that could be taken for its answer, and they are asked to say it once more. */
   const lastWord = async (turn: Answering, isChat: boolean): Promise<string> => {
-    const { heard, asked } = turn
-    return await talk.known(turn) ?? (isQuestion(heard) && !isChat && !asked ? talk.unseen(heard).text : SAID[isQuestion(heard) || isForChief(heard) || asked ? 'sorry' : 'okay'][talk.tongue])
+    const { heard, asked } = turn, asks = isQuestion(heard) || isForChief(heard)
+    return await talk.known(turn) ?? (isQuestion(heard) && !isChat && !asked ? talk.unseen(heard).text : SAID[asks ? 'noAnswer' : asked ? 'sorry' : 'okay'][talk.tongue])
   }
 
   /** The model looked something up for [turn], or wrote something. */

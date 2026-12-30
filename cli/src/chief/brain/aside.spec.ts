@@ -105,12 +105,41 @@ it('still does what they want of it', async () => {
   expect(devices.sends).toEqual([{ agentId: van.id, text: expect.stringMatching(/^write it on the red paper, and in big letters/i) }])
 })
 
-it('is not asked a third time in the same words when it only thinks on: they hear something of code\'s', async () => {
-  writes = [THOUGHTS, THOUGHTS, '<say>[calm] They come at nine.</say>']
-  const said = await say('what happens if they stand in front of it')
-  expect(given.filter((one) => one.startsWith('They heard nothing'))).toEqual([])
-  expect(said.join(' ')).toMatch(/\p{L}/u)
-  expect(said.join(' ')).not.toMatch(/think|tools|gate note is waiting/i)
+/** With no tool to choose from it begins with its answer, every time (door.ts). */
+const isAsked = (text: string, plain: Array<boolean | undefined>) => async (): Promise<string> => { plain.push(talk.turn()?.isPlain); return text }
+it.each(['what happens if they stand in front of it', 'can they come by the garden instead', 'should somebody open the back door'])('is asked once more with no tool to choose when it only thinks on: "%s" is answered', async (words) => {
+  const plain: Array<boolean | undefined> = []
+  writes = [isAsked(THOUGHTS, plain), isAsked(THOUGHTS, plain), isAsked('<say>[calm] They come at nine.</say>', plain)]
+  expect((await say(words)).join(' ')).toMatch(/They come at nine\./)
+  expect([plain.length, plain.at(-1), devices.sends]).toEqual([3, true, []])
+  // Nor is what comes next.
+  writes = [isAsked('<say>[calm] The back door is open.</say>', plain)]
+  await say('write it on the red paper, and in big letters')
+  expect(plain.at(-1)).not.toBe(true)
+})
+it('and so it is where it marked nothing, and then only thinks', async () => {
+  const plain: Array<boolean | undefined> = []
+  writes = ['They ask about the gate.', isAsked(THOUGHTS, plain), isAsked(THOUGHTS, plain), isAsked('<say>[calm] They come at nine.</say>', plain)]
+  expect((await say('can they come by the garden instead')).join(' ')).toMatch(/They come at nine\./)
+  expect(plain.at(-1)).toBe(true)
+})
+// "I couldn't make that out. Once more?" had them say it again, and it had been heard well (2026-12-30).
+it('says that it has no answer when nothing but thoughts comes, and does not ask for their words again', async () => {
+  writes = Array.from({ length: 12 }, () => THOUGHTS)
+  const said = (await say('can they come by the garden instead')).join(' ')
+  expect(said).toMatch(/I have no answer to that\.$/)
+  expect(said).not.toMatch(/think|tools|gate note is waiting|once more/i)
+  // The question stands before them as it did.
+  writes = []
+  await say('Yes, write it.')
+  expect(decisions.get(note.id)!.call).toBe(0)
+})
+it('an order that it only thinks about is never made one with no tool', async () => {
+  const plain: Array<boolean | undefined> = []
+  writes = Array.from({ length: 6 }, () => isAsked(THOUGHTS, plain))
+  await say('write it on the red paper, and in big letters')
+  expect(plain).not.toContain(true)
+  expect(devices.sends).toEqual([])
 })
 
 it('hears an answer in other brackets, and does not ask what they said', async () => {

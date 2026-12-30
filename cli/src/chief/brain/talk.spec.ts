@@ -1150,10 +1150,11 @@ describe('only what is meant to be heard is spoken', () => {
     expect(step.runs![0].thought).toBe(`${thinking}\n\nThat should do.`)
   })
 
-  it('is asked for once more when it marked nothing, and then code says what it knows', async () => {
-    mind = () => `${RAW}${thinking}`
+  it('is asked for once more when it marked nothing, then with no tool to choose, and then code says what it knows', async () => {
+    const plain: Array<boolean | undefined> = []
+    mind = () => { plain.push(talk.turn()?.isPlain); return `${RAW}${thinking}` }
     expect((await say('how is Site')).text).toMatch(/^Site finished at \d+:\d\d\.$/)
-    expect(asked).toHaveLength(2)
+    expect([asked.length, plain.at(-1)]).toEqual([3, true])
     expect(asked[1]).toMatch(/^They heard nothing: only what is written as <say>\[feeling\] …<\/say> is spoken\./)
     const answers = [`${RAW}${thinking}`, `${RAW}<say>It is live.</say>`]
     mind = () => answers.shift()!
