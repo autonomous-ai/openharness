@@ -10,6 +10,7 @@
  * sessions run as everyone's will. Chief's own process asks the model too, many things at once, and holds its token in
  * memory (`ModelAccess.key`).
  */
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { accountHome } from '../lib/accountHome.js'
 import { AuthSessionManager } from '../lib/authRefresh.js'
@@ -88,12 +89,23 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
   for (const mind of MINDS) {
     const chosen = chosenOf(models, mind)
     if (!chosen) continue
-    // Read again as it is asked: what reaches this computer later counts, and nothing else stands in for a key that is not there.
-    const key = async () => chosenOf(theirs(), mind)?.key ?? (() => { throw new NoKey(NO_OWN_KEY[mind]) })()
-    minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind), key, isTheirs: true }
+    // Read again as it is asked: what reaches this computer later counts, and nothing else stands in for a key that is not there. Only
+    // for this address: set anew, the sessions still ask the old one until Chief starts again, and the new key never goes there.
+    const key = async () => ownKey(theirs(), mind, chosen.url)
+    minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind, chosen.url), key, isTheirs: true }
   }
   return Object.keys(minds).length ? { ...access, minds } : access
 }
+
+/** The key of [mind] in [models], only where it was set for [url]; else NoKey. */
+function ownKey(models: OwnModels, mind: Mind, url: string): string {
+  const chosen = chosenOf(models, mind)
+  if (chosen?.url !== url || chosen.key === undefined) throw new NoKey(NO_OWN_KEY[mind])
+  return chosen.key
+}
+
+/** An address as the key's helper names it: hex alone, so no shell reads anything into it, and the address itself is not on a command line. */
+export const addressTag = (url: string): string => createHash('sha256').update(url).digest('hex').slice(0, 16)
 
 /** Why a mind of theirs has no key here, in fixed words. */
 const NO_OWN_KEY: Record<Mind, string> = {
@@ -126,9 +138,11 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
  *  exit code. With a [mind] the person set to their own, that one's key, and never ours in its place. */
 export async function printModelKey(argv: readonly string[] = process.argv.slice(3), theirs: () => OwnModels = ownNow): Promise<number> {
   try {
-    const [mind] = argv, own = MINDS.find((one) => one === mind)
+    const [mind, tag] = argv, own = MINDS.find((one) => one === mind)
     if (mind !== undefined && !own) throw new NoKey('no such mind')
-    const key = own ? chosenOf(theirs(), own)?.key ?? (() => { throw new NoKey(NO_OWN_KEY[own]) })() : keyFile()?.key ?? (await chiefToken(ownSignIn())).token
+    // The tag names the address the session asks: a key set since for another is not for it.
+    const models = own ? theirs() : {}, url = own ? chosenOf(models, own)?.url : undefined
+    const key = own ? ownKey(models, own, url !== undefined && addressTag(url) === tag ? url : '') : keyFile()?.key ?? (await chiefToken(ownSignIn())).token
     process.stdout.write(`${key}\n`)
     return 0
   } catch (error) {
@@ -138,10 +152,10 @@ export async function printModelKey(argv: readonly string[] = process.argv.slice
 }
 
 /** The command that prints the key, as `/bin/sh` or Windows' `cmd` reads it: this process's own Node, flags and script; for a [mind] of
- *  the person's own, its name after it, one of three fixed words. */
-export function keyHelper(platform = process.platform, argv: readonly string[] = [baseNode(process.execPath), ...process.execArgv, process.argv[1]!], mind?: Mind): string {
+ *  the person's own, its name after it, one of three fixed words, and the tag of the [url] it asks (a key set for another gives none). */
+export function keyHelper(platform = process.platform, argv: readonly string[] = [baseNode(process.execPath), ...process.execArgv, process.argv[1]!], mind?: Mind, url?: string): string {
   const quoted = platform === 'win32' ? (word: string) => `"${word}"` : (word: string) => `'${word.replace(/'/g, `'"'"'`)}'`
-  return [...argv.map(quoted), KEY_COMMAND, ...(mind ? [mind] : [])].join(' ')
+  return [...argv.map(quoted), KEY_COMMAND, ...(mind ? [mind, addressTag(url ?? '')] : [])].join(' ')
 }
 
 /** `ModelAccess.key` behind the sign-in, from its [first] token on. */
