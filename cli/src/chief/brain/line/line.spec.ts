@@ -210,6 +210,79 @@ describe('a press', () => {
   })
 })
 
+describe('what it needs of them', () => {
+  const asks = async (agent: ChiefAgent, text: string, options: string[]): Promise<void> => { reader.change(agent, { state: 'asking', question: { id: 'q1', text, options }, at: new Date().toISOString() }); await pass() }
+  it('a question on its screen comes with the ways to answer it, and their word is its answer', async () => {
+    await press(site)
+    await says(site, 'Paint the door.')
+    has(site, 'Paint the door.')
+    await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
+    expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
+    await heard()
+    // It takes one of its own answers alone, and "the blue one" is that.
+    devices.taking = async ({ text }) => (text === 'Dark blue' ? { ok: true } : { ok: false, reason: 'It takes only one of its own answers on its screen: Dark blue, Light green.' })
+    await says(site, 'The blue one.')
+    expect(devices.sends.slice(1).map((one) => one.text)).toEqual(['The blue one.', 'Dark blue'])
+    await says(site, 'Whatever Tom likes.')
+    expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
+  })
+  it('leave to do something is given at the computer: nothing of it is read out', async () => {
+    await press(site)
+    await says(site, 'Go on.')
+    has(site, 'Go on.')
+    await asks(site, 'Do you want to proceed?', ['Yes', "Yes, and don't ask again", 'No'])
+    expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
+  })
+  it('one that failed says that it did, and on what', async () => {
+    writes = () => 'I stopped: my limit is used up until five.'
+    await press(site)
+    await says(site, 'Go on.')
+    has(site, 'Go on.')
+    reader.write(site, 'harness', "You've hit your limit, resets 5pm", { state: 'failed' })
+    await pass()
+    expect(last()!.text).toBe('I stopped: my limit is used up until five.')
+    expect(asked[0]).toContain("[Here it stopped on a failure: You've hit your limit, resets 5pm]")
+  })
+  it('comes after what it is saying, where it asks a moment later', async () => {
+    await press(site)
+    await says(site, 'Paint the door.')
+    has(site, 'Paint the door.')
+    reader.write(site, 'agent', 'The door is sanded.', { state: 'working' })
+    await pass()
+    devices.takes = () => false
+    await asks(site, 'Which colour?', ['Blue', 'Green'])
+    devices.takes = () => true
+    await heard()
+    expect(devices.clips.map((clip) => clip.text)).toEqual(['The door is sanded.', 'Which colour? Blue, or Green?'])
+  })
+})
+
+it('a turn that another agent begins later is no answer to them', async () => {
+  await press(site)
+  await says(site, 'How is it?')
+  has(site, 'How is it?')
+  await writesTo(site, 'It is done.')
+  await heard()
+  reader.write(site, 'other', 'Another agent asks this.')
+  await writesTo(site, 'That is for the other agent.')
+  expect(devices.clips.map((clip) => clip.text)).toEqual(['It is done.'])
+})
+it('an answer that is there before the devices say that it was sent is theirs all the same', async () => {
+  let took = (_: { ok: boolean }): void => {}
+  devices.taking = () => new Promise((done) => { took = done })
+  await press(site)
+  await says(site, 'How is it?')
+  has(site, 'How is it?')
+  await press(docs)
+  await pass(1_000)
+  await writesTo(site, 'It is done.')
+  await pass(1_000)
+  took({ ok: true })
+  await pass()
+  await take({ over: 'silence' })
+  expect(devices.green.at(-1)).toEqual([site.id])
+})
+
 describe('what is news', () => {
   it('its turn is over and they had begun it, or it asks them, and nothing that others have with each other', async () => {
     reader.write(site, 'other', 'Another agent asks this.')
@@ -222,6 +295,25 @@ describe('what is news', () => {
     has(docs, 'Thanks, go on.')
     await pass()
     expect(devices.green.at(-1)).toEqual([])
+  })
+  it('what Chief has put to them or told is none', async () => {
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'Blue, or red?')
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    open = [{ id: 'd1-aaa', agent: docs.id, message: 2, t: new Date().toISOString(), saw: { at: new Date().toISOString(), text: 'x' }, options: ['Blue', 'Red'] } as Decision]
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: 'Blue, or red?', table: 'd1-aaa' })
+    line.shared()
+    await pass()
+    expect(devices.green.at(-1)).toEqual([])
+  })
+  it('has its words ready before a press, the newest of many, two at a time', async () => {
+    let now = 0, most = 0
+    const done: Array<() => void> = []
+    vi.stubGlobal('fetch', () => { most = Math.max(most, ++now); return new Promise<Response>((answer) => { done.push(() => { now--; answer(new Response(JSON.stringify({ content: [{ type: 'text', text: 'I am done.' }] }))) }) }) })
+    for (let n = 1; n <= 20; n++) { const agent = reader.add(`Agent ${n}`); has(agent, 'Do it.'); reader.write(agent, 'agent', `Done.\n\n- one\n${'More of it. '.repeat(40)}`); await vi.advanceTimersByTimeAsync(5) }
+    let made = 0
+    while (done.length) { done.shift()!(); made++; await pass() }
+    expect([most <= 2, made >= 12, made < 20]).toEqual([true, true, true])
   })
   it('is no more after four hours', async () => {
     has(docs, 'Paint it.')

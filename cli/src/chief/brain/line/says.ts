@@ -36,27 +36,29 @@ function byCode(text: string): string {
   return sayable(said.length <= MOST ? said : first, MOST)
 }
 
-/** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. '' where it tells nothing yet. */
-export async function saysOf({ text, asked, tongue }: { text: string; asked?: string; tongue: Tongue }, access: LookAccess, signal: AbortSignal): Promise<string> {
-  if (saysNothingYet(text)) return ''
-  if (isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST)
-  const whole = text.trim(), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
+/** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. [failure]: what it stopped on. '' where it tells nothing yet. */
+export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: string; asked?: string; failure?: string; tongue: Tongue; /** Nobody waits for it yet. */ isSoon?: boolean }, access: LookAccess, signal: AbortSignal): Promise<string> {
+  if (failure === undefined && saysNothingYet(text)) return ''
+  if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST)
+  const whole = [text.trim(), failure !== undefined && `[Here it stopped on a failure: ${failure || 'nobody knows which'}]`].filter(Boolean).join('\n\n'), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
   const written = await reason({
     system: prompt(LINE_PROMPT), text: `${asked ? `They said to it: "${asked.slice(0, 600)}"\n\n` : ''}It wrote:\n${some}\n\nSpeak ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`,
-    access, thinking: 0, maxTokens: TOKENS, timeoutMs: SAYS_MS, signal, theirs: true,
+    access, thinking: 0, maxTokens: TOKENS, timeoutMs: SAYS_MS, signal, ...(isSoon ? { first: true } : { theirs: true }),
   }).then((found) => found.text.trim(), () => undefined)
   if (written === '-' || written === '–') return ''
   const said = sayable((written ?? '').replace(/^["“]|["”]$/g, '').replace(/\[[a-z]+\]\s*/gi, ''), MOST)
   // A path in it all the same, or nothing at all: how the message begins, and what it asks.
-  return said && unsayable(said) === undefined ? said : byCode(text)
+  return said && unsayable(said) === undefined ? said : failure === undefined ? byCode(text) : OWN.failed[tongue]
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'offline' | 'resting' | 'keyboard' | 'screen' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+export const OWN: Record<'working' | 'offline' | 'resting' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
   working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
   resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
-  keyboard: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
+  permission: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
+  keyboard: { en: 'What I ask on my screen is answered at the computer.', vi: 'Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.' },
+  failed: { en: 'I stopped on a failure.', vi: 'Bị lỗi nên dừng lại rồi.' },
   screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
@@ -66,14 +68,19 @@ export const OWN: Record<'working' | 'offline' | 'resting' | 'keyboard' | 'scree
 /** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
 export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: true }, tongue: Tongue): string {
   if (unknown) return OWN.unknown[tongue]
-  if (/permission/i.test(reason)) return OWN.keyboard[tongue]
+  if (/permission/i.test(reason)) return OWN.permission[tongue]
+  if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]
   if (/in its prompt/i.test(reason)) return OWN.prompt[tongue]
   return (/not (?:there|running)|offline|reach/i.test(reason) ? OWN.offline : OWN.full)[tongue]
 }
+/** It wants leave to do something, and is given it at the computer alone: what an engine asks then, in its own words. */
+const LEAVE = /^(?:allow|do you want to (?:proceed|allow|make|create|run|use)|claude (?:wants|needs)|.{0,80}permission)/iu, LEAVES = /^(?:(?:yes, (?:and |allow|don['’]t)|allow|deny|approve|reject|no, and tell)(?=\W|$)|.*don['’]t ask again)/iu
+export const wantsLeave = ({ question }: Pick<ChiefAgent, 'question'>): boolean => question !== undefined && (LEAVE.test(question.text.trim()) || question.options.some((one) => LEAVES.test(one.trim())))
 /** What an agent asks on its screen, and the ways to answer it in a few words. */
 export function screenSaid({ question }: Pick<ChiefAgent, 'question'>, tongue: Tongue): string {
   if (!question) return ''
+  if (wantsLeave({ question })) return OWN.permission[tongue]
   const ways = question.options.map(bareOption).filter((one) => one.length <= 40 && unsayable(one) === undefined), asks = sayable(question.text, 160)
   const isTold = ways.length < 2 || ways.length > 4 || ways.every((one) => asks.toLowerCase().includes(one.toLowerCase()))
   return sayable([asks, isTold ? '' : `${ways.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${ways.at(-1)}?`].filter(Boolean).join(' '), MOST)

@@ -161,6 +161,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     tryNow: () => { void reach.tryNow() },
     ended: () => auto?.look(),
     onLive: () => line?.isBusy() === true,
+    heardThere: (agent, at) => line?.hasHeard(agent, at) === true,
   })
   // LIVE is no part of the talk: they are on the line with an agent themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
   const lines = new Book(folder)
