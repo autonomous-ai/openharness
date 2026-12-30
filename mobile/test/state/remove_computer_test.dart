@@ -446,34 +446,40 @@ void main() {
     app.handleAppPaused();
   });
 
-  test('a sign-out that fails stops before the record, and says so', () async {
-    await backend.add(box, 'machine', _mid, 'Studio');
-    final app = await launch();
+  test(
+    'a sign-out not confirmed stops before the record, and says so',
+    () async {
+      await backend.add(box, 'machine', _mid, 'Studio');
+      final app = await launch();
 
-    backend.refuseWith = 'FORBIDDEN';
-    expect(await app.deleteMachine(_mid), 'Couldn’t remove Studio. Try again.');
-    backend
-      ..refuseWith = null
-      ..appendsLost = true;
-    expect(
-      await app.deleteMachine(_mid),
-      'Asked to remove Studio. Not confirmed yet.',
-    );
-    expect(app.machineRemovalAsked(_mid), isTrue);
+      backend.refuseWith = 'FORBIDDEN';
+      expect(
+        await app.deleteMachine(_mid),
+        'Asked to remove Studio. Not confirmed yet.',
+      );
+      backend
+        ..refuseWith = null
+        ..appendsLost = true;
+      expect(
+        await app.deleteMachine(_mid),
+        'Asked to remove Studio. Not confirmed yet.',
+      );
+      expect(app.machineRemovalAsked(_mid), isTrue);
 
-    expect(backend.events, isEmpty, reason: 'no record is deleted');
-    expect(api.deleted, isEmpty);
-    expect(backend.state.active.containsKey(boxPub), isTrue);
-    expect(app.stateOf(_mid), isNotNull);
-    expect(app.machineRemoving(_mid), isFalse);
+      expect(backend.events, isEmpty, reason: 'no record is deleted');
+      expect(api.deleted, isEmpty);
+      expect(backend.state.active.containsKey(boxPub), isTrue);
+      expect(app.stateOf(_mid), isNotNull);
+      expect(app.machineRemoving(_mid), isFalse);
 
-    // Once the backend takes it, the next press does the whole of it.
-    backend.appendsLost = false;
-    expect(await app.deleteMachine(_mid), isNull);
-    expect(backend.events, ['remove $boxPub', 'delete $_mid']);
-    expect(app.stateOf(_mid), isNull);
-    expect(app.machineRemovalAsked(_mid), isFalse);
-  });
+      // Once the backend takes it, the next press does the whole of it.
+      backend.appendsLost = false;
+      expect(await app.deleteMachine(_mid), isNull);
+      expect(backend.events, ['remove $boxPub', 'delete $_mid']);
+      expect(app.stateOf(_mid), isNull);
+      expect(app.machineRemovalAsked(_mid), isFalse);
+    },
+  );
 
   test('signed out while it waited: no word of it is kept', () async {
     await backend.add(box, 'machine', _mid, 'Studio');
@@ -497,6 +503,45 @@ void main() {
     expect(await app.deleteMachine(_mid), isNull);
     expect(backend.events, ['remove $boxPub', 'delete $_mid']);
     expect(app.stateOf(_mid), isNull);
+  });
+
+  group('asked to go and nobody answered, the app opened again', () {
+    late AppNotifier app;
+
+    setUp(() async {
+      await backend.add(box, 'machine', _mid, 'Studio');
+      app = await launch();
+      backend.appendsLost = true;
+      expect(
+        await app.deleteMachine(_mid),
+        'Asked to remove Studio. Not confirmed yet.',
+      );
+      app.handleAppPaused();
+    });
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(done(), isTrue);
+    }
+
+    test('says it is not confirmed still', () async {
+      app = await launch(viewer: app.viewer);
+      await until(() => app.machineRemovalAsked(_mid));
+      final row = (await app.deviceListing()).members.singleWhere(
+        (r) => r.member.pub == boxPub,
+      );
+      expect(row.unconfirmed, isTrue);
+      expect(api.deleted, isEmpty);
+    });
+
+    test('asks once more, and says so when it is done', () async {
+      backend.appendsLost = false;
+      app = await launch(viewer: app.viewer);
+      await until(() => !backend.state.active.containsKey(boxPub));
+      await until(() => !app.machineRemovalAsked(_mid));
+    });
   });
 
   test('taken while the list was frozen: no word of it, and the record stays, on a second press too', () async {

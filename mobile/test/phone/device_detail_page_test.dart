@@ -197,6 +197,33 @@ void main() {
     expect(find.textContaining('haven’t confirmed'), findsNothing);
   });
 
+  testWidgets(
+    'a computer removed here and told of again: to scan its code, or remove it',
+    (tester) async {
+      final notifier = DevicesApp();
+      addTearDown(notifier.dispose);
+      final was = computer();
+      await pump(
+        tester,
+        notifier,
+        DeviceLogRow(
+          was.member,
+          fingerprint: was.fingerprint,
+          self: false,
+          pending: true,
+          waits: true,
+          removed: true,
+        ),
+      );
+      expect(find.text('mbp isn’t linked to this phone.'), findsOneWidget);
+      expect(find.text('Open mbp’s page and scan its code.'), findsOneWidget);
+      expect(find.textContaining('needs a new sign-in'), findsNothing);
+      expect(find.textContaining('haven’t confirmed'), findsNothing);
+      expect(find.text('It’s mine'), findsNothing);
+      expect(find.text('Remove this key'), findsOneWidget);
+    },
+  );
+
   testWidgets('a computer: its facts, its whole key code, and how to check it '
       'there', (tester) async {
     final notifier = DevicesApp();
@@ -409,6 +436,117 @@ void main() {
       },
     );
   }
+
+  testWidgets('new only now: “It’s mine” does not come up where Remove was', (
+    tester,
+  ) async {
+    final notifier = DevicesApp();
+    final m = member(pubOf(5), kind: 'viewer', label: 'iPad', addedAt: 1000);
+    await pump(tester, notifier..rows = [row(m)], row(m));
+    final remove = find.byKey(const Key('device-detail-remove'));
+    final before = tester.getRect(remove);
+    notifier
+      ..rows = [row(m, pending: true)]
+      ..devicesRevision += 1
+      ..poke();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('device-detail-mine')), findsNothing);
+    expect(tester.getRect(remove), before);
+  });
+
+  testWidgets(
+    'its wait for a link over: “It’s mine” does not come up where Remove was',
+    (tester) async {
+      final notifier = DevicesApp();
+      final m = member(
+        pubOf(5),
+        kind: 'machine',
+        machineId: 'mid',
+        label: 'mbp',
+        addedAt: 1000,
+      );
+      final waiting = row(m, pending: true, waits: true);
+      await pump(tester, notifier..rows = [waiting], waiting);
+      notifier
+        ..rows = [row(m, pending: true)]
+        ..devicesRevision += 1
+        ..poke();
+      await tester.pumpAndSettle();
+      expect(find.text('mbp needs a new sign-in'), findsNothing);
+      expect(find.byKey(const Key('device-detail-mine')), findsNothing);
+    },
+  );
+
+  testWidgets('two reads of the list, the older back last: the newer stands', (
+    tester,
+  ) async {
+    final notifier = DevicesApp();
+    final m = member(
+      pubOf(5),
+      kind: 'machine',
+      machineId: 'mid',
+      label: 'mbp',
+      addedAt: 1000,
+    );
+    final fresh = row(m, pending: true);
+    await pump(tester, notifier..rows = [fresh], fresh);
+    final older = Completer<void>();
+    notifier
+      ..listingGate = older
+      ..rows = [row(m, pending: true, waits: true)]
+      ..devicesRevision += 1
+      ..poke();
+    await tester.pumpAndSettle();
+    notifier
+      ..listingGate = null
+      ..rows = [fresh]
+      ..devicesRevision += 1
+      ..poke();
+    await tester.pumpAndSettle();
+    older.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('mbp needs a new sign-in'), findsNothing);
+    expect(find.byKey(const Key('device-detail-mine')), findsOneWidget);
+  });
+
+  testWidgets(
+    'the list goes on under an open page: it says what the list says, or what it said',
+    (tester) async {
+      final notifier = DevicesApp();
+      final m = member(
+        pubOf(5),
+        kind: 'machine',
+        machineId: 'mid',
+        label: 'mbp',
+        addedAt: 1000,
+      );
+      await pump(
+        tester,
+        notifier..rows = [row(m, pending: true)],
+        row(m, pending: true),
+      );
+      final mine = find.byKey(const Key('device-detail-mine'));
+      expect(mine, findsOneWidget);
+      Future<void> goesOn() async {
+        notifier
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+      }
+
+      notifier
+        ..rows = [row(m, pending: true, waits: true)]
+        ..listingFailures = 1;
+      await goesOn();
+      expect(mine, findsOneWidget);
+      await goesOn();
+      expect(mine, findsNothing);
+      expect(find.text('mbp needs a new sign-in'), findsOneWidget);
+      notifier.rows = [];
+      await goesOn();
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+    },
+  );
 
   testWidgets('confirming Remove removes that device and closes', (
     tester,

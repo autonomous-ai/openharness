@@ -1547,8 +1547,8 @@ confirmed yet.` in amber on the page it was pressed on, which stays with its
 Remove, and `Removal not confirmed yet` in the device's row, both until the list
 settles it, and neither while an answer is still on its way. Remove of the unused apps goes on past one
 refused, and stops where nobody answers: it names the one that waits, or says `Asked to remove 2 of them. Not
-confirmed yet.` The phone says the same, in its Computers too.
-`test/device_pages_test.dart` clicks through each.
+confirmed yet.` The phone says the same, in its Computers too, and how many failed beside it.
+`test/device_pages_test.dart` clicks through each, `mobile/test/phone/devices_page_test.dart` on the phone.
 
 **Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app
 from before the rename is open on the same Mac, Tim fills the window with one

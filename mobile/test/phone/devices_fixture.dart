@@ -41,6 +41,8 @@ DeviceLogRow row(
   bool pending = false,
   bool suspended = false,
   bool unconfirmed = false,
+  bool waits = false,
+  bool otherKey = false,
 }) => DeviceLogRow(
   m,
   fingerprint: fpOf(m.pub),
@@ -48,6 +50,8 @@ DeviceLogRow row(
   pending: pending,
   suspended: suspended,
   unconfirmed: unconfirmed,
+  waits: waits,
+  otherKey: otherKey,
 );
 
 DevLogHistoryRow historyRow(
@@ -140,6 +144,15 @@ class DevicesApp extends AppNotifier {
   /// When set, a removal waits on it — to see the page while the removal is in flight.
   Completer<void>? removeGate;
 
+  /// The sign-in, which a test can change under a page.
+  int generation = 0;
+
+  @override
+  int get accountGeneration => generation;
+
+  /// When set, a [deviceListing] waits on it, then answers with what it found when it was asked.
+  Completer<void>? listingGate;
+
   /// The next this many [deviceListing] calls throw.
   int listingFailures = 0;
 
@@ -149,7 +162,9 @@ class DevicesApp extends AppNotifier {
       listingFailures--;
       throw StateError('listing');
     }
-    return _listing();
+    final listing = _listing();
+    await listingGate?.future;
+    return listing;
   }
 
   DeviceLogListing _listing() => DeviceLogListing(
@@ -215,10 +230,18 @@ class DevicesApp extends AppNotifier {
     removedOf.add(machineId);
     await removeGate?.future;
     final removeError = removeErrors[pub] ?? this.removeError;
-    if (removeError == 'UNCONFIRMED') {
+    if (removalAsked(removeError)) {
       rows = [
         for (final r in rows)
-          r.member.pub == pub ? row(r.member, unconfirmed: true) : r,
+          r.member.pub == pub
+              ? row(
+                  r.member,
+                  pending: r.pending,
+                  waits: r.waits,
+                  otherKey: r.otherKey,
+                  unconfirmed: true,
+                )
+              : r,
       ];
     }
     if (removeError == null) {
