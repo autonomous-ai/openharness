@@ -641,6 +641,13 @@ add a kind there, not at the call site.
   dereferences a null color texture in `Canvas::SetupRenderPass` ([flutter#185394](https://github.com/flutter/flutter/issues/185394)).
   It checks every private class, selector and type encoding and stays inert if they change. On a
   Flutter bump, check whether `removeSurfaceForSize:` compares each surface's size; delete it if so.
+- `macos/Runner/FrameGuard.swift` keeps Impeller from drawing over four frames ahead of the GPU: its upload memory has
+  four slots, reused without asking the GPU, and a glyph copied from an overwritten slot stays garbled. It marks each
+  frame on Flutter's own Metal queue and has the raster thread wait, 500 ms at most, for the frame that had the slot. It
+  wraps two private methods of `FlutterSurfaceManager` and stays inert if they change or the build draws with Skia. On a
+  Flutter bump, run `tool/check_native_window.sh <flutter-sdk> --frame-guard`, and check whether `HostBuffer`
+  (`impeller/core/host_buffer.cc`) waits for the GPU before it reuses a slot (from 3.50 on): delete the guard if so.
+  Until then, check that `kHostBufferArenaSize` is still 4.
 - **Agent-account usage is what the native Models menu reads** (`lib/usage/`,
   `usage/models_menu_controller.dart`, `SwarmSubscriptionView` in `SwarmTitlebar.swift`): what the
   Claude and Codex accounts on this machine — and on the remote machines that answer `usage_read` —
