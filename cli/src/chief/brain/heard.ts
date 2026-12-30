@@ -632,6 +632,31 @@ export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words)
 const NOTES = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:keep|bear|have) in mind|(?:please )?note that|(?:just )?so you know|for the record|for your information|fyi|(?:don t|do not|never) forget that|remember that|(?:xin )?lưu ý(?: là| rằng)?|(?:ghi )?nhớ (?:(?:giúp|giùm|hộ|cho) )?(?:(?:tôi|anh|em|chị|mình) )?(?:là|rằng))(?= )`, 'u')
 /** They tell Chief something to know: "keep in mind that Ben is away". It is no order, whatever verb it begins with, and nothing that Chief cannot do. */
 export function isNote(words: string): boolean { return NOTES.test(plain(words)) }
+/** A yes to something, by whatever they call it: "the lamp one is okay", "đèn thì ok rồi đó". "Okay, good" and "that's okay" are none, nor is how a day was. */
+const APPROVES = new RegExp([
+  '^(?:chief )?(?:the|this|that) (?!(?:is|s|was) )(?:.+ )?(?:is|s|looks) (?:ok|okay|fine (?:by|with) (?:me|us)|good to go)$', '(?:^| )(?:approved?|go ahead)(?= |$)', '^(?:i|we) (?:m|am|are|re) (?:ok|okay|fine|good) with (?!you|that$|it$)',
+  '^(?:yes|yeah|ừ|có) (?:to|for|với|cho) ', '^(?!(?:ừ|dạ|vậy|à|thế|vâng|anh|em|chị|tôi|mình|thôi) (?:thì |là )?ok)(?:.+ )(?:ok|okay|oke|okie|được) rồi(?: (?:đó|nhé|nha|đấy|em|chief))*$',
+  '(?:^| )(?:duyệt|đồng ý|chốt|cho phép) (?!được)',
+].join('|'), 'u')
+/** They want to hear or to have something, whoever is to do it: "đọc cho anh nghe với", "xem giúp", "I want to hear it". */
+const FOR_THEM = /^(?:i|we) (?:want|d like|would like) to (?:hear|see|know|listen)(?= |$)|(?:^| )(?:anh|em|chị|tôi|mình) muốn (?:nghe|xem|biết)(?= |$)|(?:^| )(?:cho|để) (?:tôi|anh|em|chị|mình) (?:nghe|xem|biết)(?= |$)|(?:^| )(?:giúp|giùm|dùm|hộ)(?= |$)|(?:^| )(?:nghe|xem|làm) (?:với|đi|cái)$/u
+/** "Book me a table", "send it over, please". */
+const ASKS_FOR = /^(?:(?:chief|please|just|and|so|then) )*(?!(?:they|he|she|it|that|this|you|gave|cost|made|told|sent|got|took|saved) )\p{L}+ (?:me|us) (?:an?|the|some|that|this|one|it|my|our)(?= |$)|(?:^| )please$|^(?:chief )?please(?= )/u
+const RULES = /^(?:always|never|only|just|keep in mind)(?= )/u
+/** What was, or how it is, and what they do themselves: "làm xong hết rồi", "chạy êm ghê", "để anh tính nhé". */
+const ONLY_TELLS = /(?:^| )(?:ghê|lắm|quá|rồi)$|^để (?:tôi|anh|em|chị|mình) (?!nghe|xem|biết)|^(?:i|we) (?:ll|will) /u
+/** A Vietnamese verb alone orders nothing: "mở hàng đông", and "mở nó đi". */
+const URGES = /(?:^| )(?:đi|nhé|nha|với|luôn|lên|lại)(?: (?:em|nhé|nha|đi|chief))*$/u
+/** They want something of this: to hear it, to have it done, or a yes of theirs to count. "Noted." to it is taken for done. What they only tell, what is
+ *  to be kept in mind and a no ask for nothing. */
+export function asksForIt(words: string): boolean {
+  const said = plain(words), first = meant(words)[0]
+  if (!said || isNote(words) || beginsNo(words) || saysNot(words) || RULES.test(said)) return false
+  if (APPROVES.test(said)) return true
+  if (ONLY_TELLS.test(said)) return false
+  if (isForChief(words) || isOrder(words) || parted(words).some(isOrder) || FOR_THEM.test(said) || ASKS_FOR.test(said)) return true
+  return BEGINS.has(first) && !JOINS.has(first) && said.split(' ').length > 1 && (tongueOf(words) === 'vi' ? URGES.test(said) : !TELLS_HOW.test(said))
+}
 /** Verbs that only say to pass something on, and words that only say to whom. */
 const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'nhắc', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
@@ -1210,8 +1235,8 @@ const OF_US = [
   /^(?:no thanks|no thank you|nothing(?: (?:thanks|for now|else|more))*|that s (?:all|it)|(?:không|chưa) (?:cần|có gì)(?: (?:gì|đâu|nữa|hết))*|thôi(?: (?:khỏi|được rồi|nhé|nha))*)$/u,
   /^(?:let s|let us) (?:(?:leave|keep) (?:it|that|this|them|those|things|everything)(?: \S+){1,3}|(?:wait|hold off)(?: \S+)*)$/u,
   /^(?:thôi )?cứ để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
-  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask)(?= ))\S+(?: \S+)*$/u,
-  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn )\S+(?: \S+)*$/u,
+  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask|hear|know)(?= ))\S+(?: \S+)*$/u,
+  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn |nghe )\S+(?: \S+)*$/u,
   /^(?:chờ|đợi) .+ (?:rồi|mới) (?:hẵng |mới )?(?:quyết|tính|hay)(?: \S+)?$/u,
 ]
 /** And these an agent may be told as well: "leave it off for now", "wait for the number". */
