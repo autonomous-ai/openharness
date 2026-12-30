@@ -458,7 +458,7 @@ interface Entry {
    *  Placed at an app by them, the tick takes it off that app once one of them exits, as that one may have been its
    *  client; the dialog look reads none of them (listedPids). */
   servedClients?: readonly ServedClient[]
-  /** Whether that session has a TUI could not be told (Served.unread). */
+  /** Whether that session has a TUI is not known: its latest ask runs, failed, or could not tell (Served.unread). */
   servedUnread?: true
   /** The multiplexer's pane a Codex server's answer placed its TUI at (Served.pane): a daemon answered is not asked
    *  again, while each hook clears the place a rest and a tap show (ingest), so it is put back from here (askServed). */
@@ -1876,6 +1876,8 @@ export class ObservedSource implements HostSource {
     else {
       const ask: ServedState = { pid: e.callerPid, ...(same && last.is ? { is: true } : {}), hook: e }
       entry.served = ask
+      // Until this ask's answer: the last one's may be of another terminal.
+      entry.servedUnread = true
       this.looksUp(entry, this.deps.served([{ pid: e.callerPid, cwd: e.cwd ?? entry.agent.cwd }]).then(
         ([answer]) => { this.landServed(entry, ask, answer) },
         (error: unknown) => {
