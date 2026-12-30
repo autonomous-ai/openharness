@@ -728,6 +728,22 @@ describe('a line with an agent', () => {
     pro.pro.heard('Make it blue.', 900, known, [], false, undefined, talk, 'site')
     expect(heardOf(lines)).toEqual([{ id: perhapsOf(lines)[0]!.id, text: 'Make it blue.', ms: 0, to: 'site' }])
   })
+  // Its agent has the first of them by then: told whole again, it was given the same words twice within a second (2026-12-31, beside a lamp that talks).
+  it.each([
+    ['a word made out behind them is told alone', 'Make it blue. Would', ['Make it blue.', 'Would']],
+    ['the same words read otherwise are not told again', 'Take it blue.', ['Make it blue.']],
+    ['nor are they where less was made out in the end', 'Make it', ['Make it blue.']],
+  ])('what was told as it ended is there: %s', async (_, text, told) => {
+    const { lines, pro } = opened()
+    await stops(pro, 'Make it blue.')
+    const talk = pro.pro.current
+    pro.pro.recorded(true)
+    const known = pro.pro.ended()
+    pro.pro.begun('site')
+    pro.pro.heard(text, 900, known, [], false, undefined, talk, 'site')
+    expect(heardOf(lines).map((one) => one.text)).toEqual(told)
+    expect(new Set(heardOf(lines).map(({ id }) => id)).size).toBe(told.length)
+  })
   it('a recording that begins by itself is no touch of theirs, nor are the room\'s words in it: their own are', async () => {
     const { deps, desk, lines, pro, says } = opened()
     vi.mocked(deps.here).mockClear()
