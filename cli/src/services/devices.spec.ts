@@ -14755,6 +14755,30 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(stops(await counted(port))).toEqual({ [`dial_stopped_${engine}_outside`]: 1 })
           })
 
+        // Off the list and still described, for its row: where it was, nothing says (#6463).
+        it('killed while its place was looked up, it is counted nowhere', async () => {
+          let land!: (apps: Map<number, string>) => void
+          readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+          const add = vi.spyOn(DialUsageFile.prototype, 'add')
+          onTestFinished(() => { add.mockRestore() })
+          const { port } = devices()
+          const prompt = () => port.observed(hook('turn-start', { transcriptPath: transcript('claude'), hostHints: {} }))
+          readers.listProcesses.mockResolvedValue(table('claude'))
+          prompt()
+          await vi.advanceTimersByTimeAsync(TICK_MS)
+          await plugged([NEEDS], async () => {
+            await vi.advanceTimersByTimeAsync(TICK_MS - 1_000)
+            prompt()
+            readers.listProcesses.mockResolvedValue(table('claude', [4242]))
+            readers.ended.add(4242)
+            await vi.advanceTimersByTimeAsync(1_000)
+            await eventually(() => expect(rows()).toHaveLength(1))
+            land(new Map())
+            await vi.advanceTimersByTimeAsync(5_000)
+          })
+          expect(add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app)_/.test(name))).toEqual([])
+        })
+
         it('its shell gone at a later look closes the row as place', async () => {
           const { port } = devices()
           await killed(port)
