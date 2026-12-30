@@ -22,11 +22,14 @@ The core is unchanged and knows nothing of Chief. Chief's process is a tool clie
 verbs (`agentClient/daemon.ts`), and a client of the devices' own listener (`services/devicesListener.ts`). With Chief
 down the light is dim, Live works, and every agent works as before.
 
-The devices process starts Chief once a Pro whose hello says `chief` is on the cable (`chief/host.ts`), keeps it running
-when the Pro is unplugged, and stops it as it stops. After a restart of Harness, or of the computer, both start by themselves
-where such a Pro has greeted within the last seven days, there or not: what an agent asks in the night is in the first sentence
-of the morning. For a Pro that was put away for good it ends with that week. One runs per computer, for the account that is
-signed in, and they are one Chief to the person ([One Chief, every computer](#one-chief-every-computer)).
+The devices process starts Chief once a Pro whose hello says `chief` is on the cable (`chief/host.ts`), keeps it running when
+the Pro is unplugged, and stops it as it stops. After a restart of Harness, or of the computer, both start by themselves where
+such a Pro has greeted within the last seven days, there or not: what an agent asks in the night is in the first sentence of
+the morning. Seven days after the last Pro here left, Chief rests with no restart, once no sending of its is under way
+(`services/chiefWeek.ts`; the clock is read at least hourly, as a Mac's timers stand still asleep), and the next Pro starts it
+again, its decisions and rules still there. A limit: what came due while it rested is brought as any other, not told as
+missed. For a Pro that was put away for good it ends with that week. One runs per computer, for the account that is signed in,
+and they are one Chief to the person ([One Chief, every computer](#one-chief-every-computer)).
 
 ## Three minds, one set of notes
 

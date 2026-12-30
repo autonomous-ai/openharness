@@ -184,6 +184,13 @@ export class ChiefDesk {
     }
   }
 
+  /** No Pro here for seven days (services/chiefWeek.ts): Chief's process stops, and the next Pro starts it. */
+  rest(): void {
+    if (this.pros.size) return
+    this.process?.stop()
+    this.process = undefined
+  }
+
   left(pro: ChiefPro): void {
     if (!this.pros.delete(pro)) return
     this.changed()
