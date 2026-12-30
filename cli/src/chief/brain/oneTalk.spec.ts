@@ -1192,6 +1192,18 @@ describe('the model never puts a decision in its own words', () => {
     expect(devices.sends).toMatchObject([{ agentId: key.agent, text: expect.stringMatching(/^Yes|^Add it tonight/) }])
   })
 
+  // A plain "Yes." to what Chief had come for was asked back: the model had put it, and nothing was before them (real Pro, 2026-12-30).
+  it.each([['Yes, ahead.', 'The rose page is ready with a frame. Use the green one?'], ['Yes, ahead.', 'Use the green one?'], ['Hm, tell me.', 'The rose page is ready. Should the green one be used?']])('nor what Chief came for: after "%s" to its opening it comes whole, and a yes is to that', async (words, wrote) => {
+    const rose = waits('Rose page frame', { question: 'Use the green frame on the rose page?', options: ['Use the green one', 'Take another'], spoken: 'This came after the one you settled. Rose page is ready with a frame. Use the green one?' })
+    waits('Ink prices')
+    await pass(60_000)
+    expect(last()).toMatch(/Got a minute\?/)
+    mind = () => `<say>[cheerful] ${wrote}</say>`
+    expect(await say(words)).toMatch(/Use the green one\?$/)
+    expect(await say('Yes.')).toMatch(WENT)
+    expect(devices.sends).toMatchObject([{ agentId: rose.agent, text: expect.stringMatching(/^Yes|^Use the green one/) }])
+  })
+
   it('where the answer has told how it stands, only what is asked comes after it', async () => {
     const agent = agents[0]
     decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', 'The van page is ready.').n, question: 'Publish the van page tonight?', options: ['Yes, publish it', 'No, wait'], facts: [], spoken: 'The van page is ready and all checks pass. Publish it to the testers tonight?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Van page' })
