@@ -177,6 +177,8 @@ export function openByCode(talk: Talking): ByCode {
       // somebody in the room, "yes. Really?" and "yes. Tell Site to stop", to Site's question, are of the same thing, and "yes, but …?" holds it back.
       const its = mentioned(talk.reader.agents(), then).some((one) => one.score >= NAMED && one.agent.id === d.agent), looks = talk.looksLike(then, undefined, undefined)
       if (its || !(looks.isNamed || (asksWhatWaits(then) && !/(?:^| )you(?= |$)/u.test(plain(then))) || asksElse(then)) || looks.forRoom || HOLDS_IT.test(plain(then)) || maybeOfIt(then, d) || proposes(plain(then)) || asksView(then) || endingIn(then, talk.namesIn(then))) continue
+      // Chief's own idea can wait for what they ask first, whomever that names.
+      if (isIdea(d) && isQuestion(then) && !asksElse(then) && !isNo(first)) continue
       if (PLAIN_YES.test(plain(first)) || (optionOf(d.options, first) ?? optionOf(d.options.map(bareOption), first)) !== undefined) return { first, then }
     }
     return undefined

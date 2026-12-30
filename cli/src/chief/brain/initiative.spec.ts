@@ -587,6 +587,19 @@ describe('what its order asks for beside what they heard', () => {
   })
 })
 
+// "Yes, what does Docs say?" gave the idea away: a question that names another agent was taken for one of something else (the net, 2026-12-30).
+describe('a yes with a question behind it is answered first, and the idea stays open', () => {
+  beforeEach(() => { meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard, clear: true }) } })
+  it.each(['Yes, what does Docs say?', 'Yes, but what does Docs say?', 'Yes. How is Docs?', 'Sure, is Docs on it?', 'Yes, what does Timer say?', 'Yes, what does it cost?', 'Yes, but is it hard?', 'Ừ, Docs nói gì?', 'Ừ, mà Docs sao rồi?'])('"%s"', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).not.toBe('')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    meddles = undefined
+    await say('Yes.'); await pass(200)
+    expect(sent().filter((one) => !one.includes(ORDER))).toEqual([])
+  })
+})
+
 it('the second job of its order is said back to a yes alone, and not where they only asked something', async () => {
   meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard, clear: true }) }
   for (const words of ['Sorry, what does Docs say?', 'Hmm, that lamp.', 'Yes, mum.']) {

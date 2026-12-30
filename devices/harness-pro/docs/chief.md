@@ -100,7 +100,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
    is surely for Chief and of another agent; one that asks something first ("yes, but is it tested?") is none yet: that is answered, and
-   the question put again. A yes and another time than the question's ("Yes, tomorrow at ten." to "open it tonight?") may be
+   the question put again. To an idea of Chief's own every question behind a yes is one of those, whomever it names ("yes, what does Docs
+   say?"). A yes and another time than the question's ("Yes, tomorrow at ten." to "open it tonight?") may be
    to somebody else in the room: in doubt it is said back first (2). To a question with no time, "yes, in five minutes" goes.
    Half an option ("Put it", of "Put it up") is said back, however sure anybody is of it; a short whole one ("Blue", "Hold it") goes.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
