@@ -14,7 +14,7 @@ async function main(): Promise<void> {
   await Promise.all(Array.from({ length: LANES }, async () => {
     for (let question = left.pop(); question; question = left.pop()) {
       const since = Date.now()
-      said.set(question, await isSmall({ question, options: waysOf(question), spoken: question }, '', model, new AbortController().signal))
+      said.set(question, await isSmall({ question, options: waysOf(question), spoken: question }, { text: '' }, model, new AbortController().signal))
       took.push(Date.now() - since)
     }
   }))
