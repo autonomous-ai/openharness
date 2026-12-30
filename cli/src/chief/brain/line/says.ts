@@ -23,8 +23,9 @@ const LIST = /^\s*(?:[-*•]|\d+[.)])\s/mu, HEADING = /^\s*#/mu
 /** It can be heard as it stands. */
 export const isPlain = (text: string): boolean => text.length <= SHORT && !LIST.test(text) && !HEADING.test(text) && !/\n\s*\n/.test(text.trim()) && unsayable(text) === undefined
 
-/** What it is about to do, and nothing yet: "Let me look at the tests first." */
-const ANNOUNCES = /^(?:(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|understood|great|good|thanks)[,.! ]+)*(?:(?:let me|let['’]s|i['’]ll|i will|i['’]m going to|i am going to|now i|first,? i|next,? i|i need to|i['’]m (?:checking|looking|reading|starting|running)|checking|looking|reading|starting|running|để (?:em|tôi|mình)|(?:em|tôi|mình) (?:sẽ|đang))(?= |$)[^.!?]*[.!…:]?\s*){1,2}$/iu
+/** That it begins to look, and nothing yet: "Let me look at the tests first." What it will do, or leave, is something: "I'll wait for your word." */
+const LOOKS = 'look|check|read|start|begin|run|dig|see|find|go|take a look|investigate|explore|fetch|open|search|examine|review|inspect|trace|verify|gather|map|figure', LOOKING = 'looking|checking|reading|starting|running|digging|searching|investigating|exploring|gathering|tracing'
+const ANNOUNCES = new RegExp(`^(?:(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|understood|great|good|thanks)[,.! ]+)*(?:(?:(?:now |first,? |next,? )?(?:let me|let['’]s|i['’]ll|i will|i['’]m going to|i am going to|i need to) (?:first |just |now |quickly |start by |begin by )*(?:${LOOKS}|${LOOKING})|(?:i['’]m |i am )?(?:${LOOKING})|(?:để |đang )?(?:em |tôi |mình )?(?:sẽ |đang )?(?:xem|kiểm tra|đọc|tìm|coi|chạy thử))(?=[\\s.!…:,]|$)[^.!?…:]*[.!…:]*\\s*){1,2}$`, 'iu')
 const ONLY_OKAY = /^(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|understood|great|good|thanks|được|vâng|dạ|ok em)[.! ]*$/iu
 /** It tells them nothing yet: they are not kept with it. */
 export const saysNothingYet = (text: string): boolean => { const said = text.trim(); return said === '' || (said.length <= 220 && (ANNOUNCES.test(said) || ONLY_OKAY.test(said))) }

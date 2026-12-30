@@ -272,6 +272,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if (one) going(offer(agent.id, 'agent' in one ? one : item(one)))
       // What it writes in a turn that others begin is no answer to them.
       if (ended && (needs || (newest && newest.n > from))) asked.delete(agent.id)
+    } else if (!older && ended && on?.to === agent.id) {
+      // They are on its line, and it is done with what they had typed before: they hear that as well.
+      const item = news.of(agent.id)
+      if (item) going(offer(agent.id, item))
     }
     soon()
   }
