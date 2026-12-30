@@ -45,14 +45,16 @@ const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh
 const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa)$/u
 /** "I'm with the boss." chooses only where the boss was one of the ways they were asked to choose from. */
 const isWay = (said: string, asked: string): boolean => [...said.matchAll(ABOUT)].some(([one]) => new RegExp(`(?:^| )(?:or|hay|hoặc)(?: (?:with|the|an?|your|my|với|có))* ${stem(one!)}s?(?= |$)|(?:^| )${stem(one!)}s? (?:or|hay|hoặc)(?= |$)`, 'u').test(asked))
-  || (/(?:^| )(?:which|who|whom|ai|bên nào|người nào)(?= |$)/u.test(asked) && new Set([...asked.matchAll(ABOUT)].map(([one]) => stem(one!))).size > 1 && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`)))
-const WITH_THEM = /^(?:(?:i m|i am|we re|we are) with the .+|we (?:have|ve got|have got) (?:company|guests|visitors)|(?:đang )?có (?:khách|người)(?: rồi)?)$/u
+  || (/(?:^| )(?:which|who|whom)(?= |$)/u.test(asked) && new Set([...asked.matchAll(ABOUT)].map(([one]) => stem(one!))).size > 1 && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`)))
+const WITH_THEM = /^(?:i m|i am|we re|we are) with the .+$/u
 const stem = (word: string): string => word.trim().replace(/(?:s|ing)$/u, '')
 /** What is no yes or no. To "Shall we take them?" "I'm with the boss." is no answer. */
 const OPEN = /(?:^| )(?:what|which|who|whom|whose|where|when|how|why|or|ai|gì|nào|đâu|hay|sao|mấy)(?= |$)/u
 const isOfWork = (said: string, before: string, isAlone: boolean): boolean => {
   const asked = plain(before)
-  if (WITH_THEM.test(said) || NOT_ALONE.test(said)) return isAlone && isWay(said, asked)
+  if (WITH_THEM.test(said)) return isAlone && isWay(said, asked)
+  // "I have a client here." chooses nothing, whatever they were asked.
+  if (NOT_ALONE.test(said)) return false
   if (isAlone && OPEN.test(asked) && BARE.test(said)) return true
   return asked !== '' && !OF_THEMSELVES.test(said) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(stem(one!)))
 }
@@ -137,6 +139,8 @@ export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue =
 /** What nobody beside them is to hear: money above all, and pay, contracts, keys, health, the law, who comes and who goes. Too much counts for it
  * rather than too little: it stands on the screen all the same. */
 const PRIVATE = new RegExp([
+  // A sum may stand without its coin: "4,500", but "2026" is a year.
+  '(?<![\\p{L}\\p{N}.,])\\p{N}{1,3}(?:[.,]\\p{N}{3})+(?![\\p{L}\\p{N}])', '(?<![\\p{L}\\p{N}.,])(?!(?:19|20)\\p{N}{2}(?!\\p{N}))\\p{N}{4,}(?![\\p{L}\\p{N}])',
   '[$€£¥₫]', '\\p{N}[\\p{N}.,]*(?:k|m)?\\s?(?:usd|eur|gbp|vnd|vnđ|đ|dollars?|euros?|pounds?|bucks|cents?|đô(?: la)?|triệu|nghìn|ngàn|tỷ|tỉ|đồng)(?!\\p{L})',
   '(?<!\\p{L})(?:dollars?|euros?|money|cash|pay(?:s|ing|ment|ments|roll|slip|check)?|paid|unpaid|repay\\p{L}*|charg(?:e|es|ed|ing)|bill(?:s|ed|ing)?|invoic\\p{L}*|refund\\p{L}*|receipts?|costs?|pric(?:e|es|ed|ing)|fees?|salar\\p{L}*|wages?|bonus\\p{L}*|budget\\p{L}*|revenue|profits?|loss(?:es)?|debts?|loans?|owe[sd]?|owing|tax(?:es)?|banks?|credit|account number|card number|spend\\p{L}*|spent|discount\\p{L}*|margins?|quote[sd]?|contracts?|lawyers?|legal|lawsuits?|sued?|suing|passwords?|passcodes?|(?:your|the|a) pin(?! on| in)|pin (?:code|number)|secrets?|confidential|private|(?:api|access|secret) (?:keys?|tokens?)|hundred|thousand|million|billion|visa|mastercard|paypal|hospital|surgery|health|doctors?|medical|diagnos\\p{L}*|sick|pregnan\\p{L}*|fir(?:e|ed|ing) (?:him|her|them|\\p{Lu})|laid off|layoffs?|resign\\p{L}*|divorc\\p{L}*|leav(?:es|ing) the (?:company|team|firm)|quits?|quitting|hir(?:e|ed|ing)|(?:buy|sell|bought|sold)(?:ing)? the (?:company|firm|business)|acquisition|merger|complain\\p{L}*)(?!\\p{L})',
   '(?<!\\p{L})(?:tiền|thanh toán|trả góp|trừ tiền|hoá đơn|hóa đơn|hoàn tiền|chi phí|giá|phí|lương|thưởng|ngân sách|doanh thu|lợi nhuận|lãi|lỗ|nợ|vay|thuế|ngân hàng|thẻ (?:tín dụng|ngân hàng|visa|ghi nợ)|trăm|nghìn|ngàn|triệu|tỷ|chuyển khoản|bệnh viện|hợp đồng|luật sư|kiện|mật khẩu|bí mật|riêng tư|sức khoẻ|sức khỏe|bác sĩ|bệnh|sa thải|đuổi việc|nghỉ việc|ly hôn|khiếu nại|phàn nàn)(?!\\p{L})',
@@ -149,5 +153,7 @@ export function isPrivate(text: string, names: string[] = [], theirs = ''): bool
   const known = ` ${plain(theirs)} `
   return [...left.matchAll(PRIVATE)].some(([one]) => !plain(one) || !known.includes(` ${plain(one)} `))
 }
+/** A number in it, in figures or in words. */
+export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi)(?!\p{L})/iu.test(text)
 /** Said in its place: where it is read, in that agent's own window. */
 export const notAloud = (agent: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lúc này không nói ra được.${agent ? ` Mở ${agent} để xem.` : ''}` : `Not out loud now.${agent ? ` Open ${agent} to read it.` : ''}`

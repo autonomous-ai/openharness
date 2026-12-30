@@ -519,7 +519,8 @@ export function openByCode(talk: Talking): ByCode {
       turn.code.push('they want no more of the order that waited behind a question: it goes nowhere, and the rest is heard by itself')
       turn.whole = whole
       turn.heard = unsentBefore.rest
-      if (takesBack(whole) && !isOrder(turn.heard) && order(turn.heard, talk.reader.agents()) === undefined) turn.isOwed = false
+      // What is left is the wish for quiet itself: nothing of theirs is undone.
+      if (turn.hush !== undefined && quietWish(turn.heard, talk.now())?.rest === '') turn.isOwed = false
       return await byCode(turn)
     }
     if (unsent.length) return did('they want no more of the order that waited behind a question: it goes nowhere, and the question waits on', async () => {

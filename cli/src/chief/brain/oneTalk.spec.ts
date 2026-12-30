@@ -381,6 +381,12 @@ describe('with somebody there, nothing but what became of their word and the qui
       expect(said).not.toContain('done yet')
       expect(last()).toContain('canceled')
     })
+    it('and what they ordered behind that is told as not done', async () => {
+      reader.write(agents[1]!, 'agent', 'May I read the folder?', { state: 'asking' }); await held({ asks: true })
+      const said = await say('Never mind. Delete the list. I have a client here.')
+      ends(said)
+      expect(said).toContain("The rest isn't done yet.")
+    })
     it('or says that it is not done, where Chief would ask first', async () => {
       await held()
       expect(await say(words)).toBe("That isn't done yet. Quiet for an hour.")
@@ -406,6 +412,22 @@ describe('with somebody there, nothing but what became of their word and the qui
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
     expect(devices.felt.at(-1)).toContain('Not out loud now.')
+  })
+  it('that a client is here chooses no way that is called so', async () => {
+    const d = waits('First', { question: 'Which page goes first, for the client or the team?', options: ['The client page', 'The team page'], spoken: 'Which page goes first, for the client or the team?', yes: undefined, no: undefined })
+    talk.line({ touch: 'talk' }); await pass(50); talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    ends(await say('I have a client here.'))
+    expect(devices.sends).toEqual([])
+  })
+  it.each([
+    ['Anna', 'Raise it to 4,500?', 'The salary of Anna is due. Raise it to 4,500?'], ['Miller', 'Send them 900 today?', 'The invoice of Miller is open. Send them 900 today?'],
+    ['Letter', 'Send them the 4,500?', 'The letter is ready. Send them the 4,500?'], ['Phone prices', 'Put them at forty nine from today?', 'Put them at forty nine from today?'],
+  ])('a sum in "%s" that they tap is on the screen alone', async (topic, question, spoken) => {
+    const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic })
+    talk.line({ pro: true, quiet: true }); await pass(50)
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(devices.felt.at(-1)).toContain('Not out loud now.')
+    expect(devices.felt.join(' ')).not.toMatch(/4,500|900|forty nine/)
   })
   it('the quiet is said once, also where they open it again before their word is there', async () => {
     const [d] = await there('Beta')
