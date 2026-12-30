@@ -748,7 +748,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         return no(`"${said.turn.heard}" says nothing of what ${d.id} asks. Nothing was sent. If it was for somebody else, say nothing.`)
       }
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
-        // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
+        // An order was heard as words that mean nothing, and those went to the agent (2026-12-29).
         const other = saysWhen(words) ? undefined : misheard(d.options, words)
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
         const reads = saysWhen(words) || yesAndWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
