@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
-import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
+import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -94,7 +94,9 @@ export class FakeDevices implements Devices {
   private waiting: Array<() => void> = []
   private seen = 0
 
-  async list(rows: ChiefRow[]): Promise<void> { this.rows.push(rows); this.wake() }
+  /** And in which mode that was. */
+  readonly modes: Array<Mode | undefined> = []
+  async list(rows: ChiefRow[], mode?: Mode): Promise<void> { this.rows.push(rows); this.modes.push(mode); this.wake() }
   level: number | undefined = 8
   /** How loud each clip was. */
   readonly loud: Array<number | undefined> = []

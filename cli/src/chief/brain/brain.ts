@@ -13,6 +13,7 @@ import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
+import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
@@ -52,15 +53,19 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let telling: NodeJS.Timeout | undefined
   book.wrote = () => { telling ??= setTimeout(() => { telling = undefined; devices.wrote(to) }, WROTE_MS) }
 
+  /** DECISIONS on the Pro is looked at again: from when there is one. */
+  let show = (): void => {}
   const decisions = await openDecisions({
     book, reader, model: model.model, log, thinks: false,
     changed(now, before, why) {
       const step = decisionStep(now, before, (id) => handles(reader.agents()).get(id) ?? 'an agent that is gone', why)
       const from = last(now.id)
       if (step) trace({ kind: 'decision', ...step, agent: now.agent, decision: now.id, ...(from && { from: [from] }) })
+      // What Chief would choose is there seconds after the question is, and then it is on its row.
+      if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) show()
     },
   })
-  const notes = await openNotes({ book, log })
+  const notes = await openNotes({ book, log }), modes = openMode(book)
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
@@ -147,12 +152,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   })
   talk.meets()
   let shown: string | undefined
-  /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
-  const show = (): void => {
-    const all = rowsOf(decisions.open(), reader, Date.now()), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = JSON.stringify(rows)
+  /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
+  show = () => {
+    const mode = modes.get(), all = rowsOf(decisions.open(), reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
     if (now === shown) return
     shown = now
-    void devices.list(rows)
+    void devices.list(rows, mode)
     try {
       atomicWriteFile(join(folder, 'list.json'), JSON.stringify({ at: new Date().toISOString(), rows: all.map(({ id, topic, agent, why }) => ({ id, topic, agent, why })) } satisfies ChiefList), 'cache')
     } catch (error) { log(`the list was not written for who watches (${errorKind(error)})`) }
@@ -163,7 +168,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     given?.()
     given = is ? holdLooks() : undefined
   }
-  const unfollow = decisions.follow(() => { show(); talk!.changed() })
+  const unfollow = decisions.follow(() => { show(); talk!.changed() }), unfollowMode = modes.follow(() => show())
   const looking = setInterval(show, LIST_MS)
   show()
   if (isUnsaid) void reach.tryNow()
@@ -171,13 +176,16 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   return {
     line(line) {
       if ('thinks' in line) thinks(line.thinks, line.from)
-      else if ('shared' in line) for (const part of [decisions, notes, talk!]) part.shared()
+      else if ('shared' in line) { for (const part of [modes, decisions, notes, talk!]) part.shared(); show() }
+      // As they tapped it at the Pro: nothing is said to it.
+      else if ('mode' in line) modes.set(line.mode)
       else if ('taken' in line) decisions.taken(line.taken)
       else if ('talks' in line) giveWay(line.talks)
       else talk!.line(line)
     },
     async close() {
       unfollow()
+      unfollowMode()
       isOver = true
       thinks(false)
       giveWay(false)

@@ -50,6 +50,16 @@ it('is a row each, named also when nobody named it, with why it stands there', (
   ])
 })
 
+// "Where do I see what my model would pick?" was asked of the first drawing (2026-12-30).
+it('has what Chief would choose, in the option\'s own words, but with the question alone', () => {
+  const beta = decision('d1', 'idle', at(12), { options: ['Yes, open it to everyone', 'No, keep it closed'], pick: 1 }), of = (d: Decision, mode?: 'advice' | 'auto' | 'ask', now = NOW) => rowsOf([d], reader, now, mode)[0]!.pick
+  expect([of(beta, 'advice'), of(beta, 'auto'), of(beta, 'ask'), of(beta)]).toEqual(['Keep it closed', 'Keep it closed', undefined, undefined])
+  // The first seconds are for their own model, and for what they chose before.
+  const soon = Date.parse(beta.t) + 5_000
+  expect([of(beta, 'advice', soon), of({ ...beta, by: 'own', sure: 0.9, pick: 0 }, 'advice', soon), of({ ...beta, beside: 12 }, 'advice', soon)]).toEqual([undefined, 'Open it to everyone', 'Keep it closed'])
+  expect(rowsOf([beta], reader, NOW, 'ask')[0]).not.toHaveProperty('pick')
+})
+
 // Nobody asked for it, and nobody waits.
 it("has an idea of Chief's own after all that an agent waits for, never urgent, and as Chief's", () => {
   const idea = decision('idea', 'idle', at(8), { kind: 'idea', order: 'Make the reminders faster.', topic: 'Reminders', due: at(15) })

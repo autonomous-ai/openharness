@@ -39,8 +39,8 @@ beforeEach(async () => {
 afterEach(async () => { await brain.close(); vi.useRealTimers() })
 
 /** What another computer wrote is put in this one's files, and Chief is told so. */
-const there = async (write: (book: Book) => void): Promise<void> => {
-  const other = new Book(folder('bbbbbbbb')), here = new Book(at)
+const there = async (write: (book: Book) => void, other = new Book(folder('bbbbbbbb'))): Promise<void> => {
+  const here = new Book(at)
   write(other)
   other.readOn(); here.readOn()
   const base = here.have()
@@ -142,6 +142,36 @@ describe('what another computer wrote', () => {
     expect((await devices.says()).text).toBe('Open it now?')
     brain.line({ taken: 'd1-bbb' })
     expect(devices.lights.at(-1)).toBe(0)
+  })
+})
+
+describe('how Chief goes about them, and what it would choose', () => {
+  const decision = (agent = site) => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: agent.id, machine: 'm1', message: 7, saw: sawOf(reader.write(agent, 'agent', 'Open it?')), question: 'Open it?', options: ['Yes, open it', 'No, wait'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' })
+  it('stands with the list from the first: advice, until they went to another, here or at another computer', async () => {
+    expect([devices.rows, devices.modes]).toEqual([[[]], ['advice']])
+    brain.line({ mode: 'ask' })
+    brain.line({ mode: 'ask' })
+    expect(devices.modes).toEqual(['advice', 'ask'])
+    vi.setSystemTime(START + 5_000)
+    await there((book) => { book.write('settings', { mode: 'auto' }) })
+    expect(devices.modes).toEqual(['advice', 'ask', 'auto'])
+    // Nothing is said to a tap: the Pro shows the word itself.
+    expect(devices.clips).toEqual([])
+  })
+  it('its choice is on the row as soon as it is there, and gone with the question alone', async () => {
+    const d = decision(), other = new Book(folder('bbbbbbbb'))
+    await there((book) => { book.write('decisions', d) }, other)
+    expect(devices.rows.at(-1)).toEqual([expect.not.objectContaining({ pick: expect.anything() })])
+    await there((book) => { book.write('decisions', { ...d, pick: 1, by: 'own', sure: 0.9 }) }, other)
+    expect(devices.rows.at(-1)).toEqual([expect.objectContaining({ id: d.id, pick: 'Wait', options: ['Open it', 'Wait'] })])
+    brain.line({ mode: 'ask' })
+    expect(devices.rows.at(-1)).toEqual([expect.not.objectContaining({ pick: expect.anything() })])
+    // One that nobody gave a pick of theirs for has the look's a little later.
+    brain.line({ mode: 'advice' })
+    await there((book) => { book.write('decisions', { ...decision(reader.add('Docs')), id: 'd2-bbb', options: ['Close it', 'Leave it'] }) }, other)
+    expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).not.toHaveProperty('pick')
+    await pass(60_000)
+    expect(devices.rows.at(-1)!.find((row) => row.id === 'd2-bbb')).toMatchObject({ pick: 'Close it' })
   })
 })
 

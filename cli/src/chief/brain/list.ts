@@ -4,7 +4,8 @@
  * after the rest of each, the newest of it first: somebody new would begin with what they had let lie since yesterday. An idea of
  * Chief's own comes after all that an agent waits for.
  */
-import type { ChiefAgent, ChiefRow, Decision, Reader } from '../types.js'
+import type { ChiefAgent, ChiefRow, Decision, Mode, Reader } from '../types.js'
+import { pickOf, rowPick } from '../decide/advice.js'
 import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
 import { handles } from './names.js'
@@ -46,14 +47,15 @@ export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decisi
   })
 }
 
-/** Those that wait, which are in their order already, as rows. [why]: why each stands where it does, for whoever watches. */
-export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number): Array<ChiefRow & { why: string }> {
+/** Those that wait, which are in their order already, as rows, each with what Chief would choose, as it is said behind the question. [why]: why each stands
+ *  where it does, for whoever watches. */
+export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number, mode: Mode = 'ask'): Array<ChiefRow & { why: string }> {
   const names = handles(reader.agents())
   const agentOf: AgentOf = (id) => reader.agent(id)
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
-    const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
+    const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? '', pick = pickOf(d, mode, now)
+    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }
