@@ -105,8 +105,8 @@ const WENT_ON = 'they went on, so this is not answered any more'
 const ORDERED_MS = 24 * 60 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
-/** "Yes, but", and nothing comes: so long after that their yes is said back. */
-const HALF_MS = 4_000
+/** "Yes, but", "sure. Just", and nothing comes: so long after that their yes is said back. */
+const HALF_MS = 3_000
 /** Of two recordings the first ended so much before the other at least. What was known of one at its pause, and all of it a moment later, have nearly the same end. */
 const EARLIER_MS = 200
 /** An answer that was cut off so soon by words said before what it answers is given once more, with those. */
@@ -750,14 +750,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           // Their yes is not lost where nothing more comes.
           const { id, ms, loud } = line.heard
-          const comesBack = (): void => {
-            if (talk.closed || talk.current || talk.short?.text !== whole) return
-            // They are speaking: it is the rest, or nothing is made out of it.
-            if (talk.speaking) return void (halfSaid = setTimeout(comesBack, HALF_MS))
-            talk.short = undefined
-            go(run(turnOf(id, whole, { ms, unsure, loud, whole: all === whole ? undefined : all })))
-          }
-          if (talk.short && talk.onTable() && breaksOff(whole) !== undefined) halfSaid = setTimeout(comesBack, HALF_MS)
+          // A Pro that hears them go on by then refuses it, and what they add belongs to what they had begun: that is kept.
+          if (talk.short && talk.onTable() && breaksOff(whole) !== undefined) halfSaid = setTimeout(() => {
+            if (!talk.closed && !talk.current && talk.short?.text === whole) go(run(turnOf(id, whole, { ms, unsure, loud, whole: all === whole ? undefined : all })))
+          }, HALF_MS)
           return go(talk.listenOn(true, line.heard.id))
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {
