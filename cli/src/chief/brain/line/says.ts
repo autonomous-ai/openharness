@@ -7,6 +7,7 @@ import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { CODE_LEFT_OUT, outward } from '../outward.js'
 import { prompt } from '../prompts.js'
+import { BLOCKED } from '../../blocked.js'
 import { reason, type LookAccess } from '../reason.js'
 import { bareOption, sayable, sentences } from '../speech.js'
 
@@ -81,6 +82,10 @@ export function whyNot({ reason = '', unknown, over }: { reason?: string; unknow
   if (over) return OWN[over][tongue]
   if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
+  // As the devices word it now; what stands below is of a computer with an older Harness.
+  if (reason === BLOCKED.question.reason) return OWN.keyboard[tongue]
+  if (reason === BLOCKED.screen.reason) return OWN.screen[tongue]
+  if (reason === BLOCKED.draft.reason) return OWN.prompt[tongue]
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]
   if (/in its prompt/i.test(reason)) return OWN.prompt[tongue]

@@ -1,5 +1,6 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
+import { BLOCKED } from '../chief/blocked.js'
 import { askedDigest } from '../chief/shared/saw.js'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -1597,7 +1598,7 @@ describe('Chief at the devices', () => {
     asks('q2', { questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] })
     expect(await tell('chiefSend', YES)).toEqual({ ok: false, over: 'changed', reason: 'It asks something else now.' })
     asks('q3', { permission: true })
-    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: BLOCKED.permission.reason })
     asks('q1')
     expect(await tell('chiefSend', YES)).toEqual({ ok: true, held: false })
     expect(line).toHaveBeenCalledWith('machine-1')
