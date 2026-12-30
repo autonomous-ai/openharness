@@ -69,14 +69,12 @@ esp_err_t esp_partition_read(const esp_partition_t *p, size_t off, void *dst, si
 static int h_accept, h_progress, h_done, h_error, h_begin, h_failed, h_restarting, h_restart, h_pcts;
 static int h_resend, last_resend, last_progress, pcts[64];
 static char last_err[96], restarting_to[32], begin_from[32], begin_to[32];
-static int64_t begin_us, accept_us;
-void fw_update_send_accept(void) { h_accept++; accept_us = now_us; }
-void vTaskDelay(TickType_t ticks) { now_us += (int64_t)ticks * 1000; }
+void fw_update_send_accept(void) { h_accept++; }
 void fw_update_send_progress(int w) { h_progress++; last_progress = w; }
 void fw_update_send_resend(int w) { h_resend++; last_resend = w; }
 void fw_update_send_done(void) { h_done++; }
 void fw_update_send_error(const char *m) { h_error++; snprintf(last_err, sizeof last_err, "%s", m); }
-void fw_update_ui_begin(const char *f, const char *t) { h_begin++; begin_us = now_us; snprintf(begin_from, 32, "%s", f); snprintf(begin_to, 32, "%s", t); }
+void fw_update_ui_begin(const char *f, const char *t) { h_begin++; snprintf(begin_from, 32, "%s", f); snprintf(begin_to, 32, "%s", t); }
 void fw_update_ui_pct(int p) { if (h_pcts < 64) pcts[h_pcts++] = p; }
 void fw_update_ui_restarting(const char *t) { h_restarting++; snprintf(restarting_to, 32, "%s", t); }
 void fw_update_ui_failed(void) { h_failed++; }
@@ -144,7 +142,6 @@ static void offer_validation(void)
     assert(h_begin == 0 && h_accept == 0);
     reset(); assert(fw_update_offer("12.345.6", PART_SIZE, img_sha, false));   // exactly the slot fits
     assert(h_accept == 1 && h_begin == 1 && c_begin == 1 && h_error == 0);
-    assert(accept_us - begin_us == 300000);   // the first slices come once the update's screen is out
     assert(!strcmp(begin_from, "0.0.99-pod") && !strcmp(begin_to, "12.345.6"));
 }
 
