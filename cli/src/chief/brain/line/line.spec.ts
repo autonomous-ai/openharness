@@ -311,6 +311,14 @@ describe('a press', () => {
     await line.close(); devices.green.length = 0; start(); await pass()
     expect(devices.green.flat()).toEqual([])
   })
+  it('that they left before it was said is green after a restart as well: it was asked for, and not heard', async () => {
+    calls(docs, 'Write the first page.')
+    await writesTo(docs, 'The first page is there.')
+    await take({ touch: 'next', to: docs.id })
+    await press(site)
+    await line.close(); devices.green.length = 0; start(); await pass()
+    expect(green()).toEqual([docs.id])
+  })
   it('is answered at once: what it would say is written as it comes', async () => {
     writes = () => 'I am done with the page.'
     calls(docs, 'Write the first page.')

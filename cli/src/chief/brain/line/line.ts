@@ -76,6 +76,8 @@ export interface Line {
 
 /** One turn on a line, from a press to its end: what they say to [to], or what it says. */
 interface Turn { to: string; press: number }
+/** What [to] says. [upTo]: the message of its that they have heard with that, [told]: its questions that they know of then. [hasBegun]: they heard something of it. */
+interface Clip { to: string; said: string; upTo?: Pick<ChiefMessage, 'at' | 'text'>; told: string[]; hasBegun?: true }
 /** What they said last to an agent here. */
 interface Told { at: number; words: string; isNote?: true }
 /** It is to be answered. [n]: the agent's newest message then. [p]: theirs, once it stands there. [first]: the first of its that answers them. */
@@ -87,9 +89,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** The turn that is on. */
   let on: Turn | undefined
   let press = 0, touchedAt = -Infinity, number = randomInt(2_000_000_000), green = '', isOver = false
-  const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: Heard; hasBegun?: true }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
+  const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, Clip>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** What was not heard to its end. The cable tells that first, and right after it how the talk ended. */
-  let stopped: { to: string; upTo?: Heard } | undefined
+  let stopped: Clip | undefined
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
   let noted: string | undefined
   let hold: (() => void) | undefined
@@ -157,11 +159,16 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     look()
   }
 
+  /** They heard that, or as much of it as they wanted. */
+  const wasHeard = ({ to, said, upTo, told }: Clip): void => {
+    if (upTo) news.heard(to, { at: upTo.at })
+    keep({ heard: '', said, to, ...(upTo && { upTo: upTo.at, words: sawOf(upTo).text }), ...(told.length && { told }) })
+  }
   /** [to] says it, where the Pro takes it. [upTo]: what of its they have heard with that. */
   const say = async (to: string, text: string, { answers, upTo, isNote }: { answers?: string; upTo?: Pick<ChiefMessage, 'at' | 'text'>; isNote?: boolean } = {}): Promise<boolean> => {
     if (!text || isOver) return false
     const id = number = (number % 2_147_483_647) + 1, voice = isNote ? undefined : voices.of(to, reader.agents().filter((agent) => agent.state !== 'gone').map((agent) => agent.id))
-    clips.set(id, { to, ...(upTo && { upTo: { at: upTo.at } }) })
+    clips.set(id, { to, said: text, ...(upTo && { upTo }), told: upTo ? decisions.all().filter((d) => isOpen(d) && d.agent === to && d.message > 0 && d.message <= (reader.agent(to)?.last ?? 0)).map((d) => d.id) : [] })
     // Of a Pro that knows no lines Chief's own voice says whose words these are.
     const said = isNote ? `${nameOf(to)}: ${text}` : text
     const step = trace({ kind: 'said', title: `${nameOf(to)}: ${text}`, in: text, agent: to, from: [] })
@@ -171,8 +178,6 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       return false
     }
     if (isNote) noted = to
-    const its = upTo === undefined ? [] : decisions.all().filter((d) => isOpen(d) && d.agent === to && d.message > 0 && d.message <= (reader.agent(to)?.last ?? 0)).map((d) => d.id)
-    keep({ heard: '', said: text, to, ...(upTo && { upTo: upTo.at, words: sawOf(upTo).text }), ...(its.length && { told: its }) })
     return true
   }
   /** What was last said of each that they left a note for. */
@@ -335,7 +340,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         const clip = clips.get(line.said.id)
         if (!clip) return false
         clips.delete(line.said.id)
-        if (line.said.ok && clip.upTo) news.heard(clip.to, clip.upTo)
+        if (line.said.ok) wasHeard(clip)
         // One whose voice had not begun yet they have heard nothing of.
         stopped = line.said.ok || !clip.hasBegun ? undefined : clip
         look()
@@ -357,7 +362,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if ('over' in line) {
         noted = undefined
         // Cut off by a touch of theirs, they had heard enough of it. One that the voice failed stays news.
-        if (line.over === 'tap' && stopped?.upTo) news.heard(stopped.to, stopped.upTo)
+        if (line.over === 'tap' && stopped) wasHeard(stopped)
         stopped = undefined
         if (!on) return false
         closes()
