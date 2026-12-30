@@ -17,7 +17,7 @@ make release-cli ARGS="--notes-file notes.md"   # hand-written release notes
 ```
 
 Nothing is built locally and no GCS credentials are needed: the only things `cli/scripts/release-cli.sh`
-touches are git and a public HTTPS read of the manifest. See [`../docs/cicd.md`](../docs/cicd.md) for
+touches are git and a public HTTPS read of the manifest. See [`release.yml`](../.github/workflows/release.yml) for
 what the release workflow itself does, step by step.
 
 **Why the version comes from two places.** `cli/scripts/release-cli.sh` takes the highest of the last
@@ -47,28 +47,29 @@ materialized at daemon startup before viewer restoration. Official older Store i
 migrate automatically, retaining their prior files, workspaces and conversations. Companions
 refresh their generated package when the existing collection identity returns. No separate
 `harness dsh update` is required for these core tools. Other Store apps retain user-driven updates.
-Before uploading, the release script runs `scripts/test-core-harness-upgrade.mjs` against the
+Before uploading, the release runs `scripts/test-core-harness-upgrade.mjs` against the
 compiled bundle to verify existing-install migration, package assets and the Monitor viewer.
 
 ## The publishing step
 
-`cli/scripts/upload-cli.sh` is the publishing step, and CI is its only caller: `release.yml` runs it
-with the version taken from the tag. There is deliberately no `make` target for it — publishing from a
-laptop created no git tag and bumped from the remote manifest, so the repo stopped reflecting what was
+Two scripts, `cli/scripts/bundle-cli.sh` and then `cli/scripts/upload-cli.sh`, and CI is their only caller: `release.yml`
+runs each in a job of its own, with the version taken from the tag. There is deliberately no `make`
+target for them — publishing from a laptop created no git tag and bumped from the remote manifest, so the repo stopped reflecting what was
 served, and a stale local tag then broke the next `make release-cli` at `git fetch --tags`. If CI is
 down, fix CI; a version with no tag is worse than a late one.
 
-What the script does, for reading the workflow:
+What the jobs do, for reading the workflow:
 
-1. Reads the current version from the live manifest (falling back to `package.json` if the manifest is
-   unreadable), then bumps or takes the version it was given.
-2. Bundles with `HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VERSION" npm run bundle`, which ends without the
-   native helpers' artifact (`HARNESS_PROCESS_IMAGES_ARTIFACT`, from the workflow's own job), and asserts
+1. `build-cli` runs `bundle-cli.sh`. It bundles with
+   `HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VERSION" npm run bundle`, which ends without the native helpers'
+   artifact (`HARNESS_PROCESS_IMAGES_ARTIFACT`, from the workflow's own job), and asserts
    `node dist/cli.js version` reads back that exact string, and that `node dist/inbox.mjs device claude inbox not-a-session-id` answers
-   `{"off":true}` and exits 0 in a throwaway home within 15 s (`scripts/check-inbox-bundle.mjs`), before uploading
-   anything.
-3. Uploads `cli.js`, `notify.mjs` and `inbox.mjs` to `harness/cli/<version>/`, then download-merge-reuploads
-   `metadata.json` in a single write, touching only the `cli` key.
+   `{"off":true}` and exits 0 in a throwaway home within 15 s (`scripts/check-inbox-bundle.mjs`). The job then
+   records the sha256 of `cli.js`, `notify.mjs` and `inbox.mjs`.
+2. `typecheck` runs beside it.
+3. `publish` starts when both are green and takes only the three files `build-cli` recorded. `upload-cli.sh` uploads them
+   to `harness/cli/<version>/`, then download-merge-reuploads `metadata.json` in a single write, touching only the `cli`
+   key. Last, the job downloads what is served and compares it with the same sums.
 
 A failed build stops the release; nothing is uploaded and no version is consumed.
 

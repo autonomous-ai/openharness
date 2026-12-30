@@ -44,7 +44,7 @@ describe('tmuxFeaturesOf', () => {
   it('answers each feature by the release that brought it', () => {
     const none = {
       resizeWindow: false, paneOptions: false, sendKeysHex: false, respawnEnv: false,
-      captureTrailingSpaces: false, clientFlags: false, sessionEnv: false, neverStart: false, controlNotifyGuard: false,
+      captureTrailingSpaces: false, clientFlags: false, sessionEnv: false, neverStart: false, controlNotifyGuard: false, controlReplaceGuard: false,
     }
     // RHEL and Rocky 8 ship 2.7, Debian 10 ships 2.8.
     expect(tmuxFeaturesOf({ major: 2, minor: 7 })).toEqual(none)
@@ -60,8 +60,10 @@ describe('tmuxFeaturesOf', () => {
     expect(tmuxFeaturesOf({ major: 3, minor: 2 })).toEqual(threeTwo)
     // Ubuntu 24.04 ships 3.4, Fedora 3.5a: a notification can still reach a control client mid-attach.
     expect(tmuxFeaturesOf({ major: 3, minor: 6 })).toEqual(threeTwo)
-    const all = { ...threeTwo, controlNotifyGuard: true }
-    expect(tmuxFeaturesOf({ major: 3, minor: 7 })).toEqual(all)
+    const threeSeven = { ...threeTwo, controlNotifyGuard: true }
+    expect(tmuxFeaturesOf({ major: 3, minor: 7 })).toEqual(threeSeven)
+    const all = { ...threeSeven, controlReplaceGuard: true }
+    expect(tmuxFeaturesOf({ major: 3, minor: 8 })).toEqual(all)
     expect(tmuxFeaturesOf({ major: 4, minor: 0 })).toEqual(all)
     // A build that prints no number is newer than every release.
     expect(tmuxFeaturesOf(null)).toEqual(all)

@@ -36,6 +36,8 @@ export const TOAST_LINES = {
   // A change of model or effort that was refused (#6412): its agent is at work, or holds words not sent yet; or any other.
   model_busy: 'Not changed: {name} is busy.',
   model_failed: 'Could not change it.',
+  // The device restarted while it recorded (#6430).
+  voice_lost: 'Voice not sent. Say it again.',
 } as const
 
 export type ToastKind = keyof typeof TOAST_LINES

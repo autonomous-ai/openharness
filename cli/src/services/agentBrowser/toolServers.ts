@@ -4,11 +4,12 @@
  * window, started again after it exits, ended when the browser stops. Held here, it
  * keeps the current tab and the snapshot's refs between two `harness browser` commands, and the order of commands and
  * the person's Stop are decided in one place. One JSON-RPC message per line, and no MCP handshake: the tool server
- * answers `tools/call` and `window` only.
+ * answers `tools/call`, `window` and `text` only.
  */
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { errorKind } from '../../lib/log.js'
+import type { TextAt, TextOutcome } from './rfbShaper.js'
 
 export interface ToolChild {
   stdin: Writable
@@ -42,6 +43,24 @@ const TOOL_MS = 20_000
  * a few times, then at its next resize.
  */
 export const WINDOW_MS = TOOL_MS + 5_000
+/**
+ * How long a viewer's text waits for the tool server's word; the stream's shaper waits a margin longer. The tool server
+ * refuses within its own 500 ms once it reads the line (browser-tools.mjs), but nothing bounds when it reads it, nor
+ * when Chrome applies an insert it sent: no word in time is unknown, never refused.
+ */
+export const TEXT_MS = 1_500
+/** How long a tool server has to answer a text's cancel before it is ended: until then no next text is written. It
+ *  answers once the text settled, which its bounds on a text and an insert out end (500 + 400 ms, browser-tools*.mjs). */
+export const CANCEL_MS = 1_500
+/** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
+const TEXT_BACKLOG_BYTES = 1024 * 1024
+/** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
+const METHOD_NOT_FOUND = -32601
+/** A method no tool server knows, so every image answers it at once with METHOD_NOT_FOUND and does nothing
+ *  (browser-tools-lib.mjs `answer`): its answer tells only that the tool server reads its lines. */
+const PROBE = 'ping'
+/** How long texts are refused after a tool server exited without ever answering, rather than each starting another. */
+const TEXT_REST_MS = 5_000
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
 const GRACE_MS = 10_000
 
@@ -49,15 +68,22 @@ export function runLimitMs(tool: string): number {
   return (OWN_MS[tool] ?? TOOL_MS) + GRACE_MS
 }
 
-type Rpc = { id?: unknown; result?: unknown }
+type Rpc = { id?: unknown; result?: unknown; error?: unknown }
+/** What a line hears when its tool server is killed here: a failure, not the end of one that went, which a call reads
+ *  as the Browser starting (agentBrowser.ts), so the agent would do it again. */
+const KILLED: Rpc = { error: 'killed' }
 
 interface Child {
   process: ToolChild
   /** It answered a line. One that exits after that ended; one that never answered could not start. */
   answered: boolean
+  /** It was asked PROBE. */
+  probed: boolean
   /** It exited, or was ended or killed here: what it says or does after that is nobody's. */
   gone: boolean
-  /** The lines written and not answered yet, by id. Each hears its reply, or null when the child goes first. */
+  /** The id of the last text written to it. */
+  text?: number
+  /** The lines written and not answered yet, by id. Each hears its reply, null when the child goes first, or KILLED. */
   pending: Map<number, (reply: Rpc | null) => void>
 }
 
@@ -73,6 +99,10 @@ interface Call {
 
 interface Server {
   child: Child | null
+  /** Until when texts start no tool server: the last one could not start. */
+  restUntil: number
+  /** A text is written and its answer still awaited: another meanwhile is refused, so two never race in one tab. */
+  texting: boolean
   running: { call: Call; timer: NodeJS.Timeout } | null
   waiting: Call[]
 }
@@ -124,6 +154,57 @@ export class ToolServers {
     })
   }
 
+  /**
+   * A viewer's committed text, inserted on the tab in front where the person pressed (#6424): written at once, like the
+   * window, never behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in,
+   * and the shaper sends keys: no tool server, its refusal, or an image from before `text` that does not know the
+   * method, or another text of the agent still awaited or being cancelled. Any other error, a tool server that goes
+   * first, or one that says nothing in time may have inserted it: `unknown`, given only once no insert of it can start.
+   *
+   * A tool server that has not answered a line yet, just started or started again after it went, may read the text
+   * seconds later, after the keys the person typed next (an Enter before it): the text goes as keys at once, and the
+   * tool server is asked PROBE once, so it has answered by the next text without waiting for a window or a command.
+   */
+  typeText(agentId: string, text: string, at: TextAt, given?: AbortSignal): Promise<TextOutcome> {
+    return new Promise((resolve) => {
+      const server = this.serverOf(agentId)
+      if (server.texting) return resolve('refused')
+      const child = server.child ?? (Date.now() < server.restUntil ? null : this.childOf(agentId, server))
+      if (child && !child.answered && !child.probed) {
+        child.probed = true
+        this.write(child, PROBE, {}, () => {})
+      }
+      if (!child?.answered || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
+      server.texting = true
+      const done = (outcome: TextOutcome) => {
+        server.texting = false
+        resolve(outcome)
+      }
+      // Given up on unanswered, here or by the shaper: a cancel follows the text in its input, which the tool server
+      // takes before anything it awaits (browser-tools-lib.mjs `answer`). Once it answered, no insert of the text can
+      // start, and the keys typed meanwhile go (rfbShaper.ts); one that does not answer is ended first.
+      const giveUp = () => {
+        if (!child.pending.delete(id)) return
+        clearTimeout(timer)
+        const late = setTimeout(() => {
+          this.deps.log(`agent browser ${agentId}: its tool server did not answer a cancel in time; it is started again`)
+          this.kill(server, child)
+        }, CANCEL_MS)
+        this.write(child, 'cancel', { id }, () => {
+          clearTimeout(late)
+          done('unknown')
+        })
+      }
+      const timer = setTimeout(giveUp, TEXT_MS)
+      given?.addEventListener('abort', giveUp, { once: true })
+      const id = child.text = this.write(child, 'text', { text, ...at }, (reply) => {
+        clearTimeout(timer)
+        if (reply?.result === 'typed' || reply?.result === 'refused') done(reply.result)
+        else done((reply?.error as { code?: unknown } | undefined)?.code === METHOD_NOT_FOUND ? 'refused' : 'unknown')
+      })
+    })
+  }
+
   /** Ends the agent's tool server and answers every running and waiting call with `why`. How many it answered. */
   end(agentId: string, why: 'STOPPED' | 'STOPPED_BY_AGENT' | 'ENDED'): number {
     const server = this.servers.get(agentId)
@@ -141,6 +222,7 @@ export class ToolServers {
       call.done({ error: why })
     }
     if (child) {
+      this.cancelText(child)
       // Its input closed, the tool server exits without closing the person's Chrome (browser-tools.mjs).
       child.process.stdin.end()
       this.forget(server, child)
@@ -155,7 +237,7 @@ export class ToolServers {
   private serverOf(agentId: string): Server {
     let server = this.servers.get(agentId)
     if (!server) {
-      server = { child: null, running: null, waiting: [] }
+      server = { child: null, restUntil: 0, texting: false, running: null, waiting: [] }
       this.servers.set(agentId, server)
     }
     return server
@@ -172,7 +254,7 @@ export class ToolServers {
       this.deps.log(`agent browser ${agentId}: its tool server did not start · ${errorKind(error)}`)
       return null
     }
-    const child: Child = { process, answered: false, gone: false, pending: new Map() }
+    const child: Child = { process, answered: false, probed: false, gone: false, pending: new Map() }
     server.child = child
     // A write after the child died fails here; its exit answers what waits.
     process.stdin.on('error', () => {})
@@ -182,6 +264,7 @@ export class ToolServers {
     const exited = () => {
       if (child.gone) return
       this.deps.log(`agent browser ${agentId}: its tool server exited`)
+      if (!child.answered) server.restUntil = Date.now() + TEXT_REST_MS
       this.forget(server, child)
     }
     process.once('exit', exited)
@@ -219,14 +302,25 @@ export class ToolServers {
       timer: setTimeout(() => {
         child.pending.delete(id)
         this.deps.log(`agent browser ${agentId}: ${call.tool} ran past ${limit / 1_000} s; its tool server is started again`)
-        // Hung on Chrome: its input closed and the exec killed, so the next call starts a fresh tool server.
-        child.process.stdin.end()
-        child.process.kill()
-        this.forget(server, child)
+        this.kill(server, child)
         finish({ error: 'TOOL_TIMEOUT' })
       }, limit),
     }
     server.running = running
+  }
+
+  /** Hung on Chrome: its input closed and the exec killed, so the next call or text starts a fresh tool server. */
+  private kill(server: Server, child: Child): void {
+    this.cancelText(child)
+    child.process.stdin.end()
+    child.process.kill()
+    this.forget(server, child, KILLED)
+  }
+
+  /** Ended here with a text still unanswered and not cancelled, the tool server reads its cancel before its input
+   *  ends: one still at it inserts nothing (browser-tools-lib.mjs typeWithin). */
+  private cancelText(child: Child): void {
+    if (child.text !== undefined && child.pending.has(child.text)) this.write(child, 'cancel', { id: child.text }, () => {})
   }
 
   private write(child: Child, method: string, params: Record<string, unknown>, heard: (reply: Rpc | null) => void): number {
@@ -253,11 +347,11 @@ export class ToolServers {
   }
 
   /** The child is no longer the agent's: the next call starts another, and what waited on it hears it went. */
-  private forget(server: Server, child: Child): void {
+  private forget(server: Server, child: Child, reply: Rpc | null = null): void {
     child.gone = true
     server.child = null
     const pending = [...child.pending.values()]
     child.pending.clear()
-    for (const heard of pending) heard(null)
+    for (const heard of pending) heard(reply)
   }
 }

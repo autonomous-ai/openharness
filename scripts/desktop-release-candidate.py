@@ -70,7 +70,6 @@ BUILD_INPUTS = {
     # macOS: upload-desktop.sh's hash (sha256_of), which it sources.
     'cli/scripts/lib/gcs.sh': 'blob',
     WORKFLOW: 'blob',
-    'mobile/pubspec.lock': None,  # included when present in the shared pub-cache key
     '.gitattributes': None,
     '.gitignore': None,
     '.gitmodules': None,

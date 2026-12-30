@@ -136,7 +136,6 @@ jobs:
             /.github/actions/
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
-            /mobile/pubspec.lock
             /scripts/gcs_put_once.py
             /scripts/gcs_manifest.py
             /cli/scripts/lib/gcs.sh
@@ -145,6 +144,7 @@ jobs:
       - uses: ./.github/actions/desktop-flutter
         with:
           version: ${{ needs.prepare.outputs.flutter_version }}
+          restore-cache: 'false'
 
       - uses: ./.github/actions/macos-signing
         with:
@@ -232,7 +232,11 @@ jobs:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
         run: |
           set -euo pipefail
-          [[ "$PREFIX" =~ ^harness/desktop-internal/[0-9a-f]{32}$ ]]
+          # An if: a Mac's own bash goes on past a bare [[ ]] that is false.
+          if [[ ! "$PREFIX" =~ ^harness/desktop-internal/[0-9a-f]{32}$ ]]; then
+            echo "::error::the prefix is not an internal build's; nothing was removed"
+            exit 1
+          fi
           if [[ "$BUILD_OUTCOME" = success ]]; then
             gcloud storage rm --recursive "gs://${GCS_BUCKET}/${PREFIX}/"
           else

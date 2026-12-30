@@ -2248,7 +2248,7 @@ describe('a message\'s pictures in its writer', () => {
     const refused = terminalActionNotStarted('terminal lease refused')
     const p = picturePane(files, '/review hi', { before: (typed) => typed === `'${files[1]}'` ? refused : undefined })
     const typed = vi.spyOn(p.left, 'typed')
-    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_not_taken'))
     expect(p.steps).toEqual(['paste /review hi', pasted[0]])
     expect(typed.mock.calls.map(([, text, as]) => [text, as?.partial])).toEqual([['/review hi[Image #]', true]])
   })

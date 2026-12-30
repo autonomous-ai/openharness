@@ -154,7 +154,7 @@ jobs:
         with:
           # The runtime pin, the root .node-version.
           node-version-file: .node-version
-          cache: npm
+          cache: ${{ !inputs.release && 'npm' || '' }}
           cache-dependency-path: cli/package-lock.json
       # The pinned ConPTY payload (pty/scripts/fetch-conpty.ps1): its hash is checked on every run.
       - name: Fetch ConPTY payload

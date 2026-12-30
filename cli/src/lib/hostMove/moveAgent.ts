@@ -54,7 +54,8 @@ export const MOVE_STOP_TIMEOUT_MS = 10_000
 export const MOVE_STEP_TIMEOUT_MS = 5_000
 /** What the conversation's repair leaves of its step's bound: a chunk read and the flushes after it. */
 const MOVE_PREPARE_MARGIN_MS = 1_000
-/** The old pane's relaunch: a restart's resume attempt and its fresh retry, each with its own wait for the engine. */
+/** The old pane's relaunch: a restart's resume attempt and its fresh retry, each with its own wait for the engine. Not
+ *  both after a resume that had to be sent again: an engine that comes later is discovery's. */
 export const MOVE_RELAUNCH_TIMEOUT_MS = 20_000
 
 /** `cancelled`: the move stopped because the agent was taken or used (a Stop, a delete, a replacement, input as the move

@@ -228,6 +228,8 @@ export class RelayGateway implements GatewayPort {
   onDirectDeviceRevoked?: (fingerprint: string) => void
   /** A peer linked here over the remote password (after it is trusted and, for a machine, pinned back). */
   onPeerLinked?: (peer: LinkedPeer) => void
+  /** A key paired here by a code, which says no more than the key. */
+  onLinkedByCode?: (identityPub: string) => void
   /** A person unpaired this identity here (not the trust group removing it). */
   onUnpaired?: (identityPub: string) => void
   /** A hello signed by a key not paired here: the account's device key log may name it (manager.ts
@@ -261,7 +263,10 @@ export class RelayGateway implements GatewayPort {
       sendUser: (frame) => this.user(frame),
       isConnected: () => this.connected(),
       isConnectionAvailable: connId => this.directDeviceSinks.has(connId) || this.connected(),
-      onIdentityPaired: (connId, pub) => { if (this.directDeviceSinks.has(connId)) this.directDevicePins.set(connId, pub) },
+      onIdentityPaired: (connId, pub) => {
+        if (this.directDeviceSinks.has(connId)) this.directDevicePins.set(connId, pub)
+        this.onLinkedByCode?.(pub)
+      },
       onIdentityRevoked: identity => { this.deviceUnpaired(identity); this.onDirectDeviceRevoked?.(fingerprint(b64d(identity))) },
       onSessionOpened: (connId, role, identity) => {
         // A new session counts from the start again: a counter kept from the last one would pin its streams.

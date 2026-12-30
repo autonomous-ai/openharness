@@ -493,7 +493,7 @@ describe('a rolled-back version', () => {
   })
 
   it('is never staged again by the background updater, which says so once and waits for a newer build', async () => {
-    // A release says the version it is published as (scripts/upload-cli.sh checks it; so does the canary).
+    // A release says the version it is published as (scripts/bundle-cli.sh checks it; so does the canary).
     const cli = Buffer.from('#!/usr/bin/env node\nconsole.log("9.9.10")\n')
     const notify = Buffer.from('export {}\n')
     const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')

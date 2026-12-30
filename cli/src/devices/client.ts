@@ -69,8 +69,8 @@ export interface DialWatchDeps extends Pick<DevicesClientDeps, 'port' | 'dataDir
   /** The Harness Device app writes on it `{"writes":true}` first, as it answers each write and enter line the watch
    *  prints, then a `{"front":"<bundle id or exe name>"}` line each time the app in front changes,
    *  a `{"tab":{"app","tty"}}` line each time the selected tab of a tab app in front does, a `{"thread":"<title>"}`
-   *  line each time the title of ChatGPT's window in front does, a `{"muted":<bool>}` line each time its Sound item is
-   *  clicked, a `{"voiceLang":"<code>"}` line each time a Voice language item is, a `{"notify":"full"|"you"}` line
+   *  line each time the title of ChatGPT's window in front does, a `{"locked":<bool>}` line first and each time the
+   *  computer locks or unlocks, a `{"muted":<bool>}` line each time its Sound item is clicked, a `{"voiceLang":"<code>"}` line each time a Voice language item is, a `{"notify":"full"|"you"}` line
    *  each time a Notifications item is, and a `{"wrote":{"id","ok"}}` line each time it ran, or refused, a write or
    *  enter line the watch printed. */
   stdin: {
@@ -83,9 +83,10 @@ export interface DialWatchDeps extends Pick<DevicesClientDeps, 'port' | 'dataDir
   /** stderr: stdout carries only the app's NDJSON. */
   printError(line: string): void
   /** Tells the devices' own listener which app is in front, which tab is selected in it, which ChatGPT thread is
-   *  open, or how Harness Device answered a write: true when it took it. `tellDevices` by default. */
+   *  open, that the computer locked or unlocked, or how Harness Device answered a write: true when it took it.
+   *  `tellDevices` by default. */
   tell?: (message: { type: 'front'; app: string } | { type: 'tab'; app: string; tty: string } | { type: 'thread'; title: string }
-    | { type: 'wrote'; id: string; ok: boolean }) => Promise<boolean>
+    | { type: 'lock' } | { type: 'unlock' } | { type: 'wrote'; id: string; ok: boolean }) => Promise<boolean>
   /** Opens the devices' stream of the tabs a swipe or a tap selects, handing on each chunk until it ends or [signal]
    *  aborts: true when it had opened. One asked with `standby` opens only while no other watch holds it.
    *  `streamDevices` by default. */
@@ -108,6 +109,8 @@ const FRONT_LINE_MAX = 1024
 // one kept alive. Counted from each answer, the listener has heard the tell before by then: a burst of changes (focus
 // following the mouse) stays within its ten, and the newest is not the one refused.
 const TELL_GAP_MS = 100
+// The listener takes one lock and one unlock in any second on a connection.
+const LOCK_GAP_MS = 1_000
 // tellDevices' own bound, held by the watch too, so an app that quits waits no longer on a listener that does not answer.
 const QUIT_TELL_MS = 2_000
 // A select on the devices' stream is `{"app","tty"}`, and a tap's `"raise":true` too, under 70 bytes: a longer line is none.
@@ -247,6 +250,28 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
         }, TELL_GAP_MS)
       })
     }
+    // Whether the computer is locked, the last state the listener took, and whether it is owed to a new devices process, as
+    // the app in front is. In a slot of its own: one tell at a time with a gap after each, the newest last.
+    let locked: boolean | undefined, lockTold: boolean | undefined, lockOwed = false, lockTelling = false
+    let lockGap: ReturnType<typeof setTimeout> | undefined
+    const tellLock = (again = false): void => {
+      if (settled || lockTelling || lockGap || locked === undefined || (locked === lockTold && !lockOwed)) return
+      const state = locked
+      lockTelling = true
+      lockOwed = false
+      void tell({ type: state ? 'lock' : 'unlock' }).then(taken => {
+        lockTelling = false
+        if (settled) return
+        // One not taken may still have been heard, its answer lost: what the devices hold is not known.
+        lockTold = taken ? state : undefined
+        lockGap = setTimeout(() => {
+          lockGap = undefined
+          if (locked !== state || lockOwed) tellLock()
+          // Tried once more only: a dial left lit all night is what a lost lock costs.
+          else if (!taken && !again) tellLock(true)
+        }, LOCK_GAP_MS)
+      })
+    }
     // The devices' stream of selects, open or opening, and when it is opened again. Without a socket path (a data folder
     // and a home both too long) there is nothing to open, and nothing is retried. On Windows there is no socket, and the
     // pipe's record may appear at any time: the stream is tried and retried as on Unix.
@@ -384,6 +409,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       clearTimeout(gap)
       clearTimeout(tabGap)
       clearTimeout(threadGap)
+      clearTimeout(lockGap)
       clearTimeout(reopen)
       sound.stop()
       voice.stop()
@@ -412,7 +438,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     deps.stdin.on('close', quit)
     deps.stdin.on('data', lines(FRONT_LINE_MAX, line => {
       if (settled) return
-      let value: { front?: unknown; tab?: unknown; thread?: unknown; muted?: unknown; voiceLang?: unknown; notify?: unknown; wrote?: unknown; writes?: unknown } | null
+      let value: { front?: unknown; tab?: unknown; thread?: unknown; locked?: unknown; muted?: unknown; voiceLang?: unknown; notify?: unknown; wrote?: unknown; writes?: unknown } | null
       try { value = JSON.parse(line) } catch { return }
       // Harness Device's first line, `writes` alone, taken once: a stream already open without it is let go, and opened
       // again saying it on its usual wait.
@@ -421,6 +447,11 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
         writes = true
         stream?.abort()
         return
+      }
+      // The computer locked or unlocked, held to the same: exactly one boolean `locked`, alone.
+      if (typeof value?.locked === 'boolean' && Object.keys(value).length === 1) {
+        locked = value.locked
+        return tellLock()
       }
       // The Sound item's click: exactly one boolean `muted`, so no other line, nor a key beside it, changes the dial.
       if (typeof value?.muted === 'boolean' && Object.keys(value).length === 1) return sound.change(value.muted)
@@ -484,6 +515,8 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
         if (attached) {
           owed = true
           tellFront()
+          lockOwed = true
+          tellLock()
           // A new devices process may come with the dial: its stream is opened now, not after the wait.
           streamWait = STREAM_RETRY_MS
           openStream()

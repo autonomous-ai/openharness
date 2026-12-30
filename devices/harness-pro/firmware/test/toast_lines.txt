@@ -110,3 +110,4 @@ Rex: turn on Remote Control
 On WWWWWWWWWWW…
 Not changed: WWWWWWWWWWW… is busy.
 Could not change it.
+Voice not sent. Say it again.
