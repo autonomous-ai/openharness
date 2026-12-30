@@ -372,6 +372,48 @@ it('an answer, or an order, before a wish for quiet still goes, and nothing come
   expect(devices.sends).toMatchObject([{ agentId: d!.agent }])
   expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
 })
+// "Quiet for an hour." was all they heard, whatever they had asked in the same breath (2026-12-31).
+describe('what they ask beside a wish for quiet is answered', () => {
+  const EIGHT = '<say>[calm] Eight came in. Shall I ask for the names?</say>'
+  it.each(['How many boats came in? Whisper.', 'whisper, how many boats came in?', 'How many boats came in? quiet', 'Mấy chuyến vào rồi? Im lặng.'])('"%s": one bare word is no wish, and the talk goes on', async (words) => {
+    mind = () => (words.startsWith('M') ? '<say>[calm] Có tám chuyến rồi.</say>' : EIGHT)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toMatch(/^(?:Eight came in\.|Có tám chuyến rồi\.)/)
+    expect(devices.clips.at(-1)).not.toHaveProperty('ends')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+    expect(asked.at(-1)).toContain(words)
+  })
+  it.each(['How many boats came in? Be quiet for an hour.', 'Please stay quiet for the next hour, I have a client here. How many boats came in?'])('"%s": it is answered, and then it is quiet', async (words) => {
+    mind = () => EIGHT
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe('Eight came in. Quiet for an hour.')
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+    expect(asked.at(-1)).not.toMatch(/They said: "[^"]*quiet/)
+    talk.line({ pro: true, quiet: true }); talk.line({ over: 'end' })
+    const clips = devices.clips.length
+    waits('Button edges'); talk.changed(); await pass(50 * 60_000)
+    expect(devices.clips).toHaveLength(clips)
+  })
+  it('nothing private is said for that', async () => {
+    mind = () => '<say>[calm] The payment firm charged you twice in December.</say>'
+    talk.line({ touch: 'talk' })
+    expect(await say('What did the payment firm say? I have a client here.')).toBe("I'll keep that private while I'm quiet. Quiet for an hour.")
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+  })
+  it('where the model has no answer it is quiet all the same', async () => {
+    mind = () => Promise.reject(new SessionFailed('timeout', true))
+    talk.line({ touch: 'talk' })
+    void say('How many boats came in? Be quiet for an hour.'); await pass(60_000)
+    expect(last()).toMatch(/Quiet for an hour\.$/)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true, quiet: expect.any(String) })
+  })
+  it('where it takes long they hear that, and then both', async () => {
+    mind = async () => { await new Promise((done) => { setTimeout(done, 6_000) }); return EIGHT }
+    talk.line({ touch: 'talk' })
+    void say('How many boats came in? Be quiet for an hour.'); await pass(20_000)
+    expect(last()).toMatch(/Eight came in\. Quiet for an hour\.$/)
+  })
+})
 describe('with somebody there, nothing but what became of their word and the quiet is said', () => {
   const PRIVATE = '<say>[calm] The payment firm charged you twice in December. Shall I have Mail check the whole year?</say>'
   const ends = (said: string): void => {
