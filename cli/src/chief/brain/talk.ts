@@ -791,7 +791,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })
-  talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, shutAt: 0 }
+  talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, hush: 0, shutAt: 0 }
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
   talk.readOn()
@@ -1013,15 +1013,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
-        // Opened again, here or at another computer: the time their wish for quiet set as "not now" is over with it, here and for what
-        // Chief had asked as they wished it (that line comes to every computer).
+        // Opened again, here or at another computer: the time their wish for quiet set is over with it, also for what Chief had asked
+        // as they wished it (that line comes to every computer). A time they named themselves stands.
         if (talk.pro?.quiet && !line.quiet) {
           talk.hushed = undefined
-          const hush = talk.begun.until, at = talk.now()
-          if (hush > at) {
-            talk.begun.until = 0
-            for (const [id, one] of talk.begun.raised) if (one.isTheirs && one.due === hush) talk.begun.raised.set(id, { ...one, due: at })
-          }
+          const hush = talk.begun.hush, at = talk.now()
+          talk.begun.hush = 0
+          if (hush > at) for (const [id, one] of talk.begun.raised) if (one.isTheirs && one.due === hush) talk.begun.raised.set(id, { ...one, due: at })
         }
         talk.pro = { pro: line.pro, quiet: line.quiet }
         if (!line.pro || line.quiet) {

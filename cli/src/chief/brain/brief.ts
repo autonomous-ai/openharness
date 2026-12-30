@@ -73,6 +73,9 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** [busy] is the time their wish for quiet set, not one they named: opened again at any computer, it is over. An older Harness
+   *  reads it as any [busy]. */
+  hush?: true
   /** They asked for an idea, and there was no other: the Chief that thinks, on whichever computer, comes with one. */
   wished?: true
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the

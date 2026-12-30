@@ -100,7 +100,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     // They were there to hear it. "Later" is until then, for these as for any other.
     // A line of before it had a time says `true`: an hour, as it was then.
     const until = (one.busy as unknown) === true ? at + BUSY_MS : Date.parse(one.busy ?? '')
-    if (until > talk.begun.until) talk.begun.until = until
+    if (one.hush) { if (until > talk.begun.hush) talk.begun.hush = until } else if (until > talk.begun.until) talk.begun.until = until
     for (const id of talk.opened) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isMissed: undefined, ...(until && { due: until, isTheirs: true }) })
     talk.opened = []
   }
@@ -156,7 +156,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** When they were told of it; not where they put an idea off since, and it has come back. */
   const toldOf = (id: string): Raised | undefined => { const was = talk.begun.raised.get(id), d = talk.decisions.get(id); return was && d && isIdea(d) && d.brought === 'them' && was.at < Date.parse(d.w ?? '') ? undefined : was }
   /** The idea that may come by itself now: once nothing else waits, one in a talk, and none that they were told of already. */
-  const nextIdea = (): Decision | undefined => (talk.talking?.hadIdea || talk.waits().length || talk.begun.until > talk.now() ? undefined : talk.decisions.open().find((d) => isIdea(d) && !toldOf(d.id)))
+  const nextIdea = (): Decision | undefined => (talk.talking?.hadIdea || talk.waits().length || Math.max(talk.begun.until, talk.begun.hush) > talk.now() ? undefined : talk.decisions.open().find((d) => isIdea(d) && !toldOf(d.id)))
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
