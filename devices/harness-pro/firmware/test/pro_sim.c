@@ -76,6 +76,7 @@ static void fail(const char *why)
 static struct { uint8_t *frame[256]; size_t len[256]; int n; } g_tx;
 static bool g_drawn;   // pro_app_take_scene drew since the last answer
 static ht_scene_t g_scene;   // the last scene drawn: what `screen` and `png` read
+static uint32_t g_scene_ms;   // when that was
 
 // ---- the hello task: a thread under a strict handoff ---------------------------------------------------------
 
@@ -490,6 +491,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 {
     (void)prev;
     g_scene = *next;
+    g_scene_ms = (uint32_t)g_now_ms;
     g_drawn = true;
     if (pushed_px) *pushed_px = 1;
     return 0;
@@ -747,7 +749,7 @@ static void put_keys(const pod_ui_t *u)
             first = false;
             put_str(hit->id, sizeof hit->id);
             fprintf(g_out, ":{\"look\":\"%s\",\"lamp\":%d,\"in\":%d,\"figure\":%s,\"works\":%s,\"dim\":%s,\"shows\":\"%s\"}", LOOK[k.look], k.lamp, k.in,
-                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false", a ? SHOWS[ph_key_shows(&u->model, a, (uint32_t)g_now_ms)] : "");
+                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false", a ? SHOWS[ph_key_shows(&u->model, a, g_scene_ms)] : "");
         }
     }
     fputc('}', g_out);
