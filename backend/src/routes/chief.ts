@@ -25,8 +25,8 @@ import { finished } from 'node:stream/promises'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
-  askModel, askVoice, CHIEF_MODEL, chiefRelayConfigured, drop, MODEL_PATHS, modelRequest, openWait, refusalOf, tokensOf, usageReader,
-  wordRequest, type Refusal,
+  askModel, askVoice, CHIEF_MODEL, chiefRelayConfigured, drop, eventsOf, formatHeaders, MODEL_PATHS, modelRequest, mostOf, openWait, refusalOf,
+  tokensOf, usageReader, wholeOf, wordRequest, type Passing, type Refusal,
 } from '../lib/chiefRelay.js'
 import {
   CHARACTERS_A_DAY, MODEL_AT_ONCE, openRoom, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY, type Room,
@@ -129,10 +129,13 @@ function refuse(reply: FastifyReply, status: number, type: string, message: stri
 }
 
 const DID_NOT_ANSWER = 'Chief\'s model did not answer.'
+/** The end of a stream that failed after it began. */
+const FAILED = `event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: DID_NOT_ANSWER } })}\n\n`
+/** The words Claude Code knows a full conversation by, so that Chief begins a new one. */
+const TOO_LONG = 'prompt is too long'
 /** What a refusal of the relay's is to Claude Code. Never a 401 or 403, which would send it for a new token over a key of ours. */
 const REFUSED: Record<Refusal, (reply: FastifyReply) => FastifyReply> = {
-  // The words Claude Code knows a full conversation by, so that Chief begins a new one.
-  too_long: (reply) => refuse(reply, 400, 'invalid_request_error', 'prompt is too long'),
+  too_long: (reply) => refuse(reply, 400, 'invalid_request_error', TOO_LONG),
   invalid: (reply) => refuse(reply, 400, 'invalid_request_error', 'Chief\'s model could not take that request.'),
   busy: (reply) => refuse(reply, 529, 'overloaded_error', 'Chief\'s model is busy.', { retryAfter: 2 }),
   key: (reply) => refuse(reply, 502, 'api_error', DID_NOT_ANSWER, { again: false }),
@@ -141,6 +144,21 @@ const REFUSED: Record<Refusal, (reply: FastifyReply) => FastifyReply> = {
 
 const WORD_URL = `/api/chief${MODEL_PATHS.word}`
 const whatOf = (req: FastifyRequest): 'model' | 'word' => (req.routeOptions.url === WORD_URL ? 'word' : 'model')
+
+/**
+ * A request as it goes on, or why it does not. What it was read as goes with this function's end, and is not to be named where the relay is
+ * waited for: small things take up to twenty times their letters in memory, and an answer may take minutes. Nor is what goes on longer
+ * than what may come: a number can be written longer than it was sent.
+ */
+function written(req: FastifyRequest): { sent: Uint8Array<ArrayBuffer>; stream: boolean; most: number } | { why: string } {
+  const body = req.body as Record<string, unknown> | null | undefined, what = whatOf(req)
+  req.body = undefined
+  if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return { why: 'A request needs its messages.' }
+  const text = what === 'word' ? wordRequest(body) : modelRequest(body)
+  if (text === null) return { why: 'Chief\'s model takes words and the caller\'s own tools.' }
+  const sent = new TextEncoder().encode(text)
+  return sent.length > MODEL_MAX_BYTES ? { why: TOO_LONG } : { sent, stream: what === 'model' && body.stream === true, most: mostOf(what, sent, body) }
+}
 
 /** What Claude Code calls, under `ANTHROPIC_BASE_URL` = <backend>/api/chief, and Chief's own process: everything here takes Chief's
  *  token alone. */
@@ -175,17 +193,13 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
   // One word (for whom something was said, what a second reader takes an answer for, whether notes bear a sentence out) has its place, its
   // room and its share of the day among the answers.
   for (const path of Object.values(MODEL_PATHS)) app.post(`/api/chief${path}`, { bodyLimit: MODEL_MAX_BYTES, onRequest: place, preParsing: counted }, async (req, reply) => {
-    const userId = req.user!.sub, what = whatOf(req)
-    const body = req.body as Record<string, unknown> | null | undefined
-    if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return refuse(reply, 400, 'invalid_request_error', 'A request needs its messages.')
-    const sent = what === 'word' ? wordRequest(body) : modelRequest(body)
-    if (sent === null) return refuse(reply, 400, 'invalid_request_error', 'Chief\'s model takes words and the caller\'s own tools.')
-    // It can be megabytes: held as it is sent, and not a second time as it was read, for the minutes an answer may take.
-    req.body = undefined
+    const userId = req.user!.sub, what = whatOf(req), asked = written(req)
+    if ('why' in asked) return refuse(reply, 400, 'invalid_request_error', asked.why)
+    const { sent, stream, most } = asked
+    if (!rooms.get(req)!.reach(sent.length)) return noRoom(req, reply)
     let settle
     try {
-      // About four letters to a token, until the relay says what it was.
-      settle = await takeToday('tokens', userId, Math.ceil(sent.length / 4), TOKENS_A_DAY)
+      settle = await takeToday('tokens', userId, most, TOKENS_A_DAY)
     } catch (err) {
       logger.error('chief: the day\'s count could not be read', undefined, { user: userId, what, error: err instanceof Error ? err.name : 'unknown' })
       return refuse(reply, 503, 'api_error', DID_NOT_ANSWER)
@@ -193,18 +207,18 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
     if (!settle) {
       return refuse(reply, 429, 'rate_limit_error', 'Chief has read all it can today. It starts again at midnight UTC.', { retryAfter: secondsLeftToday(), again: false })
     }
-    const stream = what === 'model' && body.stream === true
     const usage = usageReader(stream)
     const took = await relayed(req, reply, {
       what, waits: MODEL_WAITS, type: stream ? 'text/event-stream' : 'application/json',
-      ask: (signal) => askModel(what, sent, formatHeaders(req), signal),
+      ask: (signal) => askModel(what, sent, formatHeaders(req.headers), signal),
+      passing: stream ? eventsOf() : wholeOf(what), failed: stream ? FAILED : undefined,
       heard: (piece) => { usage.read(piece) },
       refused: async (answer) => { REFUSED[answer ? await refusalOf(answer) : 'down'](reply) },
       used: () => ({ ...usage.used() }),
     })
     const used = usage.used()
     if (!took) await settle(0)
-    // An answer that did not say what it used stands at what was taken for it.
+    // An answer that did not say what it used, or was left before it did, stands at the most it may have come to.
     else if (used) await settle(tokensOf(used))
     return reply
   })
@@ -251,20 +265,17 @@ const noRoom = (req: FastifyRequest, reply: FastifyReply): FastifyReply => {
   return refuse(reply, NO_ROOM, 'overloaded_error', 'Harness is busy.', { retryAfter: 2 })
 }
 
-/** The format's own headers, which say how the request is to be read: nothing else of the caller's goes to the relay. */
-function formatHeaders(req: FastifyRequest): Record<string, string> {
-  return Object.fromEntries(['anthropic-version', 'anthropic-beta'].flatMap((name) => {
-    const value = req.headers[name]
-    return typeof value === 'string' && value.length <= 2_000 ? [[name, value]] : []
-  }))
-}
-
 interface Relayed {
   what: 'model' | 'word' | 'speech'
   waits: Parameters<typeof openWait>[1]
   /** What a real answer says it is: a proxy's page, with its own 200, is none. */
   type: string
   ask(signal: AbortSignal): Promise<Response>
+  /** What goes on of the answer: all of it unless this says less. */
+  passing?: Passing
+  /** What a caller that has some of an answer hears when the rest failed; without it the connection breaks off. */
+  failed?: string
+  /** Hears what goes on. */
   heard?(piece: Uint8Array): void
   /** Answers the caller when the relay did not: with its refusal, or without one when it was not reached. */
   refused(answer?: Response): void | Promise<void>
@@ -276,7 +287,7 @@ interface Relayed {
  * the request, so nothing was used. A caller that left, or a wait that ran out, after it was sent is not that: the relay
  * was at work on it.
  */
-async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, type, ask, heard, refused, used }: Relayed): Promise<boolean> {
+async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, type, ask, passing, failed, heard, refused, used }: Relayed): Promise<boolean> {
   const wait = openWait(reply.raw, waits)
   const began = performance.now()
   const since = () => Math.round(performance.now() - began)
@@ -300,7 +311,8 @@ async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, 
       if (answer.ok) await drop(answer, undefined)
       await refused(answer.ok ? undefined : answer)
       over('refused', status)
-      return false
+      // A 200 of another kind may have cost as much as any answer: what was taken for it stands.
+      return answer.ok
     }
     // The first of it before any status: an answer that breaks off with nothing said is still refused as one.
     pieces = answer.body[Symbol.asyncIterator]()
@@ -314,23 +326,38 @@ async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, 
   }
 
   firstMs = since()
-  const out = new PassThrough()
-  // `no-transform` and nginx's own header: an event is of use when it is made, not when a buffer is full.
-  reply.code(200).header('content-type', type).header('cache-control', 'no-store, no-transform').header('x-accel-buffering', 'no').send(out)
+  // Begun with the first of the answer that goes on: until then what failed is still refused as such.
+  let out: PassThrough | undefined
+  const goOn = async (some: Uint8Array): Promise<void> => {
+    if (!some.length) return
+    heard?.(some)
+    // `no-transform` and nginx's own header: an event is of use when it is made, not when a buffer is full.
+    if (!out) reply.code(200).header('content-type', type).header('cache-control', 'no-store, no-transform').header('x-accel-buffering', 'no').send(out = new PassThrough())
+    if (!out.write(some)) await once(out, 'drain', { signal: wait.signal })
+  }
+  let outcome = 'failed'
   try {
     for (; !piece.done; piece = await pieces.next()) {
       wait.heard()
       bytes += piece.value.length
-      heard?.(piece.value)
-      if (!out.write(piece.value)) await once(out, 'drain', { signal: wait.signal })
+      await goOn(passing ? passing.read(piece.value) : piece.value)
+      // Not one piece more is waited for.
+      if (passing?.failed) break
     }
-    out.end()
-    over('ok')
+    if (passing && !passing.failed) await goOn(passing.end())
+    if (out && (!passing || passing.whole)) outcome = 'ok'
+    else if (!passing?.failed) outcome = 'cut'
   } catch {
-    // Broken off, as it was: an end would say that this is all of it. Claude Code then asks for the answer again; the
-    // format's own error event makes it give up the stream instead (measured on 2.1.358).
-    out.destroy()
-    over(wait.ended() ?? 'cut')
+    outcome = passing?.whole ? 'ok' : wait.ended() ?? 'cut'
   }
+  over(outcome)
+  // It may still be at work on what nobody reads.
+  if (outcome === 'failed') void pieces.return?.()?.catch(() => { /* it was gone already */ })
+  if (outcome === 'ok') out!.end()
+  else if (!out) { if (outcome !== 'gone') await refused() }
+  else if (outcome === 'failed' && failed) out.end(failed)
+  // Broken off, as it was: an end would say that this is all of it. Claude Code then asks for the answer again; the
+  // format's own error event makes it give up the stream instead (measured on 2.1.358).
+  else out.destroy()
   return true
 }

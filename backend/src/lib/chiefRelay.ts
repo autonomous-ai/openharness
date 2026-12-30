@@ -1,4 +1,4 @@
-import type { ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { StringDecoder } from 'node:string_decoder'
 import { env } from '../config/env.js'
 
@@ -21,41 +21,135 @@ export const chiefRelayConfigured = (): boolean => !!env.CHIEF_RELAY_URL && !!en
 
 const relay = (path: string): string => `${env.CHIEF_RELAY_URL.replace(/\/+$/, '')}${path}`
 
-/** The format's fields that say how to answer. Any other stays here: a relay may take one as an order to itself, such as a
- *  server to call or an address to send to, and in `metadata` Claude Code names the computer and the session. */
-const FIELDS = ['max_tokens', 'messages', 'output_config', 'context_management', 'stop_sequences', 'stream', 'system', 'temperature', 'thinking', 'tool_choice', 'tools', 'top_k', 'top_p']
-/** What Chief's conversations are made of. A picture or a document may be an address, which whoever answers would fetch. */
-const CONTENT = new Set(['text', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result'])
-
-type Part = { type?: unknown; content?: unknown } | null | undefined
-const isWords = (content: unknown): boolean => content === undefined || typeof content === 'string'
-  || (Array.isArray(content) && content.every((part: Part) => CONTENT.has(part?.type as string) && isWords(part!.content)))
-/** One of the caller's own: any other kind is a thing the relay would do by itself. */
-const isTheirTool = (tool: Part): boolean => typeof tool === 'object' && tool !== null && (tool.type === undefined || tool.type === 'custom')
-
-/** A request as the relay gets it, of the model that is ours to choose, whatever was named. Null for one that Chief makes none of. */
-export function modelRequest(body: Record<string, unknown>): string | null {
-  const { messages, system, tools } = body
-  if (!Array.isArray(messages) || !messages.every((message: Part) => message && isWords(message.content)) || !isWords(system)) return null
-  if (tools !== undefined && !(Array.isArray(tools) && tools.every(isTheirTool))) return null
-  return JSON.stringify({ model: CHIEF_MODEL, ...Object.fromEntries(FIELDS.map((field) => [field, body[field]])) })
+/**
+ * What may go on, and nothing else. A relay may take a field as an order to itself (a server to call, an address to fetch or to send to), and a
+ * picture or a document may be an address too, so every thing of a request is made anew from the fields that are named here, each of its own
+ * kind: what a newer Claude Code adds stays here, and what is of another kind makes the request none that Chief makes.
+ */
+class NotOurs extends Error {}
+type Check = (value: unknown) => unknown
+const not = (): never => { throw new NotOurs() }
+const words: Check = (value) => (typeof value === 'string' ? value : not())
+const amount: Check = (value) => (Number.isFinite(value) ? value : not())
+const count: Check = (value) => (Number.isSafeInteger(value) && (value as number) > 0 ? value : not())
+const yesOrNo: Check = (value) => (typeof value === 'boolean' ? value : not())
+const one = (...of: string[]): Check => (value) => (of.includes(value as string) ? value : not())
+const each = (check: Check): Check => (value) => (Array.isArray(value) ? value.map((item) => check(item)) : not())
+const wordsOr = (check: Check): Check => (value) => (typeof value === 'string' ? value : check(value))
+/** What may be named as nothing, and stays so. */
+const orNull = (check: Check): Check => (value) => (value === undefined || value === null ? null : check(value))
+/** What is ours to say, whatever stands there. */
+const always = (ours: unknown): Check => () => ours
+const isThing = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** A thing with the fields it [must] have, and those it [may]. */
+const thing = (must: Record<string, Check>, may: Record<string, Check> = {}): Check => (value) => {
+  if (!isThing(value)) return not()
+  const made: Record<string, unknown> = {}
+  for (const name in must) made[name] = must[name]!(value[name])
+  for (const name in may) if (value[name] !== undefined && value[name] !== null) made[name] = may[name]!(value[name])
+  return made
 }
+
+/** Deeper than anything is nested that is said here, and far from where writing it as JSON runs out of stack. */
+const DEEPEST = 100
+/** Anything there is, nested no deeper than that, each of its names and what stands there as [field] has them. */
+const anything = (field?: (name: string, inner: unknown) => void): Check => (value) => {
+  const look = (at: unknown, left: number): void => {
+    if (typeof at !== 'object' || at === null) return
+    if (!left) not()
+    if (Array.isArray(at)) for (const inner of at) look(inner, left - 1)
+    else for (const name in at) {
+      const inner = (at as Record<string, unknown>)[name]
+      field?.(name, inner)
+      look(inner, left - 1)
+    }
+  }
+  if (value === undefined) not()
+  look(value, DEEPEST)
+  return value
+}
+/** What the model gave a tool: read by nobody but the tool, whatever it says, and at times no thing at all. */
+const given = anything()
+/** Whoever reads the form of what a tool takes follows what it points to, which may only be itself. `id` is `$id` in the older rules, and
+ *  as good a name for a field of the tool's own. */
+const isInside = (name: string, inner: unknown): boolean => {
+  if (name === '$schema') return typeof inner === 'string' && /^https?:\/\/json-schema\.org\//.test(inner)
+  if (!/^(?:\$(?:ref|dynamicRef|recursiveRef|id)|id)$/.test(name) || (name === 'id' && typeof inner !== 'string')) return true
+  return typeof inner === 'string' && inner.startsWith('#')
+}
+const pointsInside = anything((name, inner) => { if (!isInside(name, inner)) not() })
+const form: Check = (value) => (isThing(value) ? pointsInside(value) : not())
+
+const CACHED = { cache_control: thing({ type: one('ephemeral') }, { ttl: words }) }
+const TEXT = thing({ type: one('text'), text: words }, CACHED)
+/** What Chief's conversations are made of. */
+const PARTS: Record<string, Check> = {
+  text: TEXT,
+  // A relay's model need not sign what it thought.
+  thinking: thing({ type: words, thinking: words }, { signature: words }),
+  redacted_thinking: thing({ type: words, data: words }),
+  tool_use: thing({ type: words, id: words, name: words, input: given }, CACHED),
+  tool_result: thing({ type: words, tool_use_id: words }, { content: wordsOr(each(TEXT)), is_error: yesOrNo, ...CACHED }),
+}
+/** A thing of one of the [kinds], as its `type` names it. */
+const kindOf = (kinds: Record<string, Check>): Check => (value) =>
+  (isThing(value) && typeof value.type === 'string' && Object.hasOwn(kinds, value.type) ? kinds[value.type]!(value) : not())
+const part = kindOf(PARTS)
+const ROLE = one('user', 'assistant', 'system')
+
+/** Of the format's fields those that say how to answer. In `metadata` Claude Code names the computer and the session. */
+const REQUEST = thing({ messages: each(thing({ role: ROLE, content: wordsOr(each(part)) })) }, {
+  system: wordsOr(each(TEXT)),
+  max_tokens: count, temperature: amount, top_k: amount, top_p: amount, stop_sequences: each(words),
+  thinking: thing({ type: one('enabled', 'disabled', 'adaptive') }, { budget_tokens: amount }),
+  output_config: thing({}, { effort: words }),
+  // One of the caller's own: any other kind is a thing the relay would do by itself.
+  tools: each(thing({ name: words, input_schema: form }, { type: one('custom'), description: words, ...CACHED })),
+  tool_choice: thing({ type: one('auto', 'any', 'none', 'tool') }, { name: words, disable_parallel_tool_use: yesOrNo }),
+})
+const WORD_REQUEST = thing({ messages: each(thing({ role: ROLE, content: words })) })
+
+/** [body] as [check] makes it anew, with [ours] beside it, as it is sent. Null for one that Chief makes none of. */
+function madeAnew(check: Check, body: unknown, ours: Record<string, unknown>): string | null {
+  try {
+    return JSON.stringify({ model: CHIEF_MODEL, ...check(body) as object, ...ours })
+  } catch (error) {
+    if (error instanceof NotOurs) return null
+    throw error
+  }
+}
+
+/** A request as the relay gets it, of the model that is ours to choose, whatever was named. Whether it is a stream is said in every one: what
+ *  the relay makes of another value than true is its own affair, and a stream that was not expected is not counted. */
+export const modelRequest = (body: Record<string, unknown>): string | null => madeAnew(REQUEST, body, { stream: body.stream === true })
+
+/** The most the model holds, a question and its answer together. */
+const MODEL_HOLDS = 262_144
+/** What a question is taken for in tokens, until the relay says what it was: four bytes to a token, which holds for words in any script and
+ *  is too few for a row of digits, and the longest answer it asks for. */
+export const mostOf = (what: keyof typeof MODEL_PATHS, sent: Uint8Array, body: Record<string, unknown>): number =>
+  Math.ceil(sent.length / 4) + (what === 'word' ? ONE_WORD.max_tokens : Math.min((body.max_tokens as number | null | undefined) ?? MODEL_HOLDS, MODEL_HOLDS))
 
 /** How a question of one word is answered: with one token and no thought before it, and with it how likely each of the others was. Fixed here,
  *  whatever a caller names beside its words: `chat_template_kwargs` goes into a template that the relay runs. */
 const ONE_WORD = { max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false } }
 
 /** A question of one word as the relay gets it (cli/src/chief/brain/reason.ts `chancesOf`). Null for one that is not of words alone. */
-export function wordRequest({ messages }: Record<string, unknown>): string | null {
-  if (!Array.isArray(messages) || !messages.every((message: Part) => typeof message?.content === 'string')) return null
-  return JSON.stringify({ model: CHIEF_MODEL, ...ONE_WORD, messages: messages.map(({ role, content }) => ({ role, content })) })
+export const wordRequest = (body: Record<string, unknown>): string | null => madeAnew(WORD_REQUEST, body, ONE_WORD)
+
+/** What Claude Code names of the format's trials in Chief's sessions (2.1.358). Another may be an order as well. */
+const BETAS = new Set(['claude-code-20250219', 'interleaved-thinking-2025-05-14', 'effort-2025-11-24'])
+/** The format's own headers, which say how a request is to be read: nothing else of the caller's goes to the relay. */
+export function formatHeaders({ 'anthropic-version': version, 'anthropic-beta': betas }: IncomingHttpHeaders): Record<string, string> {
+  const known = String(betas ?? '').split(',').map((beta) => beta.trim()).filter((beta) => BETAS.has(beta)).join()
+  return { ...(typeof version === 'string' && /^\d{4}-\d\d-\d\d$/.test(version) && { 'anthropic-version': version }), ...(known && { 'anthropic-beta': known }) }
 }
 
 /** What Chief asks the model for, by the path it has for that: an answer, or one word and how sure it is of it. */
 export const MODEL_PATHS = { model: '/v1/messages', word: '/v1/chat/completions' } as const
 
-/** [headers] are the format's own (`anthropic-version`, `anthropic-beta`). A redirect would carry the key elsewhere. */
-export const askModel = (what: keyof typeof MODEL_PATHS, body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> =>
+/** [headers] are the format's own ([formatHeaders]). A redirect would carry the key elsewhere. */
+export const askModel = (what: keyof typeof MODEL_PATHS, body: Uint8Array<ArrayBuffer>, headers: Record<string, string>, signal: AbortSignal): Promise<Response> =>
   fetch(relay(`/qwen${MODEL_PATHS[what]}`), {
     method: 'POST', redirect: 'error', signal, body,
     headers: { ...headers, 'content-type': 'application/json', authorization: `Bearer ${env.CHIEF_RELAY_KEY}` },
@@ -134,6 +228,128 @@ export function openWait(caller: ServerResponse, limits: { silenceMs: number; wh
   }
 }
 
+/** What goes on of an answer, as it comes, made anew as a question is: a 200 may hold an error in any shape, and its words, which can quote
+ *  what the relay was sent, reach nobody. */
+export interface Passing {
+  /** It holds an error, or is no answer of the format: nothing more goes on. */
+  readonly failed: boolean
+  /** It came to its end. */
+  readonly whole: boolean
+  read(piece: Uint8Array): Uint8Array
+  /** What is left of it once nothing more comes. */
+  end(): Uint8Array
+}
+const NOTHING = new Uint8Array()
+
+/** One name of the relay's, and no sentence. */
+const mark: Check = (value) => (typeof value === 'string' && /^[\w.:-]{1,100}$/.test(value) ? value : not())
+const COUNTS = thing({}, { input_tokens: amount, cache_creation_input_tokens: amount, cache_read_input_tokens: amount, output_tokens: amount })
+const ENDED = { stop_reason: orNull(mark), stop_sequence: orNull(words) }
+const { tool_result: _asked, ...SAID } = PARTS
+const MESSAGE = thing({ id: orNull(mark), type: always('message'), role: always('assistant'), model: always(CHIEF_MODEL), content: each(kindOf(SAID)), ...ENDED }, { usage: COUNTS })
+/** The events of an answer in the format, each with what it says beside its kind. */
+const EVENTS: Record<string, Check> = {
+  message_start: thing({ message: MESSAGE }),
+  content_block_start: thing({ index: amount, content_block: kindOf(SAID) }),
+  content_block_delta: thing({ index: amount, delta: kindOf({
+    text_delta: thing({ type: words, text: words }), thinking_delta: thing({ type: words, thinking: words }),
+    signature_delta: thing({ type: words, signature: words }), input_json_delta: thing({ type: words, partial_json: words }),
+  }) }),
+  content_block_stop: thing({ index: amount }),
+  message_delta: thing({ delta: thing(ENDED) }, { usage: COUNTS }),
+  message_stop: thing({}),
+  ping: thing({}),
+}
+const LIKELY = { token: words, logprob: amount }
+/** An answer of one word, of which Chief reads how likely each was (cli/src/chief/brain/reason.ts `chancesOf`). */
+const WORD = thing({ choices: each(thing({}, {
+  message: thing({ role: always('assistant'), content: orNull(words) }),
+  logprobs: thing({}, { content: each(thing(LIKELY, { top_logprobs: each(thing(LIKELY)) })) }),
+})) }, { usage: thing({}, { prompt_tokens: amount, completion_tokens: amount, prompt_tokens_details: thing({}, { cached_tokens: amount }) }) })
+
+const isError = (said: unknown): boolean => isThing(said) && (said.type === 'error' || !!said.error)
+
+/** Far more than one event has: an answer comes a few letters at a time. */
+const EVENT_MAX = 2 * 1024 * 1024
+
+/** A stream, each event once it is whole. What else a relay writes there is its own words: one of an unknown kind is passed over, as a
+ *  caller would, and of a comment, which keeps a quiet connection open, only that there was one goes on. */
+export function eventsOf(): Passing {
+  const decoder = new StringDecoder('utf8')
+  let rest = '', name: string | undefined, data = '', failed = false, whole = false
+  /** What an event says that is over, as it goes on. */
+  const over = (): string => {
+    const said = { name, data }
+    name = undefined
+    data = ''
+    if (said.name === undefined && !said.data) return ''
+    let its: unknown
+    try { its = JSON.parse(said.data) } catch { /* no event of the format */ }
+    if (said.name === 'error' || isError(its)) { failed = true; return '' }
+    if (!isThing(its) || typeof its.type !== 'string' || !Object.hasOwn(EVENTS, its.type) || (said.name ?? its.type) !== its.type) return ''
+    try {
+      const event = `event: ${its.type}\ndata: ${JSON.stringify({ type: its.type, ...EVENTS[its.type]!(its) as object })}\n\n`
+      whole ||= its.type === 'message_stop'
+      return event
+    } catch (error) {
+      if (!(error instanceof NotOurs)) throw error
+      failed = true
+      return ''
+    }
+  }
+  const line = (text: string): string => {
+    if (!text) return over()
+    if (text.startsWith(':')) return ':\n\n'
+    if (text.startsWith('event:')) name = text.slice(6).trim()
+    else if (text.startsWith('data:')) data += text.slice(5).trimStart()
+    return ''
+  }
+  const read = (text: string): Uint8Array => {
+    rest += text
+    let out = ''
+    // Looked through only when there is a line in it: a long one may come in many pieces.
+    if (text.includes('\n')) {
+      const lines = rest.split('\n')
+      rest = lines.pop()!
+      for (const one of lines) if (!failed) out += line(one.endsWith('\r') ? one.slice(0, -1) : one)
+    }
+    if (rest.length + data.length > EVENT_MAX) failed = true
+    return out ? Buffer.from(out) : NOTHING
+  }
+  return {
+    get failed() { return failed },
+    get whole() { return whole },
+    read: (piece) => read(decoder.write(Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength))),
+    end: () => read(`${decoder.end()}\n\n`),
+  }
+}
+
+/** An answer that is not a stream: it goes on once it has come whole. */
+export function wholeOf(what: keyof typeof MODEL_PATHS): Passing {
+  let pieces: Uint8Array[] = [], size = 0, failed = false, whole = false
+  return {
+    get failed() { return failed },
+    get whole() { return whole },
+    read(piece) {
+      pieces.push(piece)
+      if ((size += piece.length) > WHOLE_MAX) { failed = true; pieces = [] }
+      return NOTHING
+    },
+    end() {
+      try {
+        const said: unknown = JSON.parse(Buffer.concat(pieces).toString('utf8'))
+        if (isError(said)) not()
+        const answer = Buffer.from(JSON.stringify((what === 'word' ? WORD : MESSAGE)(said)))
+        whole = true
+        return answer
+      } catch {
+        failed = true
+        return NOTHING
+      }
+    },
+  }
+}
+
 export interface Usage { input: number; cached: number; output: number }
 
 /** A token the relay had read before costs it about a tenth of a new one. */
@@ -141,7 +357,7 @@ export const tokensOf = (usage: Usage): number => usage.input + Math.ceil(usage.
 
 /** The events that carry the counts are short; a line past this is an answer's words. */
 const LINE_MAX = 64 * 1024
-/** An answer that is not a stream is read whole for its counts: a model's longest is a few hundred thousand letters. */
+/** An answer that is not a stream is held whole: a model's longest is a few hundred thousand letters. */
 const WHOLE_MAX = 2 * 1024 * 1024
 
 /**
