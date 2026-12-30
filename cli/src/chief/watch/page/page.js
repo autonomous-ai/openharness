@@ -217,7 +217,7 @@ function stand(event) {
 
 /** News came of these while the person wrote a note in them, or pressed something there. */
 const unread = new Set()
-addEventListener('pointerdown', ({ target }) => { pressed = target }, true)
+addEventListener('pointerdown', ({ target, button }) => { if (button === 0) pressed = target }, true)
 for (const over of ['pointerup', 'pointercancel']) addEventListener(over, () => { setTimeout(() => { pressed = undefined; drawUnread() }) }, true)
 function drawUnread() {
   const all = [...unread].flatMap((id) => events.get(id)?.event ?? [])
@@ -238,9 +238,12 @@ function put(told, isNews, again = false) {
     if (!passes(event)) { if (had) { had.element.remove(); events.delete(event.id) } continue }
     const element = draw(event, isNews && !had)
     if (had) {
-      const whole = had.element.querySelector('.whole')
-      if (whole) element.querySelector('.row').after(whole)
-      swap(had.element, element)
+      keepKeys(had.element, () => {
+        const whole = had.element.querySelector('.whole')
+        if (whole) element.querySelector('.row').after(whole)
+        had.element.replaceWith(element)
+        return element
+      })
     }
     events.set(event.id, { event, element })
     if (again || !had || had.event.talk !== event.talk || !had.event.now !== !event.now) { stand(event); added += had ? 0 : 1 }
@@ -255,12 +258,10 @@ function put(told, isNews, again = false) {
   }
 }
 
-/** The keys stay on the button they were on. */
-function swap(old, element) {
-  const at = document.activeElement, its = old.contains(at) || element.contains(at) ? at : undefined
-  const same = its && (element.contains(its) ? its : [...element.querySelectorAll('button')].find((one) => one.className === its.className && one.textContent === its.textContent))
-  old.replaceWith(element)
-  same?.focus({ preventScroll: true })
+/** The keys stay on the button they were on, through a [change] that makes what they are in anew. */
+function keepKeys(element, change) {
+  const at = document.activeElement, its = at?.tagName === 'BUTTON' && element.contains(at) ? at : undefined, made = change()
+  if (its) (made.contains(its) ? its : [...made.querySelectorAll('button')].find((one) => one.className === its.className && one.textContent === its.textContent))?.focus({ preventScroll: true })
 }
 
 /** A line between two days, above the older one. */
@@ -276,11 +277,18 @@ function days() {
 
 /** What comes while another view is being asked for: it is put there once that stands. */
 let meanwhile
-/** What is put off until the note they write is left: all loaded anew, or the page itself. */
+/** What waits until the note they write is kept: the `stream` loaded anew, or the `page` itself. */
 let late
-const isWriting = () => [...$('stream').querySelectorAll('.event')].some(isWrittenIn)
+const isWriting = () => { const at = document.activeElement; return at?.tagName === 'INPUT' && !!at.closest('.event') && at.value !== at.defaultValue }
+function goLate() {
+  // A page that is loaded anew knows of no mark that did not arrive.
+  if (!late || isWriting() || (late === 'page' && unsaved.size)) return
+  const what = late
+  late = undefined
+  if (what === 'page') location.reload(); else void load()
+}
 async function load(older = false) {
-  if (!older && isWriting()) { late ??= load; return }
+  if (!older && isWriting()) { late ??= 'stream'; return }
   if (isMarks) { if (!older) void marks(); return }
   if (older && meanwhile) return
   const turn = ++asking, stream = $('stream')
@@ -298,7 +306,7 @@ async function load(older = false) {
     if (more) stream.append(h('button.older.button', { onclick: () => void load(true) }, 'Older'))
     if (!events.size) stream.append(h('.empty', h('h2', filter.words || filter.agent || filter.only ? 'Nothing here' : 'Nothing has come in yet'), h('p', filter.words || filter.agent || filter.only ? h('button.link', { onclick: () => choose({ only: '', agent: '', words: '' }) }, 'Show everything') : 'As an agent stops or you speak, it comes in here.')))
   } catch (error) { if (turn === asking) { events.clear(); stream.replaceChildren(h('.empty', h('h2', error.message))) } }
-  if (!older && turn === asking) for (const step of unsaved.keys()) void keep(step)
+  if (!older && turn === asking) for (const [step, { error }] of unsaved) if (error) void keep(step)
   // Of two asked for one after the other the last one stands, and puts it.
   if (turn === asking && meanwhile) { const came = meanwhile; meanwhile = undefined; if (came.length) told(came) }
 }
@@ -405,7 +413,7 @@ async function listen() {
   source.onmessage = ({ data }) => {
     const news = JSON.parse(data)
     // The command runs again from a newer Harness: so does this page, where the person is.
-    if (news.build) { if (build && news.build !== build) { if (isWriting()) late = () => location.reload(); else location.reload() } build = news.build; return }
+    if (news.build) { if (build && news.build !== build) { late = 'page'; goLate() } build = news.build; return }
     if (news.now) { now = news.now; drawNow() }
     if (news.again) void load(); else if (news.events) told(news.events)
     for (const { event, run, text } of news.words ?? []) {
@@ -507,7 +515,7 @@ function toggle(id) {
   if ([opened, id].some((one) => events.get(one) && isWrittenIn(events.get(one).element))) document.activeElement.blur()
   const had = opened
   opened = had === id ? '' : id
-  for (const one of new Set([had, id])) { const place = events.get(one); if (place) { place.element.querySelector('.whole')?.remove(); const fresh = draw(place.event); swap(place.element, fresh); place.element = fresh } }
+  for (const one of new Set([had, id])) { const place = events.get(one); if (place) { keepKeys(place.element, () => { const fresh = draw(place.event); place.element.replaceWith(fresh); return place.element = fresh }) } }
   if (opened) fill(id)
   history.replaceState(null, '', opened ? `#${opened}` : location.pathname)
 }
@@ -525,8 +533,7 @@ async function fill(id) {
   const { element } = events.get(id)
   if (isHeld(element)) return void unread.add(id)
   const steps = answer.steps ?? []
-  element.querySelector('.whole')?.remove()
-  element.querySelector('.row').after(h('.whole', h('div'), answer.error ? h('div', h('p.soft', answer.error)) : [h('div', wentIn(steps)), h('div', wasThought(steps)), h('div', wasDone(answer.event, steps, answer.decision))]))
+  keepKeys(element, () => { element.querySelector('.whole')?.remove(); element.querySelector('.row').after(h('.whole', h('div'), answer.error ? h('div', h('p.soft', answer.error)) : [h('div', wentIn(steps)), h('div', wasThought(steps)), h('div', wasDone(answer.event, steps, answer.decision))])); return element })
 }
 
 /** Each message of an agent's turn: what the person and it wrote, and the tools it used in one line that opens. */
@@ -581,20 +588,25 @@ const CAUSES = { misheard: 'It misheard', 'not-told': 'It was not told', thought
 let marksGoing = Promise.resolve()
 /** Marks that are on their way, by step, and those that did not arrive: they are sent again when all is loaded anew. */
 const unsaved = new Map()
-/** One after another: a note that follows is about the mark before it. */
+/** One after another: a note that follows is about the mark before it. The mark as it is kept, or nothing. */
 async function keep(step) {
   const it = unsaved.get(step)
+  it.error = ''
   const answer = await (marksGoing = marksGoing.then(() => ask({ mark: { step, right: it.mark.right, note: it.mark.note, ...(it.cause ? { cause: it.cause } : {}) } })).catch((error) => ({ error: error.message })))
+  const mark = answer.error ? undefined : (await ask({ get: 'step', id: step }).catch(() => ({}))).mark ?? it.mark
   if (unsaved.get(step) !== it) return
-  if (answer.error) it.error = `Not kept: ${answer.error}`; else unsaved.delete(step)
+  if (mark) unsaved.delete(step); else it.error = `Not kept: ${answer.error}`
   // Drawn anew since it was pressed, it says so too.
-  for (const { event } of events.values()) if (event.judged === step) { if (!answer.error) event.mark = it.mark; put([event], true) }
+  for (const { event } of events.values()) if (event.judged === step) { if (mark) event.mark = mark; put([event], true) }
+  goLate()
+  return mark
 }
 /** [event]: whose row has it. */
 function judge(step, event) {
   const going = unsaved.get(step.id)
   if (going) step.mark = going.mark
   const note = h('input', { type: 'text', placeholder: 'Why?', 'aria-label': 'Why', value: step.mark?.note ?? '', maxLength: 2000, hidden: !step.mark })
+  note.defaultValue = note.value
   const causes = h('.causes', { role: 'group', 'aria-label': 'What went wrong' })
   const show = () => {
     const { mark } = step, is = mark?.cause?.what
@@ -606,25 +618,29 @@ function judge(step, event) {
   const say = async (right, cause) => {
     if (note.hidden) { note.hidden = false; note.focus() }
     // One that did not arrive said what went wrong: that goes with the next.
-    const what = right ? undefined : cause ?? unsaved.get(step.id)?.cause
-    step.mark = { ...step.mark, right, note: note.value, ...(what ? { cause: { what } } : {}) }
+    const what = right ? undefined : cause ?? unsaved.get(step.id)?.cause, had = right || step.mark?.right ? undefined : step.mark?.cause
+    step.mark = { right, note: note.value, ...(what ? { cause: { what } } : had ? { cause: had } : {}) }
+    note.defaultValue = note.value
     unsaved.set(step.id, { mark: step.mark, cause: what })
     kept.textContent = ''
     show()
     // What is drawn before the news of it comes has it too.
     const place = events.get(event)
     if (place) place.event = { ...place.event, mark: step.mark }
-    await keep(step.id)
-    kept.textContent = unsaved.has(step.id) ? unsaved.get(step.id).error ?? '' : 'Kept'
-    const now = await ask({ get: 'step', id: step.id }).catch(() => ({}))
-    if (now.mark) { step.mark = now.mark; show() }
+    const mark = await keep(step.id)
+    if (mark) { step.mark = mark; show() }
+    if (mark || unsaved.get(step.id)?.error) kept.textContent = mark ? 'Kept' : unsaved.get(step.id).error
   }
   const yes = h('button.button.right', { onclick: () => say(true) }, 'Right'), no = h('button.button.wrong', { onclick: () => say(false) }, 'Wrong')
   const kept = h('span.soft', { role: 'status' }, going ? going.error : step.mark && 'Kept')
   note.addEventListener('change', () => say(step.mark?.right ?? true))
   note.addEventListener('keydown', (event) => { if (event.key === 'Enter') note.blur() })
   // After it is kept: what is drawn then has it.
-  note.addEventListener('blur', () => { void marksGoing.then(() => { drawUnread(); if (late && !isWriting()) { const go = late; late = undefined; void go() } }) })
+  note.addEventListener('blur', () => {
+    // Another window took the keys: what they wrote is kept as well.
+    if (note.value !== note.defaultValue) void say(step.mark?.right ?? true)
+    void marksGoing.then(() => { drawUnread(); goLate() })
+  })
   show()
   return [h('.judge', yes, no, note, kept), causes]
 }

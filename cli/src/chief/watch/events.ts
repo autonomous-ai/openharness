@@ -14,6 +14,7 @@ const SOON_MS = 2 * 60_000
 /** A message that is about to be looked at is being read for this long at most. */
 const READING_MS = 15_000
 const AGREE = 2
+const LOOKS = 3
 
 /** What a decision's step is of, by the titles Chief's parts give it (brain/steps.ts, brain/think.ts). */
 type Act = 'opened' | 'typed' | 'decided' | 'later' | 'back' | 'closed' | 'refused' | 'outcome' | 'stays'
@@ -174,6 +175,16 @@ export class Events {
   opener(decision: string): string | undefined { return this.opened.get(decision) }
   of(step: string): string | undefined { return this.eventOf.get(step) }
 
+  /** All that was asked for a step. A look that asks the rest, or that still holds after a restart, does so in a step that names the
+   *  one [before]: what gave no answer there was asked again. One that said yes with nothing to show for it did not count. */
+  private asked(step: Brief, most = LOOKS): { runs: Array<NonNullable<Brief['runs']>[number] & { number: number }>; before?: Brief; ms: number } {
+    const before = step.kind === 'look' && most > 0 ? step.from?.map((id) => this.known.brief(id)).find((one) => one?.kind === 'look') : undefined
+    const had = before && this.asked(before, most - 1), kept = had?.runs.filter((run) => run.bring !== undefined) ?? []
+    const left = Array.from({ length: LOOKS }, (_, i) => i + 1).filter((number) => !kept.some((run) => run.number === number)), doubted = step.kind === 'look' ? Number(/^Look (\d) says /.exec(step.first ?? '')?.[1]) : NaN
+    const runs = [...kept, ...(step.runs ?? []).map((run, i) => { const number = left[i] ?? i + 1; return { ...run, number, ...(number === doubted && run.bring ? { bring: false } : {}) } })]
+    return { runs, ms: (step.ms ?? 0) + (had?.ms ?? 0), ...(before ? { before } : {}) }
+  }
+
   /** One as it is now; null for one with nothing to show, as a microphone that opened on silence. */
   get(id: string): ChiefEvent | null {
     const steps = this.steps(id).flatMap((step) => this.known.brief(step) ?? []), root = steps[0]
@@ -215,9 +226,6 @@ export class Events {
       const { options, pick, why } = decision
       return { choice: { options, ...(options[pick] !== undefined ? { pick } : {}), ...(why ? { why: say(why, false) } : {}) } }
     }
-    /** What each look has so far: where two of it differ it asks the rest in a step of its own, which comes from the one before. */
-    const rounds = new Map<string, { step: Brief; runs: NonNullable<Brief['runs']>; ms: number }>()
-    const isOpen = ({ step, runs }: { step: Brief; runs: NonNullable<Brief['runs']> }): boolean => !step.title.startsWith('Stopped') && [true, false].every((bring) => runs.filter((run) => run.bring === bring).length < AGREE)
     const isSent = steps.some((step) => step.kind === 'sent')
     for (const step of steps) {
       const isLive = this.known.isLive(step)
@@ -229,15 +237,13 @@ export class Events {
             event.thoughts.push({ step: step.id, text: one ? [one, two].filter(Boolean).map((line) => say(line!, false)).join(' ') : 'Nothing new for you in this.', ...(rest.length ? { more: rest.length } : {}), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(step.runs?.every((run) => run.failed !== undefined) ? { failed: true } : {}) })
             break
           }
-          const before = step.kind === 'look' ? step.from?.map((id) => rounds.get(id)).find((one) => one && isOpen(one)) : undefined
-          const runs = [...before?.runs.filter((run) => run.bring !== undefined) ?? [], ...step.runs ?? []], ms = step.ms === undefined ? undefined : step.ms + (before?.ms ?? 0)
-          if (step.kind === 'look') rounds.set(step.id, { step, runs, ms: ms ?? 0 })
-          if (before) event.thoughts = event.thoughts.filter((one) => one.step !== before.step.id)
+          const { runs, before, ms: all } = this.asked(step), ms = step.ms === undefined ? undefined : all
+          if (before) event.thoughts = event.thoughts.filter((one) => one.step !== before.id)
           const said = runs.filter((run) => run.bring !== undefined), yes = said.filter((run) => run.bring).length
           const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
           const text = say(carried?.why ?? step.gist ?? '', false) || (step.kind === 'talk' && step.runs?.some((run) => run.failed === undefined) ? 'It answered at once.' : '')
           const failed = !isLive && !!step.runs?.length && step.runs.every((run) => run.failed !== undefined)
-          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(ms !== undefined ? { ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number], votes: runs.map((run) => ({ ...(run.bring !== undefined ? { yes: run.bring } : {}), why: say(run.why ?? '', false) })) } : {}), ...(failed ? { failed } : {}) })
+          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(ms !== undefined ? { ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number], votes: runs.filter((run) => run.failed !== 'cancelled').map((run) => ({ ...(run.bring !== undefined ? { yes: run.bring } : {}), why: say(run.why ?? '', false) })) } : {}), ...(failed ? { failed } : {}) })
           break
         }
         // Answered with no model asked: the rule that held is the thought.
@@ -269,7 +275,7 @@ export class Events {
       }
       if (step.mark) event.mark = step.mark
     }
-    const opening = steps.find((step) => step.kind === 'decision' && actOf(step.title) === 'opened')
+    const opening = steps.findLast((step) => step.kind === 'decision' && actOf(step.title) === 'opened')
     const led = opening && event.thoughts.findLast((one) => opening.from?.includes(one.step) && this.known.brief(one.step)?.kind !== 'check')
     if (led) led.led = true
     const live = steps.filter((step) => this.known.isLive(step))
