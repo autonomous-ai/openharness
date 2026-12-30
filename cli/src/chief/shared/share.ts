@@ -383,7 +383,8 @@ export class Share {
   private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
   private setTo(line: Line): void {
     const { on, w, pro, volume: level } = line as Line & { pro: string; volume: number }, had = this.volumes.get(pro)
-    if (had && (had.w > w || (had.w === w && had.on > on))) return
+    // The mode is a setting too, and none of a Pro's.
+    if (level === undefined || (had && (had.w > w || (had.w === w && had.on > on)))) return
     this.volumes.set(pro, { w, on, level })
     if (had?.level !== level) this.deps.volume?.(pro, level)
   }

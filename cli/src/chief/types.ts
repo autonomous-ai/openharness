@@ -180,6 +180,8 @@ export type ChiefLine =
   | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
+  /** They tapped the mode on a Pro: the one they went to. */
+  | { mode: Mode }
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */
   | { nothing: true }
   /** The talk is over, told once for each, whoever began it. `end`: the clip that ends it was spoken. `lost`: the Pro sleeps,
@@ -225,13 +227,14 @@ export interface ChiefClip {
 
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
- *  no before them, so that the person is heard right when they say one: no Pro shows them. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[] }
+ *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
+ *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet. */
+export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
-  /** DECISIONS as it is now, whole, the most pressing first. */
-  list(rows: ChiefRow[]): Promise<void>
+  /** DECISIONS as it is now, whole, the most pressing first, and the mode that stands over it. */
+  list(rows: ChiefRow[], mode?: Mode): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
@@ -256,6 +259,11 @@ export interface Devices {
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const
 /** `idea`: what Chief thought of itself (`Decision.order`). No look opens one, so it is not among those that a look may choose from. */
 export type DecisionKind = (typeof DECISION_KINDS)[number] | 'idea'
+
+/** How Chief goes about what waits for them (decide/mode.ts). `advice`: the question, and what it would do. `auto`: it answers itself where it is sure, and asks as in
+ *  `advice` where it is not. `ask`: the question alone. */
+export const MODES = ['advice', 'auto', 'ask'] as const
+export type Mode = (typeof MODES)[number]
 
 /** How Chief says a decision. The voice plays it, as `[curious] ` before the words, and nobody else is ever given it. */
 export const TONES = ['curious', 'concerned', 'cheerful'] as const
@@ -331,8 +339,9 @@ export interface Decision {
   call?: number | null
   words?: string
   reason?: string
-  /** `said` to Chief, `typed` to the agent, put off for `later`, or the agent `moved_on` without it. */
-  how?: 'said' | 'typed' | 'later' | 'moved_on'
+  /** `said` to Chief, `typed` to the agent, put off for `later`, the agent `moved_on` without it, or Chief took it itself, in their name (`auto`, decide/auto.ts): that is no
+   *  call of theirs, and nothing learns from it. */
+  how?: 'said' | 'typed' | 'later' | 'moved_on' | 'auto'
   /** Put off: when it comes back, ISO. */
   until?: string
   called?: string
