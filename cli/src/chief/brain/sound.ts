@@ -22,6 +22,9 @@ export const questionOf = (spoken: string): string => sentences(spoken).findLast
 /** A sentence that says what is asked cannot be taken back: "This deletes the old orders for good." */
 const NO_WAY_BACK = /\b(?:for good|forever|permanent(?:ly)?|irreversibl[ey]|(?:can ?not|can['’]t|won['’]t|will not|is not|isn['’]t) be (?:undone|reversed|restored|recovered|taken back|brought back)|no (?:way back|undo|going back)|gone for good)\b|vĩnh viễn|mất hẳn|không (?:hoàn tác|khôi phục|lấy lại|phục hồi)(?: lại)? được/iu
 
+/** A sentence that says why they are asked at all: whose rights it touches, whom it could hurt, what they had said themselves. "Move them aside?" alone
+ *  had left out that children were in the photos, and that nobody had agreed (2026-12-30). */
+const WEIGHS = /\b(?:consent(?:ed)?|permission|agreed to|allowed|legal(?:ly)?|law(?:yer|suit)?s?|court|sue[ds]?|fine[ds]? (?:us|you)|child(?:ren)?(?:'s)?|kids?|minors?|private(?:ly)?|personal|passwords?|leak(?:s|ed|ing)?|exposed|complain(?:s|ed|t|ts)?|injur(?:y|ed|ies)|unsafe|danger(?:ous)?|not tested|untested|never tested|no backup|without (?:a )?backup|you (?:said|asked|told|wanted)|your (?:word|instruction|rule))\b|(?:^|[^\p{L}])(?:đồng ý|cho phép|xin phép|luật|kiện|phạt|trẻ con|trẻ em|em bé|riêng tư|cá nhân|mật khẩu|lộ|rò rỉ|khiếu nại|phàn nàn|nguy hiểm|chưa thử|chưa kiểm tra|chưa sao lưu|không có bản sao|đã dặn|đã nói|đã bảo)(?=$|[^\p{L}])/iu
 /** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
  *  new price page: Put it up tonight?"). Twenty words before they could answer was too many (chief-brain.md, open 2). Never `question` in its
  *  place: a yes to that may mean the opposite of the spoken one. */
@@ -29,7 +32,7 @@ export function tappedSaid(spoken: string, topic = ''): string {
   const asks = questionOf(spoken)
   if (!asks || asks === spoken.trim()) return spoken
   // A yes without it would be one to something they were not told.
-  const final = sentences(spoken).filter((one) => one !== asks && NO_WAY_BACK.test(one))
+  const final = sentences(spoken).filter((one) => one !== asks && (NO_WAY_BACK.test(one) || WEIGHS.test(one)))
   if (final.length) return [...final, asks].join(' ')
   if (!topic || saysWhat(asks, topic)) return asks
   return `${topic.charAt(0).toUpperCase()}${topic.slice(1)}: ${asks}`
@@ -120,6 +123,8 @@ export const theirTongue = (said: string[]): Tongue | undefined => said.filter((
 /** It asks whether not to do it: "Hold it?" got "Why not? Move forward with it.", and nobody knew which way that was (2026-12-29). */
 const STAYS = /^(?:(?:so|and|then),? )?(?:(?:should|shall|can|may) (?:i|we|it|they) )?(?:hold|leave|skip|postpone|delay)\b|^(?:khoan|bỏ qua|để đó|hoãn)(?=\s)/iu
 export const asksToLeave = (spoken: string): boolean => !namesTwoWays(spoken) && STAYS.test(questionOf(spoken))
+/** How many ways a question names: "Here only, or wider?" stood for three (2026-12-30). */
+const waysOf = (question: string): number => (namesTwoWays(question) ? question.split(/,(?: or\b| hay(?= )| hoặc(?= ))?|:| or | hay | hoặc /iu).filter((way, at, all) => /\p{L}/u.test(way) && !(at === 0 && all.length > 2 && question.includes(':'))).length : 1)
 /** Why nobody would say it so, or undefined when a person would. */
 export function stiff(spoken: string, { options = [], theirs = '', tongue, topic }: Heard = {}): string | undefined {
   const most = MOST[tongue ?? tongueOf(spoken)]
@@ -132,6 +137,8 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
   if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
   if (TESTS.test(spoken)) return 'it tells of tests'
+  const ways = waysOf(questionOf(spoken))
+  if (ways > 1 && ways < options.length) return `it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`
   if (asksToLeave(spoken)) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
   return built && `"${built}" is a word for those who build it`

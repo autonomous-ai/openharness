@@ -60,6 +60,16 @@ describe('how a decision sounds', () => {
     expect(amounts('two samples, both of them, one more')).toEqual([])
   })
 
+  // "Here only, or wider?" stood for the country, its neighbours and everywhere.
+  it.each([
+    ['The tents are priced. Here only, or further?', ['Inside the city', 'The whole province', 'The whole country'], 2], ['Giá lều xong rồi. Trong tỉnh, hay xa hơn?', ['Trong thành phố', 'Cả tỉnh', 'Cả nước'], 2],
+    ['The trial is built. One week, two weeks, or longer?', ['One week', 'Two weeks', 'A month', 'No end'], 3],
+  ])('hides no way: "%s"', (spoken, options, ways) => { expect(stiff(spoken, { options })).toBe(`it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`) })
+  it.each([
+    ['The tents are priced. City, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['The tents are priced. Where may they go?', ['City', 'Province', 'Anywhere']], ['The label is drawn. Blue or white?', ['Blue', 'White']],
+    ['The tents are priced. Deliver to city, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['Giá lều xong rồi. Giao tới đâu: thành phố, tỉnh hay cả nước?', ['Thành phố', 'Tỉnh', 'Cả nước']], ['The page is ready. Put it up tonight?', ['Yes', 'No, on Monday', 'No, never']],
+  ])('and says so of none that names all, or none: "%s"', (spoken, options) => { expect(stiff(spoken, { options })).toBeUndefined() })
+
   it('has a feeling that fits: a loss is never cheerful', () => {
     expect(toneOf({ need: 'choice', kind: 'design', tone: 'curious' })).toBe('curious')
     expect(toneOf({ need: 'choice', kind: 'ship', tone: '' })).toBe('cheerful')
