@@ -85,6 +85,8 @@ const REASON = /^(?:(?:because|since|as|cause|vì|tại|bởi vì|do) )?(?:it|(?
 const ANOTHER_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no'], 'maybe|perhaps|please|chắc')}(?:not (?:today|tonight|now|yet|right now|just yet|this (?:week|month|time|weekend)|before \\p{L}+|until \\p{L}+|till \\p{L}+|on (?:the )?\\p{L}+)|(?:let s |just )?(?:leave|keep|save) (?:it|that|this|that one|this one) (?:for (?:now|today|later|tomorrow|another (?:day|time)|next \\p{L}+)|in mind|until \\p{L}+|till \\p{L}+)|(?:some(?: other)?|another|one|a different) (?:day|time)|someday|some day|later|(?:chưa|đừng|không) (?:vội|gấp)|để (?:sau|mai|hôm khác|khi khác|lúc khác))(?: (?:please|thanks|then|nhé|nha|em|ạ|đi))*$`, 'u')
 /** A yes, or "do it", with a time behind it: "do it tonight", "okay, tomorrow". */
 const WITH_A_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind'])}(?:${led(['yes', 'okays'])}(?:do|make|start|begin|run|try|get|làm|chạy|bắt đầu|triển)|yes|yeah|yep|yup|sure|ok|okay|ừ|vâng|được|có)(?= )`, 'u')
+/** Weeks away, and more. */
+const FAR_OFF = has('(?:next|in an?|in (?:two|three|four|five|six|\\d+)) (?:weeks?|months?|years?)|(?:tuần|tháng|năm) (?:sau|tới)|sang năm')
 const LIMITS = /^(?:but )?(?:only|except)(?= )(?! if you) (?:for|on|in|at|the|during|between|with|this|that|these|those|my|our)(?= )|^(?:chỉ|trừ) \S+ \S/u
 /** What they say to it: to have it done, that they want none of it, or another time. Undefined where that is neither: then nothing goes by code, and what the model makes
  *  of it is asked back. Whatever stands behind a yes counts more than the yes. */
@@ -94,7 +96,8 @@ export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   // "Yes, tonight", "do it tonight": a yes, and when.
   const isTimed = yesAndWhen(words) || (saysWhen(words) && WITH_A_TIME.test(said) && !NOT_THEN.test(said))
   if (isQuestion(words) && said !== 'why not') return undefined
-  if (isTimed) return 'yes'
+  // An agent that gets the job does it now: what is weeks away is asked about again by then.
+  if (isTimed) return FAR_OFF.test(said) ? 'later' : 'yes'
   if (declines(words)) return 'no'
   if (LIMITS.test(said) && !NO_LIMIT.test(said)) return 'yes'
   if (isLate(words)) return 'later'

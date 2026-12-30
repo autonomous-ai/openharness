@@ -432,7 +432,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     'Could Docs do it?', 'Docs instead?', 'Not Docs, Shop.', 'Tell Docs I said hi.', 'Ừ, nhưng tốn quá.', 'Ừ, nhưng không cần đâu.', 'Ừ, nhưng chưa.', 'Ừ, nhưng để anh hỏi đã.', 'Ừ, mà thôi.', 'Ừ, thôi.', 'Ừ, biết rồi.',
     'Ừ, có rồi.', 'Ừ, nếu rẻ.', 'Ừ, khi nào rảnh.', 'Ừ, hôm nào đó.', 'Ừ, em ăn cơm chưa.', 'Được, để đó.', 'Được, nhưng đừng làm bây giờ.', 'Hay đó nhưng thôi.', 'Làm sau đi.', 'Làm đi, đùa thôi.', 'Docs làm được.',
     'Docs làm thì hơn.', 'Để mai làm.', 'Mai làm đi.',
-    'Worth it now?', 'Okay, thanks.',
+    'Worth it now?', 'Okay, thanks.', 'Yes, next year.', 'Do it next year.', 'Yes, next month.', 'Yes, in two weeks.', 'Yes, if there is time.', 'Yes, once we have the money.', 'Yes, but Docs does that already.', 'Great, but no.', 'Ừ, sang năm.', 'Ừ, tuần sau.',
   ])('"%s" gives it to nobody', async (words) => {
     await put(idea()); await say(words); await pass(200)
     expect(sent().filter((one) => one.includes(ORDER))).toEqual([])
@@ -457,7 +457,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
   })
   it('what is asked back is the idea, and never whether its agent is told their words', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?']]) {
+    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?'], ['Yes, if there is time.', 'Do it, yes?']]) {
       await put(idea({ topic: words }))
       expect(await say(words!)).toBe(back)
       expect(sent()).toEqual([])
