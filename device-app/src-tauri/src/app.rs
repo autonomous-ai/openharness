@@ -82,6 +82,8 @@ pub struct App {
     install_held: bool,
     /// Why the login item could not be read, last said: a read every 5 s (Linux) says it once.
     login_unread: Option<String>,
+    /// Chief models' page holds what the person typed, or an ask under way, as it last said; closing empties it.
+    chief_held: bool,
 }
 
 impl App {
@@ -130,6 +132,7 @@ impl App {
             install_exits_app,
             install_held: false,
             login_unread: None,
+            chief_held: false,
         };
         let mut effects = Vec::new();
         if !saved.login_item {
@@ -394,8 +397,11 @@ impl App {
                 }
             },
             Event::Act(action) => self.act(action, effects),
+            Event::ChiefHeld(held) => self.chief_held = held,
             // Decision 2: closing answers an offer, and never stops what runs.
             Event::WindowClosed => {
+                // The page is emptied, and what was typed in it with it.
+                self.chief_held = false;
                 // Closing Sign in is its Later.
                 if self.showing(Screen::SignIn) {
                     self.remember(|saved| saved.asked_sign_in = true, effects);
@@ -509,10 +515,11 @@ impl App {
     }
 
     /// The relaunch, and an install that ends the app, would cut short a run or a daemon start, so they wait for
-    /// them, each bounded by its deadline. Never for the window: it has no deadline, so it held the update for as
-    /// long as it stayed open, and its screens hold nothing typed, so the new process shows them again.
+    /// them, each bounded by its deadline. For the window only while Chief models holds what the person typed, or an
+    /// ask under way: the new process would show it empty, and an answer would be lost. The other screens hold
+    /// nothing typed, and the new process shows them again; an open window alone never holds an update.
     fn relaunch_waits(&self) -> bool {
-        self.running() || self.keep.starting()
+        self.running() || self.keep.starting() || (self.chief_held && self.showing(Screen::ChiefModels))
     }
 
     /// The process ends with the window open, its screen never answered, so the new process asks again: Sign in opened
