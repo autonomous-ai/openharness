@@ -619,9 +619,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isLeave = (id: string): boolean => talk.decisions.get(id)?.isAtKeyboard === true
   /** What leave to run a command [ids] ask, a sentence for each computer: where it is answered, and nothing asked. */
   const leavesSaid = (ids: string[]): string => {
-    const where = new Map<string, string[]>()
+    const where = new Map<string | undefined, string[]>()
     for (const id of ids) {
-      const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), machine = agent ? yourComputer(agent, talk.reader.agents()) : 'another computer'
+      const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), machine = agent && yourComputer(agent, talk.reader.agents())
       where.set(machine, [...where.get(machine) ?? [], nameOf(d.agent)])
     }
     return [...where].map(([machine, who]) => leaveSaid(who, machine, talk.tongue)).join(' ')
