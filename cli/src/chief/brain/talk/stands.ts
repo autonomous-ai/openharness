@@ -44,8 +44,9 @@ export function openStandsOn(talk: Talking): StandsOn {
     const all: Array<Exchange & { w: string }> = []
     talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
-    for (const one of all) heed(one)
-    const lines = all.filter((one) => !one.landed), news = lines.filter((one) => !one.over)
+    // What was said on a line of LIVE was to an agent, and by it. What they heard there is told.
+    for (const one of all) if (one.to) for (const id of one.told ?? []) talk.raise(id, Date.parse(one.t)); else heed(one)
+    const lines = all.filter((one) => !one.landed && !one.to), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined

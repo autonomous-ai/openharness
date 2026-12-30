@@ -150,7 +150,7 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),

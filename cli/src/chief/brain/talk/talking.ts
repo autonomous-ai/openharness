@@ -201,6 +201,10 @@ export interface TalkOptions {
   tryNow?: () => void
   /** A talk is over. */
   ended?: () => void
+  /** They are at LIVE, with their agents themselves (line/line.ts): Chief begins nothing. */
+  onLive?: () => boolean
+  /** They heard there what that agent had written until then: it is told. */
+  heardThere?: (agent: string, at: string) => boolean
   log: Log
   now?: () => number
   limits?: Limits

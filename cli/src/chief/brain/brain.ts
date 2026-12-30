@@ -4,11 +4,14 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
+import { Book } from '../shared/book.js'
 import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
+import { VOICES } from '../voices.js'
+import { openLine, type Line } from './line/line.js'
 import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
@@ -59,7 +62,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
 
   /** DECISIONS on the Pro is looked at again: from when there is one. */
   let show = (): void => {}
-  let auto: Auto | undefined
+  let auto: Auto | undefined, line: Line | undefined
   const decisions = await openDecisions({
     book, reader, model: model.model, log, thinks: false, weighs: (d) => auto?.weighs(d) ?? 0,
     changed(now, before, why) {
@@ -157,6 +160,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     bears: (asked, signal) => bears(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
     ended: () => auto?.look(),
+    onLive: () => line?.isBusy() === true,
+    heardThere: (agent, at) => line?.hasHeard(agent, at) === true,
+  })
+  // LIVE is no part of the talk: they are on the line with an agent themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
+  const lines = new Book(folder)
+  lines.wrote = () => book.wrote?.()
+  line = openLine({
+    book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
+    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, whom: (asked, signal) => toWhom(asked, model, signal), wrote: () => talk!.shared(),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
@@ -183,7 +195,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   auto = openAuto({
     reader, decisions, devices, modes, log, trace,
-    isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined,
+    isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
     small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)?.text ?? '', model, new AbortController().signal),
   })
@@ -193,14 +205,14 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   if (isUnsaid) void reach.tryNow()
 
   return {
-    line(line) {
-      if ('thinks' in line) thinks(line.thinks, line.from)
-      else if ('shared' in line) { for (const part of [modes, decisions, notes, talk!]) part.shared(); show() }
+    line(told) {
+      if ('thinks' in told) thinks(told.thinks, told.from)
+      else if ('shared' in told) { for (const part of [modes, decisions, notes, talk!]) part.shared(); line!.shared(); show() }
       // As they tapped it at the Pro: nothing is said to it.
-      else if ('mode' in line) modes.set(line.mode)
-      else if ('taken' in line) decisions.taken(line.taken)
-      else if ('talks' in line) giveWay(line.talks)
-      else talk!.line(line)
+      else if ('mode' in told) modes.set(told.mode)
+      else if ('taken' in told) decisions.taken(told.taken)
+      else if ('talks' in told) giveWay(told.talks)
+      else if (!line!.takes(told)) talk!.line(told)
     },
     async close() {
       unfollow()
@@ -212,7 +224,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       clearTimeout(picking)
       untold()
       reach.close()
-      await auto!.close()
+      await Promise.all([auto!.close(), line!.close()])
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

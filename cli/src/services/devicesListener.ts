@@ -1219,6 +1219,8 @@ export interface ChiefActs {
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
   end(renews: boolean, answers?: string): void
   keys(ids: string[]): void
+  /** The agents with news for them: their tiles on LIVE are green. */
+  news(ids: string[]): void
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, only while
@@ -1254,8 +1256,16 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefForget', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefForget', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
+  const agents = (tell: (ids: string[]) => void): ListenerHandler => ({
+    maxBytes: CHIEF_KEYS_MAX_BYTES,
+    perSecond,
+    handle: ({ ids }) => {
+      if (!Array.isArray(ids) || ids.length > CHIEF_KEYS_MAX || !ids.every((id): id is string => isAgentId(id, PRO_AGENT_ID_BYTES - 1))) return REFUSED
+      tell([...new Set(ids)])
+    },
+  })
   return {
     chiefList: {
       maxBytes: CHIEF_LIST_MAX_BYTES,
@@ -1269,12 +1279,13 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SAY_MS,
-      handle: ({ id, text, answers, about, ends, more }) => {
+      handle: ({ id, text, answers, about, to, voice, ends, more }) => {
         // The last piece of a clip may have no text.
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
           || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || (about !== undefined && !isDecisionId(about))
+          || (to !== undefined && !isAgentId(to, PRO_AGENT_ID_BYTES - 1)) || (voice !== undefined && !(typeof voice === 'string' && /^[A-Za-z0-9]{1,64}$/.test(voice)))
           || (ends !== undefined && ends !== true) || (more !== undefined && more !== true)) return REFUSED
-        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) })
+        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }) })
         const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
         return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
       },
@@ -1287,14 +1298,8 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
         chief.end(renews === true, answers)
       },
     },
-    chiefKeys: {
-      maxBytes: CHIEF_KEYS_MAX_BYTES,
-      perSecond,
-      handle: ({ ids }) => {
-        if (!Array.isArray(ids) || ids.length > CHIEF_KEYS_MAX || !ids.every((id): id is string => isAgentId(id, PRO_AGENT_ID_BYTES - 1))) return REFUSED
-        chief.keys([...new Set(ids)])
-      },
-    },
+    chiefKeys: agents((ids) => chief.keys(ids)),
+    chiefNews: agents((ids) => chief.news(ids)),
     chiefVolume: { maxBytes: 64, perSecond, handle: ({ level }) => level === undefined || isLevel(level) ? { level: chief.volume(level) } : REFUSED },
     chiefSend: {
       maxBytes: CHIEF_TEXT_MAX_BYTES,
