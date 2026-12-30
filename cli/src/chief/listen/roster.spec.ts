@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
-import { watchRoster, type Roster } from './roster.js'
+import { remainsIn, watchRoster, type Roster } from './roster.js'
 import { Slots } from './slots.js'
 
 let dataDir: string
@@ -56,6 +56,39 @@ it('makes do with no registry, or one it cannot read', () => {
   writeFileSync(join(dataDir, 'registry.json'), '{"not":"a list"')
   roster = watchRoster(dataDir, () => {})
   expect(roster.isGuest('a')).toBe(false)
+})
+
+describe('the agents that remain', () => {
+  const stopped = (...path: string[]): string => join(dataDir, 'stopped-agents', ...path)
+
+  it('are those that run and those that stopped, also one whose record is broken, set aside or being started again', () => {
+    write([{ agentId: 'runs' }, null])
+    mkdirSync(stopped('superseded'), { recursive: true })
+    for (const name of ['stopped.json', 'broken.json', 'starting.resume', join('superseded', 'aside.json')]) writeFileSync(stopped(name), '{')
+    const remains = remainsIn(dataDir)!
+    expect(['runs', 'stopped', 'broken', 'starting', 'aside', 'gone'].map((id) => remains.has(id))).toEqual([true, true, true, true, true, false])
+  })
+
+  it('are those too where none was ever set aside', () => {
+    write([{ agentId: 'runs' }])
+    mkdirSync(stopped())
+    expect(remainsIn(dataDir)!.has('runs')).toBe(true)
+  })
+
+  it.each<[string, () => void]>([
+    ['there is no registry', () => rmSync(join(dataDir, 'registry.json'))],
+    ['the registry is broken', () => writeFileSync(join(dataDir, 'registry.json'), '[{"agentId":"ru')],
+    ['the registry is no list', () => writeFileSync(join(dataDir, 'registry.json'), '{}')],
+    ['the folder of the stopped is not there', () => rmSync(stopped(), { recursive: true })],
+    ['the folder of the stopped can\'t be read', () => { rmSync(stopped(), { recursive: true }); writeFileSync(stopped(), '') }],
+    ['the folder of those set aside can\'t be read', () => writeFileSync(stopped('superseded'), '')],
+  ])('are not known where %s', (_, is) => {
+    write([{ agentId: 'runs' }])
+    mkdirSync(stopped())
+    expect(remainsIn(dataDir)).not.toBeNull()
+    is()
+    expect(remainsIn(dataDir)).toBeNull()
+  })
 })
 
 it('runs so many at once, and of those that wait the highest first', async () => {

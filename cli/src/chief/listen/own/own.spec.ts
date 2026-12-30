@@ -115,6 +115,20 @@ describe('what an agent says', () => {
     await own.stands('agent-b', 'untold')
   })
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is there before whoever tells how the agent stands goes on, though its file is shut for a moment', async () => {
+    const path = file('shed', typed('Paint the shed')), { own, news } = start(agents([talk(path)]))
+    await own.stands('agent-a', 'work')
+    chmodSync(path, 0o200)
+    appendFileSync(path, says('Done.'))
+    const open = vi.spyOn(Files.prototype as unknown as { openToRead(path: string): Promise<unknown> }, 'openToRead')
+    try {
+      const standing = own.stands('agent-a', 'rest').then(() => words(news.flatMap(({ messages }) => messages)))
+      await until(() => expect(open.mock.settledResults.some(({ type }) => type === 'rejected')).toBe(true))
+      chmodSync(path, 0o600)
+      expect(await standing).toEqual(['Paint the shed', 'Done.'])
+    } finally { open.mockRestore() }
+  })
+
   it('has a line search finds an update by: that it is one stands at its end', async () => {
     const path = file('shed', claude('assistant', [{ type: 'thinking', thinking: 'The wood is here.', signature: 's' }])), { own } = start(agents([talk(path)]))
     await own.settled()
@@ -781,6 +795,18 @@ describe('whose conversations', () => {
       expect(stands.mock.calls.map(([, how]) => how)).toEqual(['untold', 'work', 'work'])
       expect(new Set(stands.mock.calls.map(([key]) => key)).size).toBe(2)
     } finally { stands.mockRestore() }
+  })
+
+  it('those there are words of are told, of this computer alone, whether their conversations are read or not', async () => {
+    mkdirSync(folder, { recursive: true })
+    const line = { at: new Date(NOW).toISOString(), from: 'agent' as const, text: 'x' }
+    new Kept(folder).append('computer-2', 'agent-z', [line])
+    new Kept(folder).append('computer-1', 'agent-y', [line])
+    const { own } = start(agents([talk(file('shed', says('one'))), talk(file('door'), 'agent-b', 'talk-2')]))
+    await own.settled()
+    expect(own.kept().sort()).toEqual(['agent-a', 'agent-y'])
+    own.forget('agent-y')
+    expect(own.kept()).toEqual(['agent-a'])
   })
 
   it('an agent that goes leaves its words, and one that is forgotten takes them, none of which comes again', async () => {

@@ -166,8 +166,11 @@ it('is written at once, and then four times a second at most', async () => {
     listen()
     met()
     await vi.advanceTimersByTimeAsync(1_000)
-    const seen = new Set<bigint>()
+    const seen = new Set<bigint>(), wait = vi.spyOn(globalThis, 'setTimeout')
     stand(row('agent-a'))
+    // Node warns of a time below 0.
+    expect(wait.mock.calls.map(([, ms]) => ms)).toEqual([0])
+    wait.mockRestore()
     await vi.advanceTimersByTimeAsync(1)
     expect(saved().rows).toHaveLength(1)
     for (let i = 0; i < 100; i++) { stand(row('agent-a', i % 2 ? 'idle' : 'asking')); await vi.advanceTimersByTimeAsync(10); seen.add(statSync(path(), { bigint: true }).mtimeNs) }

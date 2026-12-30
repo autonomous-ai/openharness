@@ -591,6 +591,39 @@ describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_S
     expect(performance.now() - at).toBeLessThan(2_000)
   })
 
+  it.each(['work', 'rest'] as const)('is waited for by whoever asks for it, its agent %s', async (stands) => {
+    await shut(stands)
+    const reading = files.readNow(KEY).then(its)
+    await until(() => expect(one.tries).toBeGreaterThanOrEqual(2))
+    chmodSync(path, 0o600)
+    const at = performance.now()
+    expect(await reading).toEqual(['one', 'two'])
+    // Not only once the next words are gathered.
+    expect(performance.now() - at).toBeLessThan(1_300)
+  })
+
+  it('is not waited for where it is left as it is tried', async () => {
+    await shut('work')
+    Object.assign(one, { at: -1, then: () => files.leave(KEY) })
+    await files.readNow(KEY)
+    expect(its()).toEqual(['one'])
+  })
+
+  it.each<[string, () => unknown]>([
+    ['it was tried for the last time', () => {}],
+    ['it is there no more', () => unlinkSync(path)],
+    ['it is left', () => files.leave(KEY)],
+    ['Listen is closed', () => files.close()],
+  ])('is waited for no longer once %s', async (_, ends) => {
+    await shut('work')
+    const reading = files.readNow(KEY)
+    await until(() => expect(one.tries).toBeGreaterThanOrEqual(1))
+    await ends()
+    await reading
+    expect(one.tries).toBeLessThanOrEqual(5)
+    expect(its()).toEqual(['one'])
+  })
+
   it.each(['untold', 'work', 'rest'] as const)('is tried a few times as it is, then once a look and an ask, its agent %s', async (stands) => {
     await shut(stands)
     const other = join(folder, 'other')
