@@ -179,14 +179,14 @@ class Day:
         keys, on = s["keys"], {"" if s["awaits"] else s["line"], s["note"] if s["mic"] else ""} - {""}   # on: somebody talks there, they or the agent
         lit = {s["line"]} & {*keys} if s["awaits"] == "its voice" else set()
         wants = {k: "the light" if k in on else "lit" if k in lit else "green" if k in s["news"] else "black" for k in keys}
-        self.wants = {k: self.wants[k] if self.wants.get(k, ("", 0))[0] == w else (w, self.t) for k, w in wants.items()}
+        self.wants = {k: self.wants[k] if self.wants.get(k, ("", 0))[0] == w else (w, self.shown) for k, w in wants.items()}
         told = self.chief and self.welcomed and self.lines and not self.going
         for k, b in keys.items():
             self.rule(not (b["light"] and b["green"]), f"the key of {k} is green, and has the light")
             self.rule(b["is"] == "up" or self.finger or self.shown - self.touched < 300, f"the key of {k} stays {b['is']}")
             self.rule(b["is"] != "down" or self.finger or self.shown - self.touched < 230, f"the key of {k} is held, and by no finger")
             want, since = self.wants[k]
-            if self.t - since < 400:   # on its way there
+            if self.shown - since < 400:   # on its way there
                 continue
             self.rule((b["light"], b["seen"] > 0) == ((255, False) if want == "the light" else (0, True)), f"the key of {k} should be {want}, and has {b}")
             self.rule(not told or b["green"] == (255 if want in ("lit", "green") else 0), f"the key of {k} should be {want}, and new is {s['news']}: {b}")
