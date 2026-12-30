@@ -18,7 +18,7 @@ import { ompMessagesToEvents } from '../../../engines/omp/normalizer.js'
 import { piMessagesToEvents } from '../../../engines/pi/normalizer.js'
 import { epochMs } from '../../../lib/sessionSearch/externals/support.js'
 import { copilotOwnLine, museOwnStream } from '../../../lib/transcriptReader.js'
-import { saidIn, type Said, type Standing } from '../history.js'
+import { lettingGo, saidIn, type Said, type Standing } from '../history.js'
 import { scheduledIn } from './whose.js'
 
 /** The most that is kept for the calls still open. The samples have 3 at once at most; one that never gets its result (an
@@ -120,14 +120,16 @@ export class Lines {
   }
 
   private readAll(lines: readonly KeptLine[]): Read {
-    const events = this.history([...this.lead, ...lines.map(({ line }) => line)]) as HistoryEvent[], open = new Map<string, unknown>()
+    const events = this.history([...this.lead, ...lines.map(({ line }) => line)]) as HistoryEvent[], open = new Map<string, unknown>(), letGo = lettingGo(open)
+    let old: ReadonlySet<string> = new Set()
     for (const { type, payload = {} } of events) {
+      old = letGo(type)
       // Antigravity's calls have no id: its reader counts them, from another start once a line is let go.
       const id = String(payload.id)
       if (type === 'tool_start') open.set(id, [this.engine === 'agy' ? '' : id, payload.tool, payload.input])
       else if (type === 'tool_end') open.delete(id)
     }
-    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude'), open: JSON.stringify([...open.values()]) }
+    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude'), open: JSON.stringify([...open].map(([id, call]) => (old.has(id) ? [call, 'old'] : call))) }
   }
 
   /** Keeps [entry] if a later line needs it, and lets those go that none needs any more. */

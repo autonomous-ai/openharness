@@ -163,6 +163,17 @@ function doneTo(tool: string, output: string, isError: boolean): string | null {
 /** What the reader of Claude Code's history puts at the end of a thought it cut. */
 const CUT_THOUGHT = '[truncated]'
 
+/** Told the type of each event before it counts, lets those of [calls] go that get no result any more: the agent went on after the
+ *  prompt that followed them, as one that was shut at a question and started again does. */
+export function lettingGo(calls: Map<string, unknown>): (type: string | undefined) => ReadonlySet<string> {
+  const old = new Set<string>()
+  return (type) => {
+    if (type === 'user_message') for (const id of calls.keys()) old.add(id)
+    else if (type === 'text_delta' || type === 'tool_start') { for (const id of old) calls.delete(id); old.clear() }
+    return old
+  }
+}
+
 /**
  * [events] oldest first, as messages; and what the last turn stands at. [hasUpdates]: its engine is Claude Code, whose history has a
  * thought without its words, and with its words, as the same kind of block, what it tells the person between two calls: "The build is
@@ -172,11 +183,13 @@ const CUT_THOUGHT = '[truncated]'
 export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false): { said: Said[]; standing?: Standing } {
   const said: Said[] = []
   const calls = new Map<string, { tool: string; input: unknown }>()
+  const letGo = lettingGo(calls)
   const add = (from: Said['from'], text: string, more: Partial<Said> = {}): void => {
     const kept = keptText(text)
     if (kept) said.push({ from, ...kept, ...more })
   }
   for (const { type, payload = {} } of events) {
+    letGo(type)
     if (type === 'user_message') {
       const prompt = string(payload.content), author = authorOf(prompt), hasPicture = Array.isArray(payload.images) && payload.images.length > 0
       if (author) add(author.from, `${author.text}${hasPicture && !author.text.includes('[Image') ? ' [a picture]' : ''}`, { prompt, ...(author.program ? { program: true } : {}) })
