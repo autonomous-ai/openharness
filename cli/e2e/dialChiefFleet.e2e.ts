@@ -45,7 +45,7 @@ describe('Chief sends to an agent on any computer', () => {
     relay.serves(fleet.a.daemon.env.HOME!)
     here = await LocalClient.connect(fleet.a.daemon, { machineId: fleet.a.machineId })
     there = await LocalClient.connect(fleet.b.daemon, { machineId: fleet.b.machineId })
-    pro = await ChiefPro.open()
+    pro = await ChiefPro.open({ backend: fleet.backend })
     writeFileSync(dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     pro.dial.keepGreeting()
     await pro.dial.next((m) => m.t === 'agents.end', 60_000, 'its greeting')

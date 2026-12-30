@@ -121,7 +121,6 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 
 // The hello task's sleep: its wake is recorded and the main thread runs until the clock reaches it. Any other
 // thread's sleep would wait for a turn that never comes.
-static bool g_cold;      // its first seconds are what is looked at: the keys are worked out as on the Pro
 static bool g_booting;   // app_main runs on the main thread: its sleeps are the board's time passing
 static void run_due(int64_t t, bool inclusive);
 
@@ -157,8 +156,9 @@ enum { FIRST_FRAME_MS = 350 };
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio,
                                    TaskHandle_t *out, int core)
 {
-    (void)fn; (void)stack; (void)arg; (void)prio; (void)out; (void)core;
+    (void)stack; (void)prio; (void)out; (void)core;
     if (!strcmp(name, "pro_render")) g_render_at = g_now_ms + FIRST_FRAME_MS;
+    if (!strcmp(name, "live_art")) fn(arg);   // Live's pictures: on the board they are there before that first turn is over
     return pdPASS;
 }
 void vTaskDelete(TaskHandle_t t) { (void)t; }
@@ -729,28 +729,20 @@ static void put_action(pod_action_t a)
     else fprintf(g_out, "\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
 }
 
-// Live's keys as they are drawn: each is a picture, and in front of it the light or a figure.
+// Live's keys as they are drawn. green, seen and light: how much there is of the green, of its figure and of the ring, of 255.
 static void put_keys(const pod_ui_t *u)
 {
-    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green"};
+    static const char *const DEPTH[] = {[POD_KEY_UP] = "up", [POD_KEY_HALF] = "half", [POD_KEY_DOWN] = "down"};
     bool first = true;
     fputs(",\"keys\":{", g_out);
-    for (int i = 0; i < g_scene.count; i++) {
-        const ht_run_t *r = &g_scene.runs[i];
-        const int x = r->x + r->w / 2, y = r->y + r->pro_height / 2;
-        pod_key_t k;
-        if (!pod_key_of(r, &k)) continue;
-        for (int h = 0; h < u->frame.hit_count; h++) {
-            const pod_hit_t *hit = &u->frame.hits[h];
-            if (hit->action != POD_A_FOLLOW || x < hit->x || x >= hit->x + hit->w || y < hit->y || y >= hit->y + hit->h) continue;
-            bool works = false;
-            const char *figure = i + 1 < g_scene.count ? pod_key_figure_of(&g_scene.runs[i + 1], &works) : NULL;
-            if (!first) fputc(',', g_out);
-            first = false;
-            put_str(hit->id, sizeof hit->id);
-            fprintf(g_out, ":{\"look\":\"%s\",\"lamp\":%d,\"in\":%d,\"figure\":%s,\"works\":%s,\"dim\":%s}", LOOK[k.look], k.lamp, k.in,
-                    figure ? "true" : "false", works ? "true" : "false", figure && g_scene.runs[i + 1].radius ? "true" : "false");
-        }
+    for (int h = 0; h < u->frame.hit_count; h++) {
+        const pod_hit_t *hit = &u->frame.hits[h];
+        if (hit->action != POD_A_FOLLOW || u->nav.agent[0]) continue;
+        const pod_key_t k = pod_key_read(&g_scene, hit->x, hit->y);
+        if (!first) fputc(',', g_out);
+        first = false;
+        put_str(hit->id, sizeof hit->id);
+        fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light);
     }
     fputc('}', g_out);
 }
@@ -1044,13 +1036,11 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
         else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
         else if (!strcmp(argv[i], "updated")) g_updated = true;
-        else if (!strcmp(argv[i], "cold")) g_cold = true;
         else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;
     app_main();
-    while (!g_cold && pod_key_work()) {}   // Live's keys, which the Pro works out between its pictures: here at once
     g_booting = false;
     if (g_greeting) run_due(g_now_ms + 10, true);   // the greeting is in before the first command
     g_zero_ms = g_now_ms;

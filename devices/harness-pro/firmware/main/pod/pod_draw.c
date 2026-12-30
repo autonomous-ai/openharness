@@ -719,83 +719,13 @@ static void tri_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     }
 }
 
-// ---- Live's board, and kept pictures ----------------------------------------------------------------------
+// ---- a run that draws itself -------------------------------------------------------------------------------
 
-void pod_board(ht_scene_t *s, int y, int h) { new_run(s, POD_BOARD, 0, y, HT_WIDTH, h); }
-
-// It is worked out by rows, and laid two pixels at a time: it is under all of Live.
-static void board_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+ht_run_t *pod_own(ht_scene_t *s, int x, int y, int w, int h, const pod_own_t *of)
 {
-    typedef uint32_t __attribute__((may_alias)) two_t;
-    static const float TOP[3] = {0x3A, 0x3D, 0x44}, BOTTOM[3] = {0x20, 0x22, 0x27};
-    const int x0 = imax(clip.x, r->x), x1 = imin(clip.x + clip.w, r->x + r->w);
-    for (int y = imax(clip.y, r->y); y < imin(clip.y + clip.h, r->y + r->pro_height); y++) {
-        const float down = y / (float)HT_HEIGHT;
-        uint16_t ink[4];
-        for (int x = 0; x < 4; x++)
-            ink[x] = pod_grain(TOP[0] + (BOTTOM[0] - TOP[0]) * down, TOP[1] + (BOTTOM[1] - TOP[1]) * down, TOP[2] + (BOTTOM[2] - TOP[2]) * down, x, y);
-        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
-        int x = x0;
-        for (; x < x1 && (uintptr_t)(d + x) & 3; x++) d[x] = ink[x & 3];
-        const two_t a = ink[x & 3] | (two_t)ink[(x + 1) & 3] << 16, b = ink[(x + 2) & 3] | (two_t)ink[(x + 3) & 3] << 16;
-        for (; x + 4 <= x1; x += 4) { ((two_t *)(void *)(d + x))[0] = a; ((two_t *)(void *)(d + x))[1] = b; }
-        for (; x < x1; x++) d[x] = ink[x & 3];
-    }
-}
-
-bool pod_kept(ht_scene_t *s, int x, int y, const pod_kept_t *p)
-{
-    ht_run_t *r = new_run(s, POD_KEPT, x, y, p->w, p->h);
-    if (!r) return false;
-    r->bitmap.asset = p;
-    return true;
-}
-static void lay(uint16_t *d, const uint16_t *px, const uint8_t *alpha, int from, int to)
-{
-    for (int x = from; x < to; x++) if (alpha[x]) d[x] = ht_pro_over(px[x], d[x], alpha[x]);
-}
-static void kept_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
-{
-    const pod_kept_t *p = r->bitmap.asset;
-    const int x0 = imax(clip.x - r->x, 0), x1 = imin(clip.x + clip.w - r->x, r->w);
-    if (x0 >= x1) return;
-    for (int y = imax(clip.y, r->y); y < imin(clip.y + clip.h, r->y + r->pro_height); y++) {
-        const int row = y - r->y;
-        const uint16_t *px = p->px + (size_t)row * p->w;
-        const uint8_t *alpha = p->alpha + (size_t)row * p->w;
-        uint16_t *d = out + (y - clip.y) * clip.w + r->x - clip.x;
-        const int from = imin(imax(p->solid[row].from, x0), x1), to = imin(imax(p->solid[row].to, from), x1);
-        lay(d, px, alpha, x0, from);
-        memcpy(d + from, px + from, (size_t)(to - from) * sizeof *d);
-        lay(d, px, alpha, to, x1);
-    }
-}
-
-bool pod_glow(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *picture, uint16_t night)
-{
-    ht_run_t *r = new_run(s, POD_GLOW, x, y, picture->width, picture->height);
-    if (!r) return false;
-    r->bitmap = *picture;
-    r->fg = night;
-    return true;
-}
-static void glow_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
-{
-    const int x0 = imax(clip.x - r->x, 0), x1 = imin(clip.x + clip.w - r->x, r->w);
-    for (int y = imax(clip.y, r->y); y < imin(clip.y + clip.h, r->y + r->pro_height); y++) {
-        const uint16_t *light = r->bitmap.pixels + (size_t)(y - r->y) * r->bitmap.width;
-        uint16_t *d = out + (y - clip.y) * clip.w + r->x - clip.x;
-        for (int x = x0; x < x1; x++) {
-            const unsigned more = light[x] - r->fg;
-            if (!more) continue;
-            // Red and blue in one sum, green in another: a colour that is full stays full.
-            uint32_t rb = (d[x] & 0xF81Fu) + (more & 0xF81Fu), g = (d[x] & 0x07E0u) + (more & 0x07E0u);
-            if (rb & 0x10000u) rb |= 0xF800u;
-            if (rb & 0x0020u) rb |= 0x001Fu;
-            if (g & 0x0800u) g = 0x07E0u;
-            d[x] = (uint16_t)((rb & 0xF81Fu) | (g & 0x07E0u));
-        }
-    }
+    ht_run_t *r = new_run(s, POD_OWN, x, y, w, h);
+    if (r) r->bitmap.asset = of;
+    return r;
 }
 
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
@@ -808,9 +738,7 @@ void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     case POD_TRI: tri_raster(r, clip, out); break;
     case POD_VEIL: veil_raster(r, clip, out); break;
     case POD_FADE: fade_raster(r, clip, out); break;
-    case POD_BOARD: board_raster(r, clip, out); break;
-    case POD_KEPT: kept_raster(r, clip, out); break;
-    case POD_GLOW: glow_raster(r, clip, out); break;
+    case POD_OWN: ((const pod_own_t *)r->bitmap.asset)->raster(r, clip, out); break;
     default: break;
     }
 }

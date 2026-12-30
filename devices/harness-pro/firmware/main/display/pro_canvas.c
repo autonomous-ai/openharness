@@ -249,7 +249,7 @@ bool ht_pro_image(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *bitmap)
 }
 bool ht_pro_hides(const ht_run_t *r, ht_rect_t clip)
 {
-    return r->pro_kind == POD_BOARD && r->x <= clip.x && r->y <= clip.y && r->x + r->w >= clip.x + clip.w && r->y + r->pro_height >= clip.y + clip.h;
+    return r->pro_kind == PRO_IMAGE && !r->bitmap.alpha && !r->radius && r->x <= clip.x && r->y <= clip.y && r->x + r->w >= clip.x + clip.w && r->y + r->pro_height >= clip.y + clip.h;
 }
 void ht_pro_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {

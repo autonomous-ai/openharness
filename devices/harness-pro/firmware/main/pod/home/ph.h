@@ -7,8 +7,9 @@ typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } 
 typedef enum { PH_BLUE, PH_DIM, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;   // DIM: the blue at rest and while he thinks
 // rest: its colour at rest. energy, 0..100: how loud who speaks is. open, 0..100: how much of their time to speak is left.
 void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
-void ph_line_light(ht_scene_t *, int x, int y, bool key, uint32_t now, ph_motion_t, int energy);   // the same around (x, y): on a key of Live, or as large as Chief's in a closer look
-void ph_agent_light(pod_out_frame_t *, const pod_model_t *, int x, int y, bool key, uint32_t now);   // … of the agent that they talk with or record a note for
+// The same around (x, y): 0 as large as Chief's, in a closer look; else on a key of Live, `on_key` of 255 of it.
+void ph_line_light(ht_scene_t *, int x, int y, unsigned on_key, uint32_t now, ph_motion_t, int energy);
+void ph_agent_light(pod_out_frame_t *, const pod_model_t *, int x, int y, unsigned on_key, uint32_t now);   // … of the agent that they talk with or record a note for
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
 void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
 int ph_no(uint32_t age);

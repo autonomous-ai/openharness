@@ -31,6 +31,7 @@ code = r'''
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/pod_key.h"
 #include "pod/home/ph.h"
 #include "pro_app_api.h"
 #include "pro_canvas.h"
@@ -75,6 +76,7 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DE
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
+void vTaskDelete(TaskHandle_t t) { (void)t; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
 void vTaskDelay(TickType_t t) { (void)t; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
@@ -937,6 +939,7 @@ static void tick_before_begin(void) {
 }
 
 int main(int argc, char **argv) {
+    pod_key_unpack();
     typedef struct { const char *name; void (*run)(void); } replay_t;
     static const replay_t tests[] = {
         {"in_roster", in_roster}, {"library_only", library_only}, {"roster_not_yet_refreshed", roster_not_yet_refreshed},

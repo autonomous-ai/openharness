@@ -27,25 +27,50 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## How it looks
 
-Nine keys on a dark board, three by three, as on a switchboard; more agents are a stroke further. A key is a figure and a name, and nothing else.
+A keypad: one dark plate, nine wells in it, and in each stands a key of black glass under one soft light from above and behind; more agents are a stroke further. Figure, name and ring lie
+under the glass. A key is a figure and a name, and nothing else (jony and steve drew it; the owner on 2026-12-30: "looks fantastic").
 
-- **Black**: nothing for them. **Green**, lit from behind: it has something for them. Green keys blink twice every two seconds, all at once, and are never quite dark.
-  Nothing else on LIVE has a colour, and nothing is amber.
+- **Black**: nothing for them. **Green**, the same key in green glass with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
+  never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
 - **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works.
-- A key goes in under a finger at once, and comes up in a tenth of a second, whatever the press begins. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
-- **The key they are on** is up and black, and is the light's alone: the ring in its middle, as large as the key is, with no name, no figure and no edge of a key pushed in, for as
-  long as somebody talks there, they or the agent. As that ends the ring is gone at once, and figure and name are back; no ring thinks while their words are made out (the owner,
-  2026-12-30: "Let's just remove the name and give the light the full cell.", and "just press and it stops that animation").
-- **A green key that they pressed** blinks no more and stays lit until its voice begins. Then it has the ring, and after it the key is black. With no voice within 10 s it is at rest,
-  and green again where it still has something.
-- A long name has two rows and ends with the key, without dots.
+- **A press**: the key is all the way down in the same picture. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
+- **The key they are on** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as somebody talks there, they or the agent. Neither
+  the ring nor its glow reaches the key's edge. As that ends it goes, and figure and name are back; no ring thinks while their words are made out (the owner, 2026-12-30: "Let's just
+  remove the name and give the light the full cell.", and "just press and it stops that animation").
+- **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
+  it is at rest, and green again where it still has something.
+- **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
   keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
   what runs in other apps elsewhere this computer does not know. An app without an agent is not there, and with one app alone there is All and nothing else.
 
-No picture of a key is in the firmware. Each is worked out from its shape, the light from above and the lamp behind it, once after a start, in slices between two pictures, and kept in
-5 MB of PSRAM with the figures (`main/pod/pod_key.c`). For those five seconds, and where there is no room for one, it is flat. LIVE is never half made.
+| Places, in px of the glass | |
+|---|---|
+| A key's place, all of it the finger's | 232 x 210, the first with its corner at 12, 78. They meet with no gap |
+| The middle of a key's face | 116 from the left of its place, 95 from its top. What follows is from there |
+| The figure | its feet at +12, 64 to 84 high by engine, so that all are of one size to the eye |
+| The name | Inter semibold 24, white, its rows 186 wide at most, baselines at +44 and +70 |
+| The ring | its middle at -2, .36 of the large one: 127 x 119 at its widest |
+| The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
+
+| Movement, in ms. "Eased" is x²(3 - 2x) | |
+|---|---|
+| A press | down at once by 11 px, for 190 at least; let go, 60 at half of that, then up. Figure and name go with the face |
+| Green comes, goes | 120, 160, eased |
+| The call, every 2000 | two pulses 440 apart: up in 80, full until 200, down until 440; the lamp between .16 and 1 |
+| The ring comes, goes | 200, eased. Figure and name go in 140, and come back in the last 160 of it |
+| A figure that hardly moves at work | nods by -4 to +3 px, eight steps of 66 |
+
+A name breaks after a space, a hyphen, a dot, a slash or an underscore, where the longer of its two rows is as short as can be; a break that is at no space counts as 20 px more, so
+"checkout-flow / redesign" wins over "checkout- / flow redesign". What two rows do not hold ends with the last whole word, and nothing is left hanging there. A single word that is wider than a
+row ends with its last whole letter.
+
+The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
+(`scripts/live_figures.c`). `scripts/gen_live_art.py` packs all of it into 446 KB of the image. The Pro unpacks it into 4.3 MB of PSRAM while the light draws its first
+(`main/pod/pod_key.c`), so there is no key that is half made: until then, half a second, there is none. What lies in the glass is mixed with it as light is, not as numbers: a figure adds its
+light to the gloss, stands before the lamp of a green key, and the ring shines. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
+runs, empty ones where it shows nothing.
 
 ## What goes to an agent
 

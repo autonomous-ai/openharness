@@ -96,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
     } })
     world.relay.mind = story.mind
     for (const name of ['shop', 'site', 'docs']) ids.push(await world.agent(name))
-    pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0e', fw: '0.1.6418' })
+    pro = await ChiefPro.open({ backend: world.backend, mac: 'e2:e0:00:00:00:0e', fw: '0.1.6418' })
     pro.flash.sliceMs = 60
   }, 300_000)
   afterAll(async () => {
