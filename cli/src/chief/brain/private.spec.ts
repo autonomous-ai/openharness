@@ -583,7 +583,7 @@ describe('where others may hear', () => {
     expect(last()).toBe(question)
     expect(await ask('Next.')).not.toContain('Mary')
   })
-  it.each(['Yes.', 'Sure.', 'Go ahead.', 'Read it to me.', "Let's hear it."])('"%s" to a covered announcement hears it whole, and sends nothing; the yes after it is to the question', async (words) => {
+  it.each(['Yes.', 'Sure.', 'Go ahead.', 'Read it to me.', "Let's hear it.", 'Go ahead, read it to me.', 'Okay, what does it say?', 'Ừ, đọc cho anh nghe đi.'])('"%s" to a covered announcement hears it whole, and sends nothing; the yes after it is to the question', async (words) => {
     await start()
     const d = row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
     await pass(25_000)
@@ -592,6 +592,14 @@ describe('where others may hear', () => {
     expect(devices.sends).toEqual([])
     await aloud('Yes.')
     expect(devices.sends).toHaveLength(1)
+  })
+  it.each(["I'll read it later.", 'Go ahead and pay it.', 'Read it to Omar.', 'I read it already.'])('"%s" to it has it read by nobody', async (words) => {
+    await start()
+    row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
+    await pass(25_000)
+    await ask(words)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('diagnosis')
+    expect(devices.sends).toEqual([])
   })
   it('a no to it reads nothing and sends nothing: it waits on', async () => {
     await start()
