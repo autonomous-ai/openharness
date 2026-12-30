@@ -275,10 +275,9 @@ the session the moment it opens. This is the easy path.
 
 **If it cannot** — Harness has to scan for sessions, and you need two more things: a `reader.ts` in
 your engine folder that walks the session tree, and a case in `lib/sessionRepair.ts` that binds a
-tmux pane to a session by scanning. Muse is the worked example, and its comment is worth quoting
-because it is the trap: *"Muse's hooks never fire, so this scan is the ONLY way a muse pane is ever
-bound."* Note that being listed in `notify.mjs` does not mean hooks work — Muse is listed there
-purely as a valid engine string.
+tmux pane to a session by scanning. Muse is the worked example: its hooks fire only from the first
+prompt on, and it runs them without its terminal's variables, so none says which pane it is in. The
+devices alone use them, for a Muse outside Harness (`devices/museHooks.ts`).
 
 **If it cannot hook but it can plug in** — a plugin beats a scan, because it runs inside your agent
 and can see both `$TMUX_PANE` and the session id, so it registers instead of being guessed at. The

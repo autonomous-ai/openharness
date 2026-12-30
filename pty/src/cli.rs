@@ -15,7 +15,7 @@ const PIPE_NAME_TRIES: usize = 3;
 /// tmux's default `history-limit`.
 const DEFAULT_HISTORY_LIMIT: usize = 2000;
 
-const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>] | files --json <pid>… | read-file --max <bytes> -- <path>";
+const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>] | files --json <pid>… | read-file --max <bytes> -- <path> | type --pid <n> --start <marker> --exe <name.exe> --id <id> --record <session.jsonl> --length <bytes> --written w:<FILETIME> --within <ms>";
 
 /// The version this host reports. A release stamps it with the CLI's version (`HARNESS_PTY_VERSION`, set by
 /// windows.yml's release mode) instead of editing Cargo.toml, which would put the lockfile out of date for
@@ -66,6 +66,22 @@ pub enum Command {
         /// The most bytes read, from 1 to `read_file::MAX_BYTES`.
         max: u64,
         path: String,
+    },
+    /// Types the words on stdin into the agent's console (typing.rs), with Enter, once per `id`.
+    Type {
+        pid: u32,
+        /// The process's start as `ps --json` gave it, so a pid taken by another process is never typed into.
+        start: String,
+        /// The program's file name as `ps --json` gave it.
+        exe: String,
+        id: String,
+        /// The session's record (Muse's session.jsonl) the caller judged the turn over in, its length then and its
+        /// last write (a FILETIME).
+        record: String,
+        length: u64,
+        written: u64,
+        /// The caller's whole time for the call, in ms: the answer comes before it.
+        within: u64,
     },
 }
 
@@ -178,6 +194,80 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
             _ => Err("read-file takes --max <bytes> -- <path>".into()),
         },
+        // Its errors never echo an argument.
+        Some("type") => {
+            const USE: &str = "type takes --pid <n> --start <marker> --exe <name.exe> --id <id> --record <session.jsonl> --length <bytes> --written w:<FILETIME> --within <ms>, the words on stdin";
+            let flags = [
+                "--pid",
+                "--start",
+                "--exe",
+                "--id",
+                "--record",
+                "--length",
+                "--written",
+                "--within",
+            ];
+            let given: Vec<&str> = args.collect();
+            if given.len() != flags.len() * 2
+                || flags
+                    .iter()
+                    .enumerate()
+                    .any(|(at, flag)| given[at * 2] != *flag)
+            {
+                return Err(USE.into());
+            }
+            let value = |flag: usize| given[flag * 2 + 1];
+            let Ok(pid @ 1..) = value(0).parse::<u32>() else {
+                return Err(USE.into());
+            };
+            let marker = |text: &str, most: usize| {
+                !text.is_empty() && text.len() <= most && text.bytes().all(|b| b.is_ascii_graphic())
+            };
+            let record = value(4);
+            // Muse's own record on a disk of this computer: no share, no device, nothing else.
+            let muses = record.len() <= 1_024
+                && windows_absolute(record)
+                && record.as_bytes().get(1) == Some(&b':')
+                && !namespaced(record)
+                && record.rsplit(['\\', '/']).next() == Some("session.jsonl");
+            let number = |flag: usize| {
+                Some(value(flag))
+                    .filter(|digits| {
+                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    .and_then(|digits| digits.parse::<u64>().ok())
+                    .filter(|number| *number > 0)
+            };
+            // As `ps --json` gives a start: "w:" and a FILETIME.
+            let written = value(6).strip_prefix("w:").and_then(|ticks| {
+                (!ticks.is_empty() && ticks.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| ticks.parse::<u64>().ok())
+                    .flatten()
+                    .filter(|ticks| *ticks > 0)
+            });
+            // The caller's whole time for the call, start to answer: it ends the helper a moment after.
+            let within = number(7).filter(|ms| (2_000..=60_000).contains(ms));
+            match (number(5), written, within) {
+                (Some(length), Some(written), Some(within))
+                    if marker(value(1), 64)
+                        && marker(value(3), 128)
+                        && program_file_name(value(2))
+                        && muses =>
+                {
+                    Ok(Command::Type {
+                        pid,
+                        start: value(1).into(),
+                        exe: value(2).into(),
+                        id: value(3).into(),
+                        record: record.into(),
+                        length,
+                        written,
+                        within,
+                    })
+                }
+                _ => Err(USE.into()),
+            }
+        }
         Some("peer-account") => {
             let (mut peer_port, mut own_port, mut daemon_pid) = (None, None, None);
             while let Some(arg) = args.next() {
@@ -249,6 +339,16 @@ pub fn main() {
         Ok(Command::Raise { target }) => raise(target),
         Ok(Command::OpenLink { url }) => open_link(&url),
         Ok(Command::ReadFile { max, path }) => read_file(max, &path),
+        Ok(Command::Type {
+            pid,
+            start,
+            exe,
+            id,
+            record,
+            length,
+            written,
+            within,
+        }) => type_words(pid, &start, &exe, &id, &record, length, written, within),
         Ok(Command::PeerAccount {
             peer_port,
             own_port,
@@ -278,6 +378,102 @@ pub fn main() {
             eprintln!("{err}\n{USAGE}");
             std::process::exit(2);
         }
+    }
+}
+
+/// `type`: one JSON line, `{"typed":true}` or `{"typed":false,"why":…}` (typing.rs), on Windows; elsewhere exit 3,
+/// where agents run in Harness's own terminals.
+#[allow(clippy::too_many_arguments)]
+fn type_words(
+    pid: u32,
+    start: &str,
+    exe: &str,
+    id: &str,
+    record: &str,
+    length: u64,
+    written: u64,
+    within: u64,
+) {
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType, WriteFile};
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
+
+        use crate::typing::{MARGIN, MOST_BYTES, Typed, answer, type_message, words_of};
+
+        // The answer goes only to a pipe: a console handle is closed as the helper leaves its console, and its
+        // number may be used again for the agent's screen.
+        let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) } as usize;
+        if unsafe { GetFileType(out as _) } != FILE_TYPE_PIPE {
+            eprintln!("type: answers to a pipe alone");
+            std::process::exit(2);
+        }
+        let began = std::time::Instant::now();
+        let within = std::time::Duration::from_millis(within);
+        let until = began + within - MARGIN;
+        let Some(home) = crate::harness_home::home(|name| std::env::var_os(name)) else {
+            eprintln!("type: this account has no home");
+            std::process::exit(1);
+        };
+        let typed = Typed::new(
+            &crate::harness_home::harness_root(&home, crate::harness_home::Root::State)
+                .join("typing"),
+        );
+        let progress = typed.progress();
+        let answered = Arc::new(AtomicBool::new(false));
+        let say = move |line: String| {
+            let line = format!("{line}\n");
+            let mut written = 0u32;
+            unsafe {
+                WriteFile(
+                    out as _,
+                    line.as_ptr(),
+                    line.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+        };
+        // A console call that hangs (text selected in a console window), or words that never end, end the helper:
+        // an Enter never goes late, after the person has gone on.
+        let watch = Arc::clone(&answered);
+        std::thread::spawn(move || {
+            std::thread::sleep(within.saturating_sub(began.elapsed()));
+            if !watch.swap(true, Ordering::SeqCst) {
+                say(answer(Err(progress.cut_short())));
+                std::process::exit(0);
+            }
+        });
+        let mut bytes = Vec::with_capacity(MOST_BYTES + 1);
+        if std::io::stdin()
+            .take(MOST_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            eprintln!("type: the words could not be read");
+            std::process::exit(2);
+        }
+        // Over the limit or not UTF-8 is wrong use; the words are never echoed, nor cut.
+        let Some(words) = words_of(&bytes) else {
+            eprintln!("type: the words must be UTF-8, at most {MOST_BYTES} bytes");
+            std::process::exit(2);
+        };
+        let result = words.and_then(|words| {
+            let record = (std::path::Path::new(record), length, written);
+            type_message(pid, start, exe, id, record, &words, &typed, until)
+        });
+        if !answered.swap(true, Ordering::SeqCst) {
+            say(answer(result));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, start, exe, id, record, length, written, within);
+        println!("{{\"unsupported\":true}}");
+        std::process::exit(3);
     }
 }
 
@@ -562,7 +758,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&version_line()).unwrap();
         assert_eq!(v["version"], VERSION);
         assert_eq!(v["protocol"], PROTOCOL);
-        assert_eq!(v["features"], serde_json::json!(["seed"]));
+        assert_eq!(v["features"], serde_json::json!(["seed", "type"]));
     }
 
     #[test]
@@ -573,6 +769,78 @@ mod tests {
         assert_eq!(release_version(None), env!("CARGO_PKG_VERSION"));
         // An unset workflow input arrives as an empty string, never as a version.
         assert_eq!(release_version(Some("")), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn parses_type_with_the_process_it_was_read_as_the_message_and_its_record() {
+        let given = [
+            "type",
+            "--pid",
+            "42",
+            "--start",
+            "w:133500000000000000",
+            "--exe",
+            "muse-bin-1.5.5-R11585.1.exe",
+            "--id",
+            "m-01",
+            "--record",
+            r"C:\Users\a\.local\share\muse\sessions\2026\12\30\s1\session.jsonl",
+            "--length",
+            "4096",
+            "--written",
+            "w:134116000000000000",
+            "--within",
+            "20000",
+        ];
+        assert_eq!(
+            parse(&args(&given)),
+            Ok(Command::Type {
+                pid: 42,
+                start: "w:133500000000000000".into(),
+                exe: "muse-bin-1.5.5-R11585.1.exe".into(),
+                id: "m-01".into(),
+                record: r"C:\Users\a\.local\share\muse\sessions\2026\12\30\s1\session.jsonl".into(),
+                length: 4096,
+                written: 134_116_000_000_000_000,
+                within: 20_000,
+            })
+        );
+        let long = "m".repeat(129);
+        for (at, bad) in [
+            (2, "0"),
+            (4, ""),
+            (6, r"C:\a.exe"),
+            (8, ""),
+            (8, "m\nx"),
+            // The words never come as an argument: arguments can be read in the process list.
+            (8, long.as_str()),
+            (10, r"\\server\share\session.jsonl"),
+            (10, r"\\?\C:\x\session.jsonl"),
+            (10, r"s1\session.jsonl"),
+            (10, r"C:\x\notes.txt"),
+            (12, "-1"),
+            (12, "x"),
+            (12, "0"),
+            (14, ""),
+            (14, "x"),
+            (14, "134116000000000000"),
+            (14, "w:0"),
+            (14, "w:"),
+            (16, "1999"),
+            (16, "60001"),
+            (16, "x"),
+            (16, ""),
+            (11, "--size"),
+        ] {
+            let mut wrong = given.to_vec();
+            wrong[at] = bad;
+            assert!(parse(&args(&wrong)).is_err(), "{at} {bad:?}");
+        }
+        assert!(parse(&args(&given[..14])).is_err());
+        assert!(parse(&args(&given[..16])).is_err());
+        let mut more = given.to_vec();
+        more.push("hello");
+        assert!(parse(&args(&more)).is_err());
     }
 
     #[test]
@@ -675,7 +943,10 @@ mod tests {
         for home in [r"\\127.0.0.1\x", "//127.0.0.1/x", "C:x"] {
             let parsed = parse(&args(&["serve", "--home", home]));
             if cfg!(windows) {
-                assert_eq!(parsed, Err("--home must be a full path on this computer.".into()));
+                assert_eq!(
+                    parsed,
+                    Err("--home must be a full path on this computer.".into())
+                );
             } else {
                 assert!(parsed.is_ok());
             }

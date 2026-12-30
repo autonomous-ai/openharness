@@ -1,0 +1,30 @@
+
+  Muse Code 1.5.5
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read,
+  open /theme and set Terminal background to light.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ please tidy the notes
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · /tmp/p2 · Auto-review
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
