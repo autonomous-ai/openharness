@@ -1862,6 +1862,22 @@ describe('it begins to speak with its first sentence', () => {
     expect(asked).toHaveLength(1)
   })
 
+  // What they said to Chief is on the page only once Think took that talk in: before, the model answers, with the talk beside the page.
+  it('from the page only where they told Chief nothing since it took in their talk', async () => {
+    reader.write(site, 'agent', 'The export fails on big files.')
+    const page = `## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    await say('The export works again, I mended it myself.')
+    asked = []
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked).toHaveLength(1)
+    notes.writePage(notes.page(), { told: { [new Book(dir).me]: new Date(Date.now() + 60_000).toISOString() } })
+    asked = []
+    expect((await say('is anything broken?')).text).toMatch(/Site/)
+    expect(asked).toHaveLength(0)
+  })
+
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
     const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
       const at = Date.now()

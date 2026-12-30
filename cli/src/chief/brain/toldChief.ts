@@ -39,6 +39,9 @@ export interface ToldChief {
   had(told: Told): void
   /** Whether a round has something of this to tell. */
   due(): boolean
+  /** Up to when what they said here was taken in by a round of [at]: a line not told yet holds it back to just before it.
+   *  Undefined where that cannot be read: the page keeps the mark it had. */
+  takenUpTo(at: number): Record<string, string> | undefined
 }
 
 /** Where one part of what they said ends and the next begins: "Yes, and the demo moved to Friday." */
@@ -61,6 +64,9 @@ const isNothing = (one: Exchange): boolean => !one.heard || !one.said || one.ove
   || isGreeting(one.heard) || saysBye(one.heard)
   // Chief asked whether their very words go somewhere: it was not sure they were for it, or heard right. Not told, yes or no.
   || (one.stands?.offer !== undefined && one.stands.offer.fact === undefined && plain(one.stands.offer.words) === plain(one.heard))
+
+/** What they said to Chief or decided in it: no page has it before Think was given it (part 6). */
+export const isTold = (one: Exchange): boolean => !isNothing(one) || one.sent?.some((sent) => sent.ok) === true
 
 /** A fact stays theirs even if Chief offered to pass it on. Only the receipt for that offer takes it off the page. */
 function wentWithYes(lines: Exchange[], i: number): boolean {
@@ -118,5 +124,12 @@ export function openToldChief({ book, folder, now = Date.now }: { book: Book; fo
     ].join('\n'),
     had,
     due: () => behind() && since() !== undefined,
+    takenUpTo(at) {
+      if (!behind()) return { [book.me]: new Date(at).toISOString() }
+      const have = book.have()
+      const first = book.after({ ...have, talk: { ...have.talk, [book.me]: from() } }, MOST_BYTES).lines.talk.map(parsed).find((line) => line !== null && line.on === book.me)
+      const t = typeof first?.t === 'string' ? Date.parse(first.t) : Number.NaN
+      return Number.isFinite(t) ? { [book.me]: new Date(Math.min(at, t - 1)).toISOString() } : undefined
+    },
   }
 }

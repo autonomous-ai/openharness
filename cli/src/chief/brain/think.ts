@@ -1222,7 +1222,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const read = { ...notes.marks().read }
       for (const { agent, until, gap } of made.taken) read[agent.id] = Math.max(read[agent.id] ?? 0, gap ? Math.min(until, gap.n - 1) : until)
       for (const id of Object.keys(read)) if (!here.has(id)) delete read[id]
-      notes.writePage(notes.page(), { read, of: seen.of })
+      // And how far what they said to Chief was: of this computer's talk, what was told and what had nothing for the page.
+      const taken = toldChief?.takenUpTo(began), told = { ...notes.marks().told }
+      for (const [on, t] of Object.entries(taken ?? {})) told[on] = (told[on] ?? '') > t ? told[on]! : t
+      notes.writePage(notes.page(), { read, of: seen.of, ...(taken && { told }) })
       save()
       reached?.(upTo())
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)
