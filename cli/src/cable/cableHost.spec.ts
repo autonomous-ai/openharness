@@ -4554,6 +4554,8 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const { host, observed, heard } = setup()
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
       expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it', undefined)
+      await host.sendTurn('o1', 'ship it', undefined, { device: 'dial-1', say: () => {}, message: '0a1b' })
+      expect(observed.send).toHaveBeenLastCalledWith(scratch, 'ship it', undefined, '0a1b')
       observed.send.mockResolvedValueOnce({ ok: false, reason: 'scratch did not answer.' })
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: false, machine: '',
         reason: 'scratch did not answer.', message: 'scratch did not answer.' })

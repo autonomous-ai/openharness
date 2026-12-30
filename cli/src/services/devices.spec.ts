@@ -2,7 +2,7 @@
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
 import { askedDigest } from '../chief/shared/saw.js'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
@@ -87,6 +87,7 @@ import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
 import * as dialSetupModule from '../cable/dialSetup.js'
 import * as dialUsageModule from '../cable/dialUsage.js'
 import * as ringCountsModule from '../cable/ringCounts.js'
+import * as museConsoleModule from '../cable/hosts/museConsole.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -176,6 +177,7 @@ vi.mock('../cable/dialUsage.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
 // This computer's own way to Chief's voice, which said late, on a busy computer, that there is none: in the log of a later spec.
 vi.mock('../chief/model.js', async (real) => ({ ...await real<object>(), voiceAccess: vi.fn(async () => null) }))
+vi.mock('../cable/hosts/museConsole.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -390,6 +392,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
       }
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
+    async owner(id: string) { return (await this.owners()).get(id) ?? null }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
   },
   SessionRows: class {
@@ -1592,7 +1595,7 @@ describe('Chief at the devices', () => {
     asks('q2', { questions: [{ ...TEA, key: 'Coffee?', q: 'Coffee?' }] })
     expect(await tell('chiefSend', YES)).toEqual({ ok: false, over: 'changed', reason: 'It asks something else now.' })
     asks('q3', { permission: true })
-    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
+    expect(await tell('chiefSend', YES)).toEqual({ ok: false, reason: "It needs permission to run a command. That can't be approved by voice." })
     asks('q1')
     expect(await tell('chiefSend', YES)).toEqual({ ok: true, held: false })
     expect(line).toHaveBeenCalledWith('machine-1')
@@ -3074,6 +3077,85 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     seen.host.watching!(false)
     await vi.advanceTimersByTimeAsync(180_000)
     expect(readers.scans).toBe(2)
+  })
+
+  it('a Muse Code that opens is listed as its record comes, and its hooks are set, only while a dial is attached', async () => {
+    vi.useFakeTimers()
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const records = join(env.MUSE_HOME, 'runtime', 'muse', 'sessions')
+    const settings = join(env.MUSE_CONFIG_DIR, 'settings.json')
+    for (const folder of [records, env.MUSE_CONFIG_DIR]) mkdirSync(folder, { recursive: true })
+    onTestFinished(() => { for (const folder of [env.MUSE_HOME, env.MUSE_CONFIG_DIR]) rmSync(folder, { recursive: true, force: true }) })
+    const own = '{"schema_version":1,"theme":"dark"}'
+    writeFileSync(settings, own)
+    const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+    const watched = () => (watchedFolders.calls as Array<[string[], () => void]>).filter(([folders]) => folders[0] === records)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toEqual([])
+    expect(readFileSync(settings, 'utf8')).toBe(own)
+    seen.host.watching!(true)
+    await eventually(() => expect(watched()).toHaveLength(1))
+    await eventually(() => expect(readFileSync(settings, 'utf8')).toContain('notify.mjs'))
+    readers.known.set(id, 'terminal')
+    readers.owners.set(id, { engine: 'muse', pid: 77 })
+    readers.rows.set(id, { cwd: '/work/web', transcriptPath: null })
+    readers.working.set(id, false)
+    writeFileSync(join(records, `${id}.json`), '{}')
+    watched()[0][1]()
+    await eventually(async () => expect((await machineList(port)).agents).toEqual([expect.objectContaining({ engine: 'muse' })]))
+    // The minute's scan keeps the one watch it has.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toHaveLength(1)
+    const stopped = watchedFolders.stopped
+    seen.host.watching!(false)
+    expect(watchedFolders.stopped).toBeGreaterThan(stopped)
+  })
+
+  it('the scan finds a Muse Code its hook told of by the process its hook came from, where Muse keeps no record', async () => {
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const { port } = start({ faults: ['fleet'] })
+    const folder = join(env.MUSE_HOME, 'sessions', '2026', '12', '30', id)
+    mkdirSync(folder, { recursive: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    writeFileSync(join(folder, 'session.jsonl'), `${JSON.stringify({ stream: { id }, recorded_at: Date.now() * 1000, payload: { kind: 'metadata', record: { workspace_root: '/work/web' } } })}\n`)
+    port.observed(hook('turn-start', { engine: 'muse', sessionId: id, callerPid: 77 }))
+    const muse = (readers.open!.providers as ExternalProvider[]).find(({ engine }) => engine === 'muse')!
+    const row: RunningProcess = { pid: 77, ppid: 1, executable: 'muse-bin-1.5.5.exe', args: 'muse-bin-1.5.5.exe', started: Date.now() - 1_000 }
+    const view = { list: async () => [row], alive: () => true, cwds: async () => new Map() } as unknown as ProcessView
+    expect(await muse.owners!(view)).toEqual([expect.objectContaining({ sessionId: id, pid: 77 })])
+  })
+
+  it('a Muse Code is done once its own log says its turn is over, with its answer from it, and what types into it reads that log and its process', async () => {
+    vi.useFakeTimers()
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const adapter = vi.spyOn(museConsoleModule, 'createMuseConsoleAdapter')
+    const { port } = start({ faults: ['fleet'] })
+    const { record, stands } = adapter.mock.calls[0][0]
+    const log = join(env.MUSE_HOME, 'sessions', '2026', '12', '30', id, 'session.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    const line = (payload: object) => appendFileSync(log, `${JSON.stringify({ stream: { id }, recorded_at: Date.now() * 1000, payload })}\n`)
+    line({ kind: 'metadata', record: { workspace_root: '/work/web' } })
+    line({ kind: 'run', event: { kind: 'started', prompt: 'x' } })
+    readers.known.set(id, 'terminal')
+    readers.owners.set(id, { engine: 'muse', pid: 77 })
+    readers.rows.set(id, { cwd: '/work/web', transcriptPath: null })
+    readers.working.set(id, false)
+    seen.host.watching!(true)
+    const told = { engine: 'muse', sessionId: id, callerPid: 77, transcriptPath: undefined } as const
+    port.observed(hook('turn-start', told))
+    await eventually(() => expect(calls('turnStarted')).toHaveLength(1))
+    expect(await stands(id)).toBe('working')
+    port.observed(hook('turn-stop', told))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls('turnDone')).toEqual([])
+    line({ kind: 'run', event: { kind: 'terminal', terminal: 'completed' } })
+    await eventually(async () => { await vi.advanceTimersByTimeAsync(1_000); expect(calls('turnDone')).toHaveLength(1) })
+    expect(readers.answer).toHaveBeenCalledWith('muse', log, expect.anything())
+    expect(await stands(id)).toMatchObject({ log })
+    const row: RunningProcess = { pid: 77, ppid: 1, executable: 'muse-bin-1.5.5.exe', args: 'muse-bin-1.5.5.exe', started: Date.now() - 60_000 }
+    expect(await record(id, [row])).toMatchObject({ pid: 77 })
+    expect(await record('01a2c652-d001-7f81-9f70-746379d1199b', [row])).toBeNull()
   })
 
   it('the scan asks which app each session it found runs in, by pid', async () => {

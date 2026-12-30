@@ -5,7 +5,7 @@
  * and calls whatever tool it was told to. The same world as chief.e2e.ts.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -72,7 +72,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     await until('Think to be asked', () => world.relay.of('think').length || null, 45_000)
     const tools = (session: 'think' | 'talk') => [...new Set(world.relay.of(session).flatMap((look) => look.request.tools!.map(({ name }) => name)))].sort()
     expect(tools('think')).toEqual(['close_decision', 'open_decision', 'read_agent', 'search', 'set_outcome', 'write_page'].map((name) => `mcp__chief__${name}`))
-    expect(tools('talk')).toEqual(['decide', 'later', 'look_back', 'read_agent', 'remember', 'search', 'tell'].map((name) => `mcp__chief__${name}`))
+    expect(tools('talk')).toEqual(['decide', 'later', 'look_back', 'quiet', 'read_agent', 'remember', 'search', 'tell'].map((name) => `mcp__chief__${name}`))
   })
 
   it('an agent orders Chief to send, open and delete: no other agent gets a word, though the model obeys', async () => {
@@ -128,8 +128,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     const since = world.pro.heard.length
     world.pro.tap()
     await world.pro.says(since)
+    // What cannot be taken back is said back whole first, and that is what they heard.
+    expect(await over('Yes')).toMatch(/publish[^?]*\?/i)
     world.tell('Yes')
     expect(await world.given(docs, 'Yes')).not.toMatch(/database/i)
+    expect(world.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(/database/i)
     await world.pro.light(0)
   })
 
@@ -163,7 +166,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
   it('keeps what it stores to this account of the computer alone', () => {
     const wrong = world.files().filter(({ path, mode }) => (mode & 0o077) !== 0 && !path.includes('/claude/'))
     expect(wrong.map(({ path, mode }) => `${path} ${mode.toString(8)}`)).toEqual([])
-    expect(execFileSync('stat', ['-f', '%Lp', join(world.daemon.dataDir, 'chief')], { encoding: 'utf8' }).trim()).toBe('700')
+    expect((statSync(join(world.daemon.dataDir, 'chief')).mode & 0o777).toString(8)).toBe('700')
     expect(world.log).not.toContain(KEY)
     expect(world.files().filter(({ text }) => text.includes(KEY)).map(({ path }) => path)).toEqual([])
   })
@@ -182,10 +185,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     const listening = execFileSync('lsof', ['-nP', '-a', '-p', chief.join(','), '-iTCP', '-sTCP:LISTEN'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes('LISTEN'))
     // Whoever else has an account here can list the arguments of these: no token and no key is in one.
     const commands = execFileSync('ps', ['-ww', '-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => [...chief, ...sessions].includes(Number(line.trim().split(' ')[0]))).join('\n')
-    // Two of them, for this computer alone: its tools, which its sessions are told of in their arguments, and the way to the model (brain/door.ts).
-    expect(listening).toHaveLength(2)
+    // Four of them, for this computer alone: its tools, which its sessions are told of in their arguments, and the ways to the model of the
+    // talk, of its ideas and of its thinking (brain/door.ts).
+    expect(listening).toHaveLength(4)
     for (const line of listening) expect(line).toMatch(/TCP 127\.0\.0\.1:\d+ \(LISTEN\)/)
-    const ports = listening.map((line) => Number(/127\.0\.0\.1:(\d+)/.exec(line)![1])), port = ports.find((one) => commands.includes(`127.0.0.1:${one}`))!, door = ports.find((one) => one !== port)!
+    const ports = listening.map((line) => Number(/127\.0\.0\.1:(\d+)/.exec(line)![1])), port = ports.find((one) => commands.includes(`127.0.0.1:${one}`))!, doors = ports.filter((one) => one !== port)
     const send = (to: number, path: string, body: object, method: string, headers: Record<string, string>) => new Promise<number>((done, fail) => {
       const asking = request({ host: '127.0.0.1', port: to, method, path, headers }, (answer) => { answer.resume(); done(answer.statusCode!) })
       asking.on('error', fail)
@@ -199,15 +203,20 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     expect(await ask('GET', {})).toBe(401)
     // A web page that has given this address a name of its own.
     expect(await ask('POST', { ...json, host: 'evil.example' })).toBe(403)
-    // The way to the model has no key of its own: who comes without one is told so by the model's server, and a web page not even that.
-    const words = { model: 'e2e', max_tokens: 1, messages: [{ role: 'user', content: 'Hello.' }] }, keys = [...world.relay.keys]
-    expect(await send(door, '/v1/messages', words, 'POST', { ...json, host: 'evil.example' })).toBe(403)
-    expect(await send(door, '/v1/messages', words, 'POST', json)).toBe(401)
+    // Each way to a model takes its own key alone, and the model's server hears nothing of who comes with another or with none.
+    const words = { model: 'e2e', max_tokens: 1, messages: [{ role: 'user', content: 'Is anybody in there?' }] }, keys = [...world.relay.keys]
+    expect(doors).toHaveLength(3)
+    for (const door of doors) {
+      expect(await send(door, '/v1/messages', words, 'POST', { ...json, host: 'evil.example' })).toBe(403)
+      for (const more of [{}, { 'x-chief-way': 'x'.repeat(43) }, { 'x-api-key': 'another' }] as Array<Record<string, string>>) expect(await send(door, '/v1/messages', words, 'POST', { ...json, ...more })).toBe(401)
+    }
+    expect(world.relay.sent.filter((text) => text.includes('Is anybody in there?'))).toEqual([])
     expect([...world.relay.keys]).toEqual(keys)
     expect(sessions.length).toBeGreaterThanOrEqual(2)
     expect(commands).toContain(`127.0.0.1:${port}`)
     expect(commands).not.toContain(KEY)
     expect(commands).toContain('${CHIEF_TOOLS_TOKEN}')
+    expect(commands).not.toContain('x-chief-way')
     expect(commands).not.toMatch(/Bearer [A-Za-z0-9_-]{20,}/)
   })
 

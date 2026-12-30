@@ -1814,8 +1814,8 @@ describe('Chief begins', () => {
     }
     await pass(5_000)
     expect(devices.pieces).toHaveLength(pieces)
-    // It is still what they are asked.
-    expect(await say('hi')).toBe(phone.spoken)
+    // It is still what they are asked, and whose it is, as others are about by now.
+    expect(await say('hi')).toBe(`Site asks: ${phone.spoken}`)
   })
 
   it('and something of their own is done first, with the decision after it in the same clip', async () => {
@@ -4356,7 +4356,7 @@ describe('they have had enough, in the middle of what waits', () => {
     asked = []
     return all
   }
-  it.each([...EN.map((words) => [words, 'Three more are waiting.']), ...VI.map((words) => [words, 'Còn ba việc đang chờ.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
+  it.each([...EN.map((words) => [words, "Nothing sent. Site's question is still open. Two more are waiting."]), ...VI.map((words) => [words, 'Chưa gửi gì. Site vẫn chờ câu trả lời. Còn hai việc khác đang chờ.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
     const all = await first()
     expect(await say(words)).toBe(said)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
@@ -4377,9 +4377,29 @@ describe('they have had enough, in the middle of what waits', () => {
     expect(await say(words)).toMatch(/^(?:I won't disturb you now|Sẽ không làm phiền lúc này)\.$/)
     expect([asked, devices.sends, devices.clips.at(-1)!.ends]).toEqual([[], [], true])
   })
-  it('the one before them alone is on the screen as well, and with none they part', async () => {
+  // "Stop." meant for an agent was heard as one to the question: whose that is lets them hear it, and say it again.
+  describe('whose question stays open is said by name, and that nothing went', () => {
+    it.each([['Stop.', "Nothing sent. Site's question is still open."], ['No, stop.', "Nothing sent. Site's question is still open."], ['Enough.', "Nothing sent. Site's question is still open."], ['Dừng.', 'Chưa gửi gì. Site vẫn chờ câu trả lời.'], ['Dừng lại.', 'Chưa gửi gì. Site vẫn chờ câu trả lời.'], ['Đủ rồi.', 'Chưa gửi gì. Site vẫn chờ câu trả lời.']])('"%s" to the only one', async (words, said) => {
+      const d = waits('Doors'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
+      expect(await say(words)).toBe(said)
+      expect([devices.sends, decisions.get(d.id)!.how, devices.clips.at(-1)!.ends]).toEqual([[], undefined, true])
+    })
+    it.each([['Stop.', "Nothing sent. Docs' question is still open. Two more are waiting."], ['Dừng.', 'Chưa gửi gì. Docs vẫn chờ câu trả lời. Còn hai việc khác đang chờ.']])('"%s" with two others: they are counted without it', async (words, said) => {
+      waits('Signs')
+      const d = waits('Doors'); waits('Lamps')
+      talk.line({ touch: 'next', decision: d.id }); await pass(50)
+      expect(await say(words)).toBe(said)
+    })
+    it('right behind an answer that went, nothing says that it did not', async () => {
+      await first()
+      await say('Yes.')
+      expect(devices.sends).toHaveLength(1)
+      expect(await say("Let's stop here.")).toMatch(/^\S+ question is still open\. One more is waiting\.$/)
+    })
+  })
+  it('the one before them alone stays open, and with none they part', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
-    expect(await say('Enough for now.')).toBe('I\'ll keep that one open.')
+    expect(await say('Enough for now.')).toBe("Nothing sent. Site's question is still open.")
     talk.line({ over: 'end' })
     decisions.close(d!.id, 'moved_on', {}, 'x')
     talk.line({ touch: 'talk' }); await say('how is Site')
@@ -4389,8 +4409,8 @@ describe('they have had enough, in the middle of what waits', () => {
   it.each(['Stop.', 'no, stop', 'dừng lại'])('"%s", right after something went, may be to that', async (words) => {
     await first()
     await say('Yes.')
-    expect(await say(words)).not.toMatch(/more (?:is|are) waiting|keep that one open|đang chờ/)
-    expect(await say("Let's stop here.")).toMatch(/more (?:is|are) waiting|keep that one open/)
+    expect(await say(words)).not.toMatch(/more (?:is|are) waiting|is still open|đang chờ/)
+    expect(await say("Let's stop here.")).toMatch(/more (?:is|are) waiting|is still open/)
   })
   it('nor is there silence where nothing was asked', async () => {
     await there('Beta'); talk.line({ touch: 'talk' }); await say('how is Site')
@@ -4400,7 +4420,7 @@ describe('they have had enough, in the middle of what waits', () => {
     await first()
     expect(await say('tell Mail and Shop and Cleaner to stop')).toMatch(/\?$/)
     const from = devices.sends.length
-    expect(await say('Enough for now.')).toBe('Nothing sent. Three more are waiting.')
+    expect(await say('Enough for now.')).toBe("Nothing sent. Site's question is still open. Two more are waiting.")
     await say('Yes.')
     expect(devices.sends).toHaveLength(from)
   })
@@ -4414,17 +4434,17 @@ describe('they have had enough, in the middle of what waits', () => {
   it.each(['two are enough', "that's enough tests, ship it", 'stop the old one', "it's not enough", 'stop it', 'go', 'is that enough?', 'I have to go through it first', 'leave the rest out', "that's enough of a gap"])('"%s" is not the end of it', async (words) => {
     await first()
     await say(words)
-    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|is still open/)
     expect(devices.clips.at(-1)?.ends).not.toBe(true)
   })
   it('nor where the question is just that', async () => {
     const d = waits('Lamps', { question: 'Is one lamp enough, or a second one?', options: ['One is enough', 'A second one'], spoken: 'The hall is bright. Is one lamp enough?', topic: 'Hall lamps' }), stop = waits('Pump', { question: 'Go on with the pump, or stop here?', options: ['Go on', 'Stop here'], spoken: 'The pump is loud. Go on, or stop here?', topic: 'Pump' })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     await say("That's enough.")
-    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|is still open/)
     talk.line({ touch: 'next', decision: stop.id }); await pass(50)
     await say('Stop here.')
-    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|is still open/)
   })
 })
 describe('what they were asked a minute for, one after the other', () => {

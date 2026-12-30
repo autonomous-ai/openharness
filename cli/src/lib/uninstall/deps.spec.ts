@@ -177,3 +177,24 @@ it('asks the record in its own data folder: whose turn an engine\'s is before it
     for (const each of undo) each()
   }
 })
+
+it('takes Muse Code\'s hooks out with the others, and says nothing of Muse where it has none', async () => {
+  const at = (...names: string[]): string => join(home, ...names)
+  stubHome(at('calls.jsonl'), at('data'), at('.claude'), at('.codex'))
+  vi.stubEnv('XDG_CONFIG_HOME', at('.config'))
+  const settings = at('.config', 'muse', 'settings.json')
+  const own = '{\r\n  "schema_version": 1,\r\n  "theme": "dark"\r\n}\r\n'
+  mkdirSync(dirname(settings), { recursive: true })
+  writeFileSync(settings, own)
+  // The daemon's own folder, there before any hook of its is: on Windows a file in it holds the line's arguments.
+  mkdirSync(at('data'), { recursive: true })
+  vi.resetModules()
+  const { uninstallDeps } = await import('./deps.js')
+  const { installMuseHooks } = await import('../../devices/museHooks.js')
+  const tildify = (path: string): string => path.replace(home, '~').replaceAll(sep, '/')
+  const removed = async () => (await (await uninstallDeps({ tildify, ask: async () => 'n' })).removeHooks()).filter(({ file }) => file.includes('muse'))
+  expect(await removed()).toEqual([])
+  expect(await installMuseHooks(8765)).toBe(true)
+  expect(await removed()).toEqual([expect.objectContaining({ file: settings, removed: 5 })])
+  expect(readFileSync(settings, 'utf8')).toBe(own)
+})

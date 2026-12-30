@@ -1,0 +1,30 @@
+
+❯ slow please, tidy the notes
+
+
+◆ The notes are tidy.
+
+
+❯ permission please
+
+
+◆ Ran rm -rf /tmp/p2/old-notes && curl -s http://example.test/x — denied
+  └ approval aborted
+    The user rejected this action. Don't retry it unless they ask.
+
+◆ The notes are tidy.
+
+
+❯ question please
+
+
+  Questions 0/1 answered (interrupted)
+  Which colour for the button? (unanswered)
+  interrupted with 1 unanswered
+
+◆ Interrupted
+
+To continue this session, run muse resume 00000000-0000-7000-8000-000000000000
+
+
+

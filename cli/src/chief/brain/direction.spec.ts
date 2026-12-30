@@ -115,6 +115,25 @@ it.each(['forget it', 'Never mind.', 'not needed', 'I said, it is back to normal
   isRight()
   expect(devices.sends).toHaveLength(1)
 })
+// "What time is it?" "I have no answer to that." "Forget it.": Van had been told that its note is not needed any more.
+it.each([['What time is it?', 'I have no answer to that.'], ['Can you tell me a joke?', 'I only know old ones.'], ['Is it really ready?', 'I have no answer to that.'], ['Mấy giờ rồi?', 'Câu này chưa trả lời được.']].flatMap(([asks, tells]) => ['Forget it.', 'Never mind.', 'No need.', 'Thôi khỏi.'].map((words) => [asks!, tells!, words] as const)))('nor is it let go of by what is to their own question: "%s" "%s" "%s"', async (asks, tells, words) => {
+  mind = () => `<say>[calm] ${tells}</say>`
+  await say(asks); await say(words)
+  expect(devices.sends).toEqual([])
+  expect(decisions.get(note.id)!.call).toBeUndefined()
+})
+it.each(['No.', "Don't.", 'Yes.'])('and what Chief had no answer to leaves it asked: "%s" goes to nobody, and it is put to them again', async (words) => {
+  mind = () => '<say>[sorry] I have no answer to that.</say>'
+  await say('Is it really ready?')
+  expect(await say(words)).toBe(note.spoken)
+  expect(devices.sends).toEqual([])
+})
+it('but what they were told about it leaves it before them', async () => {
+  mind = () => '<say>[calm] They would stand outside.</say>'
+  await say('Why is that?')
+  expect(await say('Forget it.')).toBe("I won't bring that one up again.")
+  expect(devices.sends).toHaveLength(1)
+})
 it('and not where they name it themselves', async () => {
   await say('how is Shelf')
   expect(await say('forget the note')).toBe("I won't bring that one up again.")

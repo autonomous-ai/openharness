@@ -1,14 +1,24 @@
 import { createHash } from 'node:crypto'
 import type { ChiefAgent, Decision } from '../types.js'
 import { namesIn } from './could.js'
-import { COMMON, has, plain, startsWithAction, type Tongue } from './heard.js'
+import { COMMON, has, isClauseOpener, plain, type Tongue } from './heard.js'
 import { project } from './names.js'
+import { asDigits } from './sound.js'
 import { stamp } from './page.js'
 import type { News } from './report.js'
 
 /** A sum can be private even when a look marked the rest public. A count or a time is not a sum. */
 const MONEY = /[\p{Sc}₫]\s*\d|\d[\d.,]*\s*(?:[\p{Sc}₫]|(?:usd|vnd|eur|gbp|đồng|dong|đ|dollars?|euros?|pounds?|cents?|triệu|tỷ|nghìn|ngàn|k)\b)|\b(?:usd|vnd|eur|gbp)\s*\d/iu
-export const hasMoney = (words: string): boolean => MONEY.test(words)
+// Only the last number before the unit matters: "twenty-five pounds", "bốn trăm nghìn", "ba chục đô".
+const SPOKEN_SUM = /(?:^| )(\p{L}+)(?: (?:hundred|trăm|chục))? (?:thousand|million|billion|trillion|usd|vnd|eur|gbp|dollars?|euros?|pounds?|cents?|đồng|đô|triệu|nghìn|ngàn|tỷ|tỉ)(?= |$)/gu
+const NUMBER_WORD = /^(?:a|an|zero|hundred|thousand|million|billion|không|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười|mươi|trăm|chục|nghìn|ngàn|triệu|tỷ|tỉ)$/u
+export function hasMoney(words: string): boolean {
+  if (MONEY.test(words)) return true
+  for (const [, word] of plain(words).matchAll(SPOKEN_SUM)) {
+    if (NUMBER_WORD.test(word) || asDigits(word) !== word) return true
+  }
+  return false
+}
 
 const SUBJECT = has('pay(?:s|ing|roll|ment|ments|check|slip)?|salar(?:y|ies)|wages?|bonus(?:es)?|'
   + 'health|medical|doctors?|clinics?|hospitals?|diagnos(?:is|es)|surgery|medicine|medication|prescriptions?|lab results?|passwords?|passcodes?|home address|'
@@ -24,8 +34,10 @@ function namesSomeone(text: string, known: Set<string>): string[] {
   // A capital after a break can begin an action or name its subject.
   const names = words.split(/[:.?]\s+/u).flatMap((clause, index) => {
     const inside = namesIn(clause)
-    const first = index && /^(\p{Lu}[\p{L}\p{N}]+)/u.exec(clause)?.[1]
-    return first && !startsWithAction(clause) ? [first, ...inside] : inside
+    const first = index > 0 ? /^(\p{Lu}[\p{L}\p{N}]+)/u.exec(clause)?.[1] : undefined
+    if (!first) return inside
+    const word = plain(first)
+    return isClauseOpener(word) || NUMBER_WORD.test(word) || asDigits(word) !== word ? inside : [first, ...inside]
   })
   const owner = /^\s*(\p{Lu}\p{L}+)[’']s\b/u.exec(words)?.[1]
   if (owner) names.push(owner)

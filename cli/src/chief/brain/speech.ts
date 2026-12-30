@@ -222,10 +222,6 @@ const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
 }
-/** To a bare yes in a place with people: Chief had asked just that, and who touches it for something else hears what a tap does. */
-export const tapSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Muốn gửi cho ${who} thì chạm một lần.` : `[calm] To send that to ${who}, tap once.`)
-/** Behind a tap that sent nothing. */
-export const notSentTo = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[sorry] Không gửi được cho ${who}.` : `[sorry] I couldn't send that to ${who}.`)
 
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
@@ -678,6 +674,8 @@ export const SAID = {
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   /** Behind a no with something else to it. */
   instead: { en: 'What should I say instead?', vi: 'Vậy nói sao?' },
+  /** They asked for something, and nothing came of it. No word of sending: it may have been to hear something. */
+  notDone: { en: "[sorry] That didn't work. Could you say it another way?", vi: '[sorry] Chưa làm được. Nói cách khác giúp nhé?' },
   /** An order longer than anybody follows by ear. */
   tooLong: { en: "[sorry] I can't read all of that back. Nothing sent. Could you shorten it?", vi: '[sorry] Lời nhắn dài quá, không đọc lại hết được. Chưa gửi gì cả. Nói ngắn hơn giúp nhé?' },
   /** Its agent would be asked for more than they heard, and that is too much to say back. */
@@ -695,7 +693,9 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). Half of what they said is asked for in the same words, and is still to what was asked before. */
-export const asksThemAgain = (said: string): boolean => !asksHalf(said) && [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead, SAID.tooLong].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+export const asksThemAgain = (said: string): boolean => !asksHalf(said) && [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead, SAID.tooLong, SAID.notDone].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+/** Nothing but that Chief has heard it. */
+export const isBareNoted = (said: string): boolean => /^(?:(?:ok|okay|got it|noted|understood|will do|duly noted|alright|all right|sure|i hear you|(?:đã )?(?:ghi nhận|rõ|hiểu|nghe)(?: rồi)?|được rồi|vâng|dạ|chief|nhé|nha|ạ) ?)+$/u.test(plain(said.replace(/\[\w+\] ?/g, '')))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string[], spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${list(who, 'và')}: ${spoken}` : who.length > 1 ? `[calm] That's for ${list(who, 'and')}. ${spoken}` : `[calm] That's ${who[0]}'s. ${spoken}`)
 /** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */
@@ -711,4 +711,5 @@ const HEADS = new Set(content('and but only except unless until if when yes và 
 export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao|gì nữa)\? )/u.test(said) && asksWhole(said)
 /** Chief asked for the whole of what they said once more. */
 export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
-
+/** Chief could not answer what they asked. */
+export const hadNoAnswer = (said: string): boolean => Object.values(SAID.noAnswer).some((one) => said.endsWith(one.replace(/^\[\w+\] /, '')))

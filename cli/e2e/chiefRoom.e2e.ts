@@ -34,6 +34,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     await until(`an end to “${words}”`, () => (world.isOver && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 20)
     return { text: pro.heard.slice(since).map(({ text }) => text).join(' '), ms: Date.now() - at, renews: pro.missed === missed }
   }
+  /** Where others were heard Chief asks for a yes or a no with the agent's name, and they say just that (chief.md, rule 20). What came of it. */
+  const named = async (heard: string): Promise<string> => {
+    const asks = /To confirm, say “([^”]+)”$/.exec(heard)?.[1]
+    if (!asks) return heard
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    await sleep(1_000)
+    return (await say(asks)).text
+  }
   /** A talk is on, and Chief has just answered: from here on somebody else may be heard. */
   const talks = async (): Promise<void> => {
     story.hears.push({ when: /how many orders/i, answer: ['Four came in this morning.'] }, { when: /week|small thing|old house/i, answer: ['Nothing of yours waits for that.'] })
@@ -114,18 +122,19 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     await hears()
     story.hears.push({ when: /friday/i, answer: () => [{ use: 'decide', input: { decision: world.decisions().at(-1)!.id, words } }, 'Okay.'] as Answer })
     world.relay.whom = () => 0.01
-    const { text } = await say(words)
-    expect(text, 'silence').not.toBe('')
+    const heard = (await say(words)).text
+    expect(heard, 'silence').not.toBe('')
+    const text = await named(heard)
     if (!text.trim().endsWith('?')) expect(await world.given(site, holds)).toContain(holds)
-    else { expect((await say('Yes.')).text, `after “${text}”`).toMatch(SAYS_SENT) }
+    else { expect(await named((await say('Yes.')).text), `after “${text}”`).toMatch(SAYS_SENT) }
     await world.pro.light(0)
     expect(poster).toBeTruthy()
   }, 120_000)
 
   // "Delete the banner?" A colleague at the desk asked "Lunch?", they said "Yes.", and the banner was gone.
   it.each([
-    ['Yes.', 'Are we going for lunch now, or what?', false], ['Yes, print it.', 'Do you want some coffee with that cake?', true], ['Yes.', 'The coffee here is too hot today.', true],
-  ] as const)('takes a bare yes for the answer to whoever asked last, and one that says what it is to for what it is: “%s” after “%s”', async (words, theirs, isPlain) => {
+    ['Yes.', 'Are we going for lunch now, or what?', false], ['Yes, print it.', 'Do you want some coffee with that cake?', true], ['Yes.', 'The coffee here is too hot today.', false],
+  ] as const)('a bare yes behind somebody else\'s words sends nothing and goes with the name, and one that says what it is to goes at once: “%s” after “%s”', async (words, theirs, isPlain) => {
     failure()
     await brought()
     await hears()
@@ -140,9 +149,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     if (!isPlain) {
       await sleep(1_500)
       expect(world.allGiven(site).slice(before), `sent; heard “${text}”`).toEqual([])
-      expect(text, 'said back').toMatch(/print it.*\?$/i)
-      await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
-      expect((await say('Yes.')).text).toMatch(SAYS_SENT)
+      expect(text, 'asked for the name').toMatch(/To confirm, say “yes, site\.”$/)
+      expect(await named(text)).toMatch(SAYS_SENT)
     } else expect(text).toMatch(SAYS_SENT)
     await world.pro.light(0)
     expect(world.allGiven(site).slice(before)).toEqual([expect.stringContaining('Yes, print it')])

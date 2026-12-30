@@ -46,14 +46,14 @@ it('a private topic has a cover only where others can hear it', () => {
   const secret = decision('first', 'idle', at(10), { topic: 'Refund 340 to Mary', isPrivate: true })
   const ordinary = decision('second', 'idle', at(10), { topic: 'Button colour', isPrivate: false })
   const [one, two] = rowsOf([secret, ordinary], reader, NOW, true)
-  expect(one).toMatchObject({ cover: 'Private · Tap to see', topic: secret.topic })
+  expect(one).toMatchObject({ cover: 'Private', topic: secret.topic })
   expect(two).not.toHaveProperty('cover')
   expect(rowsOf([secret], reader, NOW)[0]).not.toHaveProperty('cover')
 })
 
 it.each([
-  ['Refund', 'Pay Mary?', 'Private · Tap to see', 'Private · Tap to review before 11:45', 'Private · Went against instructions at 11:45'],
-  ['Hoàn tiền', 'Trả tiền cho Hà?', 'Riêng tư · Chạm để xem', 'Riêng tư · Chạm để xem trước 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
+  ['Refund', 'Pay Mary?', 'Private', 'Private · before 11:45', 'Private · Went against instructions at 11:45'],
+  ['Hoàn tiền', 'Trả tiền cho Hà?', 'Riêng tư', 'Riêng tư · trước 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
 ] as const)('covers a question, a plan and a breach for %s within 48 bytes', (topic, spoken, question, plan, breach) => {
   const d = decision('private', 'working', at(10), { topic, spoken, isPrivate: true, due: at(11, 45) })
   const cover = (row: Decision, now = Date.parse(at(11))) => rowsOf([row], reader, now, true)[0]!.cover

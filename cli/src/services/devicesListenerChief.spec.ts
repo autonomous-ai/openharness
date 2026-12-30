@@ -361,8 +361,8 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     for (const line of said) chief.tell(line)
     await vi.waitFor(() => expect(lines).toEqual([AWAKE, ...said]))
 
-    expect(await client.say({ id: 6, text: 'Sent!', taps: true, ends: true })).toBe(true)
-    expect(did.say).toHaveBeenLastCalledWith({ id: 6, text: 'Sent!', taps: true, ends: true })
+    expect(await client.say({ id: 6, text: 'Sent!', ends: true })).toBe(true)
+    expect(did.say).toHaveBeenLastCalledWith({ id: 6, text: 'Sent!', ends: true })
     expect(await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })).toBe(true)
     expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     did.say.mockReturnValue(false)

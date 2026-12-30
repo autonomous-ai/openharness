@@ -10,6 +10,7 @@
  * Where that one does not answer, or breaks off in its first sentence, ours does ([instead]) where that one is ours too, and the person hears nothing of it: a talk that hangs on
  * a service of others would be silent whenever that is.
  */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
@@ -21,12 +22,16 @@ import type { LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
 import { strays, wholeSoFar } from './speech.js'
 
-export interface Door { url: string; close(): Promise<void> }
+/** [pass]: its own key, which only the Claude Code started for it is given, in its environment (session.ts). */
+export interface Door { url: string; pass: string; close(): Promise<void> }
+/** The header its key comes in: the model's own key has its place in the others, and goes on as it is. */
+export const PASS = 'x-chief-way'
+const digest = (text: string): Buffer => createHash('sha256').update(text).digest()
 
 /** A conversation of 150,000 tokens, and then some. */
 const BODY_BYTES = 8 * 1024 * 1024
 /** What belongs to one connection alone, and what fetch says itself. */
-const OWN = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'accept-encoding', 'content-encoding', 'expect', 'upgrade', 'te', 'trailer', 'proxy-connection'])
+const OWN = new Set([PASS, 'host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'accept-encoding', 'content-encoding', 'expect', 'upgrade', 'te', 'trailer', 'proxy-connection'])
 const passed = (all: Iterable<[string, string | string[] | undefined]>): Record<string, string> =>
   Object.fromEntries([...all].flatMap(([name, value]) => (value === undefined || OWN.has(name.toLowerCase()) ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]])))
 
@@ -80,6 +85,7 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). */
 export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, now = Date.now, lateMs = LATE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number }): Promise<Door> {
+  const pass = randomBytes(32).toString('base64url'), right = digest(pass)
   /** Since when it does not answer. */
   let downAt = -Infinity
   const masked = new Map<string, string>()
@@ -92,6 +98,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     // A page in a browser may reach 127.0.0.1 under a name of its own: only this address is answered.
     if (request.headers.host !== host) return void response.writeHead(403).end()
+    // Before anything is read, asked or told of the model.
+    if (!timingSafeEqual(digest(String(request.headers[PASS] ?? '')), right)) return void response.writeHead(401).end()
     const over = new AbortController()
     // Stopped by Claude Code, it is stopped at the model too.
     response.once('close', () => over.abort())
@@ -158,7 +166,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
   })
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
-    url: `http://${host}`,
+    url: `http://${host}`, pass,
     close: () => new Promise<void>((done) => {
       server.close(() => done())
       server.closeAllConnections()
@@ -175,16 +183,16 @@ export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think', he
 }
 
 /** The door to the model of Ideas, or of Think: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
-export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, heard?: (how: Heard) => void): Promise<{ model: ModelAccess; close(): Promise<void> }> {
+export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, heard?: (how: Heard) => void): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs: _, isTheirs, ...its } = ours.minds?.[mind] ?? {}, model = { ...ours, ...its }
   const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => false, log, ...(isTheirs && { heard }) })
-  return { model: { ...model, baseUrl: door.url }, close: door.close }
+  return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
 }
 
 /** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place where that one is ours
  *  too (`isOurs`). [model]: as Talk's session has it. */
-export async function openTalkDoor(ours: ModelAccess, { heard, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; log: Log }): Promise<{ model: ModelAccess; close(): Promise<void> }> {
+export async function openTalkDoor(ours: ModelAccess, { heard, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs, isTheirs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
   const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs && { heard }) })
-  return { model: { ...model, baseUrl: door.url }, close: door.close }
+  return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
 }

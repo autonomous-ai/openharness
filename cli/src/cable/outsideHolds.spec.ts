@@ -122,6 +122,18 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     expect(r.live()).toEqual([])
   })
 
+  it('keep the id their device gave them, by which an agent takes them once', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, { ...r.tell('d1'), message: 'm-1' })
+    s.answers.push({ ok: false, reason: BUSY, busy: true })
+    s.set({ state: 'idle' })
+    await settle()
+    s.emit()
+    await settle()
+    expect(s.send.mock.calls.map((call) => (call as unknown[])[3])).toEqual(['m-1', 'm-1'])
+  })
+
   it('a change while its send is under way sends nothing more', async () => {
     const r = rig()
     const s = fakeSource(family)
