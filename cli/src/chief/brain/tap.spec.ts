@@ -373,7 +373,7 @@ describe('what Chief says between the read-back and the tap', () => {
     talk.changed()
     for (let n = 0; n < 50 && devices.clips.length === from; n++) { clock += 100; await vi.advanceTimersByTimeAsync(100) }
     vi.useRealTimers()
-    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop /)])
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop\b/)])
     clock += 1_000; tap()
     for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
     expect(sent()).toEqual([])

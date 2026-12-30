@@ -68,8 +68,11 @@ export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
   const w = d.warning
   const words = [d.topic, d.question, d.spoken, d.order, w?.action, w?.did, w?.against, w?.plan, ...d.options, ...d.facts]
   if (words.some(s => s && (hasMoney(s) || SUBJECT.test(plain(s))))) return true
+  // A look has read it: names alone do not overrule that. A topic's first word has its capital from standing first.
+  if (d.isPrivate === false) return false
   const known = new Set(agents.flatMap(a => plain(a.name + (a.id === d.agent ? ' ' + project(a) : '')).split(' ')))
-  return words.some(s => s && namesSomeone(s, known))
+  const topic = d.topic && !/[’']s\b/u.test(d.topic) ? d.topic.replace(/^\s*\S+\s*/u, '') : d.topic
+  return [topic, ...words.slice(1)].some(s => s && namesSomeone(s, known))
 }
 
 export const screenWords = (tongue: Tongue): string => tongue === 'vi' ? 'Xem trên màn hình nhé.' : 'Check the screen.'
