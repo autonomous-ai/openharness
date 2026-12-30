@@ -45,6 +45,12 @@ void ui_enter_boot_loading(void);
 void ui_land_after_reload(void);
 // Global commander connection indicator (shown on every tile's header).
 void ui_set_connected(bool connected);
+// The glass follows the computer's lock (#6433, glass.h): a session began, the daemon's `wake` and `sleep`, and its
+// `clock` (checked by the caller) for the resting screen.
+void ui_glass_session(void);
+void ui_glass_wake(void);
+void ui_glass_sleep(void);
+void ui_glass_clock(uint32_t epoch_s, int offset_min);
 // Where the dial is stuck while not connected, drawn dim under the wordmark. NONE is 0: the screen's
 // zeroed state and the session layer's first one agree, so nothing is sent until the hint changes.
 typedef enum {

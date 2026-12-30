@@ -54,6 +54,8 @@ code = r'''
 #include "workspace.h"
 #include "needs.h"
 #include "needs_glow.h"
+#include "glass.h"
+#include "../../dial_clock.h"
 #include "command_face.h"
 #include "arc_geometry.inc"
 #include <assert.h>
@@ -195,9 +197,17 @@ static void change(void) { changes++; }
 static void display_lock(void) {}
 static void display_unlock(void) {}
 static int wakes;
-static void display_wake(void) { wakes++; }
-static bool fake_asleep;
+static bool fake_asleep, fake_dim;
+static uint32_t fake_active;   // the display's last activity
 static bool display_is_asleep(void) { return fake_asleep; }
+static uint32_t ms(void);
+static void power(bool on);
+static void display_bump_activity(void) { fake_active = ms(); }
+static uint32_t display_idle_ms(void) { return ms() - fake_active; }
+static void display_dim(bool on) { fake_dim = on; }
+static void display_sleep(void) { if (!fake_asleep) { fake_asleep = true; power(false); } }
+static void display_wake(void) { wakes++; if (fake_asleep) { fake_asleep = false; display_bump_activity(); power(true); } }
+static int64_t wall_ms(void);
 static bool audio_client_active(void) { return recording; }
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
@@ -258,6 +268,7 @@ static int text_asks, text_sends; static char text_asked[8][16], text_sent[16]; 
 static bool cable_client_needs_text(const char *id) { text_sends++; COPY(text_sent, id); return true; }
 static char stopped_agent[64];   // the last agent a Stop asked to stop
 static uint32_t ms(void) { return fake_ms ? fake_ms : gesture.began+75; }
+static int64_t wall_ms(void) { return ms(); }
 static uint32_t fake_random;   // even: the chef, odd: the builder (focus.c ht_focus_pick_working)
 static uint32_t esp_random(void) { return fake_random; }
 static int queued; static action_t last_queued;   // every action but a background read receipt
@@ -297,18 +308,19 @@ static bool scroll_emit(ht_scroll_phase_t phase, int dy, int velocity, void *ctx
 # The update screen's own state, as production keeps it beside `s`.
 code += re.search(r'^static struct \{\n(?:    .*\n)*\} ota;\n', source, re.M).group(0)
 code += function('color')
+code += source[source.index('// When the glass rests or goes dark (glass.h)'):source.index('static void glass_dark(void);\n')] + 'static void glass_dark(void);\n'
 code += function('settings_item') + function('settings_count') + function('hit_contains')
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'power', 'needs_closed', 'needs_glow_note', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'clock_up', 'glass_news', 'glass_alert', 'view', 'power', 'needs_closed', 'needs_glow_note', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
 code += function('focus_centred') + function('ota_line') + function('render_ota') +function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
 needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page_scroll', 'needs_page', 'needs_pill', 'render_needs'])
 code += defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
-for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_question_close', 'ui_answer_receipt', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
+for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_question_close', 'ui_answer_receipt', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'glass_busy', 'glass_dark', 'glass_tick', 'ui_glass_session', 'ui_glass_wake', 'ui_glass_sleep', 'ui_glass_clock', 'render_clock', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
 code += '#define ui_notify_task_done(a,b,c,d) ui_notify_summary(a,b,c,d,"alert",false,false)\n'
 for name in ['ui_project_set_host_caps', 'ui_fleet_set_view', 'ui_apps_replace', 'ui_apps_forget', 'event', 'ui_project_emit', 'ui_project_restore_event', 'ui_project_clear_event', 'ui_project_set_name', 'ui_project_remove', 'ui_project_clear_all', 'ui_project_apply_order']:
@@ -440,6 +452,7 @@ code += r'''
 static ht_scene_t scene;
 static void scene_take(void) {
     ht_scene_clear(&scene, BG); s.hit_count = 0;
+    if (clock_up()) { render_clock(&scene); return; }   // as habitat_scene_take
     UNSEEN_OFF_THE_FACE
     if (s.view == OTA) render_ota(&scene);
     else if (s.view == DRAFT) render_draft(&scene);
@@ -459,6 +472,7 @@ static void scene_take(void) {
     else render_home(&scene);
 }
 static void reset(void) {
+    memset(&glass,0,sizeof glass); glass_unlocked=clock_minute=0; fake_dim=false; fake_active=0;
     memset(&ota,0,sizeof ota);
     host_features=31; fake_ms=0; fake_asleep=false; fake_random=122;
     memset(&visit,0,sizeof visit); visit_sends=visit_wire=returns=0; ht_needs_forget(&needs);
@@ -563,7 +577,7 @@ static const char *spec_font(const ht_font_t *f) {
     static const struct { const ht_font_t *f; const char *name; } names[] = {
         {&ht_lv_inter_20.base,"inter_20"},{&ht_lv_inter_25.base,"inter_25"},{&ht_lv_inter_med_26.base,"inter_med_26"},
         {&ht_lv_inter_30.base,"inter_30"},{&ht_lv_inter_36.base,"inter_36"},
-        {&ht_lv_inter_28.base,"inter_28"},{&ht_lv_inter_44.base,"inter_44"},{&ht_lv_inter_bold_48.base,"inter_bold_48"},{&ht_lv_inter_bold_30.base,"inter_bold_30"},
+        {&ht_lv_inter_28.base,"inter_28"},{&ht_lv_inter_44.base,"inter_44"},{&ht_lv_inter_bold_48.base,"inter_bold_48"},{&ht_lv_inter_bold_30.base,"inter_bold_30"},{&ht_lv_inter_120.base,"inter_120"},
         {&ht_lv_montserrat_14.base,"montserrat_14"},
         {&ht_lv_montserrat_22.base,"montserrat_22"},{&ht_done_28,"done_28"},{&ht_wave,"wave"},{&ht_spark,"spark"},
         {&ht_mono_16,"mono_16"},{&ht_mono_20,"mono_20"},{&ht_mono_24,"mono_24"},{&ht_mono_28,"mono_28"}};
@@ -4023,6 +4037,149 @@ static void needs_button_checks(void) {
     puts("needs: the button, the press that wakes the glass and the one that turns it off PASS");
 }
 // A dial whose daemon says no `needs`: no view is left, woken or looked at sooner for a row that is not there.
+/*
+ * The glass follows the computer's lock (#6433): the approved table, a check for each row, on the production frames,
+ * contacts and tick. The times are glass.c's (test_glass.c); here is what each does to the screen.
+ */
+static bool clock_shown(void) {
+    scene_take();
+    for (int i = 0; i < scene.count; i++) if (scene.runs[i].font == &ht_lv_inter_120.base) return true;
+    return false;
+}
+static void glass_ticks(uint32_t from, uint32_t to) {
+    for (uint32_t t = from; t <= to; t += 1000) { fake_ms = t; glass_tick(); surface_tick(t); }
+}
+static void glass_touch(uint32_t t, int x, int y) { fake_ms = t; display_bump_activity(); needs_touch(t, x, y); }
+// A dial on its face, its session begun and the computer unlocked at 10,000 ms, Wed 9 Dec 2026 at 09:05.
+static void glass_dial(void) {
+    reset(); fake_ms = 10000; display_bump_activity();
+    glass.linked = false; ui_set_connected(true); ui_glass_session();
+    ui_glass_clock(1796807100u, 0); ui_glass_wake(); wakes = 0;
+}
+static void glass_rested(void) {
+    glass_dial(); glass_ticks(10000, 609000); assert(!clock_shown() && !fake_dim);
+    glass_ticks(610000, 610000); assert(clock_shown() && fake_dim && !fake_asleep);
+}
+static void glass_checks(const char *dir) {
+    // Unlocked and untouched: the clock at ten minutes, and lit through a day, drawn once a minute and never in one place.
+    glass_rested(); assert(drawn_anywhere("Wed 9 Dec") && drawn_anywhere("09") && drawn_anywhere("15") && !drawn_anywhere("working") && !s.hit_count);
+    portrait(dir, "glass-clock");
+    unsigned before = changes; int x0 = scene.runs[0].x, y0 = scene.runs[0].y;
+    for (uint32_t t = 611000; t < 611000 + 3600000; t += 1000) { fake_ms = t; glass_tick(); surface_tick(t); if (changes != before) { scene_take(); before = changes; } }
+    assert(clock_shown() && !fake_asleep && (scene.runs[0].x != x0 || scene.runs[0].y != y0));
+    before = changes; clock_shown();
+    fake_ms = 10000 + ((fake_ms - 10000) / 60000 + 1) * 60000; glass_tick(); assert(changes > before); clock_shown();   // a new minute: once
+    before = changes; for (int i = 1; i < 59; i++) { fake_ms += 1000; glass_tick(); surface_tick(fake_ms); } assert(changes == before); assert(habitat_next_wake_ms() == 1000);
+    // How many work, on the clock; the turn that starts ends it.
+    glass_rested(); s.agents[1].busy = true; assert(clock_shown() && drawn_anywhere("1 working"));
+    portrait(dir, "glass-clock-working");
+    ui_project_emit("a", "", "processing", "", NULL); assert(!clock_shown() && !fake_dim && !fake_asleep);
+    glass_ticks(611000, 1209000); assert(!clock_shown()); glass_ticks(1210000, 1210000); assert(clock_shown());
+    // The turn that runs on is nothing new; its end is.
+    ui_project_emit("a", "", "processing", "", NULL); ui_project_emit("a", "", "activity", "Reading", NULL); assert(clock_shown());
+    ui_project_restore_event("b", "summary", "Old words", "Old words"); assert(clock_shown());
+    ui_project_emit("a", "", "summary", "Done.", "Done."); assert(!clock_shown());
+    // The computer moving to another pane is nothing new either; a screen that comes up is.
+    glass_rested(); ui_focus_project("b"); assert(clock_shown() && s.active == 1);
+    ui_turn_error("b", "It failed"); assert(!clock_shown() && s.view == MESSAGE && !fake_dim);
+    glass_rested(); ui_ota_boot_show("0.1.9"); assert(s.view == OTA && !glass.rest && !fake_dim);
+    // A touch ends the clock and does nothing else; the next one works. So does a press.
+    glass_rested(); glass_touch(620000, 233, 220); assert(!clock_shown() && !fake_dim && !starts && s.view == HOME);
+    glass_touch(625000, 233, 220); assert(starts == 1);
+    glass_rested(); s.agents[0].busy = true; view(AGENT); assert(clock_shown());
+    ui_boot_pressed(false); ui_boot_released(); assert(!clock_shown() && s.view == AGENT);
+    ui_boot_pressed(false); ui_boot_released(); assert(s.view == STOP);
+    // Nor does a hold on the clock, or a swipe across it.
+    glass_rested(); clock_shown(); needs_finger(true, 233, 220, 620000); glass_ticks(620000, 623000); assert(s.view == HOME && !starts);
+    needs_finger(false, 233, 220, 623500); assert(s.view == HOME && !starts && !queued);
+    glass_rested(); clock_shown(); needs_drag(620000, 380, 233, 90, 233); assert(s.view == HOME && !s.active && !switches && !queued);
+    // What is up waits under the clock as it was.
+    glass_dial(); view(QUESTION); s.q.valid = true; s.offset = 2; glass_ticks(10000, 610000); assert(clock_shown());
+    glass_touch(620000, 233, 220); assert(s.view == QUESTION && s.offset == 2 && !clock_shown());
+    // No clock without a time.
+    reset(); fake_ms = 10000; glass.linked = true; glass.heard = true; glass_ticks(10000, 20000); assert(!glass.rest);
+
+    // A Needs you card that waits shows in the clock's place, as dim, set aside or not; one that waits on nobody does not.
+    glass_dial(); needs_rows("A", 10000); needs_tick(12000); assert(s.view == NEEDS);
+    dispatch((action_t){.kind = A_NEED_ASIDE}); assert(s.view == HOME);
+    glass_ticks(13000, 609000); assert(s.view == HOME && !fake_dim);
+    glass_ticks(610000, 613000); assert(s.view == NEEDS && !clock_shown() && fake_dim && needs.by_itself);
+    glass_ticks(614000, 5000000); assert(s.view == NEEDS && fake_dim && !fake_asleep);
+    portrait(dir, "glass-card");
+    glass_touch(5000500, 233, 60); assert(!fake_dim);
+    // Behind the pill it waits all the same; a card that goes ahead by itself waits on nobody.
+    glass_dial(); needs_rows("a", 10000); glass_ticks(11000, 612000); assert(needs_page_is("a") && fake_dim);
+    glass_dial(); needs_rows("p", 10000); glass_ticks(11000, 700000); assert(clock_shown());
+    // Answered elsewhere while it rests: the clock takes its place.
+    glass_dial(); needs_rows("A", 10000); needs_tick(12000); glass_ticks(13000, 612000); assert(s.view == NEEDS && fake_dim);
+    ui_needs_replace(NULL, 0, 0); assert(s.view == HOME && clock_shown() && fake_dim);
+    // A new row ends the clock, lights and shows.
+    needs_rows("B", 615000); glass_ticks(615000, 618000); assert(s.view == NEEDS && !fake_dim && needs_page_is("b"));
+
+    // The computer locks: dark at once, and nothing but an alert or a person lights it, for a minute.
+    glass_dial(); ui_glass_sleep(); assert(fake_asleep && !glass.off);
+    ui_project_emit("a", "", "processing", "", NULL); assert(fake_asleep);
+    fake_ms = 20000; assert(ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false) && !fake_asleep);
+    glass_ticks(20000, 79000); assert(!fake_asleep); glass_ticks(80000, 80000); assert(fake_asleep);
+    // Another alert on the lit glass gives another minute.
+    fake_ms = 90000; ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false);
+    fake_ms = 140000; ui_notify_summary("b", "B", NULL, "Done.", "alert", false, false);
+    glass_ticks(141000, 199000); assert(!fake_asleep); glass_ticks(200000, 200000); assert(fake_asleep);
+    // The unlock: lit, no beep, the clock not up.
+    fake_ms = 300000; ui_glass_wake(); assert(!fake_asleep && !clock_shown() && !queued);
+    glass_ticks(301000, 899000); assert(!clock_shown() && !fake_asleep); glass_ticks(900000, 900000); assert(clock_shown());
+    // A clock that is up goes with the lock, and the dim with it.
+    ui_glass_sleep(); assert(fake_asleep && !fake_dim && !glass.rest);
+    // A voice under way ends first, then a minute; an update the same.
+    glass_dial(); s.voice_open = recording = true; view(VOICE); ui_glass_sleep(); assert(!fake_asleep);
+    glass_ticks(11000, 300000); assert(!fake_asleep); voice_close(); recording = false; view(HOME);
+    glass_ticks(301000, 359000); assert(!fake_asleep); glass_ticks(360000, 360000); assert(fake_asleep);
+    glass_dial(); fake_updating = true; ui_glass_sleep(); glass_ticks(11000, 700000); assert(!fake_asleep && !fake_dim);
+    fake_updating = false; glass_ticks(701000, 760000); assert(fake_asleep);
+
+    // The unlock shows a card that waits first, also one whose row comes after it; not one the person has set aside since.
+    glass_dial(); needs_rows("A", 10000); needs_tick(12000); dispatch((action_t){.kind = A_NEED_ASIDE});
+    fake_ms = 20000; ui_glass_sleep(); fake_ms = 90000; ui_glass_wake(); needs_tick(90000); assert(s.view == NEEDS && !fake_asleep);
+    glass_touch(91000, 233, 220); if (s.view == NEEDS) { fake_ms = 92000; ui_boot_pressed(false); ui_boot_released(); }
+    assert(s.view == HOME); glass_ticks(93000, 99000); assert(s.view == HOME);
+    glass_dial(); ui_glass_sleep(); fake_ms = 20000; ui_set_connected(false); fake_ms = 900000;
+    ui_set_connected(true); ui_glass_session(); ui_glass_wake(); assert(!fake_asleep);
+    ht_need_t late = need("c", "a", "Merge it?", false); ui_needs_replace(&late, 1, 1); glass_ticks(901000, 904000); assert(s.view == NEEDS);
+
+    // Turned off with the button: a link that blinks leaves it off; an unlock, an alert or a touch lights it.
+    glass_dial(); display_sleep(); assert(glass.off); ui_glass_session(); ui_glass_wake(); assert(fake_asleep);
+    ui_glass_sleep(); ui_glass_wake(); assert(!fake_asleep && !glass.off);
+    display_sleep(); ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false); assert(!fake_asleep && !glass.off);
+
+    // Turned off while locked, it is dark by the lock: the unlock lights it, also as a new session's first word.
+    glass_dial(); ui_glass_sleep(); ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false); assert(!fake_asleep);
+    display_sleep(); ui_glass_session(); ui_glass_wake(); assert(!fake_asleep);
+
+    // The computer gone: the face says so, not the clock, dark after five minutes, lit with the link back.
+    glass_rested(); ui_set_connected(false); assert(!clock_shown() && !fake_dim);
+    glass_ticks(611000, 910000); assert(!fake_asleep); glass_ticks(911000, 911000); assert(fake_asleep);
+    fake_ms = 2000000; ui_set_connected(true); ui_glass_session(); assert(fake_asleep); ui_glass_wake(); assert(!fake_asleep);
+    ui_glass_sleep(); fake_ms = 2100000; ui_set_connected(false); glass_ticks(2100000, 2500000);
+    ui_set_connected(true); ui_glass_session(); ui_glass_sleep(); assert(fake_asleep);
+
+    // Nobody tells of a lock: the five-minute sleep there always was, and no clock. The first word starts the table.
+    reset(); fake_ms = 10000; display_bump_activity(); ui_set_connected(true); ui_glass_session(); ui_glass_clock(1796807100u, 0);
+    glass_ticks(10000, 310000); assert(!fake_asleep); glass_ticks(311000, 311000); assert(fake_asleep && !glass.off);
+    ui_glass_wake(); assert(!fake_asleep); glass_ticks(312000, 911000); assert(clock_shown());
+    // The clock stays on the round glass wherever its minute puts it, at its widest time.
+    glass_dial(); glass.rest = true;
+    for (uint32_t m = 0; m < 575; m++) {
+        ui_glass_clock(1796774400u + m * 60, 0); scene_take();
+        for (int i = 0; i < scene.count; i++) {
+            const ht_run_t *r = &scene.runs[i]; int w = ht_measure(r->font, r->text);
+            // The ink of a run: from its line's ascent less the cap height down to its baseline.
+            int top = r->y + r->font->height / 6, bottom = r->y + r->font->height * 7 / 8;
+            for (int k = 0; k < 4; k++) { int x = r->x + (k & 1 ? w : 0) - 233, y = (k & 2 ? bottom : top) - 233; assert(x * x + y * y < 225 * 225); }
+        }
+    }
+    reset();
+    puts("glass: the computer's lock, the clock and its card, the button, the link, a lock never told PASS");
+}
 static void needs_never_checks(void) {
     for(int had=0;had<2;had++) for(int k=0;k<NEEDS_VIEWS;k++) {
         needs_at(needs_views[k]); int offset=s.offset;
@@ -6383,6 +6540,7 @@ int main(int argc, char **argv) {
     needs_text_checks();
     needs_scroll_checks();
     ota_checks(dir);
+    glass_checks(dir);
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
@@ -6407,7 +6565,7 @@ with tempfile.TemporaryDirectory(prefix='harness-touch-ui-') as d:
                     '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),
                     *extra_includes, '-I',str(native),str(out/'touch_ui.c'), *extra_sources, str(native/'gestures.c'),
                     str(native/'form.c'),str(native/'visit.c'),str(native/'draft.c'), str(native/'scroll.c'),str(native/'selection.c'),str(native/'carry.c'),str(native/'character_motion.c'),str(native/'character_layout.c'),str(native/'character.c'),str(native/'focus.c'),str(native/'lvgl_fonts.c'),str(native/'lvgl_icons.c'),str(native/'focus_marks.c'),str(native/'focus_faces.c'),str(native/'pets.c'),str(native/'../../pet_store.c'),str(native/'../../elapsed.c'),str(native/'terminal.c'),
-                    str(native/'fonts.c'),str(native/'workspace.c'),str(native/'needs.c'),str(native/'needs_glow.c'),str(native/'needs_bubble.c'),str(native/'command_face.c'),'-o',str(out/'touch_ui'),'-lm'],check=True)
+                    str(native/'fonts.c'),str(native/'workspace.c'),str(native/'needs.c'),str(native/'needs_glow.c'),str(native/'glass.c'),str(native.parent.parent/'dial_clock.c'),str(native/'needs_bubble.c'),str(native/'command_face.c'),'-o',str(out/'touch_ui'),'-lm'],check=True)
     args=[str(out/'touch_ui')]
     if os.environ.get('HABITAT_PREVIEW_DIR'):
         dest=Path(os.environ['HABITAT_PREVIEW_DIR']);dest.mkdir(parents=True,exist_ok=True)

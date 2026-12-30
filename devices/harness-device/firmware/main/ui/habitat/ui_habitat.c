@@ -11,6 +11,7 @@
 #include "gestures.h"
 #include "needs.h"
 #include "needs_glow.h"
+#include "glass.h"
 #include "character.h"
 #include "focus.h"
 #include "command_face.h"
@@ -25,6 +26,7 @@
 #include "cable_client.h"
 #include "pet_store.h"
 #include "../../elapsed.h"
+#include "../../dial_clock.h"
 #include "../../fw_update.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -284,6 +286,16 @@ static EXT_RAM_BSS_ATTR struct {
 } s;
 // The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
 static EXT_RAM_BSS_ATTR ht_needs_t needs;
+// When the glass rests or goes dark (glass.h), under the display lock.
+static ht_glass_t glass;
+// When an unlock lit the glass, 0: it did not, or a person has touched it since. A Needs you card that waits shows first,
+// also one whose row comes just after: a computer that slept while locked links again as it unlocks.
+#define GLASS_CARD_MS 10000u
+static uint32_t glass_unlocked;
+static uint32_t clock_minute;   // the minute the resting clock is drawn at
+static void glass_news(void);
+static bool glass_busy(void);
+static void glass_dark(void);
 // The whole texts of the page's card and the next one, from a daemon that answers `needs.text`.
 static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
 // The update's pages and the "Updated to" note of the boot after one (mockup/ota). Guarded by the display lock, but
@@ -319,6 +331,7 @@ static bool queue(action_t a);
 static void view(view_t v);
 static const char *voice_status(void);
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+static int64_t wall_ms(void) { return esp_timer_get_time() / 1000; }   // dial_clock's, which never wraps
 static void copy(char *dst, size_t cap, const char *src)
 {
     if (!cap)
@@ -480,6 +493,7 @@ static void needs_closed(void)
 static void needs_glow_note(bool update)
 {
     bool fresh = update && ht_needs_known_update(&s.needs_known, &needs);
+    if (fresh) glass_news();
     if (!ht_needs_bell(&needs)) ht_needs_pulse_stop(&s.needs_pulse);
     else if (fresh) ht_needs_pulse_start(&s.needs_pulse);
 }
@@ -656,6 +670,29 @@ static void input_cancel(void)
     s.pressed = -1;
     s.clarify_shut = false;   // what takes the glass from a finger moved what is on it
 }
+// The lit glass at rest (glass.h): the clock over whatever is up, which waits under it as it was, or a card that waits in
+// the clock's place. Both dim.
+static bool clock_up(void)
+{
+    return glass.rest && s.view != NEEDS;
+}
+// Something new, as the Pro's noticed(): a new Needs you row, a screen that comes up, an alert, a turn that starts or
+// ends, a touch, a press, the glass lighting. It ends the rest and starts the ten minutes again.
+static void glass_news(void)
+{
+    glass.news = ms();
+    if (!glass.rest) return;
+    glass.rest = false;
+    display_dim(false);
+    change();
+}
+// Something that lights the glass: over a locked computer, for a minute.
+static void glass_alert(void)
+{
+    ht_glass_alert(&glass, ms());
+    glass_news();
+    display_wake();
+}
 static void view(view_t v)
 {
     // A swipe, desktop refresh or late reply must not hide a live microphone. Only an
@@ -679,6 +716,9 @@ static void view(view_t v)
     // ring stops pulsing (PM, 2026-12-09). Only a new row id starts it again.
     if (v == NEEDS) ht_needs_pulse_stop(&s.needs_pulse);
     s.error_until = 0;   // whoever opens a timed message sets its time after this; any move off or onto MESSAGE ends it
+    // A screen that comes up is something new. The face is not: the computer moves it at every pane the person visits. Nor
+    // is NEEDS: a new row says so itself, and one that waits takes the clock's place.
+    if (v != HOME && v != AGENT && v != NEEDS) glass_news();
     s.offset = 0;
     s.pressed = -1;
     change();
@@ -1251,6 +1291,7 @@ static ht_needs_guard_t needs_guard(uint32_t now)
     // A contact the driver swallows, after a bad reading or to wake the glass, is told to nobody here.
     if (touch.last_down_ms_ago < since) since = touch.last_down_ms_ago;
     return (ht_needs_guard_t){
+        .rest = clock_up() || (glass_unlocked && now - glass_unlocked < GLASS_CARD_MS),
         .connected = s.connected,
         .updating = s.view == OTA || fw_update_active(),
         .booting = s.loading,
@@ -1305,8 +1346,9 @@ static void surface_tick(uint32_t now)
     if (ht_needs_tick(&needs, now)) change();
     ht_needs_guard_t guard = needs_guard(now);
     const ht_need_t *due = needs_due(&guard, now);
+    bool ahead = due && due->state == HT_NEED_AHEAD;
     if (due) needs_enter(due->id, true, now);
-    if (due && s.view == NEEDS) display_wake();
+    if (ahead && s.view == NEEDS) glass_alert();   // one that only takes the clock's place stays as dim as the clock
     if (s.view == TABS && !display_is_asleep()) {
         if (ht_tab_carousel_tick(&tab_carousel, now)) change();
         tabs_sync();
@@ -1332,7 +1374,7 @@ static void surface_tick(uint32_t now)
         (int32_t)(now - s.pet_next_ms) >= 0) { s.pet_next_ms = 0; change(); }
     if (s.timer_at && (s.view == HOME || s.view == AGENT) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
     bool main = s.view == HOME || s.view == AGENT;
-    bool visible = !display_is_asleep() &&
+    bool visible = !display_is_asleep() && !clock_up() &&
         ((main && s.connected && !s.loading) || s.view == VOICE);
     uint32_t held = now - s.touch_started;
     bool review_preview = cable_client_supports(CABLE_FEATURE_DRAFT) &&
@@ -2500,6 +2542,37 @@ static struct {
     ui_settings_t values;
     uint32_t fields;
 } settings_pending;
+// The rest screen (#6433), the Pro's three lines on the round glass: the time, the date, how many agents work. No touch
+// target. All of it moves a few pixels at each minute (ht_glass_shift), and the panel is dim (display_dim).
+static void render_clock(ht_scene_t *f)
+{
+    ht_needs_pulse_frame(&s.needs_pulse, 0);   // the ring's window waits for the face
+    s.pet_next_ms = s.timer_at = 0;            // and nothing under the clock asks for a frame
+    dial_date_t t;
+    if (!dial_clock_local(wall_ms(), &t)) return;
+    clock_minute = t.minutes;
+    int dx, dy;
+    ht_glass_shift(t.minutes, &dx, &dy);
+    char hhmm[6], date[16], line[24];
+    dial_clock_time_text(&t, hhmm);
+    dial_clock_date_text(&t, date, sizeof date);
+    char *mm = strchr(hhmm, ':');
+    *mm++ = 0;
+    // Inter's colon sits low beside the digits: 7 px up is their middle.
+    const ht_font_t *big = &ht_lv_inter_120.base, *mid = &ht_lv_inter_30.base, *small = &ht_lv_inter_25.base;
+    int hours = ht_measure(big, hhmm), colon = ht_measure(big, ":"), minutes = ht_measure(big, mm);
+    int x = 233 + dx - (hours + colon + minutes) / 2, y = 110 + dy;
+    ht_text(f, x, y, hours + 2, big, FG, BG, hhmm);
+    ht_text(f, x + hours, y - 7, colon + 2, big, FG, BG, ":");
+    ht_text(f, x + hours + colon, y, minutes + 2, big, FG, BG, mm);
+    int w = ht_measure(mid, date);
+    ht_text(f, 233 + dx - w / 2, 270 + dy, w + 2, mid, DIM, BG, date);
+    int n = working();
+    if (!n || !s.connected) return;
+    snprintf(line, sizeof line, "%d working", n);
+    w = ht_measure(small, line);
+    ht_text(f, 233 + dx - w / 2, 318 + dy, w + 2, small, DIM, BG, line);
+}
 bool habitat_scene_take(ht_scene_t *f)
 {
     if (!s.ready || !s.dirty || s.bulk)
@@ -2515,6 +2588,10 @@ bool habitat_scene_take(ht_scene_t *f)
     // staged pet mapping, so every pet lookup while building this scene sees one snapshot.
     pet_store_release_frame();
     ht_scene_clear(f, BG);
+    if (clock_up()) {
+        render_clock(f);
+        return true;
+    }
     // Off the home face the ring is not seen: its window waits for the face (render_home drains it).
     if (s.view != HOME && s.view != AGENT) ht_needs_pulse_frame(&s.needs_pulse, 0);
     switch (s.view) {
@@ -3447,6 +3524,14 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
     // An update's pages take no touch: nothing on the glass stops one. The touch that closes the "Updated" note does
     // nothing else: the rest of its contact is cancelled, as a contact is that the screen changes under. The note is on
     // the face, which an agent's view draws too (render_agent).
+    // The touch that ends the clock does nothing else either.
+    bool rested = down && !s.touch_down && clock_up();
+    if (down && !s.touch_down) { glass_unlocked = 0; glass_news(); }
+    if (rested) {
+        s.touch_down = true;
+        input_cancel();
+        return;
+    }
     bool note = (s.view == HOME || s.view == AGENT) && s.connected && !s.loading && ota.until && ota.updated[0];
     if (s.view == OTA || (down && !s.touch_down && note)) {
         if (note) { ota.until = 0; ota.updated[0] = 0; change(); }
@@ -3850,6 +3935,39 @@ uint32_t habitat_next_wake_ms(void)
         }
     return delay;
 }
+// A voice message or an update under way: the lock waits for its end, and then a minute, as on the Pro.
+static bool glass_busy(void)
+{
+    return s.voice_open || s.voice_waiting || audio_client_active() || s.view == OTA || fw_update_active();
+}
+static void glass_dark(void)
+{
+    display_sleep();
+    glass.off = false;   // not the person's button
+}
+static void glass_tick(void)
+{
+    if (glass.heard && glass_busy()) display_bump_activity();
+    uint32_t idle = display_idle_ms();   // read before the clock: a touch stamps it without the lock
+    dial_date_t t;
+    switch (ht_glass_due(&glass, ms(), idle, display_is_asleep())) {
+    case HT_GLASS_SLEEP:
+        glass_dark();
+        ESP_LOGI("habitat", "glass: dark (%s)", glass.locked ? "locked, untouched 1 min" : "untouched 5 min");
+        break;
+    case HT_GLASS_REST:
+        if (s.loading || !dial_clock_local(wall_ms(), &t)) break;
+        glass.rest = true;
+        display_dim(true);
+        change();
+        ESP_LOGI("habitat", "glass: rest (nothing new for 10 min)");
+        break;
+    case HT_GLASS_STAY:
+        // The clock is drawn again as its minute changes, and for nothing else of its own.
+        if (clock_up() && dial_clock_local(wall_ms(), &t) && t.minutes != clock_minute) change();
+        break;
+    }
+}
 void habitat_tick(void)
 {
     if (!s.ready)
@@ -3859,6 +3977,7 @@ void habitat_tick(void)
         s.voice_retry_until = 0;
         change();
     }
+    glass_tick();
     surface_tick(now);
     if (ht_workspace_tick(&workspace,now)) workspace_failed("The tab did not open. Choose it again.");
     if ((s.q.loading || (s.q.pending && !s.q.uncertain)) && (int32_t)(now-s.q.deadline)>=0) {
@@ -3928,6 +4047,10 @@ void habitat_tick(void)
 }
 static void power(bool on)
 {
+    glass_unlocked = 0;
+    glass_news();
+    // By the button, unless whoever turned it off says otherwise (glass_dark). While locked it is dark by the lock already.
+    glass.off = !on && !glass.locked;
     if (!on) {
         input_cancel();
         if (!s.voice_open && selection.active) view(HOME);
@@ -4068,6 +4191,10 @@ void ui_set_connected(bool value)
         ht_carry_close(&carry);
     }
     s.connected = value;
+    if (value != glass.linked) {
+        ht_glass_link(&glass, value, ms());
+        if (!value) glass_news();   // the face that says the computer is gone, not the clock
+    }
     if (!value && form.id[0]) { ht_form_reset(&form); view(HOME); }
     if (!value && draft.page.active) { ht_draft_reset(&draft); view(HOME); }
     if (!value && (s.voice_open || audio_client_active())) {
@@ -4076,6 +4203,40 @@ void ui_set_connected(bool value)
         view(HOME);
     }
     change();
+    display_unlock();
+}
+void ui_glass_session(void)
+{
+    display_lock();
+    ht_glass_session(&glass, ms());
+    display_unlock();
+}
+void ui_glass_wake(void)
+{
+    display_lock();
+    bool lights = ht_glass_wake(&glass, display_is_asleep());
+    if (lights) {
+        display_wake();
+        glass_unlocked = ms();
+        if (!glass_unlocked) glass_unlocked = 1;
+    }
+    display_unlock();
+    ESP_LOGI("habitat", "glass: unlocked%s", lights ? ", lit" : "");
+}
+void ui_glass_sleep(void)
+{
+    display_lock();
+    ht_glass_lock(&glass);
+    bool dark = !display_is_asleep() && !glass_busy();
+    if (dark) glass_dark();
+    display_unlock();
+    ESP_LOGI("habitat", "glass: locked%s", dark ? ", dark" : "");
+}
+void ui_glass_clock(uint32_t epoch_s, int offset_min)
+{
+    display_lock();
+    dial_clock_set(epoch_s, offset_min, wall_ms());
+    if (clock_up()) change();
     display_unlock();
 }
 void ui_set_link_hint(ui_link_hint_t hint)
@@ -4296,6 +4457,7 @@ static void event(const char *id, const char *session, const char *kind, const c
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
             if (!m->busy) {
+                glass_news();
                 m->busy_ms = ms();
                 m->activity[0] = 0;
                 if (a && i == s.active) s.character_activity++;
@@ -4321,8 +4483,11 @@ static void event(const char *id, const char *session, const char *kind, const c
         display_unlock();
         return;
     }
-    if (!restore) { m->busy = false; m->activity[0] = 0; }
     bool has_text = text_ && *text_ && strcmp(text_, "done");
+    if (!restore) {
+        if (m->busy || has_text) glass_news();
+        m->busy = false; m->activity[0] = 0;
+    }
     if ((has_text || (recap && *recap)) && !(restore && (m->live_summary || m->awaiting_result || m->busy))) {
         char preview[sizeof m->preview];
         recap_preview(preview, sizeof preview, recap && *recap ? recap : text_);
@@ -4560,7 +4725,7 @@ bool ui_notify_summary(const char *id, const char *name, const char *machine, co
         s.last_celebration = now;
     }
     change();
-    if (alert) display_wake();
+    if (alert) glass_alert();
     display_unlock();
     return alert;
 }
@@ -4581,7 +4746,7 @@ bool ui_turn_error(const char *id, const char *message)
         if (s.view == MESSAGE) { s.error_until = ms() + ERROR_VIEW_MS; if (!s.error_until) s.error_until = 1; }
     }
     change();
-    if (ring) display_wake();
+    if (ring) glass_alert();
     display_unlock();
     return ring;
 }
@@ -4679,7 +4844,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     needs_glow_note(true);
     change();
-    if (rings) display_wake();
+    if (rings) glass_alert();
     display_unlock();
     return rings;
 }
@@ -4776,7 +4941,7 @@ bool ui_question_show(const char *id, const char *name, const char *machine, con
     // for it. The display wakes so a person glancing over sees it; a list row does not, as it rang before.
     change();
     bool ring = !list;
-    if (ring) display_wake();
+    if (ring) glass_alert();
     display_unlock();
     return ring;
 }
@@ -5445,7 +5610,12 @@ void ui_boot_pressed(bool woke)
     display_lock();
     s.last_touch = s.boot_began = ms();
     s.boot_view = HOME;
-    if (s.view == OTA && ota.step != OTA_STOPPED) {
+    bool rested = clock_up();
+    glass_unlocked = 0;
+    glass_news();
+    if (rested) {
+        // The press that ends the clock does nothing else.
+    } else if (s.view == OTA && ota.step != OTA_STOPPED) {
         // An update's pages stay under the button too, but the one that says it stopped.
     } else if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
         // Also while the clip of a voice cancelled from the page is being ended. Held, the button turns the glass off and

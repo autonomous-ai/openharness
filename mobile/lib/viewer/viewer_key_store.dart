@@ -7,6 +7,7 @@ import '../core/harness_file_store.dart';
 import '../core/local_key_value_store.dart';
 import '../e2ee/bytes.dart';
 import '../e2ee/keys.dart';
+import 'group_sync.dart' show changeRoster, readRoster;
 
 /// A machine this device linked to, and the identity it pinned for it — the
 /// same shape as the harness CLI's `machinePeers.json` rows.
@@ -140,6 +141,11 @@ class ViewerKeyStore {
   static const _peersKey = 'viewer_e2ee_machine_peers';
   static const _groupKey = 'viewer_e2ee_group';
 
+  /// There from the first trust group written with [_groupMark] on: one without it was then written by a build
+  /// from before, over ours.
+  static const _groupMarkedKey = 'viewer_e2ee_group_marked';
+  static const _groupMark = {'v': 2};
+
   /// The key each computer had here when its pin went: `{machineId: {pub, letGo}}`, up to
   /// [MachineKeys.formerKept] of them.
   static const _formerKey = 'viewer_e2ee_former_machine_keys';
@@ -234,21 +240,39 @@ class ViewerKeyStore {
 
   /// The person linked [machineId] with this phone: its key from here on, whatever it was before. One
   /// they linked earlier is kept as the key it had. Anything else that names a key goes through [adopt].
-  Future<void> pin(String machineId, List<int> pub, {String label = ''}) =>
-      _change(() async {
-        final had = await peer(machineId);
-        if (had != null && had.byPerson && b64e(had.pub) != b64e(pub)) {
-          await _remember(machineId, b64e(had.pub), letGo: false);
-        }
-        await _pin(machineId, pub, label, byPerson: true);
-      });
+  /// False, and nothing changes, when it no longer counts by then ([still]).
+  Future<bool> pin(
+    String machineId,
+    List<int> pub, {
+    String label = '',
+    bool Function()? still,
+  }) => _change(() async {
+    if (!(still?.call() ?? true)) return false;
+    final had = await peer(machineId);
+    if (had != null && had.byPerson && b64e(had.pub) != b64e(pub)) {
+      await _remember(machineId, b64e(had.pub), letGo: false);
+    }
+    final key = b64e(pub);
+    final removal = (await readRoster(this)).standing[key];
+    await _pin(machineId, pub, label, byPerson: true, after: removal?.at ?? 0);
+    if (removal != null) {
+      await changeRoster(this, (stored) => stored.without({key}));
+    }
+    return true;
+  });
 
   Future<void> _pin(
     String machineId,
     List<int> pub,
     String label, {
     bool byPerson = false,
+    int after = 0,
   }) async {
+    final now = DateTime.now();
+    // Newer than its removal here ([after]), which can say a later time than the clock does: for the others, who
+    // take no time more than a day ahead.
+    final past = DateTime.fromMillisecondsSinceEpoch(after + 1);
+    final ahead = past.isAfter(now) && past.difference(now).inHours < 24;
     await _write([
       for (final peer in await peers())
         if (peer.machineId != machineId) peer,
@@ -256,20 +280,22 @@ class ViewerKeyStore {
         machineId: machineId,
         pub: Uint8List.fromList(pub),
         label: label,
-        linkedAt: DateTime.now(),
+        linkedAt: ahead ? past : now,
         byPerson: byPerson,
       ),
     ]);
   }
 
   /// Pins [machineId] by the word of the trust group or the device log ([fromLog]), unless another
-  /// key is known for it here ([MachineKeys.takes]): false then, and nothing changes.
+  /// key is known for it here ([MachineKeys.takes]) or [unless] says so by then: false, and nothing changes.
   Future<bool> adopt(
     String machineId,
     List<int> pub, {
     String label = '',
     bool fromLog = false,
+    Future<bool> Function()? unless,
   }) => _change(() async {
+    if (await unless?.call() ?? false) return false;
     final known = await machineKeys();
     if (!known.takes(machineId, b64e(pub), fromLog: fromLog)) return false;
     if (known.pinned[machineId] != b64e(pub)) await _pin(machineId, pub, label);
@@ -282,6 +308,23 @@ class ViewerKeyStore {
     if (pinned == null) return false;
     await _forget(machineId, b64e(pinned), letGo: false);
     return true;
+  });
+
+  /// Unlinks every computer whose key here is [pub], and answers them. No word links it again before [removed],
+  /// which keeps its removal.
+  Future<List<String>> unlinkKey(
+    String pub, {
+    required Future<void> Function() removed,
+  }) => _change(() async {
+    final gone = [
+      for (final p in await peers())
+        if (b64e(p.pub) == pub) p.machineId,
+    ];
+    for (final machineId in gone) {
+      await _forget(machineId, pub, letGo: false);
+    }
+    await removed();
+    return gone;
   });
 
   /// What the account's log says became of these computers' keys here ([former]): each is unpinned,
@@ -399,19 +442,56 @@ class ViewerKeyStore {
   }
 
   /// The trust group as this phone last knew it (`group_sync.dart`), as stored JSON; null when
-  /// there is none yet or it cannot be read.
+  /// there is none yet or it cannot be read. `over`: a build from before wrote it over this one's.
   Future<Object?> groupRoster() async {
     final raw = await _storage.read(_groupKey);
     if (raw == null) return null;
     try {
-      return jsonDecode(raw);
+      final group = jsonDecode(raw);
+      return group is Map && await _isOver(group)
+          ? {...group, 'over': true}
+          : group is Map
+          ? ({...group}..remove('v'))
+          : group;
     } on FormatException {
       return null;
     }
   }
 
+  Future<bool> _isOver(Map<Object?, Object?> group) async =>
+      group['v'] != _groupMark['v'] &&
+      await _storage.read(_groupMarkedKey) != null;
+
+  bool _groupMarked = false;
+
+  Future<void> _writeGroup(Map<Object?, Object?> group) async {
+    await _storage.write(_groupKey, jsonEncode({...group, ..._groupMark}));
+    if (_groupMarked) return;
+    if (await _storage.read(_groupMarkedKey) == null)
+      await _storage.write(_groupMarkedKey, '1');
+    _groupMarked = true;
+  }
+
   Future<void> writeGroupRoster(Map<String, Object> roster) =>
-      _storage.write(_groupKey, jsonEncode(roster));
+      changeGroupRoster((_) => roster);
+
+  /// The changes to the trust group, one after another. [pin] and [writeTrust] wait for them inside [_change]:
+  /// nothing in here may wait for that one.
+  Future<void> _groupChanges = Future.value();
+
+  Future<T> _changeGroup<T>(Future<T> Function() body) {
+    final run = _groupChanges.then((_) => body());
+    _groupChanges = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// Writes what [change] makes of the trust group as stored then ([groupRoster]); null leaves it.
+  Future<void> changeGroupRoster(
+    Map<String, Object>? Function(Object? stored) change,
+  ) => _changeGroup(() async {
+    final roster = change(await groupRoster());
+    if (roster != null) await _writeGroup(roster);
+  });
 
   /// This device's verified copy of the account's device key log (`device_log_sync.dart`), as stored
   /// JSON; null when there is none yet or it cannot be read.
@@ -481,12 +561,13 @@ class ViewerKeyStore {
     'peers': await _storage.read(_peersKey),
     'group': await _storage.read(_groupKey),
     'former': await _storage.read(_formerKey),
+    if (await groupRoster() case {'over': true}) 'over': true,
   };
 
   /// Trust exactly what [snapshot] ([trustSnapshot]) holds; an empty one trusts nothing. The held
   /// pins ([_peers]) are let go of on both sides of the write, so none is believed from before it.
   Future<void> writeTrust(Map<Object?, Object?> snapshot) =>
-      _change(() => _writeTrust(snapshot));
+      _change(() => _changeGroup(() => _writeTrust(snapshot)));
 
   Future<void> _writeTrust(Map<Object?, Object?> snapshot) async {
     await _put(_formerKey, snapshot['former']);
@@ -497,6 +578,12 @@ class ViewerKeyStore {
       _peers = null;
     }
     await _put(_groupKey, snapshot['group']);
+    // One kept before the mark was there is as this build found it.
+    if (snapshot['over'] != true) {
+      if (await groupRoster() case {'over': true} && final Map group) {
+        await _writeGroup({...group}..remove('over'));
+      }
+    }
   }
 
   Future<void> _put(String key, Object? value) =>

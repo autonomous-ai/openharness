@@ -1,6 +1,5 @@
 /** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`:
- *  the Pro shows it on its rest screen (#5465), the Max takes the frame and ignores it, and a round dial asks for it only
- *  on firmware from before #6330. */
+ *  the Pro (#5465) and the round dial (#6433) show it on their rest screens, and the Max takes the frame and ignores it. */
 // A type, not an interface: only a type is a frame the session's send takes, with its index signature.
 export type ClockFrame = { t: 'clock'; epochS: number; offsetMin: number; h24: boolean }
 
