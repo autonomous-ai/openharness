@@ -455,6 +455,8 @@ Chief to devices:
   Such a turn can send nothing, so its first sentence is said at once also with a decision before them, and it is begun before all else is known (below). Where it says that nobody has told
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
+  And so has whatever stands beside a question: "How many pages are there? Yes, print it." It is a question alone only where each part of it
+  asks, or wants nothing itself ("Hey Chief", "by the way"). A tool that the model calls all the same is refused.
 - **What was written of what they ask** (`brain/beside.ts`, `listen/search.ts`) stands beside their question before the model begins, as
   the page has six lines for a project and an agent one: six messages at most, of the last seven days, between them and the agents they
   write to themselves, or only their own words where they ask what they said. The closest come first: those with most of their words, a

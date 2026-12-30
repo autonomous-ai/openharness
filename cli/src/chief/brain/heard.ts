@@ -872,12 +872,28 @@ const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'
 /** Something is to be done for it: now, or as soon as something else has happened. */
 const WANTS_DONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:can|could|will|would) you(?= |$)|(?:^| )(?:được|giúp)(?: (?:không|hông))?$`, 'u')
 const ONCE = /(?:^| )(?:(?:tell|let) (?:me|us) (?:know )?(?:when|once|if|whenever|as soon as)|(?:remind|wake|call|warn) (?:me|us)|(?:báo|nhắc|gọi) (?:tôi|anh|em|chị|mình)|khi nào \p{L}.* thì)(?= |$)/u
+const wantsTold = (text: string): boolean => TELLS_ME.test(plain(text)) || (!WANTS_DONE.test(plain(text)) && (isQuestion(text) || asksStatus(text) || asksPicture(text) || wantsMore(text) || asksBackground(text)))
+/** It stands beside a question, and wants nothing itself: "good morning", "by the way", "quick question", "I mean the shop". */
+const BESIDE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'thinks', 'yes', 'no'], 'sorry|thanks|thank you|really|hello|good (?:morning|afternoon|evening)|by the way|chào|xin chào|cảm ơn')}(?:(?:(?:i (?:have|ve got|got)|just|one|another) )*(?:a )?(?:(?:quick|small|short|last|other) )*question|i mean (?:the|that|this|my|your) \\p{L}+|(?:em|anh|chị|bạn)(?: ơi)?)? *$`, 'u')
+/** A thing or two, of a list of them: "the shop, the docs and the blog". With a question before them it is what they take: "the first one". */
+const A_THING = /^(?:the|my|your|our|a|an|cái)(?= )/u
+/** "If I plug it in now, how long does it take?" */
+const LEADS_IN = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:if|when|once|after|before|since|because|as|now that|with|without|for|in|on|at|of|about|nếu|khi|sau|trước|với|về|ở|trong)(?= )`, 'u')
+/** Each part of it asks, or stands beside what does. Behind "how many pages are there?" came "Yes, print it.", and whoever answers a question has no tool for
+ *  that: it was lost without a word (2026-12-30). What code is not sure of here takes the longer way, where nothing is lost. */
+const asksThroughout = (text: string, isAsked: boolean): boolean => text.split(/(?<=[.;!?…])\s+/u).filter((one) => plain(one) !== '').every((sentence) => {
+  const all = parted(sentence)
+  // Behind a question the mark at its end is that question's: "is it tested, yes print it?"
+  const asks = (one: string, at: number): boolean => wantsTold(at > 0 && wantsTold(all[0]!) ? one.replace(/^(?:and|or|but|so|then|và|hay|hoặc)\s+|[?\s]+$/giu, '') : one)
+  return all.every((one, at) => asks(one, at) || (BESIDE.test(`${plain(one)} `) && !(isAsked && (isYes(one) || isNo(one)))) || (!isAsked && at > 0 && A_THING.test(plain(one)))
+    || (at < all.length - 1 && LEADS_IN.test(plain(one)) && wantsTold(all.at(-1)!)))
+})
 /** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
  *  wait until Monday?" may be their answer. */
 export function wantsAnswer(text: string, isAsked = false): boolean {
   const said = plain(text)
   if (ONCE.test(said) || (isAsked && proposes(said))) return false
-  return TELLS_ME.test(said) || (!WANTS_DONE.test(said) && (isQuestion(text) || asksStatus(text) || asksPicture(text) || wantsMore(text) || asksBackground(text)))
+  return wantsTold(text) && ((isAsked && askedBehindYes(text) !== undefined) || asksThroughout(text, isAsked))
 }
 
 const BACKGROUND = whole([

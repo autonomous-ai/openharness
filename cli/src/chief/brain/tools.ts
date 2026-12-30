@@ -358,6 +358,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       log(`tools: ${session} ${tool?.name ?? 'none'} ${isError ? 'refused' : 'ok'} in ${Date.now() - since} ms`)
       return { content: [{ type: 'text', text: words }], ...(isError && { isError }) }
     }
+    // The model has none for a question (door.ts). Of one that calls one all the same, or a server between that does not hold to it, nothing comes.
+    if (session === 'talk' && talk?.turn()?.isPlain) return say(`They only asked something, and nothing is done for that. ${ANSWER_NOW}`, true)
     if (!tool) return say(`No tool is called that. There are: ${sets[session].map((one) => one.name).join(', ')}.`, true)
     const input = asMeant(tool, params.arguments)
     // A project with no lines is one taken off the page: there, and only there, nothing is something.

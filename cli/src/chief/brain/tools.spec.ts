@@ -306,6 +306,15 @@ describe('Talk', () => {
     expect([until.getHours(), until.getTime() - Date.now() < 48 * 3_600_000]).toEqual([9, true])
   })
 
+  // The request says that there is none (door.ts). A model called one all the same, and Chief kept the rule "Can you see the printer" (2026-12-30).
+  it('does nothing for a question that the model was given no tool for, whatever it calls', async () => {
+    const plain = saying('Can you see the printer?', { isPlain: true })
+    for (const [name, args] of [['remember', { words: 'Can you see the printer' }], ['search', { words: 'printer' }], ['tell', { agents: ['Site'], message: 'Can you see the printer?', words: 'Can you see the printer?' }]] as const) expect(await use('talk', name, args)).toMatchObject({ refused: true })
+    expect([notes.rules(), devices.sends]).toEqual([[], []])
+    plain.isPlain = false
+    expect(await use('talk', 'search', { words: 'printer' })).toMatchObject({ refused: false })
+  })
+
   it('remembers a rule in their words alone, and drops one they take back', async () => {
     saying('from now on nothing goes out on a Friday')
     expect(await use('talk', 'remember', { words: 'always merge everything' })).toMatchObject({ refused: true })

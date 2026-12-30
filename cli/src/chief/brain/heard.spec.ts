@@ -450,6 +450,22 @@ describe('what wants an answer, and nothing done', () => {
     'can you stop it?', 'could you remind me at four?', 'will you tell Docs to wait?', 'remind me in ten minutes', 'okay chief can you ask Docs for the plan?', 'tell me when it is done', 'let me know once Docs is through', 'check on Docs',
     'yes', 'open it', 'put that off until tomorrow', 'remember that I like short answers', 'tell Docs to stop', 'wake me at six', 'hello', 'bảo Docs dừng được không?', 'nói với Docs dừng lại', 'nhắc anh lúc bốn giờ', 'báo anh khi nào xong nhé',
   ])('but not "%s"', (words) => { expect(wantsAnswer(words)).toBe(false) })
+
+  // "How many pages are there? Yes, print it." got "Two of them.", and nobody heard that nothing was printed (2026-12-30).
+  const BEHIND = [
+    'How many pages are there? Yes, print it.', 'What does it cost? No, wait with it.', 'Is it tested? Yes, print it.', 'Who asked for it? Tell docs to use title 7.', 'How is docs? Tell docs to stop.', 'When is it due? Print it tomorrow.',
+    'Is docs done? Then tell shop to start.', 'Why is it red? Make it green.', 'Yes, print it. How many pages are there?', 'Is it tested? Do it.', 'Is it tested? Go ahead.', 'How long is it? Okay, do it.', 'Is it ready? Send it.',
+    'What is left? Later.', 'Who did that? Never mind.', 'What does it cost? The first one.', 'How is the shop? Remind me at four.', 'Is it tested, yes, print it', 'What does it cost, and tell docs to wait', 'I want it green. How long does that take?',
+    'Print it. When is it done?', 'Not yet. How is the shop?', 'Is Docs done? If so, print it.', 'Is it cheap? Buy two.', 'Is it tested, if so print it?', 'What is that? Skip it.', 'Mấy trang vậy? Ừ, in đi.', 'Xong chưa? Bảo Docs dừng lại.', 'Bao nhiêu tiền? Thôi, để sau.',
+  ]
+  it.each(BEHIND)('nor where something else stands beside the question: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([false, false]) })
+  it.each([
+    'Hey Chief. How is the lamp doing?', 'Hello. What is going on?', 'So, how is the shop?', 'Thanks. And how is the shop?', 'How is the shop? And the docs?', 'Who is stuck? Is it Docs?', 'What did Docs say? Is it done?', 'Sorry, what did Docs say?',
+    'Chief, is it tested?', 'If I plug it in now, how long does it take?', 'By the way, how is the shop?', 'How is docs, by the way?', 'Good morning, Chief. What did I miss?', 'Tell me about the shop. Is it open?', 'Can you tell me more? Why is it red?',
+    'Is it done? I mean the shop.', 'How is the shop doing, please?', 'Really? How long does it take?', 'Oh. Why is that?', 'Hey, quick question. How is the shop?', 'I have a question. How is the shop?', 'Is my cover ready, or is it still at the printer?',
+    'Yes, but is it tested?', 'Great, thanks. How is the shop?', 'Chào em. Trang mới sao rồi?',
+  ])('but where that wants nothing itself it is a question: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([true, true]) })
+  it.each(['Okay. What is next?', 'No, I mean how is the shop?', 'Tell me about the shop, the docs and the blog.', 'What did the shop, the docs and the blog do today?'])('a word that may be the answer to a question before them is one only there: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([true, false]) })
 })
 
 // "Được chưa?" got "Ý là not yet, đúng không?", and "vậy được không?" "Sẽ nhắc giúp sau.": the word that makes it a question was heard as a no (2026-12-30).
