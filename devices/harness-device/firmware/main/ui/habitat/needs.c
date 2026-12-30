@@ -103,13 +103,13 @@ const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bo
         g->selecting || g->stopping || g->switching || g->told || g->finger ||
         now - g->last_touch < HT_NEEDS_QUIET_MS) return NULL;
     for (int i = 0; i < n->count; i++)
-        if (n->row[i].state == HT_NEED_AHEAD) return &n->row[i];
+        if (n->row[i].state == HT_NEED_AHEAD || (g->rest && !ht_need_proceeds(&n->row[i]))) return &n->row[i];
     return NULL;
 }
 bool ht_needs_open(ht_needs_t *n, const char *id, bool by_itself, uint32_t now)
 {
     int at = find(n, id);
-    if (at < 0 || (by_itself && n->row[at].state != HT_NEED_AHEAD)) return false;
+    if (at < 0) return false;
     n->index = at;
     n->row[at].state = HT_NEED_OPENED;
     n->opened_ms = now;
