@@ -152,7 +152,7 @@ async function main(): Promise<void> {
   const model = await rehearsalModel()
   if (!model.minds?.talk) throw new Error('the relay gives no talk mind')
   const ways: Record<Way, LookAccess> = { A: model, B: { baseUrl: model.minds.talk.baseUrl, model: 'deepseek-flash', key: model.key, isTheirs: true } }
-  console.log(`A: ${model.model} at ${new URL(model.baseUrl).pathname}; B: deepseek-flash at ${new URL(ways.B.baseUrl).pathname}; zone ${Intl.DateTimeFormat().resolvedOptions().timeZone}`)
+  console.log(`A: ${model.model}; B: ${ways.B.model}; zone ${Intl.DateTimeFormat().resolvedOptions().timeZone}`)
   const began = Date.now(), now = began, all = items(now), results: Result[] = []
   let skipped = 0
   const run = async (item: Item): Promise<void> => {
