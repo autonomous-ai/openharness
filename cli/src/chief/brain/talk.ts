@@ -562,10 +562,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       read.set(key, known)
       return known
     }
-    turn.onUnread = (d, goes, reading) => {
+    turn.onUnread = (d, goes, reading, to) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
-      turn.asking = talk.askUnread(turn, d, goes, mostly(reading))
+      turn.asking = talk.askUnread(turn, d, goes, mostly(reading), to)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onAsked = (order, d) => {

@@ -22,7 +22,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
-import { isSame, readingSaid, type Reading } from './reads.js'
+import { isGiven, isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
 import { bareOption, isUntold, offersToAsk, questionsIn, takesYes } from './speech.js'
@@ -141,7 +141,7 @@ export interface Turn {
   /** What a second reader makes of their words to a decision, asked once (reads.ts). Left out: there is none. */
   reading?: (d: Decision) => Promise<Reading | undefined>
   /** Told when that reader says something else than what was to go: nothing is sent, and they are asked. */
-  onUnread?: (decision: Decision, goes: number | 'own' | 'over', reading: Reading) => void
+  onUnread?: (decision: Decision, goes: number | 'own' | 'over', reading: Reading, /** Whom they gave the idea to. */ to?: string) => void
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
   onUnclear?: (decision: Decision, option?: number) => void
   /** What was read back to them, whole, just now. */
@@ -432,8 +432,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     }
     // Two readers, or none: each wrong send rested on one.
     const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) || (isOver && saysDoneBySelf(turn.heard)) ? undefined : await turn.reading?.(d)
-    if (read && !isSame(read, goes)) {
-      turn.onUnread?.(d, goes, read)
+    if (read && !isSame(read, goes) && !(to !== undefined && isGiven(read, d.yes ?? 0))) {
+      turn.onUnread?.(d, goes, read, to)
       return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
     }
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')

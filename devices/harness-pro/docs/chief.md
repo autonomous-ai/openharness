@@ -756,7 +756,8 @@ Chief to devices:
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
     no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
-    with any order.
+    with any order. The second reader calls such words a wish of their own, or the yes: both are that. Where it reads anything else in them,
+    whom they named stays in the question.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
     one up again." "Not yet", "not today" and "tomorrow" put it off, and "just a moment" is one. What is none of these ("no, the page order
     first") is the model's.

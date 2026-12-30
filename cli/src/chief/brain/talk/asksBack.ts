@@ -7,7 +7,7 @@ import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { afterYes, content, doubts, isAllDoubted, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
-import { ideaBack } from '../initiative.js'
+import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
@@ -50,7 +50,7 @@ export interface AsksBack {
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
   /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
-  askUnread(turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way): Promise<void>
+  askUnread(turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way, to?: string): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   askWhether(turn: Answering, d: Decision, isBare?: boolean): Promise<void>
   /** They were asked a moment ago whether that agent is to be told something, and [words] are neither yes nor no to it, nor an order of
@@ -124,7 +124,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isIt = text !== undefined && d.options.every((other, index) => index === choice.option || near(other) < Math.max(1, near(option)))
     await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { put: { option: choice.option, how: choice.how ?? 'back' } })
   }
-  const askUnread = async (turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way): Promise<void> => {
+  const askUnread = async (turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way, to?: string): Promise<void> => {
+    // Whom they named stays in the question: they had said Shop, and were offered Timer again.
+    if (to !== undefined) return talk.finish(turn, giveSaid(talk.nameOf(to), talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', to } })
     if (is === 'over' || goes === 'over') return askNeeded(turn, d)
     if (is === 'later') return talk.finish(turn, SAID.wait[talk.tongue], { later: d.id, asks: d.id, heardBySession: true })
     // It is sure of none, and thinks of that one as well.
