@@ -1142,10 +1142,13 @@ const AS_IT_IS = [...OF_US,
   /^(?:thôi )?để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
   /^(?:wait|hold off|chờ|đợi)(?: (?:for|until|till|with|on|có|đến|tới|cho) .+)?$/u,
 ]
+const OF_SELF = /^(?:i ll|i will|i m going to|i want to|we ll|let me|để (?:anh|em|chị|tôi|mình|tui))(?= )/u
+const ASKS_WHICH = /(?:^| )(?:which|what|who|whose|where|nào|ai|gì|đâu)(?= |$)/u
 const OF_THEIRS = /^(?:i|we|anh|em|chị|tôi|mình|tụi mình) (?:haven t|have not|don t|do not|didn t|m not|am not|chưa|không|đang)(?= )/u
 /** They want all left as it is, and nothing sent: "Nothing. Let's leave it there.", "No thanks. I'll read the draft before I decide." It was told to them as
- *  an order that did not go (2026-12-30). [isSure]: no agent can be meant with it. */
-export function leavesAsIs(words: string, isSure = false): boolean {
+ *  an order that did not go (2026-12-30). [isSure]: no agent can be meant with it. To Chief's own "Which one?" "let me see, Docs" is what they pick. */
+export function leavesAsIs(words: string, isSure = false, question = ''): boolean {
   const all = words.split(/[.;!…]+\s*/u).map((one) => plain(one).replace(/^chief(?: ơi| à)? ?| chief(?: ơi| à)?$/gu, '')).filter(Boolean)
+  if (ASKS_WHICH.test(plain(question)) && all.every((one) => OF_SELF.test(one))) return false
   return !isQuestion(words) && !words.includes('?') && all.some((one) => (isSure ? OF_US : AS_IT_IS).some((way) => way.test(one))) && all.every((one) => isNo(one) || OF_THEIRS.test(one) || AS_IT_IS.some((way) => way.test(one)))
 }

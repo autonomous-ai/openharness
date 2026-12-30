@@ -64,7 +64,7 @@ export function openStanding(talk: Talking): Standing {
       return await talk.byCode(turn)
     }
     // To an agent's own question "wait for the euros" is what it is told.
-    if (leavesAsIs(turn.whole ?? heard, !question || (d !== undefined && !stands.offer && !stands.crowd)) && !turn.forRoom && !turn.isWhose && !(d && optionOf(d.options, heard) !== undefined)) {
+    if (leavesAsIs(turn.whole ?? heard, !question || (d !== undefined && !stands.offer && !stands.crowd), question) && !turn.forRoom && !turn.isWhose && !(d && optionOf(d.options, heard) !== undefined)) {
       turn.code.push('they want all left as it is: nothing goes, and it is not asked again')
       await talk.finish(turn, SAID.okay[talk.tongue], { ...(d && { left: d.id }) })
       return true
