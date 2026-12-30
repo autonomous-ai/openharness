@@ -97,6 +97,9 @@ export class FakeDevices implements Devices {
   /** And in which mode that was. */
   readonly modes: Array<Mode | undefined> = []
   async list(rows: ChiefRow[], mode?: Mode): Promise<void> { this.rows.push(rows); this.modes.push(mode); this.wake() }
+  /** The green tiles of LIVE, each time they were sent. */
+  readonly green: string[][] = []
+  async news(ids: readonly string[]): Promise<void> { this.green.push([...ids]); this.wake() }
   level: number | undefined = 8
   /** How loud each clip was. */
   readonly loud: Array<number | undefined> = []

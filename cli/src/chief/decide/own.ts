@@ -27,8 +27,10 @@ export async function askOwn({ url, key, pass }: OwnAccess, path: string, body: 
   if (!response.ok) { await response.body?.cancel(); throw new OwnFailed(`it answered ${response.status}`) }
   return response.json()
 }
-/** Its message is safe to log. */
-export class OwnFailed extends Error {}
+/** What went wrong in words that are safe to log. */
+export class OwnFailed extends Error {
+  constructor(readonly kind: string) { super(kind) }
+}
 
 export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length

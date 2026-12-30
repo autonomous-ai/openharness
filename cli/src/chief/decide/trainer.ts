@@ -129,9 +129,9 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
     if (stop.signal.aborted || working) return
     working = turn().catch((error: unknown) => {
       if (stop.signal.aborted) return
-      const why = error instanceof OwnFailed ? error.message : errorKind(error)
-      if (why !== said) log(`[chief] their own model: it could not be asked (${why})`)
-      said = why
+      const kind = error instanceof OwnFailed ? error.kind : errorKind(error)
+      if (kind !== said) log(`[chief] their own model: it could not be asked (${kind})`)
+      said = kind
       later(waits)
       waits = Math.min(2 * waits, LATEST_MS)
     }).finally(() => { working = undefined })
