@@ -94,6 +94,12 @@ describe('a pick with past calls beside it', () => {
     for (const { system, text } of asked) { expect(system).toBe(prompt('think-pick')); expect(text).toContain('They chose: ') }
     expect(await (await pickBeside(open, all, access))!.why()).toBe('All checks pass.')
   })
+  // A model of theirs gives one letter, no odds: the same letter in each order is a letter it likes for its place, and no pick (part 9).
+  it('is none where the options come out even, as a model of theirs that names the same letter in each order', async () => {
+    why = 'A'
+    expect(await pickBeside(open, all, { ...access, isTheirs: true })).toBeUndefined()
+    expect(asked.map(({ path }) => path)).toEqual(['/v1/messages', '/v1/messages'])
+  })
   it('is none that it likes for its place', async () => {
     likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, (letter === 'A' ? 0.6 : 0.2) + (option === 'Hold it' ? 0.05 : 0)]))
     expect((await pickBeside(open, all, access))!.pick).toBe(1)

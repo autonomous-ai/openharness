@@ -282,7 +282,8 @@ describe('one word of a model of theirs', () => {
     for (const one of ['Yes.', 'yes', 'No', 'Maybe.', 'Yes, but not all of it', '']) { said = one; odds.push(await oddsOf({ ...asking, access: access(), of: 'yes', against: 'no' })) }
     expect(odds).toEqual([6, 6, -6, -6, -6, -6])
     expect(got.every(({ path }) => path === '/v1/messages')).toBe(true)
-    expect(JSON.parse(got[0]!.body)).toMatchObject({ model: 'their-think', temperature: 0, messages: [{ role: 'user', content: 'the notes' }] })
+    // It may not think first: with 8 tokens deepseek-flash wrote only a thinking block, all 205 times (2026-12-30).
+    expect(JSON.parse(got[0]!.body)).toMatchObject({ model: 'their-think', temperature: 0, thinking: { type: 'disabled' }, messages: [{ role: 'user', content: 'the notes' }] })
     expect(JSON.parse(got[0]!.body).system).toMatch(/^Is it so\?\n\nAnswer with one word: yes or no\.$/)
   })
 
