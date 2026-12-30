@@ -394,11 +394,11 @@ export class ChiefPro {
     this.heldUntil = Date.now() + WISH_MS
     this.dial.send({ t: 'chief.control', op: this.quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
   }
-  /** As a Pro says it that is set so already, and as one did that was held before that firmware. */
+  /** They make Chief quiet, or end that: a hold, for as many as it takes. It is the person's, on every Pro of theirs. */
   setQuiet(quiet: boolean): void {
     this.quiet = quiet
     if (quiet) this.ends('lost')
-    this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0 })
+    this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
   }
   /** A touch while Chief talks: it stops, there. */
   cut(): void {
