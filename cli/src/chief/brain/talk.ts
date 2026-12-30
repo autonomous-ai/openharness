@@ -190,6 +190,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost', code: string[] = []): void => {
     const goesOn = how === 'lost'
     newest = undefined
+    if (goesOn && talk.before?.offer?.fact !== undefined) talk.before = undefined
     if (!goesOn && (talk.before || talk.table)) {
       const d = talk.onTable()
       talk.forget(d && { id: d.id, at: talk.now() })
@@ -792,6 +793,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
         talk.pro = { pro: line.pro, quiet: line.quiet }
+        if ((!line.pro || line.quiet) && talk.before?.offer?.fact !== undefined) talk.before = undefined
         talk.opening.poke()
       } else if ('seen' in line) {
         // They touched a Pro that shows no Chief: it is tried now.
