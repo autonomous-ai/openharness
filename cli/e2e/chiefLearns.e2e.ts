@@ -6,92 +6,23 @@
  * The server is harness/chiefTrainer.ts, the model that reads the old answers a fake one. All of it is made up.
  */
 import { execFile } from 'node:child_process'
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, onTestFailed } from 'vitest'
-import { prompt } from '../src/chief/brain/prompts.js'
 import { momentOf } from '../src/chief/decide/trainer.js'
 import { chiefFolder } from '../src/chief/folder.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
-import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
+import { answered, goesOn, past, pickOf, range, reads, Shelf, uuid, wood, type Line } from './harness/chiefShelves.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { sourcesCli, until, type IsolatedDaemon } from './harness/daemon.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE
-type Line = Record<string, unknown>
 /** The shape of a key, not a key. */
 const SECRET = `sk-ant-api03-${'q1w2e3r4'.repeat(6)}`
-
-/** What they once decided: an agent has cut shelf [n], and they say which wood. Every third is pine. */
-const wood = (n: number): string => (n % 3 ? 'Oak' : 'Pine')
-const asked = (n: number): string => `Shelf ${n} is cut and sanded. Oak, or pine?`
-const answered = (n: number): string => `${wood(n)} for shelf ${n}.`
-/** The session's id, the same wherever a copy of it lies. */
-const uuid = (n: number): string => `0b1c2d3e-0000-4000-8000-${String(n).padStart(12, '0')}`
-
-/** Old sessions, written where the engines of [daemon]'s computer keep theirs. */
-class Shelf {
-  constructor(private readonly daemon: IsolatedDaemon, private readonly from: number) {}
-  private put(root: string, path: string, lines: Line[], last: number): void {
-    const file = join(root, path)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
-    utimesSync(file, new Date(last), new Date(last))
-  }
-  private at(minute: number): string { return new Date(this.from + minute * MINUTE).toISOString() }
-  /** One of Claude Code's, with the shelves [ns], and between them what no person says. */
-  claude(session: number, ns: number[], day: number, noise: Line[] = []): void {
-    const start = day * 24 * 60, base = { isSidechain: false, userType: 'external', cwd: '/Users/kim/work/garden', version: '2.1.300', gitBranch: 'main', sessionId: uuid(session) }
-    const lines = ns.flatMap((n, i): Line[] => [
-      { ...base, type: 'assistant', message: { type: 'message', role: 'assistant', content: [{ type: 'text', text: asked(n) }] }, timestamp: this.at(start + 2 * i) },
-      ...noise.map((one) => ({ ...base, ...one, timestamp: this.at(start + 2 * i) })),
-      { ...base, type: 'user', message: { role: 'user', content: answered(n) }, timestamp: this.at(start + 2 * i + 1) },
-    ])
-    this.put(this.daemon.env.CLAUDE_PROJECTS_DIR!, `-Users-kim-work-garden/${uuid(session)}.jsonl`, lines, this.from + (start + 2 * ns.length) * MINUTE)
-  }
-  /** One of Codex's; [source] `exec` is a script's. */
-  codex(session: number, ns: number[], day: number, source = 'cli'): void {
-    const start = day * 24 * 60, item = (minute: number, payload: Line, type = 'response_item'): Line => ({ timestamp: this.at(minute), type, payload })
-    const says = (minute: number, role: string, text: string): Line => item(minute, { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] })
-    this.put(this.daemon.env.CODEX_HOME!, `sessions/2026/12/01/rollout-2026-12-01T09-00-00-${uuid(session)}.jsonl`, [
-      item(start, { id: uuid(session), cwd: '/Users/kim/work/kitchen', source }, 'session_meta'),
-      ...ns.flatMap((n, i) => [says(start + 2 * i, 'assistant', asked(n)), says(start + 2 * i + 1, 'user', answered(n))]),
-    ], this.from + (start + 2 * ns.length) * MINUTE)
-  }
-}
-const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i)
-
-/** The model that reads old answers: a shelf's wood is a decision, everything else settles nothing. [asks]: what it was shown, for one word or for the question. */
-function reads(world: ChiefWorld, story: StoryMind, shown: string[]): void {
-  const ASK = prompt('past-ask')
-  world.relay.mind = (look) => {
-    if (look.request.system !== ASK) return story.mind(look)
-    shown.push(look.asked)
-    const n = /Shelf (\d+)/.exec(look.asked)?.[1]
-    return [JSON.stringify({ question: `Which wood for shelf ${n}?`, options: ['Oak', 'Pine'], agent: 0, facts: ['Both are in the yard'], kind: 'design' })]
-  }
-  world.relay.says = (system, told) => {
-    const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
-    if (step) shown.push(told)
-    const its = /The owner answered:\n\| (Oak|Pine) for shelf/.exec(told)?.[1]
-    return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
-  }
-}
-const past = (world: ChiefWorld, desk?: Desk) => world.decisions(desk).filter(({ imported }) => imported)
-
-/** An agent asks something of today: what Chief would take, and whose pick that is. */
-async function pickOf(world: ChiefWorld, story: StoryMind, agent: string, n: number): Promise<{ by: string; pick: number }> {
-  const spoken = `Shelf ${n} is new. Oak, or pine?`
-  story.brings.push({ when: `Shelf ${n} is new`, open: { kind: 'design', topic: `Shelf ${n}`, question: `Which wood for shelf ${n}?`, options: ['Oak', 'Pine'], pick: 0, spoken } })
-  await world.says(agent, spoken)
-  const id = await until('it to wait', () => world.decisions().find(({ question, imported }) => !imported && question === `Which wood for shelf ${n}?`)?.id ?? null, 45_000, 20)
-  await sleep(1_500)
-  const { by, pick } = world.decisions().find((one) => one.id === id)!
-  return { by, pick }
-}
 
 describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
   it('out of the old sessions of two computers, one of them off at first: read, sent once, learned from, and it picks, with nobody doing anything', async () => {
@@ -128,10 +59,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       await second.daemon.start()
       await world.reconnect(second)
       await until('the two to know of each other', () => /share: \d+ lines from another computer/.test(world.log.slice(before)) || null, 90_000, 100)
-      await sleep(3_000)
-      const { chief: [pid] } = world.chiefPids()
-      process.kill(pid!, 'SIGKILL')
-      await until('those of the other computer to be read', () => past(world).length >= 110 || null, 150_000, 100)
+      await goesOn(world, 'those of the other computer to be read', () => past(world).length >= 110)
       await until('it to learn', () => trainer.nights.length || null, 60_000, 50)
       expect(past(world), 'the copy counts twice').toHaveLength(110)
       const words = past(world).map((one) => one.words).sort()

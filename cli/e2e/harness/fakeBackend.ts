@@ -65,7 +65,7 @@
  * replay it; so is what reached each one.
  */
 import { randomUUID } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { decodeTerminalHop, encodeTerminalHop, parseTerminalBinaryEnvelope, TerminalHopDirection } from '../../src/lib/terminalBinary.js'
@@ -142,6 +142,8 @@ export interface FakeBackendOptions {
 const helloDials = (dials: unknown): number => typeof dials === 'number' && Number.isInteger(dials) && dials >= 0 && dials <= 16 ? dials : 1
 
 const json = (value: unknown): string => JSON.stringify(value)
+/** The shape of what a computer's Chief is given to ask its model with. */
+const CHIEF_TOKEN = `hnc_${'c'.repeat(43)}`
 const bytes = (raw: RawData): Uint8Array => new Uint8Array(Array.isArray(raw) ? Buffer.concat(raw) : raw instanceof ArrayBuffer ? raw : Buffer.from(raw))
 
 export class FakeBackend {
@@ -169,6 +171,9 @@ export class FakeBackend {
   speechOpened = 0
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
   readonly spokenBytes: number[] = []
+  /** Chief's model and voice for a computer with no key of its own (backend routes/chief.ts): the relay that stands behind, and that relay's key. What Chief is
+   *  given for it opens nothing else here; null, a 404. */
+  chief: { url: string; key: string } | null = null
   /** `/api/chief/decide/…`, the model that learns from what this account's person decides (backend routes/chiefDecide.ts); null, a 404. */
   decides: ChiefTrainer | null = null
   /** `POST /api/route/jev`, Harness's hosted Jev. Unset answers 503 JEV_BUSY, which callers treat as unavailable. */
@@ -262,7 +267,8 @@ export class FakeBackend {
         })
         return
       }
-      const machine = backend.byToken(req)
+      const machine = backend.byToken(req), chief = /^\/api\/chief(\/(?:token|speech|v1\/[\w/]+))$/.exec(req.url?.split('?')[0] ?? '')?.[1]
+      if (chief && backend.chief && !backend.down && (chief.startsWith('/v1/') ? req.headers.authorization === `Bearer ${CHIEF_TOKEN}` || req.headers['x-api-key'] === CHIEF_TOKEN : machine)) { void backend.relays(chief, req, res).catch(() => res.destroy()); return }
       res.setHeader('content-type', 'application/json')
       if (backend.down) { res.statusCode = 503; res.end(json({ success: false, error: { code: 'UNAVAILABLE' } })); return }
       if (!machine) { res.statusCode = 401; res.end(json({ success: false, error: { code: 'UNAUTHORIZED' } })); return }
@@ -489,6 +495,20 @@ export class FakeBackend {
   private deviceKeysChanged(): void {
     const head = this.deviceLog?.state.head
     for (const machineId of this.nodes.keys()) this.sendNode(machineId, '', { type: 'device_keys_changed', payload: { ...head } })
+  }
+
+  /** One request of Chief's by the sign-in, as the relay gets it from the Harness server: with the server's key, and none of the caller's headers. */
+  private async relays(what: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (what === '/token') { req.resume(); res.writeHead(200, { 'content-type': 'application/json' }).end(json({ success: true, data: { token: CHIEF_TOKEN, expiresIn: 1_800, model: 'qwen/qwen4-35b-a3b' } })); return }
+    const parts: Buffer[] = [], { url, key } = this.chief!, left = new AbortController()
+    for await (const part of req) parts.push(part as Buffer)
+    res.once('close', () => left.abort())
+    const answer = await fetch(`${url}${what === '/speech' ? '/elevenlabs/text-to-speech/one/stream' : `/qwen${what}`}`, {
+      method: 'POST', signal: left.signal, headers: { 'content-type': 'application/json', ...(what === '/speech' ? { 'xi-api-key': key } : { authorization: `Bearer ${key}` }) }, body: Buffer.concat(parts),
+    })
+    res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? (what === '/speech' ? 'audio/pcm' : 'application/json') })
+    for await (const piece of answer.body ?? []) res.write(piece)
+    res.end()
   }
 
   /** The device key log's routes; false when the request is not one of them. */
