@@ -59,6 +59,10 @@ describe('4. it can be taken back, and is a question to them alone', () => {
     ['the model says so', { final: true }], ['in Vietnamese', { question: 'Xoá trang cũ trước nhé?', options: ['Có', 'Không'] }],
     ['it is a permission prompt, or another form on its screen', { screen: 'q1' }], ['two agents wait for it', { also: [{ agent: 'docs', message: 3 }] }], ['it is an idea of Chief\'s own', { order: 'Do it.' }], ['there is one option', { options: ['Topics'] }],
   ])('not where %s', (_, d) => expect(why(d)).toEqual(expect.any(String)))
+  // What Chief sends for them only at a second yes (brain/lasting.ts) goes with none here.
+  it.each(['Put the guide online?', 'Make the page public?', 'Open it to everyone tonight?', 'Give Mia the key?', 'Let the customers know?', 'Get rid of the old shots?'])('nor "%s"', (question) => {
+    expect(why({ question, spoken: question, options: ['Yes', 'No'] })).toEqual(expect.any(String))
+  })
 })
 
 describe('5. three in a row for one agent, and the next is theirs', () => {
