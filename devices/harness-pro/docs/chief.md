@@ -4,6 +4,11 @@ Chief is the chief of staff of a person who runs many agents. It reads everythin
 computer they own, brings them the few decisions only they can make, and sends what they decide to the agents. They talk
 to it through a Harness Pro. It never decides for them: it records each decision, and learns from the record.
 
+**Always voice, never UI** (owner, 2026-12-30). Talking to Chief is like talking to a person, not using a device: it asks aloud, and
+what they say is the answer, a yes too, wherever they are. No sentence of Chief's asks for a tap, a button or a look at a screen. What a
+hand does is theirs to choose and is never asked for: the tap that wakes Chief or sends at once, a row or the mode of DECISIONS, a key of
+LIVE.
+
 Built for every Harness Pro, with no switch (owner, 2026-12-29). Now an internal test on `dee/harness-pro-chief`: nothing
 here is released.
 
@@ -133,7 +138,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
    In a place with people a tap is asked for too: "Tap me and say yes." (20).
-20. In a place with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
+20. **This rule goes, by the owner's word (always voice, never UI): build nothing on it. It is in the code until the next push.** In a place
+   with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
    (`holds` in `brain/deliver.ts`). Chief reads back whole what goes to whom, "Should I ask Docs to use the short title? To send it, tap
    once.", or, to a bare yes to what it asked last, with nothing else waiting, one line, "To send that to Docs, tap once." The talk ends with
    it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to 8 s after its last word
@@ -575,10 +581,21 @@ Chief to devices:
   it says is held to the messages, and no answer counts as nothing found. What is found after a decision opened takes it back,
   joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
+- **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
+  very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
+  word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
+  that turn a question into another is ever whole. Never for what cannot be taken back (`brain/lasting.ts`), or for a question
+  on a screen. Both are named, always: "Shop and Docs ask the same. The demo needs a currency. Dollars, or euros?" With no
+  room for that, or in any doubt, each is asked by itself. Right before a yes is sent, after the other computers were asked,
+  both are looked at once more: was anything written to one or by it since, it goes to neither, they are told, and each is
+  asked anew (`brain/decisions.ts` moved, parted). Each has its own receipt: what did not get it is named, and "again" goes to
+  that one alone. What Think opens between two agents names both too, and is never of what cannot be taken back.
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
   options or needs no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
+  An answer that Chief gave names its question, and is none to another of that agent's, whatever the model says; only where they
+  said that it is for both, or speak of what the other asks, does the model tell. "What else?" with that one closed as it is looked at: that is said.
   The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means that it
   stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a decision, this
   is asked once more when anything was written since, beside the talk that all else gives way to.
@@ -806,8 +823,11 @@ Chief to devices:
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
-- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for its answer alone (`asksOwn` in `brain/plain.ts`). Asked
-  which agent, that is a name with small words around it: "Docs, I think", "Docs?". Asked anything else ("Which page?") it is whatever is no question,
+- **An order that is asked back about** waits for its answer alone. Asked which agent, by code or by the model ("Which one should wait?"), only words
+  that plainly name one let it go (`saysWhom` in `brain/plain.ts`): "Docs", "the docs one", "Docs, please", "yes, Docs", "Docs and Site", or "both" of
+  those that were named. All else, "Docs can't", "Docs is fine", "Docs, I think", is asked once more with the names; a second time the order is dropped,
+  and they hear that nothing is sent. However Chief asked ("Do you mean Docs?"), an agent they name is read so. A word that turns down ("Cancel.") is no name by itself, whatever an agent is called, and what names no agent is first read as the answer to the question before them, or as said to Chief. The same is looked at again where it is sent (`tell` in `brain/deliver.ts`), whatever the model makes of it. Asked
+  anything else ("Which page?") it is whatever is no question,
   and asks to hear nothing of an agent. All else ends it: "How is the bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the
   order goes to nobody, and no "yes" after it sends it.
 - **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them
@@ -871,7 +891,8 @@ Chief to devices:
   of its own is found out as if it were not there; then what the model wrote is said, and what it still writes. Else it is stopped, and the
   model's next turn begins with "Nobody heard what you wrote to …", as its question stands in the conversation all the same.
 - **An order for an agent that asks something on its screen waits** until that is over. "I'll pass your message to Docs once this question closes.", and the
-  question comes right after it, so their next word answers that. "Never mind." right after that drops the order and leaves the question: "I've canceled your message.
+  question comes right after it, so their next word answers that. Where it does not: "Docs has a question open. I'll pass your message along when it closes."
+  "Never mind." right after that drops the order and leaves the question: "I've canceled your message.
   Docs still needs an answer." So does "Don't send that to Docs." later on. A no, or one of the options, is for the question. Where the order waits at
   another computer they hear that nobody knows, and it is dropped there once that computer reads of it.
 - **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",

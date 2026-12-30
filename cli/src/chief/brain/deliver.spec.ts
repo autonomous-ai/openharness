@@ -212,7 +212,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
 
   it('one that nobody knows of is said to be that, with no word of sending it again', () => {
     expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true, decision: 'd1' }], 'en')).toBe('[concerned] I can\'t tell if Shop got your answer.')
-    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true }], 'en')).toBe('[concerned] I can\'t tell if Shop got it.')
+    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true }], 'en')).toBe('[concerned] I can\'t tell if Shop got your message.')
   })
 })
 
@@ -240,6 +240,67 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       expect(left).not.toHaveProperty('no')
       decisions.close(left.id, 'moved_on')
     }
+  })
+
+  describe('asked by two agents together', () => {
+    const joint = (options = ['Dollars', 'Euros'], question = 'Dollars or euros?'): Decision => {
+      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x' })
+      return decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', question).n }, `Site and Docs ask the same. ${question}`)!
+    }
+    it.each([['Dollars for Docs.', 'docs'], ['Docs: dollars.', 'docs'], ['Only for Docs, dollars.', 'docs'], ['Dollars for the docs one.', 'docs'], ['Dollars for Site.', 'site'], ['Dollars.', 'both'], ['Dollars for Site and Docs.', 'both'], ['Dollars for both.', 'both']])('"%s" goes to %s, and to nobody else', async (words, whom) => {
+      const d = joint(); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends.map((one) => one.agentId).sort()).toEqual({ docs: [docs.id], site: [site.id], both: [site.id, docs.id].sort() }[whom])
+      expect(decisions.open().filter((one) => one.spoken.includes('ollars')).map((one) => one.agent)).toEqual({ docs: [site.id], site: [docs.id], both: [] }[whom])
+    })
+    it.each(['Dollars, but not for Docs.', 'Dollars, except for Docs.', 'Dollars for Docs, euros for Site.', 'Dollars for Docs and euros for Site.'])('"%s" goes to nobody: they are asked', async (words) => {
+      const d = joint(); devices.sends.length = 0
+      expect(await delivery.choose(turn(words, { table: d.id }), 0)).toMatchObject({ ok: false })
+      expect(await delivery.decide(turn(words, { table: d.id }), { decision: d.id, words })).toMatchObject({ ok: false })
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Dollars for the first one.', 'Dollars for the second one.', 'Dollars for one of them.', 'Dollars for the other one.', 'Dollars for her.', 'Only the first one, dollars.', 'Dollars in the second one.', 'Dollars for that one.'])('"%s" names nobody, and goes to nobody', async (words) => {
+      const d = joint(); devices.sends.length = 0
+      expect(await delivery.choose(turn(words, { table: d.id }), 0)).toMatchObject({ ok: false })
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Yes, only for Docs.', 'Only Docs, yes.', 'Yes, just the docs one.', 'Yes, for Docs.', 'Yes for Docs only.', 'Yes, only on Docs.'])('where the question has that name in it, "%s" is still for that one', async (words) => {
+      const d = joint(['Yes, shorten them', 'No, leave them'], 'Shorten the docs?'); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
+    })
+    it.each(['Yes.', 'Yes, shorten them.', 'Yes, shorten the docs.', 'Yes, both.', 'Yes, go for it.', 'Go for it.', 'Sure, go for it.', 'Yes, only the docs.', 'Yes, the first one.', 'Yes, shorten that one.'])('and "%s" is for both', async (words) => {
+      const d = joint(['Yes, shorten them', 'No, leave them'], 'Shorten the docs?'); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends).toHaveLength(2)
+    })
+    // What cannot be taken back is read back once more where it is now for one of the two only.
+    it.each([['Yes.', 0, ['docs', 'site'], undefined], ['Just archive them for Docs.', 1, ['docs'], undefined], ['Yes, for Docs.', 0, [], ['docs']], ['Yes, but not for Docs.', 0, [], undefined], ['Yes, for the second one.', 0, [], undefined], ['No, archive them.', 1, ['docs', 'site'], undefined], ["Archive them, don't delete them.", 1, ['docs', 'site'], undefined], ['Archive them for Site.', 1, ['site'], undefined]] as const)('read back for both, "%s" goes to nobody that it is not for', async (words, option, whom, next) => {
+      const d = joint(['Delete them', 'Archive them'], 'Delete them or archive them?'), nameOf = (id: string): string => (id === docs.id ? 'docs' : 'site'); devices.sends.length = 0
+      const backs: Array<NonNullable<Turn['second']>> = [], onSecond: Turn['onSecond'] = (one) => { backs.push({ ...one, at: Date.now() } as NonNullable<Turn['second']>) }
+      await delivery.choose(turn('Delete them.', { table: d.id, onSecond }), 0)
+      expect([devices.sends, backs[0]?.agents.map(nameOf).sort()]).toEqual([[], ['docs', 'site']])
+      await delivery.choose(turn(words, { table: d.id, second: backs[0], onSecond }), option)
+      expect(devices.sends.map((one) => nameOf(one.agentId)).sort()).toEqual(whom)
+      expect(backs[1]?.agents.map(nameOf)).toEqual(next)
+    })
+    it('and read back for one, a yes for the other is read back for that one', async () => {
+      const d = joint(['Delete them', 'Archive them'], 'Delete them or archive them?'); devices.sends.length = 0
+      const backs: Array<NonNullable<Turn['second']>> = [], onSecond: Turn['onSecond'] = (one) => { backs.push({ ...one, at: Date.now() } as NonNullable<Turn['second']>) }
+      await delivery.choose(turn('Delete them for Docs.', { table: d.id, onSecond }), 0)
+      await delivery.choose(turn('Yes, for Site.', { table: d.id, second: backs[0], onSecond }), 0)
+      expect([devices.sends, backs.map(({ agents }) => agents)]).toEqual([[], [[docs.id], [site.id]]])
+    })
+    it.each([['Dollars to the second one.', 0], ['Dollars.', 2], ['Change it to the second one.', 2]])('"%s" goes to %i of them', async (words, count) => {
+      const d = joint(); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends).toHaveLength(count)
+    })
+    it('a name that is an answer says not whom it is for', async () => {
+      const d = joint(['The site first', 'The docs first'], 'The site or the docs first?'); devices.sends.length = 0
+      await delivery.choose(turn('The docs first.', { table: d.id }), 1)
+      expect(devices.sends.map((one) => one.agentId).sort()).toEqual([site.id, docs.id].sort())
+    })
   })
 
   it('refuses with nobody talking, after a cut-in, and on words they did not say', async () => {
@@ -344,6 +405,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('finishes the order Chief asked back about with who it is for', async () => {
     const asked = { before: 'Which one, Site or Docs?', earlier: 'tell them to stop the cleaning' }
+    // Whatever the model makes of it, only words that plainly name one let it go.
+    for (const heard of ["Docs can't.", 'Docs is fine.', 'Neither Docs.', 'thôi, Docs', 'Docs, I think.']) for (const before of [asked.before, 'Which one should stop?', 'Who?']) expect([heard, before, (await delivery.tell(turn(heard, { ...asked, before }), { agents: ['Docs'], message: 'Stop the cleaning.', words: heard })).ok]).toEqual([heard, before, false])
     expect(await delivery.tell(turn('Site', asked), { agents: ['Site'], message: 'Stop the cleaning.', words: 'stop the cleaning' })).toMatchObject({ ok: true })
     // Whatever the model makes of it, the agent gets the order and not the word "Docs".
     expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: true })
@@ -621,11 +684,14 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       await delivery.choose(turn('yes', { table: line.id }), 0)
       expect(devices.abouts.at(-1)!.screen).toEqual({ words: shows_ })
     })
-    it('each of two that ask the same is looked at by its own message', async () => {
+    it('of two that ask the same, one of them on its screen by now, each is asked by itself, and then takes its own', async () => {
       const also = reader.write(docs, 'agent', `${roof}\n- Yes\n- No`), d = open(site, 'Is that one to be used?', ['Yes', 'No'], [{ agent: docs.id, message: also.n }])
-      reader.write(site, 'tool', 'Bash: ls')
       reader.change(docs, { state: 'asking', question: { id: 'q7', text: roof, options: ['Yes', 'No'] } })
-      await delivery.choose(turn('yes', { table: d.id }), 0)
+      expect(await delivery.choose(turn('yes', { table: d.id }), 0)).toMatchObject({ ok: false, over: 'changed' })
+      expect(devices.sends).toEqual([])
+      const each = decisions.open().filter(({ question }) => question === d.question)
+      expect(each.map(({ agent, also }) => [agent, also ?? []])).toEqual([[site.id, []], [docs.id, []]])
+      for (const one of each) await delivery.choose(turn('yes', { table: one.id }), 0)
       expect(devices.sends.map((one, i) => [one.agentId, devices.abouts[i]?.option])).toEqual([[site.id, undefined], [docs.id, 'Yes']])
     })
   })
@@ -661,7 +727,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 describe('an answer they gave at another computer', () => {
   it('does not go again from here, whichever way it is given, and the decision stays as it was', async () => {
     devices.elsewhere.add(beta.id)
-    const refused = { ok: false, elsewhere: true, why: expect.stringContaining('at another computer') }
+    const refused = { ok: false, over: 'elsewhere', why: expect.stringContaining('at another computer') }
     expect(await delivery.decide(turn('yes', { table: beta.id }), { decision: beta.id, option: 'Yes', words: 'yes' })).toMatchObject(refused)
     expect(await delivery.choose(turn('yes', { table: beta.id }), 0)).toMatchObject(refused)
     expect(devices.sends).toEqual([])

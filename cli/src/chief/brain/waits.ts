@@ -11,7 +11,7 @@ import { flat } from './describe.js'
 import { isBare, isYesOrNo, optionOf } from './heard.js'
 import { STILL_PROMPT, type Asking } from './look.js'
 import { failureOf } from './reason.js'
-import { PART, readStill, settledItself, stillText, writtenSince } from './still.js'
+import { givenToAnother, PART, readStill, settledItself, stillText, writtenSince } from './still.js'
 
 /** It is asked soon after someone wrote to its agent, and else once in a minute. */
 const WEIGH_SOON_MS = 300
@@ -92,13 +92,16 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       if (!message) return true
       const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) => m.from !== 'tool' && m.from !== 'harness')
       const from = said.findIndex((m) => (read ? m.n > read : !d.still || m.at > d.still))
-      if (from < 0) return true
+      if (from < 0 || said.slice(from).every((m) => isAnothers(d, m))) return true
       const part = said.slice(from, from + PART)
       const is = await stillOpen(d, agent, message, said.slice(Math.max(0, from - BEFORE), from + PART), part, Math.max(0, from - BEFORE), isFresh)
       if (is !== 'open') return is === 'over'
       read = part.at(-1)!.n
     }
   }
+
+  /** It is their answer to another question of its agent, given through Chief. */
+  const isAnothers = (d: Decision, m: ChiefMessage): boolean => m.from === 'person' && givenToAnother(d, m.text, decisions.all()) !== undefined
 
   /** The newer question of the same agent that [words] are for, by its message: brought by itself, and they fit it as well. A bare
    *  yes at the keyboard is for what was asked last, and the older one still waits. */
@@ -116,7 +119,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     const [asked] = await reader.read(agent, { before: message + 1, limit: 1 })
     const it = reader.agent(agent)
     const name = it ? nameOf(it) : 'the agent'
-    const text = stillText({ name, decision: d, asked, since: near, left })
+    const text = stillText({ name, decision: d, asked, since: near, left, isAnothers: (m) => isAnothers(d, m) })
     const plain = settledItself(d.options, part)
     if (plain) {
       const why = `${name} settled it itself, in #${plain.by.n}: ${plain.why}`
@@ -131,15 +134,22 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       const { text: out, ...ran } = await ask.still(text, signal, trace.words?.(step), isTheirs)
       const read = readStill(out, near, d.options)
       const said = read?.still.is === 'answered' && read.still.by.from === 'person' ? read.still.by : undefined
-      const newer = said && askedAfter(d, agent, message, said)
-      if (said && newer === undefined && isBare(said.text) && isLooking(agent, message, said.n)) {
+      // The model took the answer to another question for this one's. What else they wrote is judged without it, as they may have answered in that.
+      const isOthers = said !== undefined && isAnothers(d, said)
+      if (isOthers && part.some((m) => !isAnothers(d, m))) {
+        trace({ id: step, title: `Whether ${id} still waits: asked once more`, ms: Date.now() - began, runs: [{ ...ran, out }], code: [`"${flat(said.text, 100)}" in #${said.n} was given to another question of ${name}.`] })
+        return await stillOpen(d, agent, message, near.filter((m) => !isAnothers(d, m)), part, left, isTheirs)
+      }
+      if (read && isOthers) Object.assign(read, { still: { is: 'open' }, why: `"${flat(said.text, 100)}" in #${said.n} was given to another question of ${name}, so it stays on the light.` })
+      const newer = said && !isOthers ? askedAfter(d, agent, message, said) : undefined
+      if (said && !isOthers && newer === undefined && isBare(said.text) && isLooking(agent, message, said.n)) {
         trace({ id: step, title: `${id} still waits: ${d.question}`, ms: Date.now() - began, runs: [{ ...ran, out }], code: [`${name} asked something after it that is being looked at, and "${flat(said.text, 100)}" may be for that. It is asked again once that is known.`] })
         return 'unknown'
       }
       if (read && newer !== undefined) Object.assign(read, { still: { is: 'open' }, why: `"${flat(said!.text, 100)}" in #${said!.n} is for what ${name} asked after it, in #${newer}, so it stays on the light.` })
       const still = read?.still ?? { is: 'open' as const }
       const title = !read ? `Whether ${id} still waits: no answer that can be read` : still.is === 'open' ? `${id} still waits: ${d.question}` : still.is === 'moot' ? `${id} no longer matters` : `${id} is answered`
-      trace({ id: step, title, ms: Date.now() - began, runs: [{ ...ran, out, ...(!read && { failed: 'unreadable' }) }], code: [read ? (newer !== undefined ? read.why : still.is === 'open' ? `It stays on the light. ${read.why}` : read.why) : 'It stays on the light, and is asked again.'] })
+      trace({ id: step, title, ms: Date.now() - began, runs: [{ ...ran, out, ...(!read && { failed: 'unreadable' }) }], code: [read ? (newer !== undefined || isOthers ? read.why : still.is === 'open' ? `It stays on the light. ${read.why}` : read.why) : 'It stays on the light, and is asked again.'] })
       if (!read) return 'unknown'
       if (!isOpen(decisions.get(id) ?? d)) return 'over'
       // They hear it or answer it at this moment: asked again once they are done.

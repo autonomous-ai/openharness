@@ -121,7 +121,9 @@ export interface Stands {
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; isDoubted?: true }
+  which?: { agents: string[]; message: string; words: string; /** It asked for the second time. */ isAgain?: true; isDoubted?: true }
+  /** It asked once more which agent their order is for, of these: what they said did not plainly say it. */
+  whom?: { agents: string[] }
   /** They said yes to what cannot be taken back, and named another thing: it asked which of the two (otherThing.ts). */
   things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */

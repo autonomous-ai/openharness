@@ -209,12 +209,36 @@ export interface Choice {
   not?: true
 }
 
-/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or". */
+/** "What should happen to them?", "Giao tới đâu?": no yes or no answers it, whatever its options are called. "When it is ready, put it up?" has a word of those and
+ *  is a question of yes and no. */
+const AUX = "(?:['’]s\\b| (?:else|is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\\b|\\?)"
+const OPEN = new RegExp([
+  `(?:^|[:;–-] ?|^(?:(?:so|and|but|well|then|now|okay|ok|for|in|on|at|with|if|when|once|after|before)\\b[^,]*, ?)|^(?:so|and|but|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under|into|onto|around|between) )?(?:(?:which|who|whom|whose)\\b|what(?:${AUX}|(?! (?:about|if|we|it|you|they)\\b) [^,]*$)|how (?!about\\b)|(?:when|where|why)${AUX})`,
+  '^(?:what|where) (?!about\\b|if\\b)[^,]*$',
+  // "Of these, which one goes first?" "Drop the label, which nobody reads?" is of yes and no.
+  `, ?(?:which (?:ones?|of)\\b|what(?:['’]s\\b| (?!about\\b|if\\b))|how (?:much|many|long|often|should|do|does|can)\\b|(?:when|where|why)${AUX}|who (?:should|shall|gets)\\b)`,
+  '^(?:of|for|the|these|those|on|with) [^,]*, (?:which|who|whom|whose|what|where|when|how)\\b[^,]*$',
+  // Asked round a corner: "Could you say which one?", "Site asks where they should go?" An order to ask or say something is of yes and no.
+  '^(?:(?:(?:can|could|will|would) you|please) (?:please )?(?:say|tell (?:me|us)|pick|choose|decide|let me know)|tell me|let me know|do you know|any (?:ideas?|thoughts?|wish(?:es)?|preference)|(?!(?:should|shall|have|let|make|do|ask|tell)\\b)\\p{L}+ (?:asks|wonders|wants to know))(?: (?:on|about|of|as to))? (?:which|what|where|when|who|whom|why|how)\\b',
+  // "They should go where?"
+  '^(?!.*\\bno matter\\b)(?:they|it|he|she|that|those|these|this|you want (?:it|them)) [^,]* (?:where|when|who|whom|what|which(?: one)?|how (?:much|many|long))\\?+$',
+].join('|'), 'iu')
+const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|(?<!(?:bản|không|ngôi|vì) )sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu|mấy (?:giờ|ngày|tuần|tháng|lần|người)(?! (?:này|đó|kia)))(?=$|[^\p{L}])|(?:^| )mấy(?! (?:anh|chị|em|bạn|cô|chú)(?= |\?))(?: \p{L}+)?(?: (?:ạ|hả|vậy|thế|anh|chị|em))*\?$/iu, STILL_OPEN = /^(?!(?:báo|ghi|nói|hỏi|nhắn|cho) )(?:.*[^\p{L}])?(?:thế nào|làm gì|tới đâu|ở đâu|đi đâu|ra sao|(?:cho|với|của|nhờ|giao) ai|bao nhiêu)(?=$|[^\p{L}])[^,]*(?:nhé|nha|chứ)\s*\?+$|^(?:mấy giờ|ai|cái nào)(?! cũng) [^,]*(?:nhé|nha|chứ)\s*\?+$/iu
+/** "Whichever is broken goes", "nobody uses it": nothing is asked with those words. */
+const NONE_ASKED_VI = /(?:^|[^\p{L}])(?:không sao(?: đâu)?|(?:không|chẳng|chưa|đừng)(?: [\p{L}]+){0,3}? (?:ai|gì|nào|đâu|sao)(?: đâu)?|những (?:\p{L}+ )?(?:gì|ai|nào)|hết (?:\p{L}+ )?(?:gì|ai|nào)|bất (?:kỳ|kì|cứ) (?:\p{L}+ )?(?:ai|gì|nào|đâu)|(?:ai|gì|nào|đâu) (?:đó|đấy)|(?:ai|nào|gì|đâu) cũng|(?:nào|ai|đâu|gì|bao nhiêu|bao giờ)(?= [^,?]*,? thì ))(?=$|[^\p{L}])/giu
+/** "Có gì cần đổi không anh?", "Khi nào xong thì đăng luôn?": a yes answers it. "Giao tới đâu ạ?" is only polite. */
+const ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|chăng|hông|luôn)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|hả|à))*\s*\?+$/iu
+export const asksOpenly = (spoken: string): boolean => {
+  const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? '', own = asks.replace(/\bAI\b/g, 'it').replace(NONE_ASKED_VI, ' ')
+  return OPEN.test(asks) || (OPEN_VI.test(own) && (!ENDS_VI.test(own) || STILL_OPEN.test(own)))
+}
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or", and does not ask openly. */
 function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
-  return { first, one: more.length === 0, ...(second !== undefined && { second }), orNot: more.length === 0 || (second !== undefined && OR_NOT.test(plain(second))) }
+  const one = more.length === 0 && !asksOpenly(spoken)
+  return { first, one, ...(second !== undefined && { second }), orNot: one || (second !== undefined && OR_NOT.test(plain(second))) }
 }
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
 /** The one option that says most of what [clause] says, [but] one that is something else. */
@@ -1060,8 +1084,15 @@ export const asksWhatFor = (text: string): boolean => {
   return is(text) || (all.some(is) && all.every((one) => is(one) || ONLY_LEADS.test(`${plain(one)} `)))
 }
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
+/** "Read me both subject lines again.", "What does Shop let me pick from?", "Đọc cả ba đi.": all of them, by how many there are. "Use both", "Show both" and "Tell me all about it" are not that. */
+const ALL_OF_THEM = new RegExp(`^(?:(?:please|can you|could you|would you|will you|chief|ok|okay|and|so|now|then|yes|sorry|just|let me|i want to|em|vậy|thế) )*(?:${[
+  // "Read both pages." may be for an agent, "Read me both pages." is not.
+  '(?:read|list|tell|say|repeat|hear)(?: (?:me|us|out|again|back|to me))* (?:both|(?:all )?(?:the )?(?:two|three|four))(?: (?:again|please|now|to me|for me|out loud))*', '(?:read|list|tell|repeat)(?: (?:out|again|back))* (?:me|us)(?: (?:out|again|back))* (?:both|(?:all )?(?:the )?(?:two|three|four))(?: (?!(?:to|and|of|then|that|who|agents?) )\\p{L}+){0,3}',
+  '(?:read|list|give|tell|say|repeat|show|hear)(?: (?:me|us|out|again|back))* (?:both|(?:all )?(?:the )?(?:two|three|four)|all|each|every)(?: of)?(?: (?:the|my))? (?:options?|choices?|ways?)(?: \\p{L}+){0,3}', '(?:what are|what were) (?:both|(?:all )?the (?:two|three|four))(?: (?!and )\\p{L}+){0,3}', 'both (?:\\p{L}+ ){1,4}(?:please|again)',
+  '(?:đọc|nói|kể|nhắc)(?: lại| cho (?:tôi|anh|chị|em|mình)(?: nghe)?| tôi| hết)* cả (?:hai|ba|bốn)(?: (?:đi|nhé|nha|nào|xem|lại|em|ạ|cho (?:tôi|anh|chị|em|mình)(?: nghe)?|cái|câu|cách|lựa chọn|phương án))*',
+].join('|')})$|\\bwhat (?:does|do|can) .{1,40}\\b(?:let|allow|give) (?:me|us)(?: to)? (?:pick|choose)\\b|(?:^| )cho (?:\\p{L}+ )?chọn (?:(?:những|các) )?(?:gì|cái nào)(?= |$)`, 'u')
 /** They ask what they can choose from: only then are the options read to them. */
-export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))
+export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC')) || ALL_OF_THEM.test(plain(text))
 const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
 /** They ask what they decided or ordered themselves. */
 export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))
