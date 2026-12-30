@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'bundle failed' }
       - name: The whole way
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-way/run-short.ps1 "$env:GITHUB_WORKSPACE\pty\target\${{ matrix.target }}\release\harness-pty.exe"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-way/run-open.ps1 "$env:GITHUB_WORKSPACE\pty\target\${{ matrix.target }}\release\harness-pty.exe"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
