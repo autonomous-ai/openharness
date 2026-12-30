@@ -39,6 +39,13 @@ LANDS = {
         {"desktop-windows-x64": "windows-release", "desktop-windows-arm64": "windows-release",
          "kept-windows-installer": "windows-release"},
         ['upload-desktop-windows.sh "$VERSION" windows-release']),
+    ("release-device.yml", "sign-macos"): (
+        {"tauri-cli-macos": "tauri", "device-macos-unsigned": "unsigned"},
+        ["tauri/cargo-tauri", 'mv unsigned/harness-device "$release/"']),
+    ("release-device.yml", "check-macos"): ({"harness-device-1.2.3": "out"}, ['release-check.sh out "$VERSION"']),
+    ("release-device.yml", "sign-linux"): (
+        {"device-linux-x64-unsigned": "unsigned", "device-linux-arm64-unsigned": "unsigned"},
+        ["check-recorded.sh build-linux signed unsigned Harness-Device-linux-x64.AppImage"]),
     ("release-device.yml", "sign-windows"): (
         {"device-windows-x64-unsigned": "unsigned/device-windows-x64-unsigned",
          "device-windows-arm64-unsigned": "unsigned/device-windows-arm64-unsigned", "tauri-cli-windows": "tauri"},
