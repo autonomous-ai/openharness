@@ -1,0 +1,38 @@
+name: A console agent's input typed from another process
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-type']
+permissions:
+  contents: read
+jobs:
+  type:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        shell: pwsh
+        run: cargo build --release --manifest-path pty/Cargo.toml --bin harness-pty --target ${{ matrix.target }}
+      - name: Unit tests of the reader
+        shell: pwsh
+        run: cargo test --release --manifest-path pty/Cargo.toml --target ${{ matrix.target }} --lib typing
+      - name: Type into the real program
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-type/run-type.ps1 "$env:GITHUB_WORKSPACE\pty\target\${{ matrix.target }}\release\harness-pty.exe"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: type-${{ matrix.os }}
+          path: ${{ runner.temp }}/ty/out
