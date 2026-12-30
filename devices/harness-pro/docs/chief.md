@@ -149,6 +149,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    - Chief's question has the name in it, "Shop asks: Print it?", so that who knows says "Yes, Shop." at once. Who says "Yes." hears one
      short line, once for each question: `To confirm, say “yes, Shop.”` Every bare yes after that hears nothing, however late, and the question
      waits on. Asked anew it has its line again. It comes also where the judge gives no verdict in time.
+      Any answer to its own "Got a minute?" is heard as ever: nothing goes by it, so it needs no name (`hasAsked` in `brain/byName.ts`).
      So it does where they had asked something about it before their yes (`sinceAsked` in `brain/talk/byCode.ts`).
    - The name may stand anywhere in it, "Yep, that one is for Shop.", "Đúng rồi, gửi cho Shop đi.", and what they repeat of the question changes
      nothing, "Yes, Shop, print it." (`brain/wayOfYes.ts`). Beside the yes and the name it has only words that say nothing of their own: with a

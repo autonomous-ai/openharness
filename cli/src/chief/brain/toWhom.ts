@@ -11,6 +11,7 @@ import { content } from './heard.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
 import { prompt } from './prompts.js'
+import { questionsIn } from './speech.js'
 
 /** What was heard, and what of the talk was before it, the newest last. */
 export interface Overheard {
@@ -32,7 +33,7 @@ const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chi
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
-  const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
+  const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${questionsIn(before.text) ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)

@@ -128,6 +128,35 @@ it.each([['Are you coming for lunch?', 'Yes, I am coming.'], ['Đi ăn trưa kh�
   expect([await say(theirs), await say(words)]).toEqual(['', ''])
 })
 
+// "Hey, got a minute? It's about Poster 10." ends in no question, and a yes to it met silence (chiefRoom.e2e.ts, 2026-12-31).
+describe('others were heard here, and Chief begins: what they say to its own question is an answer, also where it went on after it', () => {
+  const TO = { en: ['Yes.', 'Sure.', 'What is it?', 'Later.', 'No.', 'Not now.'], vi: ['Ừ.', 'Được.', 'Chuyện gì vậy?', 'Để sau.', 'Không.'] }
+  const opens = async (tongue: 'en' | 'vi', begins: RegExp, odds: number | undefined): Promise<void> => {
+    await talk.close()
+    whom = async () => -5
+    new Book(dir).write('talk', { t: new Date(Date.now() - 3_600_000).toISOString(), heard: tongue === 'vi' ? 'mấy cái kia sao rồi' : 'how is it going', said: tongue === 'vi' ? 'Đang chạy.' : 'It runs.', ms: 0, stands: {}, many: true } as never)
+    await start(); talk.line({ touch: 'talk' }); await pass(50)
+    await say(tongue === 'vi' ? 'mấy cái kia sao rồi' : 'how is it going')
+    for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one)).toBe('')
+    talk.line({ over: 'silence' }); whom = async () => odds as number
+    waits('Poster 10'); talk.changed()
+    for (let n = 0; n < 40 && !begins.test(last()); n++) await pass(30_000)
+    expect(last()).toMatch(begins)
+  }
+  for (const [tongue, begins] of [['en', /^Hey, got a minute\? It's about .+\.$/], ['vi', /^Rảnh một phút không\? Về .+\.$/]] as const)
+    for (const [how, odds] of [['the judge not sure', 0.01], ['no verdict', undefined]] as const)
+      it.each(TO[tongue])(`"%s", ${how}`, async (words) => {
+        await opens(tongue, begins, odds)
+        expect(await say(words)).not.toBe('')
+        expect(last()).not.toMatch(/To confirm|Để xác nhận/)
+        expect(devices.sends).toEqual([])
+      })
+  it.each([0.01, undefined])('but not what a colleague says to it (%s)', async (odds) => {
+    await opens('en', /^Hey, got a minute\? It's about .+\.$/, odds)
+    expect(await say('Then I am in.')).toBe('')
+  })
+})
+
 describe('an agent takes two or three seconds to take their word', () => {
   let took = (_: boolean): void => {}
   const HEARD = /^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/
