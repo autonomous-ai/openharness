@@ -500,7 +500,9 @@ Chief to devices:
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
   And so has whatever stands beside a question: "How many pages are there? Yes, print it." It is a question alone only where each part of it
-  asks, or wants nothing itself ("Hey Chief", "by the way"). A tool that the model calls all the same is refused.
+  asks, or wants nothing itself ("Hey Chief", "by the way"). A tool that the model calls all the same is refused. So is an answer
+  that says something was sent or done ("Sent. Site opens it now."): nothing of it is said, it is asked for once more, and after that they
+  hear "I have no answer to that."
 - **What was written of what they ask** (`brain/beside.ts`, `listen/search.ts`) stands beside their question before the model begins, as
   the page has six lines for a project and an agent one: six messages at most, of the last seven days, between them and the agents they
   write to themselves, or only their own words where they ask what they said. The closest come first: those with most of their words, a
@@ -576,10 +578,15 @@ Chief to devices:
   before them was just that (`brain/ending.ts`).
 - **An idea of Chief's own** (`brain/initiative.ts`; what thinks one up is `brain/ideas.ts`) is a decision with an `order`, of kind
   `idea`: nobody asked for it, and nobody waits.
-  - A yes sends the `order` to its agent, and under it that the idea was Chief's and they said yes to it, with all they said where that is
-    more than a yes. "Give it to Docs instead" sends it to Docs. What comes of it is told as with any order.
+  - Only a clear yes sends the `order` to its agent, and under it that the idea was Chief's and they said yes to it, with all they said where
+    that is more than a yes. What stands behind a yes counts more than the yes: another time ("yes, but not now") puts it off, a reason
+    against it ("yes, but it is too expensive") closes it, and a limit that code knows ("but only for the shop", "but ask me before it goes
+    live", "tonight") goes with it. All else is asked back, whatever the model makes of it: "Do it, yes?"
+  - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
+    with any order.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
-    one up again." "Not yet", "not today" and "tomorrow" put it off. What is none of these ("no, the page order first") is the model's.
+    one up again." "Not yet", "not today" and "tomorrow" put it off, and "just a moment" is one. What is none of these ("no, the page order
+    first") is the model's.
   - It blocks nothing: to all that looks at an agent, weighs what is typed or written, picks or counts, there is none (`decisions.all()`
     has none, `decisions.ideas()` has them). No look can open one.
   - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits

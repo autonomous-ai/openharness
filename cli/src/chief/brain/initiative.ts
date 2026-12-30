@@ -17,7 +17,7 @@ export interface Ideas {
   next(): Promise<Decision | undefined>
 }
 
-const whole = (some: string[], isYes = false): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', ...(isYes ? ['yes' as const] : [])])}(?:${some.join('|')})(?: (?:chief|then|now|today|please|thanks|thank you|really|nhé|nha|ạ|em|đi|vậy|hả|không))*$`, 'u')
+const whole = (some: string[], isYes = false): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', ...(isYes ? ['yes' as const] : [])])}(?:${some.join('|')})(?: (?:chief|then|now|today|please|thanks|thank you|really|nhé|nha|ạ|em|đi|vậy|hả|không|mà|đó))*$`, 'u')
 
 /** They ask for one: "any ideas?", "what should we do next?". */
 const ASKS_FOR = whole([
@@ -68,7 +68,7 @@ export function givesTo(words: string, agents: ChiefAgent[]): { agent: string; i
   const it = '(?:it|that|this|that one|this one)', cai = '(?:nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', head = led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no', 'kind'], 'i d|i would|rather|better|maybe')
   const ways = new RegExp(`^${head}(?:${[
     `(?:give|hand|pass|assign|send|move) (?:${it} )?(?:over )?to (?:the )?x`, `(?:let|have|make|get|ask|tell) (?:the )?x (?:to )?(?:do|take|handle|look at|look into|fix|get on)(?: care of)? ${it}`, `(?:let|have) (?:the )?x`, `(?:the )?x (?:can|could|should|shall|will|would|is to) (?:do|take|handle|look at|look into|fix)(?: care of)? ${it}`, `(?:with |to |by |ask |take |use )?(?:the )?x instead`, `(?:the )?x (?:is|s|would be) (?:better|the better one|the right one)(?: (?:for|at) ${it})?`, `(?:that|this) (?:is |s |would be )(?:one |something |a job )?for x`, `only (?:the )?x`,
-    `(?:giao|đưa|chuyển|gửi)(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
+    `(?:giao|đưa|chuyển)(?: ${cai})?(?: (?:cho|qua|sang))? x(?: (?:làm|lo|xử lý|giúp))*(?: ${cai})?`, `gửi(?: ${cai})? (?:cho|qua|sang) x`, `(?:để|cho|nhờ|bảo|kêu|nói) x (?:làm|lo|xử lý|giúp)(?: ${cai})?`, `x (?:làm|lo|xử lý)(?: ${cai})?`, `x (?:thì hơn|hợp hơn|tốt hơn)`,
   ].join('|')})(?: (?:instead|please|then|better|thay|đi|nhé|nha|luôn|giúp|vậy|em|ạ|thì hơn|cũng được|được|hợp hơn))*$`, 'u')
   const all = words.split(/[,.;!?…]+\s*/u).map((one) => plain(one).replace(named[0]!.heard, 'x')).filter(Boolean), at = all.findIndex((one) => ways.test(one))
   if (at < 0) return undefined
@@ -85,6 +85,8 @@ const REASON = /^(?:(?:because|since|as|cause|vì|tại|bởi vì|do) )?(?:it|(?
 const ANOTHER_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no'], 'maybe|perhaps|please|chắc')}(?:not (?:today|tonight|now|yet|right now|just yet|this (?:week|month|time|weekend)|before \\p{L}+|until \\p{L}+|till \\p{L}+|on (?:the )?\\p{L}+)|(?:let s |just )?(?:leave|keep|save) (?:it|that|this|that one|this one) (?:for (?:now|today|later|tomorrow|another (?:day|time)|next \\p{L}+)|in mind|until \\p{L}+|till \\p{L}+)|(?:some(?: other)?|another|one|a different) (?:day|time)|someday|some day|later|(?:chưa|đừng|không) (?:vội|gấp)|để (?:sau|mai|hôm khác|khi khác|lúc khác))(?: (?:please|thanks|then|nhé|nha|em|ạ|đi))*$`, 'u')
 /** A yes, or "do it", with a time behind it: "do it tonight", "okay, tomorrow". */
 const WITH_A_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind'])}(?:${led(['yes', 'okays'])}(?:do|make|start|begin|run|try|get|làm|chạy|bắt đầu|triển)|yes|yeah|yep|yup|sure|ok|okay|ừ|vâng|được|có)(?= )`, 'u')
+/** Weeks away, and more. */
+const FAR_OFF = has('(?:next|in an?|in (?:two|three|four|five|six|\\d+)) (?:weeks?|months?|years?)|(?:tuần|tháng|năm) (?:sau|tới)|sang năm')
 const LIMITS = /^(?:but )?(?:only|except)(?= )(?! if you) (?:for|on|in|at|the|during|between|with|this|that|these|those|my|our)(?= )|^(?:chỉ|trừ) \S+ \S/u
 /** What they say to it: to have it done, that they want none of it, or another time. Undefined where that is neither: then nothing goes by code, and what the model makes
  *  of it is asked back. Whatever stands behind a yes counts more than the yes. */
@@ -94,7 +96,8 @@ export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   // "Yes, tonight", "do it tonight": a yes, and when.
   const isTimed = yesAndWhen(words) || (saysWhen(words) && WITH_A_TIME.test(said) && !NOT_THEN.test(said))
   if (isQuestion(words) && said !== 'why not') return undefined
-  if (isTimed) return 'yes'
+  // An agent that gets the job does it now: what is weeks away is asked about again by then.
+  if (isTimed) return FAR_OFF.test(said) ? 'later' : 'yes'
   if (declines(words)) return 'no'
   if (LIMITS.test(said) && !NO_LIMIT.test(said)) return 'yes'
   if (isLate(words)) return 'later'

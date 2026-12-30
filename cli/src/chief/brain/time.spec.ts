@@ -5,10 +5,10 @@ const gate = { options: ['Yes, open it', 'No, keep it shut'], spoken: 'The new g
 
 it.each([
   'let me think about it', 'Let me think.', 'hmm, let me think about it for a bit', "I'll think about it", 'I need to think about that first', 'let me ask my neighbour', "I'm not sure. Let me ask the gardener, I'll get back to you.", "I'll check with Kim first", 'let me sleep on it',
-  "I'll let you know", 'hold on to it', 'keep it for me', 'bring it back to me later', 'come back to me on that', 'give me some time', 'I need a day', 'để anh nghĩ đã', 'để anh hỏi vợ đã', 'chờ anh xem đã', 'lát nữa anh trả lời', 'giữ đó cho anh',
+  "I'll let you know", 'hold on to it', 'keep it for me', 'bring it back to me later', 'come back to me on that', 'give me some time', 'I need a day', 'để anh nghĩ đã', 'để anh hỏi vợ đã', 'cho anh hỏi vợ đã', 'cho anh nghĩ chút', 'cho anh xem đã', 'cho anh coi lại', 'để anh xem', 'chờ anh xem đã', 'lát nữa anh trả lời', 'giữ đó cho anh',
 ])('"%s" wants time', (words) => { expect(wantsTime(words, gate)).toBe(true) })
 
-it.each(['open it', 'yes', 'no', 'not tonight', 'open it, and let me know', 'let me ask you something', 'yes, let me check it after', 'how long does it take', 'tell Docs to think about it', 'keep it shut', 'hold it', 'okay', 'that sounds right', 'mở đi', 'wait until Monday', 'should I ask Kim?'])('"%s" does not', (words) => { expect(wantsTime(words, gate)).toBe(false) })
+it.each(['open it', 'yes', 'no', 'not tonight', 'open it, and let me know', 'let me ask you something', 'yes, let me check it after', 'how long does it take', 'tell Docs to think about it', 'keep it shut', 'hold it', 'okay', 'that sounds right', 'mở đi', 'wait until Monday', 'should I ask Kim?', 'cho anh hỏi chút', 'cho anh hỏi cái này', 'cho hỏi, Docs sao rồi', 'cho anh xem Docs làm tới đâu rồi', 'cho anh coi trang mới'])('"%s" does not', (words) => { expect(wantsTime(words, gate)).toBe(false) })
 
 it('where Chief had just offered to keep it, a yes to that is that', () => {
   for (const said of ['I can hold the question until you are back.', 'Shall I keep it for later?', 'I can come back with it when you know.', 'Để em giữ lại đến khi anh hỏi xong nhé?']) expect(offersToKeep(said), said).toBe(true)

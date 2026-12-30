@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
+import { bareWords } from './lead.js'
 import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
@@ -473,3 +474,19 @@ describe('the no at the end of a question', () => {
   it.each(['Được chưa?', 'Được chưa em?', 'Được không?', 'Được không vậy?', 'Đúng không?', 'Đúng chưa?', 'Có chưa?', 'Có không?', 'Ok chưa?', 'Ok không em?', 'Vậy ok chưa?', 'Ok được chưa?', 'Thế có được không?', 'Vậy được không?', 'Ừ, được không?', 'Đi không?', 'Chắc không?', 'Chắc chưa?', 'Còn không?', 'Mới không?', 'Rồi được chưa?', 'Để sau được không?', 'Được chưa', 'Được không', 'Đúng không', 'Vậy được không', 'Ổn không'])('"%s" asks', (words) => { expect(asksByNo(words)).toBe(true) })
   it.each(['Không?', 'Chưa?', 'Không nhé?', 'Dạ không?', 'Dạ chưa?', 'Dạ không.', 'Dạ chưa.', 'Ừ không.', 'Ok, không.', 'Ok, không?', 'Ok, chưa.', 'Được, không.', 'Có. Không.', 'Chắc không.', 'Chắc là không.', 'Không không.', 'Yes. Không không.', 'Không, không?', 'Không, chưa.', 'Không được.', 'Không được?', 'Chưa được.', 'Vẫn chưa.', 'Tôi nghĩ là không.', 'Được.', 'Được?', 'Có.', 'No?', 'Okay, no?', 'Is it ready yet?'])('"%s" does not, by that', (words) => { expect(asksByNo(words)).toBe(false) })
 })
+
+// Read for Vietnamese (2026-12-30). What is no plain question here is answered as well, two seconds later; what is one, and holds an order, loses it.
+describe('what wants an answer, in Vietnamese', () => {
+  /** As the talk has it: without what leads up to it, or ends it. */
+  const both = (words: string): boolean[] => [wantsAnswer(bareWords(words)), wantsAnswer(bareWords(words, 'question'), true)]
+  it.each([
+    'Docs sao rồi em?', 'Docs xong chưa em', 'Docs xong chưa vậy em', 'Em ơi, hôm nay có mấy đơn?', 'Thế khi nào xong vậy em?', 'Cảm ơn em. Docs sao rồi?', 'Cho anh hỏi, Docs sao rồi?', 'Cho anh hỏi chút, máy in của anh sao rồi em?', 'Em cho anh biết mấy đơn rồi nhé.', 'Em cho anh biết bao nhiêu tiền nhé em.',
+    'Nói anh nghe Docs sao rồi đi em.', 'Cho anh xem Docs làm tới đâu rồi.', 'Cho anh coi hôm nay có mấy đơn em.', 'Ai bảo Docs làm vậy em?', 'Em đã nhắn Docs chưa?', 'Docs bảo sao rồi?', 'mấy giờ mình đi', 'bao giờ anh về', 'What did you tell Docs?', 'Who told Docs about it?', 'did you ask Docs about the page',
+  ])('"%s" does', (words) => { expect(both(words)).toEqual([true, true]) })
+  it.each([
+    'Mấy trang vậy? Ừ em.', 'Mấy trang vậy? Được em.', 'Mấy trang vậy? Không em.', 'Mấy trang vậy, ừ em?', 'Mấy trang vậy? Thôi.', 'Thôi. Mấy trang vậy?', 'Không em. Mấy trang vậy?', 'Ừ, in đi. Mấy trang vậy?', 'Ừ in đi em. Docs xong chưa?', 'Mấy trang vậy? In đi em.', 'Docs xong chưa em? Bảo Docs dừng lại nhé em.',
+    'Khi nào xong? Nhắc anh lúc bốn giờ nhé em.', 'mấy trang vậy ừ in đi em', 'mấy trang vậy in đi', 'bao nhiêu tiền làm luôn đi em', 'ai hỏi cái này vậy để sau nhé', 'nó tốn bao nhiêu thôi để sau em', 'ai hỏi cái này vậy bảo Docs dừng lại', 'how many pages are there yes print it', 'is docs done then tell shop to start',
+  ])('with a question before them not where an answer or an order stands beside it: "%s"', (words) => { expect(both(words)[1]).toBe(false) })
+  it('a yes, and a question of the thing itself, is answered first in either way of saying yes', () => { for (const words of ['Ừ, nhưng test chưa?', 'Ừ em, nhưng test chưa?', 'Ừ em. Mấy trang vậy?']) expect(both(words)[1], words).toBe(both('Ừ. Mấy trang vậy?')[1]) })
+})
+

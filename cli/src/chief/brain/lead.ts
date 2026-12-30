@@ -6,7 +6,7 @@
  * wait, okay?" was a question. It is taken off once, before anything reads it.
  * What was said is kept as it was said.
  */
-import { isHum, isNoise, isYesOrNo, plain, stopsShort, wantsQuiet } from './heard.js'
+import { asksStatus, isHum, isNoise, isQuestion, isYesOrNo, plain, stopsShort, wantsQuiet } from './heard.js'
 
 /** They say nothing by themselves, with or without a comma. */
 const SOUNDS = 'u+h*m+|u+h+|e+r+m*|h+m+|a+h+|o+h+|hey there|hey|hi there|hi|and so|and then|and|then|well then|well|ok(?:ay)? so|al(?:l )?right so|so then|à|ừm+|ờm*|ơ|ủa|thì|mà|này|nè|(?:em|chief) ơi'
@@ -16,6 +16,12 @@ const PAIRS = 'so(?! (?:far|good|much|many|long|nice|bad|funny|tired|sorry|sad|h
 const WORDS = 'look|listen|you know|ok(?:ay)?|al(?:l )?right|right|good|great|cool|fine|rồi|vậy|thế'
 const NAME = '(?:hey |hi |ok(?:ay)? )?chief'
 const LED = new RegExp(`^\\s*(?:(?:${SOUNDS}|${PAIRS}|${NAME})(?:\\s*[,.!…]+\\s*|\\s+(?:[–-]\\s+)?)|(?:${WORDS}|so|please)(?:\\s*[,.!…]+\\s*|\\s+[–-]\\s+|\\s+(?=(?:i|we|you|he|she|they|it|there|this|that|these|the|my|what|who|how|why|when|where|which|is|are|was|did|do|does|can|could|let|let's|tell|ask|have|bảo|nhắn)(?:['’ ]|$))))(?=\\S)`, 'iu')
+/** That a question comes, and nothing of it: "cho anh hỏi, …", "may I ask, …", "quick question: …". "Cho anh hỏi vợ đã" and "let me ask my wife" want time, and are
+ *  followed by none. */
+const OPENS = new RegExp(`^\\s*(?:${[
+  'cho (?:(?:anh|chị|tôi|mình|em) )?hỏi(?: (?:chút|tí|xíu|cái|nhỏ|nhanh|thăm|là|một câu|cái này))*\\s*[,:]?', '(?:anh|chị|tôi|mình) (?:muốn )?hỏi(?:(?: (?:chút|tí|xíu|cái|nhỏ|nhanh|thăm|là|một câu|cái này))+\\s*[,:]?|\\s*[,:])',
+  '(?:(?:may|can|could) i (?:just )?ask|let me ask)(?:(?: you)?(?: (?:something|one thing|a (?:quick )?question))+\\s*[,:.]?| you\\s*[,:]|\\s*[,:])', '(?:(?:i have|i ve got|i[\'’]ve got|just|one) )?(?:a )?(?:(?:quick|small|short) )?question\\s*[,:.]',
+].join('|')})\\s+(?=\\S)`, 'iu')
 /** What a yes before it is part of: "okay, but only the front", "right, not tonight". */
 const LEANS = /^(?:but|only|just|except|not|and|or|with|without|then|so|nhưng|chỉ|trừ|đừng|không)(?= |$)/u
 const AGREES = /^\s*(?:ok(?:ay)?|al(?:l )?right|right|good|great|cool|fine|rồi)\b/iu
@@ -31,6 +37,8 @@ export function withoutLead(words: string, after?: After): string {
   if (isHum(words)) return words
   let rest = words
   for (let n = 0; n < 5; n++) {
+    const asks = rest.replace(OPENS, '')
+    if (asks !== rest && (isQuestion(asks) || asksStatus(asks))) { rest = asks; continue }
     const at = LED.exec(rest)
     if (!at) break
     const next = rest.slice(at[0].length), left = plain(next)

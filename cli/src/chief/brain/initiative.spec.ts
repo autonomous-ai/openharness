@@ -83,7 +83,7 @@ describe('a yes', () => {
   })
   it.each([
     ['Give it to Docs instead.', 'Docs'], ['Let Docs do it.', 'Docs'], ['Yes, but let Shop do it.', 'Shop'], ['No, give it to Docs.', 'Docs'], ['Docs should do that.', 'Docs'], ['Hand it to Mail.', 'Mail'], ['Docs instead.', 'Docs'], ['Yes, have Timer do it.', 'Timer'],
-    ['Giao cho Docs đi.', 'Docs'], ['Để Docs làm.', 'Docs'], ['Ừ, nhờ Shop làm giúp.', 'Shop'], ['Bảo Docs làm đi em.', 'Docs'], ['Docs làm đi.', 'Docs'],
+    ['Giao Docs đi.', 'Docs'], ['Nhờ Docs giúp.', 'Docs'], ['Đưa cho Docs làm.', 'Docs'], ['Giao cho Docs đi.', 'Docs'], ['Để Docs làm.', 'Docs'], ['Ừ, nhờ Shop làm giúp.', 'Shop'], ['Bảo Docs làm đi em.', 'Docs'], ['Docs làm đi.', 'Docs'],
   ])('"%s" sends the job to %s, and to nobody else', async (words, whom) => {
     const d = idea(); await put(d)
     const said = await say(words)
@@ -119,7 +119,7 @@ describe('a yes', () => {
 describe('a no', () => {
   it.each([
     'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.', "Don't.", "No, don't do it.", 'Just leave it.',
-    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.',
+    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.', 'Timer làm rồi mà.',
   ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
@@ -172,7 +172,7 @@ describe('Chief brings it itself', () => {
     expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
   })
   it.each([
-    'What idea?', "What's the idea?", 'What about them?', 'What about the reminders?', 'Which reminders?', 'Out with it.', 'Just do it.', 'Really?', 'Oh nice.', 'You have ideas?', "What's wrong with them?", 'Is it important?',
+    'What idea?', "What's the idea?", 'What about them?', 'What about the reminders?', 'Which reminders?', 'Out with it.', 'Just do it.', 'Really?', 'Oh nice.', 'You have ideas?', 'Give it to Docs.', 'Yes, but only for the shop.', 'Do it tonight.', 'Let Docs do it.', 'Giao Docs đi.', "What's wrong with them?", 'Is it important?',
     'Ý gì?', 'Ý gì vậy em?', 'Lại ý gì nữa?', 'Quan trọng không?', 'Có gấp không?', 'Thật hả?', 'Nói đi em.',
   ])('"%s" to that has the idea put at once, and no model is asked', async (words) => {
     const d = idea(); await pass(2 * MINUTE)
@@ -204,6 +204,19 @@ describe('Chief brings it itself', () => {
     await come(); await come()
     expect(devices.clips).toHaveLength(n + 1)
     expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
+  })
+  it.each(['Just a moment.', 'Hold on.', 'Yes, hold on.', 'Chờ chút.'])('"%s" is a moment and no other day: it waits, and comes again in some minutes', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả)/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+    expect(Date.parse(decisions.get(d.id)!.until!) - Date.now()).toBeLessThan(6 * MINUTE)
+  })
+  it('in the language that it is in, whatever they spoke last', async () => {
+    idea({ spoken: 'Lời nhắc trễ tới hai mươi giây, mà chưa ai lo. Để Timer sửa nhé?', question: 'Để Timer sửa nhé?', topic: 'Lời nhắc', options: ['Ừ, làm đi', 'Không, để đó'] })
+    await pass(2 * MINUTE)
+    expect(last()).toMatch(/^R\S+ một phút không\? Chief có ý này về lời nhắc\.$/i)
+    expect(await say('Yes?')).toBe('Lời nhắc trễ tới hai mươi giây, mà chưa ai lo. Để Timer sửa nhé?')
+    expect(await say('Say that again?')).toMatch(/^(?:Mà )?Chief có một ý\. Lời nhắc trễ|^Lời nhắc trễ/)
   })
   it('where they put it off it comes back by itself, as others do', async () => {
     const d = idea(); await pass(2 * MINUTE)
@@ -419,7 +432,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     'Could Docs do it?', 'Docs instead?', 'Not Docs, Shop.', 'Tell Docs I said hi.', 'Ừ, nhưng tốn quá.', 'Ừ, nhưng không cần đâu.', 'Ừ, nhưng chưa.', 'Ừ, nhưng để anh hỏi đã.', 'Ừ, mà thôi.', 'Ừ, thôi.', 'Ừ, biết rồi.',
     'Ừ, có rồi.', 'Ừ, nếu rẻ.', 'Ừ, khi nào rảnh.', 'Ừ, hôm nào đó.', 'Ừ, em ăn cơm chưa.', 'Được, để đó.', 'Được, nhưng đừng làm bây giờ.', 'Hay đó nhưng thôi.', 'Làm sau đi.', 'Làm đi, đùa thôi.', 'Docs làm được.',
     'Docs làm thì hơn.', 'Để mai làm.', 'Mai làm đi.',
-    'Worth it now?', 'Okay, thanks.',
+    'Worth it now?', 'Okay, thanks.', 'Yes, next year.', 'Do it next year.', 'Yes, next month.', 'Yes, in two weeks.', 'Yes, if there is time.', 'Yes, once we have the money.', 'Yes, but Docs does that already.', 'Great, but no.', 'Ừ, sang năm.', 'Ừ, tuần sau.',
   ])('"%s" gives it to nobody', async (words) => {
     await put(idea()); await say(words); await pass(200)
     expect(sent().filter((one) => one.includes(ORDER))).toEqual([])
@@ -444,7 +457,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
   })
   it('what is asked back is the idea, and never whether its agent is told their words', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?']]) {
+    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?'], ['Yes, if there is time.', 'Do it, yes?']]) {
       await put(idea({ topic: words }))
       expect(await say(words!)).toBe(back)
       expect(sent()).toEqual([])

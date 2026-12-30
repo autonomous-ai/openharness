@@ -175,12 +175,14 @@ export function openSays(talk: Talking): Says {
   }
 
   /** The same for an idea of Chief's own: that it is one, unless they were asked for a minute for just that. */
-  const asIdea = (d: Decision, isAfter = talk.before !== undefined): string => (talk.recent()?.opens?.includes(d.id) ? words(d) : `${ideaLead(isAfter, talk.tongue)} ${words(d)}`)
+  const asIdea = (d: Decision, isAfter = talk.before !== undefined): string => (talk.recent()?.opens?.includes(d.id) ? words(d) : `${ideaLead(isAfter, tongueOf(d.spoken, talk.tongue))} ${words(d)}`)
 
   /** The idea of Chief's own that [offer] would pass their words on for. An order of its own, that names whom it is for, is none of it. */
   const ideaOf = (turn: Answering, offer: Stands['offer']): Decision | undefined => {
     const d = offer && talk.decisions.get(offer.decision ?? turn.asked?.id ?? '')
-    return d && isIdea(d) && isOpen(d) && (offer.decision === d.id || offer.agent === d.agent) && !mentioned(talk.reader.agents(), offer.words).some((one) => one.agent.id === offer.agent) ? d : undefined
+    if (!d || !isIdea(d) || !isOpen(d) || (offer.decision !== d.id && offer.agent !== d.agent)) return undefined
+    // "Yes, if there is time" names no Timer.
+    return ideaBack(d, offer.words, talk.tongue).option !== undefined || !mentioned(talk.reader.agents(), offer.words).some((one) => one.agent.id === offer.agent) ? d : undefined
   }
 
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
