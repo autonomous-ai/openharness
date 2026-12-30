@@ -62,6 +62,8 @@ class FakePro {
   /** The end of its sound is as loud as their voice. */
   isLoud = false
   isNear = true
+  /** Where in the sound the first near voice is. */
+  nearFromMs = 0
   /** How loud that is in it so far. */
   loud: number | undefined
   /** The agents whose pane came up. */
@@ -70,7 +72,7 @@ class FakePro {
     mac: 'pro-1',
     words: () => this.words,
     speaks: () => this.isLoud,
-    isNear: () => this.isNear,
+    isNear: (_from: number, to = Infinity) => (to < this.nearFromMs ? false : this.isNear),
     loud: () => this.loud,
     focus: (agentId) => { this.focused.push(agentId) },
     asleep: false,
@@ -2688,6 +2690,39 @@ describe('others are heard farther off', () => {
     adds(pro, 'it can wait.', 3_400)
     await pass(750)
     expect(perhapsIn(lines).at(-1)!.text).toBe('And tell her that it can wait.')
+  })
+
+  // "Cousin plays the trombone. The red boat is painted": a colleague's words stood before theirs, in each turn (2026-12-30).
+  const begins = async () => {
+    const all = deskOf(), pro = all.plug(), says = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('He plays', 900)
+    says('He plays the trombone.', 1_800)
+    // Then they speak, and it shows how far off that was.
+    pro.nearFromMs = 2_200
+    says('He plays the trombone. Is the boat', 2_900)
+    says('He plays the trombone. Is the boat painted?', 3_500)
+    await pass(450)
+    pro.control('pause')
+    return { ...all, pro }
+  }
+  it.each([[false, 'Is the boat painted?'], [true, 'He plays the trombone. Is the boat painted?'], [undefined, 'He plays the trombone. Is the boat painted?']])('words from before they had begun are asked about at their pause: theirs %s', async (isTheirs, text) => {
+    const { desk, lines, pro } = await begins(), told = perhapsIn(lines).at(-1)!
+    expect(told.text).toBe('Is the boat painted?')
+    expect(asidesIn(lines)).toEqual([{ id: told.id, n: expect.any(Number), text: 'He plays the trombone.', isBefore: true }])
+    if (isTheirs === undefined) await pass(750)
+    else desk.through(told.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs } })
+    expect(perhapsIn(lines).at(-1)!.text).toBe(text)
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe(text)
+  })
+  it('and that ends their turn no later than without them', async () => {
+    const { desk, lines, pro } = await begins(), { id } = perhapsIn(lines).at(-1)!, at = performance.now() - 450
+    desk.through(id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: false } })
+    desk.through(id, { chance: 1, ready: true })
+    await pass(5_000)
+    expect(overAt(pro, at)).toEqual([1_950])
   })
 
   it('their own word before the pause that is made out late is none of it', async () => {
