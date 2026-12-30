@@ -6,6 +6,7 @@ import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
 import { content, isSameWay, plain, tongueOf } from './heard.js'
+import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { deadline, plan } from './still.js'
@@ -256,6 +257,13 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const unknown = invented(spoken, [...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names])
   if (unknown) return no(`spoken says ${unknown}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
 
+  // The answer goes to each, so each is named. What cannot be taken back is asked for one agent at a time.
+  if (also.length && lastingIn({ kind: input.kind as DecisionKind, question, spoken, options })) return no(`That cannot be taken back, so no one answer goes to ${names.join(' and ')} together. What each of them asks is brought by itself.`)
+  const missing = names.filter((name) => !plain(spoken).includes(plain(name)))
+  const onScreen = [agent.id, ...also.map((side) => side.agent)].map((id) => world.reader.agent(id)).find((one) => one?.state === 'asking')
+  if (also.length && onScreen) return no(`${onScreen.name} has a question on its screen, which takes one of its own answers. That is brought by itself.`)
+  if (also.length && missing.length) return no(`spoken does not name ${missing.join(' and ')}. The answer goes to ${names.join(' and ')}, so the person hears each of their names.`, 'words')
+
   // The same choice is never brought twice. What only looks the same is the model's to tell apart, once it is told.
   const despite = new Set((Array.isArray(input.despite) ? input.despite : []).map((id) => line(id, 20)))
   const sides = new Set([agent.id, ...also.map((a) => a.agent)])
@@ -293,7 +301,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
 /**

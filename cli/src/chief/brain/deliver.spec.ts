@@ -613,7 +613,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 describe('an answer they gave at another computer', () => {
   it('does not go again from here, whichever way it is given, and the decision stays as it was', async () => {
     devices.elsewhere.add(beta.id)
-    const refused = { ok: false, elsewhere: true, why: expect.stringContaining('at another computer') }
+    const refused = { ok: false, over: 'elsewhere', why: expect.stringContaining('at another computer') }
     expect(await delivery.decide(turn('yes', { table: beta.id }), { decision: beta.id, option: 'Yes', words: 'yes' })).toMatchObject(refused)
     expect(await delivery.choose(turn('yes', { table: beta.id }), 0)).toMatchObject(refused)
     expect(devices.sends).toEqual([])

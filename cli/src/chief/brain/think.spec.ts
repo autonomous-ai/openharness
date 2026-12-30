@@ -110,6 +110,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     all: () => [...made], get: (id: string) => made.find((d) => d.id === id),
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(at.now()).toISOString(), machine: 'm', by: 'model' }); return made.at(-1)! },
     close: (id: string, how: Decision['how'], more: Partial<Decision> = {}) => { Object.assign(made.find((d) => d.id === id)!, { how, ...more }) },
+    moved: async () => false,
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
     busy: (id: string, isSaid = false) => busy.has(id) && !isSaid,
     follow: () => () => {},
@@ -337,6 +338,9 @@ describe('what two of three looks would bring', () => {
   const shop: Said[] = [[-9, 'person', 'Build it'], [0, 'agent', 'It is ready, every test passes. Live tonight, or after the sale?']]
   const pay: Said[] = [[-9, 'person', 'Go'], [5, 'agent', 'Euros work. Live tonight, or after the sale?']]
   const lead: Said[] = [[-40, 'person', 'The shop goes live after the sale, tell everyone about it tonight'], [-1, 'agent', 'I will.']]
+  /** What two agents may ask together: nothing of it is beyond taking back. */
+  const tint: Answer = { ...yes, kind: 'design', question: 'Green or blue for the button?', options: ['Green', 'Blue'], pick: 0, spoken: 'The button is ready. Green, or blue?', facts: [] }
+  const button = (minute: number): Said[] => [[-9, 'person', 'Build it'], [minute, 'agent', 'The button is ready. Green or blue for the button?']]
   /** A check takes longer than three looks that agree. */
   const slow = (said: string) => new Promise<string>((done) => setTimeout(() => done(said), 5))
   const same = (as: string) => JSON.stringify({ same: as, settled: null, why: 'one answer for both' })
@@ -467,12 +471,12 @@ describe('what two of three looks would bring', () => {
   it('is one decision for two agents that need the same answer, also when it was open already', async () => {
     // A check that comes late finds it open already.
     for (const checkWaitMs of [undefined, 0]) {
-      const { turn, made, checked } = open(kept({ shop, pay }), { looks: () => three(2), checkWaitMs, check: () => slow(same('d1')) })
+      const { turn, made, checked } = open(kept({ shop: button(0), pay: button(5) }), { looks: () => [tint, tint, no], checkWaitMs, check: () => slow(same('d1')) })
       await turn(0)
       expect(checked).toHaveLength(0)
       await turn(5)
-      expect(checked[0]).toMatch(/The choice, of the agent pay:\n\| Put it live tonight\?[^]*Open already:\nd1, of shop:\n\| Put it live tonight\?/)
-      expect(made[0]).toMatchObject({ agent: 'shop', also: [{ agent: 'pay', message: 2 }], spoken: `Two agents ask this. ${yes.spoken}` })
+      expect(checked[0]).toMatch(/The choice, of the agent pay:\n\| Green or blue for the button\?[^]*Open already:\nd1, of shop:\n\| Green or blue for the button\?/)
+      expect(made[0]).toMatchObject({ agent: 'shop', also: [{ agent: 'pay', message: 2 }], spoken: `shop and pay ask the same. ${tint.spoken}` })
       expect(made.filter((d) => d.how === undefined)).toHaveLength(1)
       // Then it was open for a moment, and says where it went.
       if (checkWaitMs === 0) expect(made[1]).toMatchObject({ agent: 'pay', how: 'moved_on', outcome: 'Put together with d1: one answer for both.' })
@@ -499,8 +503,15 @@ describe('what two of three looks would bring', () => {
     expect(made).toMatchObject([{ message: 3 }])
   })
 
+  it('is two decisions for two agents where it cannot be taken back, whatever the check says', async () => {
+    const both = open(kept({ shop, pay }), { looks: () => three(3), check: () => slow(same('d1')) })
+    await both.turn(0)
+    await both.turn(5)
+    expect(both.made.filter((d) => d.how === undefined).map((d) => [d.agent, d.also])).toEqual([['shop', undefined], ['pay', undefined]])
+  })
+
   it('is one decision for two agents that stop at the same moment', async () => {
-    const both = open(kept({ shop, site: shop }), { looks: () => three(3), check: (text) => slow(same(/Open already:\n(d\d)/.exec(text)![1]!)) })
+    const both = open(kept({ shop: button(0), site: button(0) }), { looks: () => [tint, tint, tint], check: (text) => slow(same(/Open already:\n(d\d)/.exec(text)![1]!)) })
     await both.turn(0)
     const waits = both.made.filter((d) => d.how === undefined)
     expect(waits).toHaveLength(1)
@@ -533,7 +544,7 @@ describe('what two of three looks would bring', () => {
       expect(it.steps.findLast((one) => one.kind === 'decision')!.code).toContain('They answered the same for shop a moment ago, in d1: "nine". So they are asked in one breath whether that goes for pay too.')
     })
 
-    it('waits while they answer it, and is put with it when it stays open', async () => {
+    it('waits while they answer it, and is asked by itself when that stays open, as the two do not ask it word for word', async () => {
       for (const isAnswered of [true, false]) {
         vi.useFakeTimers({ now: START })
         const it = asked(price, theirs, live)
@@ -547,7 +558,7 @@ describe('what two of three looks would bring', () => {
         if (isAnswered) it.answer(5, 'nine', 0)
         it.busy.delete('d1')
         await vi.advanceTimersByTimeAsync(2_000)
-        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [1, undefined, 1])
+        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [2, theirs.spoken, 0])
         await think!.close()
         vi.useRealTimers()
       }
@@ -571,14 +582,14 @@ describe('what two of three looks would bring', () => {
     const stands = (made: Decision[]) => made.filter((d) => d.how === undefined)
     const as = (text: string) => same(/Open already:\n(d\d)/.exec(text)?.[1] ?? '')
     let calls = 0
-    const again = open(kept({ shop, site: shop }), { looks: () => three(3), check: (text) => { if (++calls <= 2) throw new LookFailed('timeout'); return as(text) } })
+    const again = open(kept({ shop: button(0), site: button(0) }), { looks: () => [tint, tint, tint], check: (text) => { if (++calls <= 2) throw new LookFailed('timeout'); return as(text) } })
     await again.turn(0)
     expect(stands(again.made)).toMatchObject([{ also: [{ message: 2 }] }])
     expect(again.steps.filter((one) => one.kind === 'check').map((one) => one.title)).toContainEqual(expect.stringMatching(/^The check of (shop|site) gave no answer$/))
     await think!.close()
 
     vi.useFakeTimers({ now: START })
-    const late = open(kept({ shop, site: shop }), { ...live, looks: () => three(2), check: async (text) => { await new Promise((next) => setTimeout(next, 25_000)); return as(text) } })
+    const late = open(kept({ shop: button(0), site: button(0) }), { ...live, looks: () => [tint, tint, no], check: async (text) => { await new Promise((next) => setTimeout(next, 25_000)); return as(text) } })
     late.go(0)
     await vi.advanceTimersByTimeAsync(CHECK_WAIT_MS - 100)
     expect(late.made).toEqual([])

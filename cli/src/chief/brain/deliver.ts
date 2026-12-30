@@ -194,9 +194,9 @@ export const LOOKS = ['read_agent', 'search', 'look_back'] as const
 /** Nothing more is looked up for this answer. */
 export const looksNoMore = (turn: Turn): boolean => turn.isLate === true || (turn.looks?.length ?? 0) >= MOST_LOOKS
 
-/** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. [unsaid]: an idea's order holds more than they heard, and
- *  that is said back first. */
-export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; elsewhere?: true; unsaid?: true }
+/** `why` goes back to the model. [over]: they have answered it at another computer of theirs, or one of the agents that asked it together has changed.
+ *  [unsaid]: an idea's order holds more than they heard, and that is said back first. */
+export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; over?: 'elsewhere' | 'changed'; unsaid?: true }
 /** What they were told of [d], and said of it: an idea's order is held against this. */
 export const toldOf = (d: Pick<Decision, 'spoken'>, turn: Pick<Turn, 'before' | 'earlier' | 'heard'>): string => [d.spoken, turn.before, turn.earlier, turn.heard].filter(Boolean).join(' ')
 
@@ -509,7 +509,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Until it is sent they may call it off: "yes", "no wait, keep it closed" had been met with "It is on its way", and nothing went.
     const release = decisions.answering(d.id, () => !isSending && turn.signal.aborted)
     try {
-      if (!await devices.take(d.id)) return { ok: false, elsewhere: true, why: `They have answered ${d.id} at another computer of theirs. Nothing was sent. Tell them so.` }
+      if (!await devices.take(d.id)) return { ok: false, over: 'elsewhere', why: `They have answered ${d.id} at another computer of theirs. Nothing was sent. Tell them so.` }
+      if (await decisions.parted(d.id)) return { ok: false, over: 'changed', why: `One of the agents that asked ${d.id} together has changed. Nothing was sent: each that still waits is asked anew. Tell them so.` }
       // Asking the other computers takes most of a second: "yes, no wait" is said in less.
       if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
       isSending = true

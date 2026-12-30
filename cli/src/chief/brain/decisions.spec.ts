@@ -457,6 +457,49 @@ describe('one more agent that waits on the same answer', () => {
     expect(decisions.join(both.id, { agent: site.id, message: n }, spoken)).toBeUndefined()
   })
 
+  it('is said with the names of those that still wait, and as it was once one is left', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    const { n } = reader.write(docs, 'agent', 'Which logo, blue or white?')
+    decisions.join(both.id, { agent: docs.id, message: n }, 'Site and Docs ask the same. Blue, or white?')
+    // Docs needs it no longer.
+    decisions.settled(both.id, docs.id, 'moved_on')
+    expect(decisions.get(both.id)).toMatchObject({ spoken: 'Blue, or white?' })
+    expect(decisions.get(both.id)).not.toHaveProperty('also')
+    expect(decisions.get(both.id)).not.toHaveProperty('alone')
+    // The first of the two: the other is asked by itself.
+    const next = reader.write(docs, 'agent', 'Which logo then, blue or white?')
+    decisions.join(both.id, { agent: docs.id, message: next.n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.settled(both.id, site.id, 'moved_on')
+    expect(decisions.open()).toMatchObject([{ agent: docs.id, spoken: 'Blue, or white?' }])
+  })
+
+  it('and where they had heard it of both, what is left is asked anew: a yes to both is no yes to one', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Which logo, blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.put(both.id)
+    decisions.settled(both.id, docs.id, 'moved_on')
+    expect(decisions.get(both.id)!.how).toBe('moved_on')
+    expect(decisions.open()).toMatchObject([{ agent: site.id, spoken: 'Blue, or white?' }])
+    expect(decisions.open()[0]!.id).not.toBe(both.id)
+  })
+
+  it('keeps both names whatever is found to say it better, and says it of one alone where one did not get the answer', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.better(both.id, { spoken: 'The logo is drawn. Blue, or white?', yes: 1, pick: 0 })
+    expect(decisions.get(both.id)).toMatchObject({ spoken: 'Site and Docs ask the same. Blue, or white?', pick: 0 })
+    decisions.called(both.id, { call: 0, words: 'blue', sent: [{ agent: site.id, ok: true }, { agent: docs.id, ok: true }] })
+    expect(decisions.lost(both.id, docs.id)).toMatchObject({ agent: docs.id, spoken: 'Blue, or white?' })
+  })
+
+  it('and once one of three has its answer, the others are asked each by itself in one breath', async () => {
+    const lamps = reader.add('Lamps')
+    const all = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    for (const agent of [docs, lamps]) decisions.join(all.id, { agent: agent.id, message: reader.write(agent, 'agent', 'Blue or white?').n }, 'Site, Docs and Lamps ask the same. Blue, or white?')
+    decisions.settled(all.id, site.id, 'typed', { call: 0, words: 'blue' })
+    expect(decisions.open().map((d) => [d.spoken, d.also ?? []]).sort()).toEqual([['Docs asks the same: blue too?', []], ['Lamps asks the same: blue too?', []]])
+  })
+
   it('does not change what they are answering now, or have answered', async () => {
     const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'] })
     const side = { agent: docs.id, message: reader.write(docs, 'agent', 'Which logo?').n }

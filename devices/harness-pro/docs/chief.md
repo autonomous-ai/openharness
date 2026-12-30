@@ -540,6 +540,15 @@ Chief to devices:
   it says is held to the messages, and no answer counts as nothing found. What is found after a decision opened takes it back,
   joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
+- **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
+  very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
+  word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
+  that turn a question into another is ever whole. Never for what cannot be taken back (`brain/lasting.ts`), or for a question
+  on a screen. Both are named, always: "Shop and Docs ask the same. The demo needs a currency. Dollars, or euros?" With no
+  room for that, or in any doubt, each is asked by itself. Right before a yes is sent, after the other computers were asked,
+  both are looked at once more: was anything written to one or by it since, it goes to neither, they are told, and each is
+  asked anew (`brain/decisions.ts` moved, parted). Each has its own receipt: what did not get it is named, and "again" goes to
+  that one alone. What Think opens between two agents names both too, and is never of what cannot be taken back.
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
