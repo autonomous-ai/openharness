@@ -187,9 +187,9 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   /** The words of the questions on screens: whether they are to be asked for, are asked for now and are again after that. */
   let isUnread = false, isAsking = false, isAskedAgain = false, unread = 0, wordsLine: Daemon | undefined
   let given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
+  const UNASKED = new AgentClientError('UNAVAILABLE', 'It is not asked now.')
   /** When the messages service was last asked, and until when it is not, by `tick`; and when the first was sent of those it had
    *  that wait to be given. */
-  const UNASKED = new AgentClientError('UNAVAILABLE', 'It is not asked now.')
   let givenAskedAt = -Infinity, silentTo = -Infinity, waitsSince = Infinity
 
   const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given', ms: number, act: () => void): void => {
