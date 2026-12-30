@@ -129,7 +129,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
    a no nobody hears of it.
 19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
-   (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Chief reads the whole of it back, with whom it goes to,
+   (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). So does what has something protect less than before,
+   a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: no list of words tells it, the talk's model is asked just that beside
+   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. An agent that writes that it cannot see
+   what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). Behind the question
    it says what comes of it, where that agent told it: "Should I ask Docs to publish the guide? Anyone can read it then." That is written down as the
    question opens, and code holds it to the agent's message: a whole clause of its own words, or, where they speak another language than it wrote, a
@@ -1450,9 +1453,10 @@ to keep two thirds of the room, it is cut at a word. "Done. [the rest is cut]" k
 letters that kept only its question lost what it asked of: the answers got worse by both (talkScore, 30 Dec). The person's own words and
 Chief's are not cut so. Of a search, where the words stand, on one line; the code comes out of the whole message before that, since on
 one line no fence or indent is left to find it by, and a cut inside a long block leaves none of its fences. Think, on Harness's own model, reads it all as it was written, masked.
-Five more run on Talk's model. `line-says` gets the one message of an agent that is said on LIVE, its first 1,500 letters and its last 2,500, masked
+Six more run on Talk's model. `line-says` gets the one message of an agent that is said on LIVE, its first 1,500 letters and its last 2,500, masked
 and with no code, and what the person had said to it; `line-whom` what was heard on that agent's open line, what they had said to it before and what it said last; `through` what
-they have said since they began, and what Chief, or on LIVE the agent, said last; `lasting` the order or answer about to go, with the question it answers; `claims` an order that
+they have said since they began, and what Chief, or on LIVE the agent, said last; `lasting` the order or answer about to go, with the question it answers; `guard` the same, with the end of the
+message it was asked in, masked; `claims` an order that
 nothing was sent of, and what Chief wants to say to it.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
@@ -1460,7 +1464,7 @@ nothing was sent of, and what Chief wants to say to it.
 `think-still`, `think-say`, `think-about`, `think-comes`, `think-unlike`, `think-passing`, `think-borne` and `whom` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`, `reads`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)). On a model of others
-where Harness chose it: `talk` and `ideas`, as above, `through`, `lasting` and `claims` (one word each), `line-whom` (one word: whether what an open line of [LIVE](live-talk.md) heard was for its agent) and `line-says`, which says an agent's message there. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
+where Harness chose it: `talk` and `ideas`, as above, `through`, `lasting`, `guard` and `claims` (one word each), `line-whom` (one word: whether what an open line of [LIVE](live-talk.md) heard was for its agent) and `line-says`, which says an agent's message there. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
 transcriber and the voice, through the Harness server.
 
 **What leaves the computer, where it goes, how long it is kept**
