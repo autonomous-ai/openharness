@@ -189,6 +189,7 @@ export function openSays(talk: Talking): Says {
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, told: gone = [], isTold = false, ends, busy, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
+    if (talk.talking) talk.talking.hasAsked = turn.asksWhat
     const bare = ideaOf(turn, stands.offer)
     if (bare) {
       const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue)

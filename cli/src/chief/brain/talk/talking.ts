@@ -62,6 +62,8 @@ export interface Answering extends Turn {
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
+  /** Nothing could be made of their words, and Chief only asks what they meant. */
+  asksWhat?: true
   since: number
   /** The end of their words: its clock runs from there. */
   from: number
@@ -215,7 +217,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true }
+  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -316,6 +318,8 @@ export interface Turns {
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
   oddsOf(turn: Answering): Promise<number | undefined>
+  /** Others speak here, so many that what makes no sense is theirs. */
+  isCrowded(): boolean
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined

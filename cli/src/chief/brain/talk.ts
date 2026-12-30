@@ -366,6 +366,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { before } = talk
     return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
   }
+  talk.isCrowded = () => room.lean() <= 0
   const isForUs = async (turn: Answering): Promise<boolean> => {
     if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (talk.isOut()) return true

@@ -285,6 +285,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
+      else if (turn.before.includes('?')) text += `You have just asked them: "${turn.before}"\n`
       if (background) {
         text += `They do not know what this is about. ${background.order ? `What ${background.who} was asked: "${background.order}" ` : ''}${background.wrote ? `What it wrote that needs them: "${background.wrote}" ` : ''}\n`
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
