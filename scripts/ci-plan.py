@@ -501,8 +501,9 @@ DEPENDS = {
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
+    # voiceTerms.ts: voiceTerms.spec.ts holds the daemon's words for the ear to the backend's.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/lib/voiceTerms.ts",
             "backend/src/routes/voice.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
@@ -568,11 +569,13 @@ DEPENDS.update({
         "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
         "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
+    # devices/harness-pro/scripts/: chiefInstall.e2e.ts runs a tester's install of Chief (on macOS alone).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.
     "linux-e2e": DEPENDS["cli"] + ("cli/", "tests/", "plugins/harness-device-orca/", "plugins/harness-device-vscode/",
                                    "plugins/harness-device/", "plugins/harness/", ".claude-plugin/marketplace.json",
-                                   "backend/", "device-app/src-tauri/", ".github/actions/"),
+                                   "backend/", "device-app/src-tauri/", "devices/harness-pro/scripts/",
+                                   ".github/actions/"),
     "dial-hosts": DEPENDS["cli"] + ("cli/", "tests/", "plugins/harness-device-orca/", "plugins/harness-device-vscode/",
                                     "plugins/harness-device/", "plugins/harness/", ".claude-plugin/marketplace.json",
                                     ".github/actions/"),
@@ -607,11 +610,13 @@ PR_READS = {
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
+    # voiceTerms.ts: voiceTerms.spec.ts holds the daemon's words for the ear to the backend's.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/routes/voice.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/lib/voiceTerms.ts",
+            "backend/src/routes/voice.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
-            "desktop/lib/widgets/engine_identity.dart",
+            "desktop/lib/state/agent_handoff_file.dart", "desktop/lib/widgets/engine_identity.dart",
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
@@ -677,13 +682,14 @@ PR_READS = {
         "main/cable/cable_frame.c", "main/cable/cable_frame.h", "main/cable/cable_json_guard.c",
         "main/cable/cable_json_guard.h",
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
-        "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
+        "main/cable/cable_machines.h",
         "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
         "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/gt911.c", "main/display/gt911.h",
         "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
-        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c",
         "main/display/terminal.h", "main/display/touch_health.c", "main/display/touch_health.h",
+        "main/pod/decisions.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
         "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_apps.c",
         "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
@@ -815,7 +821,11 @@ PR_READS = {
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
 # tests cover src/ (end to end runs elsewhere). backend/integration is read: backend-integration runs it.
 # CrossReadTests fails when a file outside the folder refers into it.
-NOT_READ = {"cli": ("cli/e2e/",)}
+# The Pro's are run by hand, with cli's packages or a model's: both ends of the cable, a tester's install, the training.
+PRO_BY_HAND = tuple(f"devices/harness-pro/{path}" for path in (
+    "firmware/test/real_cable.config.ts", "firmware/test/real_cable.spec.ts", "firmware/test/real_cable.ts",
+    "scripts/test_chief_install.sh", "training/"))
+NOT_READ = {"cli": ("cli/e2e/",), "firmware": PRO_BY_HAND, "pro": PRO_BY_HAND}
 # Strings in a suite's files that name another directory's path but are not read by its PR jobs:
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
 # A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
