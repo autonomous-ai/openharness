@@ -161,6 +161,7 @@ WINDOWS_SPECS = (
     "cli/src/lib/engineBin.pathEntries.spec.ts", "cli/src/hookServer.wait.spec.ts",
     "cli/src/core/engines/sessionHookWait.spec.ts", "cli/src/deviceClaude/codexTurn.spec.ts",
     "cli/src/devices/codexPluginTrust.spec.ts", "cli/src/devices/codexPlugin.spec.ts",
+    "cli/src/devices/museHookFile.spec.ts", "cli/src/devices/museHooks.spec.ts",
     "cli/src/lib/engineCommand.spec.ts", "cli/src/lib/engineRuns.spec.ts", "cli/src/lib/fileLock.spec.ts",
     "cli/src/lib/purgeAgentService.spec.ts", "cli/src/lib/nativeHistoryDeletion.spec.ts",
     "cli/src/lib/nativeHistoryAuthority.spec.ts", "cli/src/engines/transcriptBindings.spec.ts",

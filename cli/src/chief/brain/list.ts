@@ -89,9 +89,9 @@ function coverOf(d: Decision, now: number): string {
   }
   if ((d.isPlan || d.warning) && d.due && Date.parse(d.due) > now) {
     const time = stamp(d.due).slice(-5)
-    return (vi ? 'Riêng tư · Chạm để xem trước ' : 'Private · Tap to review before ') + time
+    return (vi ? 'Riêng tư · trước ' : 'Private · before ') + time
   }
-  return vi ? 'Riêng tư · Chạm để xem' : 'Private · Tap to see'
+  return vi ? 'Riêng tư' : 'Private'
 }
 
 /** Those that wait, which are in their order already, as rows, each with what Chief would choose, as it is said behind the question. [why]: why each stands

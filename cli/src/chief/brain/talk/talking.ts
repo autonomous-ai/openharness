@@ -67,7 +67,7 @@ export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
 /** Words of theirs that were cut off by their next ones before anything was said or sent for them. [verdict]: they were found to be theirs. */
-export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
+export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
@@ -119,6 +119,14 @@ export interface Answering extends Turn {
   isFar?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
+  /** Others are about: a yes or a no counts with the agent's name (byName.ts). */
+  isAmong?: true
+  /** They said it with the name. */
+  isByName?: true
+  /** They did, and too long after the question: they are asked for it again, and never met with silence. */
+  isNamedLate?: true
+  /** It is Chief's own "yes, Shop", heard back. */
+  isEcho?: true
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
@@ -188,13 +196,13 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; /** When its last word was out. */ over?: number; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo, byName }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -389,6 +397,8 @@ export interface Turns {
   weighs(turn: Answering, odds: number): number
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
+  /** This Pro has heard somebody else within seven days. */
+  isAmong(): boolean
   /** A new Pro, or a place where others may hear. */
   mayBeHeard(): boolean
   /** Private by a look, by its words or by a name, whoever is about. */

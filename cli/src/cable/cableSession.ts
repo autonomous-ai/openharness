@@ -3904,6 +3904,7 @@ export class CableSession {
     const turn = this.voice
     const generation = this.voiceGeneration
     const uploadId = this.voiceUploadId
+    const tell: DeviceTell = uploadId ? { ...this.tell, message: uploadId } : this.tell
     const chief = this.chief
     const isNewest = () => generation === this.voiceGeneration
     const current = () => note ? !note.isDropped && this.chief === chief : isNewest()
@@ -4243,8 +4244,8 @@ export class CableSession {
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
           // Taken before, as a voice's is below.
           const since = Date.now()
-          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
-            : this.host.sendTurn(recipient, text, undefined, this.tell))
+          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
+            : this.host.sendTurn(recipient, text, undefined, tell))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
           if (!turn.reply) this.spoke(recipient)
@@ -4267,8 +4268,8 @@ export class CableSession {
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
     try {
-      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
-        : this.host.sendTurn(agentId, text, undefined, this.tell))
+      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
+        : this.host.sendTurn(agentId, text, undefined, tell))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
         await reply({ t: 'voice.error', message: submitted.message ?? (carried

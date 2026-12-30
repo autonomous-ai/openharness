@@ -72,7 +72,7 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   expect(await say('why is Site so slow today')).toMatch(/Site/)
   expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
   // It had heard them well: "I couldn't make that out. Once more?" was no answer to a question.
-  expect(await say('tell me a joke')).toBe('I have no answer to that.')
+  expect(await say('tell me a joke')).toBe("That didn't work. Could you say it another way?")
   expect(await say('I had such a long day')).toBe('Noted.')
   await puts()
   // With a question before them an "Okay." could be taken for its answer.

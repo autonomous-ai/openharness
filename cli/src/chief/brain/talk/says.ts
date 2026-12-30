@@ -21,6 +21,7 @@ import { screenQuestion } from '../private.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
+import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
@@ -243,7 +244,14 @@ export function openSays(talk: Talking): Says {
   /** What of [turn] did not reach its agent, to be sent again as it is. */
   const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.decision && { decision: waitingOf(one) }) }]))
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
+  /** Where others are about it says whose it is: whoever knows that says "Yes, Shop." at once (byName.ts). */
   const words = (d: Decision, isTapped = false): string => {
+    const text = plainWords(d, isTapped), who = talk.nameOf(d.agent)
+    if (!talk.isAmong() || isIdea(d) || d.also?.length || hasAll(text, who)) return text
+    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? []
+    return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
+  }
+  const plainWords = (d: Decision, isTapped: boolean): string => {
     const late = talk.late.say(d)
     if (late) return late
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.
@@ -286,7 +294,7 @@ export function openSays(talk: Talking): Says {
   /** What waits stands on the Pro by its name: "Phone prices" is not for the screen alone, but a sum is, and "Salary of Anna". */
   const openly = (text: string): string[] => hasNumber(text) ? [] : talk.decisions.all().filter((one) => one.isPrivate !== true).map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
   /** Said in place of what is not for aloud. An order of theirs that was to be read back first went nowhere, and they hear that too. */
-  const keepsPrivate = (turn: Answering | undefined, isBack = false): string => [notAloud(talk.tongue), turn && !turn.sent.length && (turn.acting || isBack) ? SAID.unsaid[talk.tongue] : ''].filter(Boolean).join(' ')
+  const keepsPrivate = (turn: Answering | undefined): string => [notAloud(talk.tongue), turn && !turn.sent.length && turn.acting ? SAID.unsaid[talk.tongue] : ''].filter(Boolean).join(' ')
   /** What a number in it is of may stand in what was left out: "The invoice is open. Send them 900?" */
   const ofWhat = (text: string, d?: Decision): string => (d && hasNumber(text) ? `${text} ${d.topic ?? ''} ${d.spoken}` : text)
   const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd }: Stands): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...openly(text)], turn && (second ?? offer ?? crowd) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard} ${turn.before ?? ''}` : '')

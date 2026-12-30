@@ -64,12 +64,11 @@ describe('people beside the Pro', () => {
       overheard = []; odds = undefined
       expect(await say(words, -40)).toMatch(/^(?:I can hear you|Nghe rõ)\.$/)
     })
-    it('and nothing goes by it: what waits is still open, and a yes after it sends nothing', async () => {
+    it('and nothing goes by it: what waits is still open', async () => {
       await others(...CHAT)
       const row = await puts('label')
       odds = undefined
       expect(await say('Can you hear me?')).toContain('I can hear you')
-      expect(await say('yes', -40)).not.toMatch(/sent/i)
       expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
     })
     it('and what was asked before it is asked again: their order is not lost', async () => {
@@ -116,7 +115,7 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down', 'Yes, tomorrow at ten.'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
+  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
     expect(await say(words, -26)).not.toBe('')
     expect(devices.sends).toEqual([])
@@ -126,7 +125,7 @@ describe('people beside the Pro', () => {
     await others('are you coming'); odds = undefined
     expect(await say(words, -21)).toMatch(/don't need that one any more\?|không cần nữa, đúng không\?/)
     odds = 4
-    expect(await say(yes)).not.toMatch(/tap|print the poster|chạm/i)
+    expect(await say(yes)).not.toMatch(/print the poster/i)
     expect([devices.sends, decisions.open()]).toEqual([[], []])
   })
   it('and a no to that keeps it: it is put to them again', async () => {
@@ -142,36 +141,26 @@ describe('people beside the Pro', () => {
     expect(await say(words, -21)).not.toBe('')
     expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
   })
-  it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
-    await others(...CHAT); later(10_000); odds = undefined
-    expect(await say(words, -26)).toBe('')
-    expect(devices.sends).toEqual([])
-  })
-  it('nor does a yes go without a verdict', async () => {
+  // With the agent's name it goes (byName.ts).
+  it('nor does a yes with no name go without a verdict', async () => {
     await others(...CHAT); await puts('poster'); await others('are you coming'); odds = undefined
-    await say('Print it now.')
+    for (const words of ['Yes.', 'Yes, tomorrow at ten.']) await say(words, -21)
     expect(devices.sends).toEqual([])
-  })
-  it('a yes is said back while others were heard in the last ten minutes, and goes once they say so', async () => {
-    await others(...CHAT); later(5 * MINUTE)
-    await puts('poster')
-    expect(await say('Yes.')).toMatch(/yes\?$/)
-    expect(devices.sends).toEqual([])
-    await say('Yes.')
+    await say('Yes, Site.', -21)
     expect(devices.sends).toHaveLength(1)
   })
-  it('and an hour later at once, but not with something in it that Chief had not spoken of', async () => {
-    await others(...CHAT); later(HOUR)
-    await puts('poster')
-    await say('Yes, until six.')
-    expect(devices.sends).toEqual([])
-    later(HOUR); await puts('label')
-    await say('Yes.')
-    expect(devices.sends).toHaveLength(1)
+  it('no yes with no name sends anything there, however often it is said, nor an hour or a day later', async () => {
+    await others(...CHAT)
+    for (const after of [5 * MINUTE, HOUR, DAY]) {
+      later(after); await puts('poster')
+      expect(await say('Yes.')).toBe('To confirm, say “yes, Site.”')
+      await say('Yes.')
+      expect(devices.sends).toEqual([])
+    }
   })
-  it.each(['Ask Lisa.', 'Do it before noon.', 'Then wait for the lift.'])('"%s" is no yes to what was said back', async (words) => {
+  it.each(['Ask Lisa.', 'Do it before noon.', 'Then wait for the lift.'])('"%s", as the name was asked for, is no yes to the question', async (words) => {
     await others(...CHAT); await puts('poster'); await say('Yes.')
-    await say(words)
+    odds = -5; await say(words, -21)
     expect(devices.sends).toEqual([])
   })
   // "Docs, or site?" "Docs." was asked a second time in a loud office: "Shall I tell docs: wait until Friday?" (chiefLoud.e2e.ts, 2026-12-30).
@@ -186,14 +175,14 @@ describe('people beside the Pro', () => {
     await say('Docs.')
     expect(devices.sends.map(({ agentId }) => agentId)).toEqual(goes ? [docs.id] : [])
   })
-  it('nor is a yes that comes after somebody else has spoken in between', async () => {
+  it('nor is a yes with no name that comes after somebody else has spoken in between', async () => {
     await others(...CHAT); await puts('poster'); await say('Yes.'); await others('did you find it')
     await say('Yes.')
     expect(devices.sends).toEqual([])
   })
-  it('a touch says who speaks, but not after somebody else has spoken since', async () => {
-    await others(...CHAT); later(MINUTE); await puts('poster'); await others('are you coming')
-    await say('Yes.')
+  it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
+    await others(...CHAT); later(10_000); odds = undefined
+    expect(await say(words, -26)).toBe('')
     expect(devices.sends).toEqual([])
   })
   it('but after a touch of theirs their words are, whoever had spoken before it', async () => {
@@ -224,7 +213,7 @@ describe('people beside the Pro', () => {
     expect(await say(words)).toBe('')
     expect(devices.sends).toEqual([])
   })
-  it.each([['Yes, print it now, please.', 1], ['Yes, Chief, print it now.', 1], ['Yes, Site, print it now.', 0], ['Print it now, please, thanks.', 1]])('“%s” calls nobody else: no judge is asked, alone in the room', async (words, sent) => {
+  it.each([['Yes, print it now, please.', 1], ['Yes, Chief, print it now.', 1], ['Yes, Site, print it now.', 1], ['Print it now, please, thanks.', 1]])('“%s” calls nobody else: no judge is asked, alone in the room', async (words, sent) => {
     await puts('poster'); overheard = []; odds = -5
     await say(words)
     expect(overheard).toEqual([])

@@ -416,8 +416,8 @@ describe('a Pro that greets a Harness that has just started', () => {
 
 describe('what Chief shows', () => {
   it.each([
-    ['end', 'Refund 340 to Mary', 'Private · Tap to see'],
-    ['timeout', 'Refund 340 to Mary', 'Private · Tap to see'],
+    ['end', 'Refund 340 to Mary', 'Private'],
+    ['timeout', 'Refund 340 to Mary', 'Private'],
     ['end', 'Mary · Went against instructions at 11:45', 'Private · Went against instructions at 11:45'],
     ['timeout', 'Hà · Đã làm trái lời dặn, 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
   ])('a covered topic opens only here and is covered again at %s (%s)', async (how, subject, cover) => {

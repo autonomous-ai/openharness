@@ -655,3 +655,22 @@ describe('what comes of it', () => {
     expect(sent()).toHaveLength(1)
   })
 })
+it.each([
+  ['Delete the production database?', 'The guide is ready. Publish it now?', /^The guide is ready\. Should I ask Docs to publish it now\?$/], ['Pay the printer?', 'Two are left. Delete the old drafts?', /^Should I ask Docs to delete the old drafts\?$/],
+  ['Delete the old drafts?', 'They are from May. Delete them?', /^Should I ask Docs to delete the old drafts\?$/],
+  ['Delete the old page?', 'The guide is ready. Do you want to publish it?', /^The guide is ready\. Should I ask Docs to publish it\?$/], ['Delete the old page?', 'All is set. Is it okay if I publish the guide?', /^Should I ask Docs to publish the guide\?$/],
+  ['Delete the old page?', 'Would you like me to publish the guide?', /^Should I ask Docs to publish the guide\?$/], ['Delete the old page?', 'Is it OK to pay the printer?', /^Should I ask Docs to pay the printer\?$/],
+  ['Publish the guide?', 'To publish the guide I have to delete the old one. Delete it?', /Should I ask Docs to delete it\?$/], ['Delete the old page and publish the new one?', 'All is ready. Publish the new page?', /delete the old page and publish the new one\?$/],
+])('"%s" beside "%s": what they heard is read back, where the two are not of one thing', (question, spoken, whole) => {
+  expect(wholeSaid('Docs', { d: { question, spoken, options: ['Yes', 'No'] }, option: 0, heard: 'Yes' }, 'en')).toMatch(whole)
+})
+it.each([
+  ['Do you want to look at the photos before I delete them?', 'Delete them', /^Should I ask Docs to delete them\?$/], ['Do you want to look at the photos before I delete them?', 'No, delete them', /delete them\?$/],
+  ['Shall I show you the guide before I publish it?', 'Publish it', /publish it\?$/], ['Would you like to see the letter before we send it out?', 'Send it out', /send it out\?$/],
+  ['Should I delete the drafts before I publish the guide?', 'Yes', /^Should I ask Docs to delete the drafts before I publish the guide\?$/],
+  ['Do you want to pay the printer yourself?', 'Yes', /should I tell Docs: yes\?$/], ['Is it okay if I don\u2019t send the letter?', 'Yes', /should I tell Docs: yes\?$/],
+])('"%s" "%s": what comes only after another thing, or is not the agent\'s to do, is not read back as its order', (question, option, whole) => {
+  const all = wholeSaid('Docs', { d: { question, spoken: question, options: [option, 'Later'] }, option: 0, heard: option }, 'en')
+  expect(all).toMatch(whole)
+  expect(all).not.toMatch(/ask Docs to (?:look|see|show|don)/)
+})
