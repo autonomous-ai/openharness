@@ -182,8 +182,9 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.plug()
     await pro.light(0, 60_000)
     other.swipe('live')
+    // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
+    other.hold = true
     await world.says(site, BETA, desk)
-    // Held in the middle of what Chief says there, a clip that has not come to its end.
     await until('Chief to speak at the other computer', () => other.isSpeaking || null, 90_000, 10)
     await new Promise((done) => setTimeout(done, 300))
     expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
@@ -193,6 +194,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const ms = Date.now() - at
     console.log(`quiet: from the hold to a voice cut at the other computer, ${ms} ms`)
     expect(other.dial.messages.filter(({ t }) => t === 'chief.over').length, 'what it said was cut').toBe(overs + 1)
+    other.hold = false
     const heard = [pro.heard.length, other.heard.length]
     await world.says(site, GUIDE, desk)
     await new Promise((done) => setTimeout(done, 60_000))
