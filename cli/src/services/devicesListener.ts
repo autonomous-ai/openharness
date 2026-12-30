@@ -49,7 +49,7 @@ import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js
 import { errorKind } from '../lib/log.js'
 import { ensureDaemonToken, newPipePath } from '../lib/windows/pipeAuth.js'
 import type { DialAgent } from '../cable/cableSession.js'
-import { ON_SCREEN_MAX } from '../cable/chiefQuestion.js'
+import { OPTION_MAX } from '../cable/chiefQuestion.js'
 import { APP_IDS } from '../cable/hosts/hostDetect.js'
 import { FRONT_NONE } from '../cable/hosts/frontApp.js'
 import { ORCA_HANDLE } from '../cable/hosts/orca.js'
@@ -64,8 +64,9 @@ import {
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
+import { isAbout } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
-import type { ChiefClip, ChiefLine, ChiefRow, OnScreen } from '../chief/types.js'
+import type { About, ChiefClip, ChiefLine, ChiefRow } from '../chief/types.js'
 import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1182,9 +1183,8 @@ export function chiefStream({ log, opened, ended }: {
 export const CHIEF_TEXT_MAX = 4_000
 /** A text of that many letters, six bytes each at most once escaped, and its ids. */
 export const CHIEF_TEXT_MAX_BYTES = 6 * CHIEF_TEXT_MAX + 512
-/** Of a question on a screen (devices/chiefClient.ts `ON_SCREEN_MAX`), so much of its id, its words and the choice goes with an answer to it. */
-export const CHIEF_ON_SCREEN_MAX = ON_SCREEN_MAX
-export const CHIEF_SEND_MAX_BYTES = CHIEF_TEXT_MAX_BYTES + 6 * 3 * CHIEF_ON_SCREEN_MAX + 64
+/** With what it answers, all digests but the choice (cable/chiefSend.ts isAbout). */
+export const CHIEF_SEND_MAX_BYTES = CHIEF_TEXT_MAX_BYTES + 6 * OPTION_MAX + 2_048
 /** The numbers a Pro reads as a clip's: a positive 32-bit one. */
 export const CHIEF_CLIP_ID_MAX = 0x7fffffff
 /** A Pro holds as many agents, and refuses a longer list whole (`POD_AGENTS_MAX`). */
@@ -1218,11 +1218,13 @@ export interface ChiefActs {
   say(clip: ChiefClip): boolean | Promise<boolean>
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
   end(renews: boolean, answers?: string): void
+  /** The talk that is on is over, on every Pro. */
+  over(): void
   keys(ids: string[]): void
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
-  send(words: { agentId: string; text: string; machine?: string; decision?: string; question?: OnScreen }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
+  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** Its model is refused, or answers again. */
@@ -1247,10 +1249,6 @@ const isChiefRow = (row: unknown): row is ChiefRow => {
   const { id, topic, agent, since, urgent, options } = (row ?? {}) as Record<string, unknown>
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
-}
-const isOnScreen = (question: unknown): question is OnScreen => {
-  const { id, text, option } = (question ?? {}) as Record<string, unknown>
-  return typeof id === 'string' && id !== '' && [id, text, option ?? ''].every((one) => typeof one === 'string' && one.length <= CHIEF_ON_SCREEN_MAX)
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
 
@@ -1284,7 +1282,8 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     chiefEnd: {
       maxBytes: 256,
       perSecond,
-      handle: ({ renews, answers }) => {
+      handle: ({ renews, answers, over }) => {
+        if (over !== undefined) return over === true && renews === undefined && answers === undefined ? chief.over() : REFUSED
         if ((renews !== undefined && renews !== true) || (answers !== undefined && (typeof answers !== 'string' || answers === ''))) return REFUSED
         chief.end(renews === true, answers)
       },
@@ -1302,9 +1301,9 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       maxBytes: CHIEF_SEND_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SEND_MS,
-      handle: ({ agentId, text, machine, decision, question }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
-        && (decision === undefined || isDecisionId(decision)) && (question === undefined || isOnScreen(question))
-        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(question !== undefined && { question: { id: question.id, text: question.text, ...(question.option !== undefined && { option: question.option }) } }) }) : REFUSED,
+      handle: ({ agentId, text, machine, decision, about }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
+        && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about))
+        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }) }) : REFUSED,
     },
     chiefWrote: {
       maxBytes: 128,

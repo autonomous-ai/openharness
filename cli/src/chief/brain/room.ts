@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
@@ -82,6 +82,14 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps
   if (mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)) return undefined
   return first ? 'perhaps' : 'surely'
 }
+/** Somebody is called in the middle or at the end of it, as no answer to Chief does: "Yes, each one, Daniel, one of each.", "Minh ơi, người ta đợi kìa." */
+export function callsSomebody(heard: string, agents: ChiefAgent[]): boolean {
+  const said = heard.normalize('NFC').trim()
+  const names = [...said.matchAll(/,\s*(\p{Lu}\p{Ll}+)(?=[,.!?]|$)/gu), ...said.matchAll(/(?:^|[\s,])(\p{Lu}\p{Ll}+)(?= ơi(?:[\s,.!?]|$))/gu)].map((one) => one[1]!)
+  return CALLED.test(said) || names.some((name) => !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE))
+}
+/** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
+const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
 const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
 
 /** Whom [heard] is for, and by what. */
@@ -127,7 +135,16 @@ const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.repla
   const words = plain(one).split(' ').length
   return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
 }))
-const MOST_WORDS = Math.max(...[...CHIEFS.keys()].map((one) => one.split(' ').length))
+const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
+/** What it says of whoever took their word (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
+const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
+/** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
+const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
+/** [alone]: with nothing of Chief's before it a person may say most of them. */
+function saysTook(text: string, alone: boolean): boolean {
+  const names = (alone ? TOOK.slice(0, 2) : TOOK).map((form) => form.exec(text)?.[1]).find(Boolean)?.split(/, | and | và /iu)
+  return names?.every((name) => /^\S+(?: \S+){0,4}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
+}
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
 const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu
 /** What is left of [heard] without what another Chief said beside this one, before it or after it: '' where that is all there is. Undefined
@@ -137,7 +154,9 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
   if (I_AM.test(heard)) return ''
   const words = heard.trim().split(/\s+/), said = words.map(plain), found: Array<'always' | 'beside one' | 'never'> = []
   const isOne = (from: number, to: number): boolean => {
-    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' '))
+    const text = words.slice(from, to).join(' '), [, first, rest] = /^(.+?[.!]) (.+)$/u.exec(text) ?? []
+    // "I'm passing that on. Sent to Shop!" is one clip of its.
+    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (first && CHIEFS.has(plain(first)) && saysTook(rest!, false) ? 'always' : hasOne && saysTook(text, true) ? 'beside one' : undefined)
     if (tells) found.push(tells)
     return tells !== undefined
   }

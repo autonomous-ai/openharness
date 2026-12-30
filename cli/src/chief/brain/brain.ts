@@ -35,7 +35,7 @@ import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { openOwnState, type Heard, type Mind } from '../shared/ownModel.js'
-import { isMicHeld } from './microphone.js'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -98,8 +98,10 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
 
+  /** A Pro is plugged in at one of their computers: not before the devices have said so. */
+  let isPlugged = false
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
@@ -136,7 +138,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         past: openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [],
+          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
           looks: tools.looks,
           open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
@@ -170,6 +172,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
+    watchMic: (told) => watchMic(told, { log }),
   })
   talk.meets()
   let shown: string | undefined
@@ -200,6 +203,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       else if ('shared' in line) for (const part of [decisions, notes, talk!, think?.think]) part?.shared()
       else if ('taken' in line) decisions.taken(line.taken)
       else if ('talks' in line) giveWay(line.talks)
+      else if ('plugged' in line) {
+        isPlugged = line.plugged
+        // What they had asked for, or is due, waited for it.
+        if (isPlugged) think?.ideas.look()
+      }
       else talk!.line(line)
     },
     async close() {

@@ -20,6 +20,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes
 let site: ChiefAgent, docs: ChiefAgent, dir: string
 /** What the model was given, turn by turn, and what it makes of it. */
 let asked: string[]
+/** How often a talk was over for the session: it may begin anew then. */
+let betweens = 0
 let mind: (text: string, options: AskOptions) => Promise<string> | string
 let voices = 0
 
@@ -27,9 +29,10 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
+  between: () => { betweens++ },
   ask: async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
@@ -96,6 +99,218 @@ afterEach(async () => {
   vi.useRealTimers()
   await talk.close()
   decisions.stop()
+})
+
+describe('a fact told to Chief alone', () => {
+  const fact = 'The demo has moved to Friday.'
+  const old = 'I am planning the demo for Wednesday.'
+  const ask = async (heard = fact) => {
+    hear(heard)
+    await answered()
+    return devices.clips.at(-1)?.text
+  }
+  beforeEach(() => {
+    mind = () => 'Understood.'
+  })
+
+  it('offers the person’s own clause once and sends to that agent only after a fresh yes', async () => {
+    reader.write(site, 'agent', old)
+    expect(await ask()).toBe('Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?')
+    expect(devices.sends).toEqual([])
+    expect(notes.rules()).toEqual([])
+    await ask('Yes')
+    expect(devices.sends).toEqual([{ agentId: site.id, text: fact }])
+    await ask('Yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it('says both days in Vietnamese and tells the agent in their words', async () => {
+    reader.write(site, 'agent', 'Tôi đang lên lịch demo vào thứ tư.')
+    const words = 'Buổi demo chuyển sang thứ sáu.'
+    const offer = await ask(words)
+    expect(offer).toContain('thứ tư')
+    expect(offer).toContain('Site')
+    expect(offer).toContain('demo chuyển sang thứ sáu')
+    expect(devices.sends).toEqual([])
+    await ask('Đồng ý')
+    expect(devices.sends).toEqual([{ agentId: site.id, text: words }])
+  })
+
+  it('offers just the fact about the work, without the lead or the rest of the conversation', async () => {
+    reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
+    const words = 'The old video is still needed for the fair.'
+    expect(await ask('By the way, ' + words)).toContain('Tell Docs the old video is still needed for the fair?')
+    await ask('Yes')
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: words }])
+  })
+
+  it('leaves the offer behind on a restart even before the end was written', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await talk.close()
+    start()
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not use a cut question for a yes', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    const clip = devices.clips.at(-1)!
+    talk.line({ said: { id: clip.id, ok: false } })
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not pick one of two agents with the old plan', async () => {
+    reader.write(site, 'agent', old)
+    reader.write(docs, 'agent', old)
+    mind = () => 'I will tell Site that the demo has moved to Friday.'
+    expect(await ask()).not.toContain('?')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each([
+    'The demo is on Friday.',
+    'The demo was on Wednesday last week.',
+    'I am planning the interview for Wednesday.',
+    'The demo is now on Friday, not Wednesday.',
+  ])('a promise cannot turn an unrelated, old or agreeing line into an offer: %s', async words => {
+    reader.write(site, 'agent', words)
+    mind = () => 'I will tell Site that the demo has moved to Friday.'
+    expect(await ask()).not.toContain('?')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each(['No', 'Maybe', 'Yes, but only for the US', 'Yes?', 'What else is new?'])('a reply that does not agree to the whole thing leaves no offer standing: %s', async reply => {
+    reader.write(site, 'agent', old)
+    expect(await ask()).toContain('Tell Site')
+    await ask(reply)
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not carry a yes over a change to the plan, even one heard during the offer', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    reader.write(site, 'agent', 'The demo is on Friday now.')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('checks the plan again after the judge has spoken', async () => {
+    await talk.close()
+    delivery = openDelivery({ reader, decisions, devices, trace, lasts: async () => {
+      reader.write(site, 'agent', 'We have already moved it to Friday.')
+      return false
+    } })
+    start()
+    reader.write(site, 'agent', old)
+    expect(await ask()).toContain('Tell Site')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each([
+    ['The demo has moved to Friday.', 'Shall I ask Site to move the demo to Friday?', 'Yes'],
+    ['Buổi demo chuyển sang thứ sáu.', 'Hỏi Site chuyển buổi demo sang thứ sáu nhé?', 'Đồng ý'],
+  ])('does not pass news on for a question the model invents: "%s"', async (words, offer, yes) => {
+    reader.write(site, 'agent', words)
+    mind = () => offer
+    expect((await ask(words)) ?? '').not.toContain(offer)
+    await ask(yes)
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each([
+    ['The demo should be moved to Friday.', 'Should I ask Site to move the demo to Friday?'],
+    ['Buổi demo cần chuyển sang thứ sáu.', 'Hỏi Site chuyển buổi demo sang thứ sáu nhé?'],
+  ])('keeps a wish about the plan distinct from a change that already happened: "%s"', async (words, offer) => {
+    reader.write(site, 'agent', old)
+    mind = () => offer
+    expect(await ask(words)).toContain(offer)
+    expect(devices.sends).toEqual([])
+  })
+
+  it('leaves a plan on a computer that went away alone', async () => {
+    reader.write(site, 'agent', old)
+    reader.away = [site.machineName]
+    expect(await ask()).not.toContain('Tell Site')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not tell one agent after a second takes up the same plan', async () => {
+    reader.write(site, 'agent', old)
+    expect(await ask()).toContain('Tell Site')
+    reader.write(docs, 'agent', old)
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each([{ ok: true, held: true }, { ok: false, unknown: true as const }])('leaves a held or uncertain delivery to the sender, once', async result => {
+    reader.write(site, 'agent', old)
+    devices.taking = async () => result
+    await ask()
+    await ask('Yes')
+    await ask('Yes')
+    expect(devices.sends).toEqual([{ agentId: site.id, text: fact }])
+  })
+
+  it('asks for a second yes to a lasting action and sends only the clause', async () => {
+    reader.write(site, 'agent', 'I am planning to publish the guide on Wednesday.')
+    const words = 'The guide will be published on Friday.'
+    expect(await ask(words)).toContain('Tell Site')
+    expect(await ask('Yes')).toContain('Site')
+    expect(devices.sends).toEqual([])
+    await ask('Yes')
+    expect(devices.sends).toEqual([{ agentId: site.id, text: words }])
+  })
+
+  it('does not ask again for the same plan in one talk', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await ask('No')
+    expect(await ask()).not.toContain('Tell Site')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not take a yes to the offer as one to a new question', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    open(site, 'Ship the demo?')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not renew the offer after silence or a restart', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    talk.line({ over: 'silence' })
+    await talk.close()
+    start()
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('a hold cuts the offer even if the Pro is open again before the yes', async () => {
+    reader.write(site, 'agent', old)
+    await ask()
+    talk.line({ pro: true, quiet: true })
+    talk.line({ pro: true, quiet: false })
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not accept a joke as news to send', async () => {
+    reader.write(site, 'agent', old)
+    expect(await ask('The demo has moved to Friday. Just kidding!')).not.toContain('Tell Site')
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
 })
 
 describe('a rule of their own', () => {
@@ -303,6 +518,42 @@ describe('what they decided and whether they changed their mind', () => {
     decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
   }
 
+  it.each(['Did I change my mind about the checkout price?', 'Have I changed my mind on checkout price?'])('answers a question about change alone: "%s"', async (words) => {
+    choice(0)
+    choice(1)
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    hear(words)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You switched from Ten dollars to Twelve dollars.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('answers a change alone in Vietnamese, with only the reason they gave', async () => {
+    for (const call of [0, 1]) {
+      const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+      decisions.close(d.id, 'typed', { words: d.options[call]!, call })
+    }
+    hear('Mình có đổi ý về cửa hàng không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã đổi từ Mở sang Để sau.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not invent a prior call, an answer or a reason for a question about changing their mind', async () => {
+    choice(0)
+    hear('Did I change my mind about checkout price?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Ten dollars. That's the only decision I found.")
+    hear('Did I change my mind about taxes?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("I couldn't find a decision on that.")
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
   it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
     choice(0)
     choice(1, 'The shipping cost went up')
@@ -392,23 +643,24 @@ describe('a decision', () => {
   })
 
   // "Cleaner is deleting the old pictures, so I'll tell it to leave the 2022 ones alone.": nothing went, nothing was asked, and they
-  // would think it had (design part 5, rule 3). The promise is the question by the agent's name, and a yes takes it.
+  // would think it had. A promise alone says nothing of what the agent is doing.
   it.each([
     "Docs is redoing the start page, so I'll tell it to keep the old video.",
     "Docs is redoing the start page. I'll tell Docs to keep the old video.",
-  ])('a promise to tell an agent, with nothing sent, is asked instead: "%s"', async (answer) => {
+  ])('a promise alone makes no offer to tell an agent: "%s"', async (answer) => {
     mind = () => `<say>${answer}</say>`
     const said = (await say('By the way, the old video is still needed for the fair.')).text
-    expect(said).toMatch(/^Docs is redoing the start page\. Shall I tell Docs: keep the old video\?$/i)
+    expect(said).not.toContain('?')
     expect(said).not.toMatch(/I'll tell/)
     expect(devices.sends).toEqual([])
-    expect((await say('yes')).text).toMatch(/^(?:Sent to Docs!|Done, it is with Docs\.|It is with Docs now\.)$/)
-    expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[docs.id, 'Keep the old video']])
+    hear('yes')
+    await answered()
+    expect(devices.sends).toEqual([])
   })
 
   // Design part 5, rule 3: with the agent's words beside theirs the model asked in 8 of 10 where they clash, against 5 without.
   it.each([
-    ['By the way, the old video is still needed for the fair.', 'Good to know, the fair is soon.', true],
+    ['By the way, the old video was made for the fair.', 'Good to know, the fair is soon.', true],
     ['is the old video still needed?', 'Nobody has said yet.', false],
     ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
   ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
@@ -696,6 +948,31 @@ describe('a decision', () => {
 
 
 describe('what the person says', () => {
+  it('keeps a sentence about every project in the brief, and gives Talk the whole part by name', async () => {
+    const at = Date.now()
+    let page = ''
+    for (let i = 0; i < 30; i++) {
+      const name = i ? 'Project ' + i : 'Orchard'
+      const lines = ['The trees are ready. ' + 'word '.repeat(16).trim(), 'The gate opens Friday. ' + 'word '.repeat(16).trim()]
+      const next = writeSection(page, name, lines.map((line) => line + ' (' + stamp(at - (30 - i) * 60_000) + ')'), at)
+      if (!next.ok) throw new Error(next.why)
+      page = next.page
+    }
+    for (let i = 0; i < 58; i++) reader.add('Office ' + i)
+    notes.writePage(page)
+    mind = () => 'I see.'
+    await say('What could hold up the shipment?')
+    const first = asked.find((one) => one.includes('<page>'))!
+    const part = first.split('<page>')[1]!.split('</page>')[0]!.trim()
+    expect(part.length).toBeLessThanOrEqual(6_000)
+    expect(part).not.toContain('projects that moved longer ago')
+    for (const { project } of sectionsOf(page, at)) expect(part).toContain('## ' + project + '\n- ')
+    expect(part.split('## Orchard\n')[1]).toContain('The gate opens Friday.')
+    expect(part.split('## Orchard\n')[1]).not.toContain('The trees are ready.')
+    await say('What could hold up Orchard?')
+    expect(asked.at(-1)).toContain(sectionsOf(page, at).at(-1)!.lines.join('\n'))
+  })
+
   it('is answered from what Chief knows, aloud and short', async () => {
     reader.write(site, 'agent', 'The sign-in page is done.')
     notes.addRule('nothing goes out on a Friday')
@@ -705,6 +982,19 @@ describe('what the person says', () => {
     expect(asked[0]).toMatch(/Site · Claude Code on Mac 1 · idle since .* · said: "The sign-in page is done\."/)
     expect(asked[0]).toContain('1. nothing goes out on a Friday')
     expect(asked[0]).toContain('Nothing waits for them.')
+  })
+
+  // Part 6: a new conversation is slow to its first word, so it may begin only once a talk is over.
+  it('lets the conversation begin anew once a talk is over, and not in its middle', async () => {
+    const before = betweens
+    mind = () => 'Site is fine.'
+    hear("what's Site doing")
+    await devices.says()
+    hear('and Shop?')
+    await devices.says()
+    expect(betweens).toBe(before)
+    talk.line({ over: 'silence' })
+    expect(betweens).toBe(before + 1)
   })
 
   it.skipIf(process.platform === 'win32')('keeps the exact prefix when the page and decisions change in one talk', async () => {
@@ -811,8 +1101,8 @@ describe('what the person says', () => {
     expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
-    expect(asked[0]).toContain('They: "Yes" You: "Sent!"')
-    expect(devices.clips.filter((clip) => clip.text === 'Sent!')).toEqual([])
+    expect(asked[0]).toContain('They: "Yes" You: "Sent to Site!"')
+    expect(devices.clips.filter((clip) => clip.text === 'Sent to Site!')).toEqual([])
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
@@ -826,7 +1116,7 @@ describe('what the person says', () => {
       talk.fresh()
       throw new SessionFailed('crashed', true)
     }
-    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent! Docs is fine.')
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent to Site! Docs is fine.')
     expect(asked).toHaveLength(2)
     expect(devices.sends).toHaveLength(1)
   })
@@ -1042,6 +1332,45 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
   afterEach(() => { vi.useRealTimers() })
 
+  it('keeps the new terms of a decision in a delayed question', async () => {
+    const heading = open(site, 'Make the heading white?', { kind: 'design', options: ['Make it white', 'Leave it black'] })
+    talk.line({ touch: 'next', decision: heading.id })
+    await pass(100)
+    mind = after(4_500, () => 'So the heading goes white, but not today. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_100)
+    expect(devices.pieces.at(-1)?.more).toBe(true)
+    await pass(500)
+    expect(last()!.text).toContain('So the heading goes white, but not today. Is that right?')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not leave a bare confirmation behind a claim that was taken out', async () => {
+    const heading = open(site, 'Make the heading white?', { kind: 'design', options: ['Make it white', 'Leave it black'] })
+    talk.line({ touch: 'next', decision: heading.id })
+    await pass(100)
+    mind = after(4_500, () => 'I sent it to Site. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_600)
+    expect(last()!.text).not.toContain('Is that right?')
+    expect(last()!.text).not.toContain('I sent it')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('keeps the change and its limit with the question after a few words of its own', async () => {
+    mind = () => 'The page has a dark background. Make the heading white?'
+    hear('What about the heading on the cover?')
+    await pass(100)
+    expect(last()!.text).toContain('Make the heading white?')
+    mind = after(4_500, () => 'So the heading goes white, but not today. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_100)
+    expect(LOOKS).toContain(devices.pieces.at(-1)?.text)
+    await pass(500)
+    expect(last()!.text).toContain('So the heading goes white, but not today. Is that right?')
+    expect(devices.sends).toEqual([])
+  })
+
   it('an answer asked for in plainer words is not waited for long: what is plain of the first is said', async () => {
     const stalls = never()
     mind = (text, options) => (asked.length === 1 ? after(3_000, () => 'Two specs still fail on the branch. The price page is live.') : stalls)(text, options)
@@ -1231,7 +1560,8 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
       expect(devices.pieces, words).toEqual([])
       expect(devices.missed, words).toBe(missed + 1)
     }
-    // A question that nothing marks as the room's is for the one who has just answered.
+    // Their own is heard after a touch: with no word from the judge nothing else tells it from the room's.
+    talk.line({ touch: 'talk' })
     mind = after(8_000, () => 'I only follow your agents, so I do not know.')
     hear('did the bank call back?')
     await pass(9_000)
@@ -1532,6 +1862,38 @@ describe('it begins to speak with its first sentence', () => {
     expect(asked).toHaveLength(1)
   })
 
+  // What they said to Chief is on the page only once Think took that talk in: before, the model answers, with the talk beside the page.
+  it('from the page only where they told Chief nothing since it took in their talk', async () => {
+    reader.write(site, 'agent', 'The export fails on big files.')
+    const page = `## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    await say('The export works again, I mended it myself.')
+    asked = []
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked).toHaveLength(1)
+    notes.writePage(notes.page(), { told: { [new Book(dir).me]: new Date(Date.now() + 60_000).toISOString() } })
+    asked = []
+    expect((await say('is anything broken?')).text).toMatch(/Site/)
+    expect(asked).toHaveLength(0)
+  })
+
+  // "Nothing is broken" is never from the page alone: the agents' states as they ask, and what was not looked at is said.
+  it('never tells nothing is broken from the page while an agent has failed since, and has the model say what it did not look at', async () => {
+    reader.write(site, 'agent', 'The export works.')
+    const page = `## Site\n- The export works (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('is anything broken?')).text).not.toBe('The model said it.')
+    expect(asked).toHaveLength(0)
+    reader.change(site, { state: 'failed' })
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    for (let n = 0; n < 10; n++) reader.write(reader.add(`Extra ${n}`), 'agent', 'More of the work is done.')
+    await say('is anything broken?')
+    expect(asked.at(-1)).toMatch(/Not looked at yet, though they wrote since: [^]*\. Say that you have not looked at them yet, and never that nothing is wrong\./)
+  })
+
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
     const write = (project: string, points: string[], en?: string, vi?: string, ...more: string[]): void => {
       const at = Date.now()
@@ -1562,6 +1924,32 @@ describe('it begins to speak with its first sentence', () => {
     expect(talk.tongues()).toEqual(['en', 'vi'])
     expect(asked).toEqual([])
     expect([...steps.values()].flatMap((step) => step.code ?? [])).toContain('Billing: something is broken.')
+  })
+
+  // Part 6: nobody hears that all is well while an agent stands otherwise than the page tells; where nothing says otherwise it is fast.
+  it('from the page for the whole picture only while no agent failed or asks that the page does not tell of, in both languages', async () => {
+    const at = Date.now(), page = writeSection('', 'Shop', [`The new menu page is live (${stamp(at)})`], at)
+    if (!page.ok) throw new Error(page.why)
+    notes.writePage(withPassing(page.page, sectionsOf(page.page, at)[0]!, { en: [{ text: 'The shop\'s menu page is live.', at }], vi: [{ text: 'Trang thực đơn của Shop đã lên.', at }] }, at)!)
+    const taken = (): void => notes.writePage(notes.page(), takenIn(reader, notes.page()))
+    taken()
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('How is everything going?')).text).toBe('Nothing waits for you. The shop\'s menu page is live.')
+    expect((await say('Mọi thứ sao rồi?')).text).toMatch(/ Trang thực đơn của Shop đã lên\.$/)
+    expect(asked).toEqual([])
+    reader.change(site, { state: 'failed' })
+    expect((await say('How is everything going?')).text).toBe('Nothing needs you. The model said it.')
+    expect((await say('Mọi thứ sao rồi?')).text).toMatch(/\. The model said it\.$/)
+    reader.change(site, { state: 'idle' })
+    reader.change(docs, { state: 'asking' })
+    expect((await say('How is everything going?')).text).toBe('Nothing needs you. The model said it.')
+    // Its question is open: Chief knows it, and says it with the page.
+    open(docs, 'Publish the guide?')
+    taken()
+    asked = []
+    expect((await say('How is everything going?')).text).toBe('Nothing new since we last spoke. One thing still waits for you.')
+    expect(asked).toEqual([])
   })
 
   it('with how many decisions wait, at once, when they ask for the whole picture', async () => {
@@ -2248,7 +2636,7 @@ describe('for whoever watches', () => {
     await settle()
     expect(story()).toEqual([
       's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
-      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
+      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent to Site!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])
     // All of it is one talk.

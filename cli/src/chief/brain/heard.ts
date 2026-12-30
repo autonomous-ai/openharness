@@ -549,6 +549,11 @@ const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+/** A wish can be about the work without saying who should do it. It is reason to ask, not permission to send. */
+export function wishesForWork(words: string): boolean {
+  const said = plain(words)
+  return SHOULD.test(said) || /(?:^| )ought to /u.test(said)
+}
 const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
 export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
@@ -561,10 +566,16 @@ const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 't�
  */
 export function ordersIt(words: string, names: string[]): boolean {
   if (doubts(words)) return false
-  const isTold = isOrder(words) || parted(words).some(isOrder) || isOrder(orderBehind(words)), said = meant(words)
+  const isTold = isOrder(words) || parted(words).some(isOrder) || isOrder(orderBehind(words)) || asksNamed(words, names), said = meant(words)
   const does = (): boolean => (names.length ? isSaidTo(words, names) : (BEGINS.has(said[0]) && !JOINS.has(said[0])) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `))
   if (!isTold && (isQuestion(words) || !does())) return false
   return tellsWhat(words, names)
+}
+/** "Hỏi Docs khi nào xong", as "ask Docs when it is done". Only of one of [names], and with something to ask: "hỏi vợ đã" is time to think, and
+ *  "hỏi Docs đi" tells nobody what. */
+function asksNamed(words: string, names: string[]): boolean {
+  const its = names.length ? new RegExp(`^(?:(?:em|chief|rồi|ừ|ok|giúp|hãy|nhờ em) )*hỏi (?:con |bên )?(?:${names.map(plain).filter(Boolean).join('|')}) (.+)$`, 'u').exec(plain(words)) : null
+  return its !== null && tellsWhat(its[1]!, names)
 }
 /** Words an answer begins with, and no order does. */
 const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')

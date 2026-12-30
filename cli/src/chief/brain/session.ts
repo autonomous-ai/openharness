@@ -40,6 +40,9 @@ export interface SessionOptions {
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
   holds?: number
+  /** A talk is on: a new conversation has no cache and is slow to its first word, so one that grew past [holds] is replaced only
+   *  once the talk is over (`between`, or the next turn out of a talk). */
+  midway?: () => boolean
   /** How many tokens it may think before it answers; it does not when left out. */
   thinks?: number
   /** What a turn waits for before it is given: nothing, when undefined. */
@@ -104,6 +107,8 @@ export class SessionFailed extends Error {
 export interface Session {
   /** One turn at a time, in the order asked. Rejects with SessionFailed. */
   ask(text: string, options?: AskOptions): Promise<Reply>
+  /** A talk is over: a conversation that grew past what it holds is replaced now. */
+  between?(): void
   close(): Promise<void>
 }
 
@@ -336,7 +341,10 @@ export function openSession(options: SessionOptions): Session {
   }
 
   /** A new conversation in place of this one. */
+  /** It grew past what it holds in the middle of a talk. */
+  let full = false
   const replace = (): void => {
+    full = false
     const old = claude
     claude = null
     if (old) end(old.child)
@@ -465,15 +473,17 @@ export function openSession(options: SessionOptions): Session {
         : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held${reported}`)
       done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })
     }
-    if (tokens > holds || failures >= FAILURES || result.terminal_reason === 'prompt_too_long') {
+    if (failures >= FAILURES || result.terminal_reason === 'prompt_too_long') {
       failures = 0
       replace()
-    }
+    } else if (tokens > holds) full = true
+    if (full && !options.midway?.()) replace()
     next()
   }
 
   const next = (): void => {
     if (turn || closed || !waiting.length) return
+    if (full && !options.midway?.()) replace()
     const wait = options.waits?.()
     if (wait) return void wait.then(next)
     const asked = waiting.shift()!
@@ -515,6 +525,7 @@ export function openSession(options: SessionOptions): Session {
   start()
 
   return {
+    between() { if (full && !turn && !closed) replace() },
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {

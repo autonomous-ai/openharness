@@ -290,7 +290,7 @@ export class ChiefDesk {
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
     if (this.outSince !== undefined) this.tell({ out: this.outSince })
-    else for (const pro of this.pros) void pro.ready()
+    else for (const pro of this.pros) { pro.awaits(); void pro.ready() }
   }
 
   /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
@@ -359,8 +359,13 @@ export class ChiefDesk {
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
    *  nothing is said of it. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) pro.leaves('lost')
+    if (this.deps.quiet.isQuiet()) this.ends()
     this.changed()
+  }
+
+  /** Another app took the computer's microphone, or it is to be quiet: the talk that is on is over, in the middle of a word. */
+  ends(): void {
+    for (const pro of this.pros) pro.leaves('lost')
   }
 
 
@@ -494,6 +499,9 @@ export class ChiefPro {
     this.updates(false)
     this.say({ id: ownId(), text: ownSaid('back', this.port.lang()) }, { isAside: false })
   }
+
+  /** They may tap it next: Chief was not there yet as this Pro was plugged in. */
+  awaits(): void { this.port.listens() }
 
   updates(is: boolean): void {
     if (this.isUpdating === is) return

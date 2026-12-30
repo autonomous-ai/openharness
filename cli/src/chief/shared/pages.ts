@@ -44,8 +44,8 @@ export function written(here: Page | null, text: string, marks: PageMarks, me: s
     at.push([name, isNew ? both(had, { [me]: w }) : had])
     if (!isNew && next.has(name) && was.apart?.includes(name)) apart.push(name)
   }
-  const { read = was.read, of = was.of } = marks
-  return { w, text, ...(read && { read }), ...(of && { of }), at: kept(at, now, next), ...(apart.length && { apart }) }
+  const { read = was.read, of = was.of, told = was.told } = marks
+  return { w, text, ...(read && { read }), ...(of && { of }), ...(told && { told }), at: kept(at, now, next), ...(apart.length && { apart }) }
 }
 
 /** The points of two forms, the newest first, and one that both have once, with its later time. */
@@ -85,14 +85,15 @@ export function joinedPage(here: Page, there: Page, now: number): Page {
   const text = fitted(sections, now), next = byName({ w: newer.w, text }, now)
   const read = Object.fromEntries([...Object.entries(older.read ?? {}), ...Object.entries(newer.read ?? {})].map(([agent, n]) => [agent, Math.max(n, own(older.read, agent) ?? 0)]))
   const of = Object.fromEntries([...new Set([...Object.keys(newer.of ?? {}), ...Object.keys(older.of ?? {})])].map((name) => [name, [...new Set([...own(newer.of, name) ?? [], ...own(older.of, name) ?? []])].slice(0, AGENTS)]))
+  const told = Object.fromEntries([...Object.entries(older.told ?? {}), ...Object.entries(newer.told ?? {})].map(([on, t]) => [on, [t, own(older.told, on) ?? ''].reduce((a, b) => (a > b ? a : b))]))
   const stay = [...apart].filter((name) => next.has(name)).sort()
   const joined: Page = {
-    w: newer.w, text, ...((newer.read ?? older.read) && { read }), ...((newer.of ?? older.of) && { of }), at: kept(at, now, next), ...(stay.length && { apart: stay }),
+    w: newer.w, text, ...((newer.read ?? older.read) && { read }), ...((newer.of ?? older.of) && { of }), ...((newer.told ?? older.told) && { told }), at: kept(at, now, next), ...(stay.length && { apart: stay }),
   }
   // The order in which two projects of the same minute stand is no other page.
   const isAs = (page: Page): boolean => {
     const has = byName(page, now)
-    return same(byText(joined, now), byText(page, now)) && same(joined.read, page.read) && same(joined.of, page.of) && same(joined.apart, page.apart)
+    return same(byText(joined, now), byText(page, now)) && same(joined.read, page.read) && same(joined.of, page.of) && same(joined.told, page.told) && same(joined.apart, page.apart)
       && Object.entries(joined.at!).every(([name, its]) => same(its, writtenOf(page, name, has.has(name))))
   }
   return isAs(newer) ? newer : isAs(older) ? older : joined

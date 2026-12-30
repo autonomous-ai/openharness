@@ -243,6 +243,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
     expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    // A call comes in while the Pro listens: the talk is over at once.
+    const again = world.pro.heard.length, sent = world.allGiven(site).length
+    await world.daemon.microphone(true)
+    try { await until('the talk to be over', () => world.pro.talk ? null : world.pro.talks.at(-1)!.over, 5_000, 20) } finally { await world.daemon.microphone(false) }
+    expect([world.pro.talks.at(-1)!.over, world.allGiven(site).length]).toEqual(['elsewhere', sent])
+    expect((await world.pro.says(again, 120_000, 'what the call cut off')).text).toBe(brought.text)
     world.tell('Not now')
     await world.given(site, 'Not now')
     await world.pro.light(0)

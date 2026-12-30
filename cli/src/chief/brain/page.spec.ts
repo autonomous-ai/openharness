@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, projects, sectionsOf, stamp, writeSection } from './page.js'
+import { bare, freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, projects, sectionsOf, stamp, writeSection } from './page.js'
 
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const HOUR = 60 * 60_000
@@ -46,12 +46,45 @@ describe('the page', () => {
     expect(freshPage(old, now)).toBe('## Coral\n- New (29 Dec 14:30)\n')
   })
 
-  it('keeps to its size by leaving out what moved longest ago', () => {
+  it('keeps the oldest project by name and one sentence when the page is full', () => {
     let text = ''
-    for (let i = 0; i < 40; i++) text = written(text, `Project ${i}`, page(now - (40 - i) * 60_000, 'word '.repeat(40).trim()), now)
+    for (let i = 0; i < 40; i++) text = written(text, `Project ${i}`, page(now - (40 - i) * 60_000, 'The guide is ready. ' + 'word '.repeat(36).trim()), now)
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(PAGE_BYTES)
     expect(projects(text)[0]).toBe('Project 39')
-    expect(projects(text)).not.toContain('Project 0')
+    expect(projects(text)).toHaveLength(40)
+    expect(sectionsOf(text, now).at(-1)).toMatchObject({ project: 'Project 0', lines: ['- The guide is ready. (' + stamp(now - 40 * 60_000) + ')'] })
+  })
+
+  it('keeps a dated line even when every project has only one long sentence', () => {
+    let text = ''
+    for (let i = 0; i < 30; i++) {
+      const at = now - (30 - i) * 60_000
+      text = written(text, 'Cửa hàng ' + i, page(at, 'Đã giao hàng ' + 'cho khách ở phố cổ '.repeat(10).trim()), now)
+    }
+    const all = sectionsOf(text, now)
+    expect(all).toHaveLength(30)
+    expect(all.every(s => s.lines.length === 1 && lineTime(s.lines[0]!, now) !== undefined)).toBe(true)
+    expect(Buffer.byteLength(freshPage(text, now))).toBeLessThanOrEqual(PAGE_BYTES)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(PAGE_MOST)
+    expect(freshPage(text, now)).toBe(text)
+  })
+
+  it('keeps the problem and its original day when a project loses a longer line', () => {
+    const at = now - 96 * HOUR
+    let text = written('', 'Payments', page(at, 'The cart is broken. ' + 'word '.repeat(35).trim()), now)
+    for (let i = 0; i < 40; i++) text = written(text, 'Project ' + i, page(now, 'Stuck: the login fails. ' + 'word '.repeat(36).trim()), now)
+    expect(text).toContain('## Payments\n- The cart is broken. (' + stamp(at) + ')')
+    expect(projects(text)).toHaveLength(41)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(PAGE_BYTES)
+  })
+
+  it('fits long names and keeps the warning at the end of a line', () => {
+    const at = now - 96 * HOUR
+    const lines = Array.from({ length: 30 }, (_, i) => '## ' + 'ộ'.repeat(58) + i + '\n- ' + page(at, 'Khách hàng ' + 'ở phố cổ '.repeat(18) + 'bị lỗi'))
+    const text = freshPage(lines.join('\n\n'), now)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(PAGE_BYTES)
+    expect(projects(text)).toHaveLength(30)
+    expect(sectionsOf(text, now).every(s => s.lines[0]!.includes('bị lỗi') && lineTime(s.lines[0]!, now) === at)).toBe(true)
   })
 
   it('keeps the stalled and waiting work past three days, until Think replaces it', () => {
@@ -112,7 +145,11 @@ describe('what leaves the page', () => {
     let full = ''
     for (let i = 0; i < 8; i++) full = written(full, `Project ${i}`, page(at(8 - i), ...Array.from({ length: 6 }, (_, n) => `${n} ${'long '.repeat(40)}`)), now)
     const more = written(full, 'Another', page(now, ...Array.from({ length: 6 }, (_, n) => `${n} ${'long '.repeat(40)}`)), now)
-    expect(new Set(left(full, more).map((line) => line.split(':')[0]))).toEqual(new Set([projects(full).at(-1)]))
+    expect(projects(more)).toEqual(['Another', ...projects(full)])
+    const remaining = new Map(sectionsOf(more, now).map(s => [s.project, s.lines]))
+    const removed = sectionsOf(full, now).flatMap(s => s.lines.filter(line => !remaining.get(s.project)?.includes(line)).map(line => s.project + ': ' + bare(line)))
+    expect(removed.length).toBeGreaterThan(0)
+    expect(left(full, more)).toEqual(removed)
   })
 
   it('has the time of its fact with its year, and nothing of what is said aloud', () => {

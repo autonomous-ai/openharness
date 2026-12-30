@@ -58,7 +58,7 @@ import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.j
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
-import { agentPlace, appDisplayName } from './hosts/hostDetect.js'
+import { agentPlace, agentPlaceName, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
@@ -945,6 +945,13 @@ export class DaemonCableHost implements CableHost {
    *  dial's tab. Not isOutside, which a tap and a swipe ask of the machine list's copy alone. */
   runsOutside(agentId: string): boolean {
     return this.outside(agentId) !== undefined
+  }
+
+  /** What Chief says of an agent in another app that asks there: only its app can answer it. A queue or a mod took the words in
+   *  that state too, as its next prompt, and the question stayed open. */
+  asksOutside(agentId: string): string | undefined {
+    const agent = this.outside(agentId)
+    return agent?.state === 'needs-you' ? `${agent.name} in ${agentPlaceName(agent)} needs you. Open it to answer.` : undefined
   }
 
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {

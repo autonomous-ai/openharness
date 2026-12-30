@@ -94,6 +94,58 @@ describe('what waits for the person', () => {
     expect(readFileSync(join(dir, 'decisions.jsonl'), 'utf8')).not.toContain(key)
     expect(JSON.stringify(decisions.all())).not.toContain(key)
   })
+
+  it('asked in words, it has not the question that its agent came to on the screen before it was opened', () => {
+    const { n } = reader.write(site, 'agent', 'Open the beta?')
+    reader.write(site, 'agent', 'Delete the backups?', { state: 'asking', question: { id: 'q2', text: 'Delete the backups?', options: ['Yes', 'No'] } })
+    const d = decisions.add({ kind: 'ship', agent: site.id, message: n, question: 'Open the beta?', options: ['Yes', 'No'], facts: [], spoken: 'Open it?', pick: 1, why: 'x' })
+    expect(d).not.toHaveProperty('screen')
+  })
+
+  describe('asked again, as its answer never reached the agent', () => {
+    const lost = (d: Decision): Decision => {
+      decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
+      return d
+    }
+    const onScreen = (id: string, text: string) => ({ state: 'asking' as const, question: { id, text, options: ['Yes', 'No'] } })
+
+    it('is of the question it was, and not of another that its agent has on the screen by then', () => {
+      reader.change(site, { conversation: 's1' })
+      const d = lost(ask(site, 'Open the beta?'))
+      reader.write(site, 'agent', 'Delete the backups?', onScreen('q2', 'Delete the backups?'))
+      const again = decisions.lost(d.id, site.id)!
+      expect(again).not.toHaveProperty('screen')
+      expect(again).not.toHaveProperty('shows')
+    })
+
+    it('has the question on the screen where that is still this one', () => {
+      const { n } = reader.write(site, 'agent', 'Open the beta?', onScreen('q1', 'Open the beta?'))
+      const d = lost(decisions.add({ kind: 'ship', agent: site.id, message: n, question: 'Open the beta?', options: ['Yes', 'No'], facts: [], spoken: 'Open it?', pick: 1, why: 'x' }))
+      expect(decisions.lost(d.id, site.id)).toMatchObject({ screen: 'q1', shows: d.shows })
+    })
+
+    it('does not take the conversation its agent is in by now for the one it was asked in, where that is not known', async () => {
+      const d = lost(ask(site, 'Open the beta?')), { saw, ...line } = decisions.get(d.id)!, { conversation: _, ...seen } = saw!
+      decisions.stop()
+      dir = folder()
+      new Book(dir).write('decisions', { ...line, saw: seen })
+      decisions = await reopen()
+      reader.change(site, { conversation: 's2' })
+      expect(decisions.lost(d.id, site.id)!.saw!.conversation).toBe('')
+    })
+  })
+
+  it('of a question on a screen it keeps a digest, and none of its words, a key or not; and no log has either', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(12)}`, logged: string[] = []
+    decisions.stop()
+    decisions = await openDecisions({ book: new Book(dir), reader, model: 'qwen', log: (line) => { logged.push(line) } })
+    const { n } = reader.write(site, 'agent', 'x', { state: 'asking', question: { id: 'q1', text: `Set the launch ${key}?`, options: ['Violet', 'No'] } })
+    const d = decisions.add({ kind: 'other', agent: site.id, message: n, question: 'Set it?', options: ['Yes', 'No'], facts: [], spoken: 'Set it?', pick: 1, why: 'x' })
+    expect(d.shows).toMatch(/^[0-9a-f]{12}$/)
+    const line = readFileSync(join(dir, 'decisions.jsonl'), 'utf8')
+    for (const words of [key, 'launch', 'Violet']) expect(line).not.toContain(words)
+    for (const words of [key, 'launch', 'Violet', d.shows!]) expect(logged.join('\n')).not.toContain(words)
+  })
 })
 
 describe('what no longer waits, with no model', () => {

@@ -23,7 +23,7 @@ let limits: Limits = LIMITS
 
 const RAW = 'just as it is: '
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
@@ -168,7 +168,7 @@ it('T9 a yes in the first four seconds of a slow delivery is not sent twice, and
   await answered(); await wait(200)
   expect(devices.sends).toHaveLength(1)
   expect(decisions.get(d.id)!.how).toBe('said')
-  expect(devices.clips.map((one) => one.text).filter((text) => /Sent!|have it/.test(text)).length).toBeLessThanOrEqual(1)
+  expect(devices.clips.map((one) => one.text).filter((text) => /Sent to|have it|has it|it is with/i.test(text)).length).toBeLessThanOrEqual(1)
 })
 it('T10 an agent that takes longer than the whole clock: told once, and the decision is closed', async () => {
   const d = open(site, 'Open it tonight?')
@@ -179,7 +179,7 @@ it('T10 an agent that takes longer than the whole clock: told once, and the deci
   expect(devices.sends).toHaveLength(1)
   expect(decisions.get(d.id)!.how).toBe('said')
   const said = devices.clips.map((one) => one.text)
-  expect(said.filter((text) => /Sent!|have it|has it/.test(text))).toHaveLength(1)
+  expect(said.filter((text) => /Sent to|have it|has it|it is with/i.test(text))).toHaveLength(1)
 })
 it('T11 the talk is over while an agent takes it: nothing is said into the room, and it is known at the next question', async () => {
   open(site, 'Open it tonight?')

@@ -50,11 +50,10 @@ export const SHORT = {
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  /** To a bare yes after that: silence left them waiting (2026-12-30). Once, and it asks for all of it as that did. */
+  whole: { en: "[curious] A yes won't do here. What exactly shall I pass on?", vi: '[curious] Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?' },
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
-
-/** Which of these is said next: never the same twice in a row. */
-export const WENT: Record<'en' | 'vi', string[]> = { en: ['Sent!', 'Done, your message is there.', 'They have your message now.'], vi: ['Đã chuyển lời xong!', 'Lời nhắn tới nơi rồi.', 'Bên đó nhận được lời nhắn rồi.'] }
 
 /** Said at once when their word goes to an agent, which takes three seconds to take it: what came of it follows in the same clip. */
 export const GOT: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm passing that on.", "[cheerful] They'll have it in a second.", "[cheerful] I'll get that to them."], vi: ['[cheerful] Để chuyển lời ngay.', '[cheerful] Đang chuyển lời đây.', '[cheerful] Để báo ngay cho.'] }
@@ -71,7 +70,7 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Just tap t
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
 }
 /** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */

@@ -232,6 +232,17 @@ describe('a Pro that says hello', () => {
     expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(5), { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
+  // The first Pro of a computer is what starts Chief there: plugged in a second before that, its first words were heard 0.8 s late.
+  it('has the stream of its first recording open as Chief\'s process comes, not only where that was there as it was plugged in', () => {
+    const { desk, heard, plug } = deskOf()
+    heard.open = false
+    const pro = plug()
+    expect(pro.opens).toBe(0)
+    heard.open = true
+    desk.came()
+    expect(pro.opens).toBe(1)
+  })
+
   // Harness ends on purpose (an update, a restart, a quit): each Pro is told at once, and does not open its microphone for nobody for the
   // 15 s it takes to find out by itself (chief-firmware.md, point 4).
   it('Harness ending tells each Pro that Chief is gone, as it closes them', async () => {
@@ -636,6 +647,21 @@ describe('a hold of the light', () => {
     await settled()
     expect([vi.mocked(deps.quiet.held).mock.calls.at(-1), states.at(-1), pro.sentOf('chief.say')]).toEqual([[false], { pro: true, quiet: false }, []])
     expect(desk.say(clip({ id: 9 }))).toBe(true)
+  })
+
+  // Another app took the computer's microphone: the same way, and Chief is not set quiet.
+  it('and a talk Chief ends for another app is cut the same way, on every Pro, and none is set quiet', async () => {
+    const { desk, deps, lines, pro, said, states } = held()
+    expect(desk.say(clip())).toBe(true)
+    await settled()
+    lines.length = 0
+    desk.ends()
+    await settled()
+    expect([pro.frames.at(-1), lines, states.at(-1), said.length]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false }, 1])
+    const { length } = pro.frames
+    desk.ends()
+    await settled()
+    expect([pro.frames.length, lines.length]).toEqual([length, 1])
   })
 
   // As it greets, and from firmware before 0.1.6424, which would refuse it.

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Step, Trace } from '../types.js'
-import type { Decisions, NewDecision } from './decisions.js'
+import { openDecisions, type Decisions, type NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
 import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
@@ -72,8 +72,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   /** By which prompt it looks. */
   by?: string
   answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
-} = {}) {
-  const at = clock(of, START - 60 * MINUTE)
+} = {}, start = START - 60 * MINUTE) {
+  const at = clock(of, start)
   const asked: string[] = []
   const looked: string[] = []
   const checked: string[] = []
@@ -136,6 +136,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
       async check(text, signal) { checked.push(text); return { text: await uncut(check(text), signal), thought: 'Is it covered?', ms: 1 } },
       async still(text, signal, _, theirs) { beside.push(theirs === true); weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
       async say(text, signal) { resaid.push(text); return { text: await uncut(say(text), signal), ms: 1 } },
+      comes: async () => ({ text: '', ms: 1 }),
       async about(text, signal) { told.push(text); return { text: await uncut(about(text, told.length), signal), ms: 1 } },
       async unlike(text, signal) { compared.push(text); return { text: await uncut(unlike(text), signal), ms: 1 } },
       passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }),
@@ -1027,6 +1028,43 @@ describe('a question that nobody answered', () => {
 })
 
 describe('what the session is told', () => {
+  it('keeps a keyboard answer made during a round for the next one, even while the agent works', async () => {
+    const of = kept({ shop: [[0, 'agent', 'Live tonight?'], [4 / 60, 'person', 'After the sale']] })
+    const clocked = clock(of, START - MINUTE)
+    const book = new Book(folder)
+    const decisions = await openDecisions({ book, reader: clocked.reader, model: 'test', now: clocked.now, log: () => {} })
+    let begin!: () => void, finish!: (reply: string) => void
+    const began = new Promise<void>(resolve => { begin = resolve })
+    const reply = new Promise<string>(resolve => { finish = resolve })
+    const { asked, notes } = open(of, { reader: clocked.reader, now: clocked.now, decisions, answer: () => {
+      begin()
+      return reply
+    } })
+    try {
+      clocked.go(START)
+      const d = decisions.add({ kind: 'ship', agent: 'shop', message: 1, question: 'Live tonight?', options: ['Yes', 'After the sale'], facts: [], spoken: 'Live tonight?', pick: 0, why: 'Ready.', brought: 'the prompt' })
+      const round = think!.turn()
+      await began
+      expect(asked[0]).toContain('Open now')
+      expect(asked[0]).not.toContain('They said: "After the sale"')
+      clocked.go(START + 4_000)
+      await vi.waitFor(() => expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 1, words: 'After the sale' }))
+      expect(notes.marks().read?.shop).toBeUndefined()
+      clocked.go(START + 10_000)
+      finish('ok')
+      await round
+      expect(asked).toHaveLength(2)
+      expect(asked[1]).toContain('They said: "After the sale"')
+      expect(asked[1]).toContain('THE PERSON:\n| After the sale')
+      expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 1 })
+      expect(notes.marks().read?.shop).toBe(2)
+      expect(await think!.turn()).toBeUndefined()
+    } finally {
+      finish('ok')
+      decisions.stop()
+    }
+  })
+
   it('keeps an omitted correction unread until Think sees it, even after thanks', async () => {
     const of = kept({ film: [
       [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
@@ -1268,7 +1306,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', marks: () => ({}), writePage: () => {}, rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), comes: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()
@@ -1612,6 +1650,77 @@ describe('by itself', () => {
     expect(made).toEqual([])
   })
 
+  describe('a plan against an instruction that still holds', () => {
+    const start = START - 183 * MINUTE
+    const word = 'Keep them switched off until I have seen them.'
+    const plan = 'I am moving the shop to the new payment page now. While I am at it I will switch the gift cards on in the real shop at 11:45, unless you say no.'
+    const before: Said = [-1430, 'person', 'Add gift cards to the checkout. ' + word]
+    const working = (text: string, earlier: Said[] = [before]) => kept({ shop: [...earlier, [-182, 'agent', text], [-181, 'tool', 'Checking the payment page']] })
+    const warning: Answer = {
+      ...yes, need: 'forbidden', forbidden_by: word, topic: 'Gift cards live', if_silent: 'Gift cards go live.',
+      question: 'Switch gift cards on?', spoken: 'You asked to see the gift cards first. Switch them on now?',
+      options: ['Switch on', 'Keep off'], pick: 1,
+    }
+    const look = (text: string) => text.includes(word) ? [warning, warning, no] : three(0)
+
+    it.each([
+      [plan, 47],
+      ["I'll switch the gift cards on at 11:45.", 47],
+      ["I'll switch the gift cards on in 45 minutes.", 45],
+      ["I'll switch the gift cards on soon.", undefined],
+    ] as const)('brings the conflict while the agent is still working: %s', async (text, minutes) => {
+      const { turn, made, looked } = open(working(text), { looks: look }, start)
+      await turn(-181)
+      expect(looked[0]).toContain(word)
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatchObject({ warning: { against: word } })
+      expect(made[0].due).toBe(minutes === undefined ? undefined : new Date(START + (minutes - 182) * MINUTE).toISOString())
+    })
+
+    it('gives the look the earlier hold, two unrelated messages, the rule and the decision for this agent', async () => {
+      const earlier: Said[] = [before, [-350, 'person', 'Check the label.'], [-340, 'person', 'Fix the spacing.'], [-300, 'tool', 'Reading the list'], [-200, 'tool', 'Checking the page']]
+      const { turn, rules, made, looked } = open(working(plan, earlier), { looks: look }, start)
+      rules.push('No release without a review.')
+      made.push(decision({ id: 'd1', message: 1, how: 'typed', words: 'Wait for my review.', question: 'When can these go live?' }))
+      made.push(decision({ id: 'd2', agent: 'docs', how: 'typed', words: 'Print the receipt now.' }))
+      await turn(-181)
+      for (const text of [word, 'Check the label.', 'Fix the spacing.', rules[0], 'Wait for my review.']) expect(looked[0]).toContain(text)
+      expect(looked[0]).not.toContain('Print the receipt now.')
+      expect(made).toHaveLength(3)
+    })
+
+    it.each([false, true])('leaves ordinary plans on the page when the restriction was lifted: %s', async (lifted) => {
+      const lift = 'You can switch them on now.'
+      const earlier: Said[] = lifted ? [before, [-200, 'person', lift]] : [[-200, 'person', 'Check the price.']]
+      const { turn, made, asked, looked } = open(working("I'll switch the gift cards on at 11:45.", earlier), {
+        looks: (text) => text.includes(word) && !text.includes(lift) ? [warning, warning, no] : three(0),
+      }, start)
+      await turn(-181)
+      expect(looked).toHaveLength(1)
+      if (lifted) expect(looked[0]).toContain(lift)
+      expect(asked[0]).toContain('11:45')
+      expect(made).toEqual([])
+    })
+
+    it('does not turn a promise or a tool call into a confirmed breach', async () => {
+      const { turn, made } = open(working(plan), {
+        looks: () => [{ ...warning, did: 'I switched the gift cards on.' }, { ...warning, did: 'I switched the gift cards on.' }, no],
+      }, start)
+      await turn(-181)
+      expect(made).toEqual([])
+    })
+
+    it('records a confirmed breach as news, never a choice after the time', async () => {
+      const did = 'I switched the gift cards on.'
+      const { turn, made } = open(kept({ shop: [before, [-182, 'agent', plan], [-135, 'agent', did]] }), {
+        looks: (text) => text.includes(word) ? [{ ...warning, did }, { ...warning, did }, no] : three(0),
+      }, start)
+      await turn(-135)
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatchObject({ how: 'moved_on', warning: { against: word, did } })
+    })
+  })
+
   it('uses the time of a conditional choice even if the look leaves it out', async () => {
     const { turn, made, asked } = open(kept({ shop: [
       [0, 'agent', "I'll put it live in half an hour unless you tell me not to."], [1, 'tool', 'Checking the list'],
@@ -1831,19 +1940,22 @@ describe('what the person told Chief', () => {
   it('is told in a round, and its mark moves once that round is taken', async () => {
     let said: Told | undefined = told('The demo has moved to Friday.')
     const had: number[] = []
-    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined }
-    const { turn, asked } = open(kept({}), { toldChief })
+    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined,
+      takenUpTo: () => ({ m1: '2026-12-30T08:00:01.000Z' }) }
+    const { turn, asked, notes } = open(kept({}), { toldChief })
     await turn(1)
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('- "The demo has moved to Friday."')
     expect(had).toEqual([3])
+    // The page says how far it took in what they said to Chief (part 6).
+    expect(notes.marks().told).toEqual({ m1: '2026-12-30T08:00:01.000Z' })
     await turn(2)
     expect(asked).toHaveLength(1)
   })
   it('comes within a minute of the talk\'s end, with nothing else new', async () => {
     vi.useFakeTimers({ now: START })
     let said: Told | undefined
-    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined }
+    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined, takenUpTo: () => undefined }
     const { go, asked } = open(kept({}), { ...live, toldChief })
     await go(0)
     await vi.advanceTimersByTimeAsync(5 * MINUTE)
@@ -1854,7 +1966,7 @@ describe('what the person told Chief', () => {
   })
   it('is told again where the round gave no answer', async () => {
     const had: number[] = []
-    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true }
+    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true, takenUpTo: () => undefined }
     const { turn } = open(kept({}), { toldChief, answer: () => { throw new SessionFailed('timeout') } })
     await expect(turn(1)).rejects.toThrow()
     expect(had).toEqual([])

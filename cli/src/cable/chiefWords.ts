@@ -1,0 +1,38 @@
+/**
+ * The person's words as a new prompt of an agent on this computer, once they may go (chiefAnswer.ts), and what became of them.
+ */
+import type { SendOutcome } from './cableSession.js'
+import type { Send } from './chiefAnswer.js'
+import { paneReason, REASONS, type Became } from './chiefSend.js'
+import { TYPED_MID_TURN, type PaneEnd } from './paneDelivery.js'
+
+export interface ChiefWordsDeps {
+  /** To another app's agent, by its source, which answers once they are typed, held or refused, and tells what came of held ones by [ended].
+   *  Undefined for any other agent. */
+  outside(agentId: string, text: string, ended: (end: { ok: boolean; reason?: string }) => void): SendOutcome | Promise<SendOutcome> | undefined
+  /** What an app made of words it held. */
+  ended(id: string, end: { ok: boolean; reason?: string }): void
+  /** To a Harness agent running in a pane, by the core's delivery. Undefined for any other. */
+  pane(agentId: string, text: string): Promise<{ end: PaneEnd; reason?: string }> | undefined
+  /** To any other: one in the cloud, or why there is none. */
+  elsewhere(agentId: string, text: string): Promise<Became>
+}
+
+export function createChiefWords(deps: ChiefWordsDeps): (send: Send) => Promise<Became> {
+  return async ({ id, agentId, text }) => {
+    const outside = deps.outside(agentId, text, (end) => deps.ended(id, end))
+    if (outside) {
+      const sent = await outside
+      if (!sent.ok) return { ok: false, reason: sent.message ?? sent.reason ?? REASONS.refused }
+      return sent.queued ? { ok: true, held: true, follow: 'held' } : { ok: true, held: false }
+    }
+    const pane = deps.pane(agentId, text)
+    if (!pane) return deps.elsewhere(agentId, text)
+    const { end, reason } = await pane
+    if (end === 'refused') return { ok: false, reason: paneReason(reason) }
+    if (end === 'unknown') return { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }
+    if (end === 'queued') return { ok: true, held: true, follow: 'held' }
+    // In its box, for when its turn lets it read them: an engine that ends before that never does.
+    return { ok: true, held: false, ...(reason === TYPED_MID_TURN && { follow: 'taken' }) }
+  }
+}

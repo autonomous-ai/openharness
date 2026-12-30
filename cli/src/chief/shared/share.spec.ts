@@ -10,7 +10,7 @@ import { openNotes } from '../brain/notes.js'
 import { stamp } from '../brain/page.js'
 import { Book, none, TALK_DAYS } from './book.js'
 import { chosenOf, OWN_FILE, readOwn } from './ownModel.js'
-import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
+import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -84,6 +84,8 @@ class Computer {
   async restart(): Promise<void> { this.share.stop(); this.share = this.start(); await this.plug() }
   /** Whether a talk is on at another computer, as its Chief was last told. */
   get talks(): boolean | undefined { return this.told.findLast((line): line is { talks: boolean } => 'talks' in line)?.talks }
+  /** Whether a Pro is plugged in at any of the computers, as its Chief was last told. */
+  get plugged(): boolean | undefined { return this.told.findLast((line): line is { plugged: boolean } => 'plugged' in line)?.plugged }
   get thinks(): boolean | undefined { return this.told.findLast((line): line is { thinks: boolean } => 'thinks' in line)?.thinks }
 }
 
@@ -468,7 +470,7 @@ describe('the one that thinks', () => {
     desk.share.proCame(); desk.run()
     await quiet()
     // What came into its files while it opened them is told of first.
-    expect(desk.told).toEqual([{ shared: true }, { talks: false }, { thinks: true }])
+    expect(desk.told).toEqual([{ shared: true }, { talks: false }, { plugged: true }, { thinks: true }])
   })
 
   it('is the one whose Pro came last, from where the one before had thought to, and back again', async () => {
@@ -792,6 +794,48 @@ describe('where they are', () => {
   })
 })
 
+describe('a Pro that is plugged in', () => {
+  it('is known to the Chief of every computer, wherever it is, and so is that the last one went', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    laptop.share.proWent()
+    await quiet()
+    // The one that thinks has no Pro of its own any more: there is still one at the desk.
+    expect([laptop.thinks, desk.plugged, laptop.plugged]).toEqual([true, true, true])
+    desk.share.proWent()
+    await quiet()
+    expect([desk.plugged, laptop.plugged]).toEqual([false, false])
+    desk.share.proCame()
+    await quiet()
+    expect([desk.plugged, laptop.plugged]).toEqual([true, true])
+  })
+
+  it('counts no more once its computer is out of reach, and Chief is told only as it changes', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await laptop.plug()
+    laptop.share.proWent()
+    await quiet()
+    desk.isOn = false
+    laptop.share.gone('desk')
+    await pass(10 * 60_000)
+    expect(laptop.told.filter((line) => 'plugged' in line)).toEqual([{ plugged: true }, { plugged: false }])
+  })
+
+  it('is told to a Chief that starts while none is', async () => {
+    const desk = new Computer('desk')
+    await desk.plug()
+    desk.share.proWent()
+    desk.share.chiefWent()
+    desk.told.length = 0
+    desk.run()
+    await quiet()
+    expect(desk.plugged).toBe(false)
+  })
+})
+
 describe('a talk', () => {
   let desk: Computer, laptop: Computer
   beforeEach(async () => {
@@ -904,29 +948,12 @@ describe('a decision', () => {
   it('is answered on one computer, and the other is told and gives none of its own', async () => {
     const { desk, laptop } = await two()
     expect(await desk.share.take('d1-aaa')).toBe(true)
+    await pass(0)
     expect(laptop.told.at(-1)).toEqual({ taken: 'd1-aaa' })
     expect(await laptop.share.take('d1-aaa')).toBe(false)
     expect(await laptop.share.take('d2-aaa')).toBe(true)
     // The same again from where it was answered: a turn that is asked twice.
     expect(await desk.share.take('d1-aaa')).toBe(true)
-  })
-
-  it('answered on both in the same moment goes from one, however far apart their clocks are', async () => {
-    for (const skew of [0, 5_000, -5_000]) {
-      const { desk, laptop } = await two()
-      laptop.skew = skew
-      const both = await Promise.all([desk.share.take('d1-aaa'), laptop.share.take('d1-aaa')])
-      expect(both.filter(Boolean)).toHaveLength(1)
-      net = []
-    }
-  })
-
-  it('stays answered for a computer whose clock is behind, and that has not had the line', async () => {
-    const { desk, laptop } = await two()
-    laptop.skew = -60_000
-    expect(await desk.share.take('d1-aaa')).toBe(true)
-    ;(laptop.share as unknown as { taken: Map<string, unknown> }).taken.clear()
-    expect(await laptop.share.take('d1-aaa')).toBe(false)
   })
 
   it('may be answered anywhere again when the words did not arrive, and not when they did', async () => {
@@ -941,15 +968,15 @@ describe('a decision', () => {
     expect(await desk.share.take('d2-aaa')).toBe(false)
   })
 
-  it('is not held up by a computer that is not there, and is free again when the one that took it says nothing', async () => {
+  it('waits for no other computer, and is free again when the one that took it says nothing', async () => {
     const { desk, laptop } = await two()
     cut.add('desklaptop')
-    const from = Date.now(), taking = desk.share.take('d1-aaa')
-    await vi.advanceTimersByTimeAsync(TAKE_MS)
-    expect(await taking).toBe(true)
-    expect(Date.now() - from).toBe(TAKE_MS)
+    const from = Date.now()
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(Date.now()).toBe(from)
     cut.clear()
     await laptop.share.take('d3-aaa')
+    await pass(0)
     laptop.isOn = false
     expect(await desk.share.take('d3-aaa')).toBe(false)
     await pass(TAKEN_MS)
@@ -995,6 +1022,7 @@ describe('forget', () => {
     await quiet(); await pass(AGAIN_MS)
     for (const one of net) expect(one.all).not.toContain('SECRET')
     expect([desk, laptop].map(({ talk }) => talk)).toEqual([[], []])
+    expect([...new Set(mini.untils)]).toEqual([w])
     // Life goes on.
     desk.write('new')
     await pass(SOON_MS)

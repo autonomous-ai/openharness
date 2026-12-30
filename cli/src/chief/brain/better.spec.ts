@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(() => { stop.abort(); decisions.stop() })
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const later = <T>(ms: number, value: T): Promise<T> => new Promise((done) => setTimeout(done, ms, value))
-const never: Asking = { say: () => later(0, { text: '', ms: 1 }), about: () => later(0, { text: '', ms: 1 }) } as unknown as Asking
+const never: Asking = { say: () => later(0, { text: '', ms: 1 }), about: () => later(0, { text: '', ms: 1 }), comes: () => later(0, { text: '', ms: 1 }) } as unknown as Asking
 
 /** The look picked blue. What each of the others says; undefined: there is none, null: it was asked and gave none. */
 const picks = async ({ proposed, own, recalled, answersAt, ownIn = 5 }: { proposed?: number | null; own?: OwnPick | null; recalled?: Better | null; answersAt?: number; ownIn?: number }): Promise<{ d: Decision; code: string[]; title?: string; told: Array<number | undefined> }> => {
@@ -91,4 +91,34 @@ it('it is there before recalling is, for who answers at once, and nothing change
   expect(quick.d).not.toHaveProperty('recalled')
   const first = await picks({ own: { pick: 1, sure: 0.7 }, recalled: RECALLED(1), answersAt: 0 })
   expect(first.d).toMatchObject({ pick: 0, by: 'the-model', why: 'Blue is brighter.', call: 1 })
+})
+
+// What comes of it (comes.ts) is written behind the question, so that the read-back waits for nothing.
+const GUIDE = 'The guide is finished. Once it is published, anyone can read it. Shall I publish it?'
+const comes = async (out: string, { question = 'Publish the guide?', borne = 5, wrote = GUIDE, tongue }: { question?: string; borne?: number; wrote?: string; tongue?: 'vi' } = {}): Promise<{ d: Decision; asked: string[]; looks: string[]; step?: Step }> => {
+  steps.clear()
+  const docs = reader.add('Docs'), asked: string[] = [], looks: string[] = []
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', wrote).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 })
+  const ask = { ...never, comes: async (text: string) => { asked.push(text); return { text: out, ms: 1 } }, borne: async (text: string) => { looks.push(text); return borne } } as unknown as Asking
+  const better = openBetter({ reader, decisions, ask, trace, log: () => {}, signal: stop.signal })
+  better.begin(d, undefined, tongue && { tongue }); await better.done()
+  return { d: decisions.get(d.id)!, asked, looks, step: [...steps.values()].find((one) => one.prompt === 'think-comes') }
+}
+it('what comes of a yes that cannot be taken back is kept beside it, as its agent told it', async () => {
+  const { d, asked, step } = await comes('{"from": "anyone can read it", "comes": "Anyone can read it then."}')
+  expect(d.comes).toEqual({ option: 0, said: 'Anyone can read it then.' })
+  expect([asked.length, step?.title]).toEqual([1, `What comes of ${d.id}: Anyone can read it then.`])
+})
+it('and nothing where the agent did not tell it, or the question can be taken back', async () => {
+  const none = await comes('{"from": "", "comes": ""}')
+  expect([none.d.comes, none.asked.length, none.step?.title]).toEqual([undefined, 1, `Its agent does not say what comes of ${none.d.id}`])
+  expect((await comes('{"from": "everybody gets a mail", "comes": "Everybody gets a mail."}')).d).not.toHaveProperty('comes')
+  const blue = await comes('{"from": "anyone can read it", "comes": "Anyone can read it."}', { question: 'Use blue for the button?' })
+  expect([blue.d.comes, blue.asked]).toEqual([undefined, []])
+})
+it('in another tongue than its agent wrote a look has to bear it out as well', async () => {
+  const out = '{"from": "anyone can read it", "comes": "Lúc đó ai cũng đọc được."}'
+  const sure = await comes(out, { tongue: 'vi' })
+  expect([sure.d.comes?.said, sure.looks]).toEqual(['Lúc đó ai cũng đọc được.', [expect.stringMatching(/anyone can read it[^]*The sentence: "Lúc đó ai cũng đọc được\."$/)]])
+  expect((await comes(out, { tongue: 'vi', borne: 1 })).d).not.toHaveProperty('comes')
 })

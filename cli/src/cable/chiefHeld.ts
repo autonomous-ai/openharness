@@ -7,7 +7,7 @@
  * looked at, on whichever computer it is: they stand in it since they were sent, or it rests, went on or ended without them.
  * What waits, and what came of it while Chief was not there, is kept on disk: a digest of the words, never the words.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { ChiefLine } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../lib/secureState.js'
@@ -129,14 +129,13 @@ export class ChiefHeld {
     this.soon()
   }
 
-  /** [words] were sent to that agent [at] then. Their id, which `sent` tells their end by. */
-  follow({ words, ...sent }: { agentId: string; machine?: string; words: string; at: number; said: SaidOf }): string {
-    const id = randomUUID(), text = flatWords(searchableText(personAsk(words), COMPARED * 2))
-    this.held.push({ id, ...sent, words: digestOf(text), size: text.length })
+  /** [words] were sent to that agent [at] then, under [id], which `sent` tells their end by. */
+  follow({ words, ...sent }: { id: string; agentId: string; machine?: string; words: string; at: number; said: SaidOf }): void {
+    const text = flatWords(searchableText(personAsk(words), COMPARED * 2))
+    this.held.push({ ...sent, words: digestOf(text), size: text.length })
     if (this.held.length > KEPT_MAX) this.held.shift()
     this.keep()
     this.soon()
-    return id
   }
 
   /** What an app outside Harness made of words that waited for it: it is asked nothing. */

@@ -90,6 +90,8 @@ export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: str
 
 export class ChiefWorld {
   private words = 0
+  /** Of each desk, an agent of the person's own that asks nothing: where they go on to something else. */
+  private aside = new Map<Desk, string>()
   private readonly more: ChiefPro[] = []
   private readonly others: IsolatedDaemon[] = []
   private constructor(
@@ -230,6 +232,13 @@ export class ChiefWorld {
     }
   }
 
+  /** They go on to something else: a prompt to an agent of their own that asks nothing. A pause in what they do (part 13a), and
+   *  they leave the agent they were with, whose asks Chief may bring from then on (part 5). */
+  async elsewhere(desk: Desk = this.desk): Promise<void> {
+    let notes = this.aside.get(desk)
+    if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
+    await this.says(notes, 'Noted.', desk)
+  }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {
     const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
@@ -292,6 +301,12 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */
+  async wakes(ms: number): Promise<void> {
+    this.later(ms)
+    await this.lock(true)
+    await this.lock(false)
+  }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
    *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
   async back(ms: number): Promise<void> {
@@ -303,8 +318,8 @@ export class ChiefWorld {
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
-  async lock(on: boolean): Promise<void> {
-    if (!await tellDevices(this.daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
+  async lock(on: boolean, { daemon }: Desk = this.desk): Promise<void> {
+    if (!await tellDevices(daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
   }
 
   /** Chief's own folder, whatever the account's is called. */

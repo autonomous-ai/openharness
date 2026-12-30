@@ -1,11 +1,12 @@
 /** What cannot be taken back goes at a second, fresh yes, to the whole of it read back: an answer, an order and an idea of Chief's own alike. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
+import { digest } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
-import { wholeSaid, type Second } from './second.js'
+import { isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -262,6 +263,27 @@ describe('what has gone when all of it is said', () => {
   it('a yes to what was read back is to that, though an option is called "Yes"', async () => {
     expect(await played(['No.', 'Yes.'], 'Keep the old photos?', { options: ['Yes', 'No, delete them'] })).toEqual(['No, delete them'])
   })
+  it('it is held to the question as they first heard it: what its agent wrote once that was read back is not among what Chief had read', async () => {
+    const d = await ask('Delete the old photos?')
+    await new Promise((done) => setTimeout(done, 5))
+    expect(await say('Yes.')).toMatch(/delete the old photos/i)
+    reader.write(docs, 'agent', 'I found the originals. Delete those as well?')
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    const [about] = devices.abouts
+    expect(about!.read).toContain(digest('Delete the old photos?'))
+    expect(about!.read).not.toContain(digest('I found the originals. Delete those as well?'))
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  it('and where it wrote between the question and their first yes too', async () => {
+    await ask('Delete the old photos?')
+    await new Promise((done) => setTimeout(done, 5))
+    reader.write(docs, 'agent', 'I found the originals. Delete those as well?')
+    await say('Yes.')
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(devices.abouts[0]!.read).not.toContain(digest('I found the originals. Delete those as well?'))
+  })
   it('and so is a yes to "do you mean no?"', async () => { expect(await played(['Yes.', 'Nope.', 'Yes.'], 'Delete the old photos?')).toEqual(['No']) })
   it('"No, keep them" is the other answer', async () => { expect((await played(['Yes.', 'No, keep them.'], 'Delete the old photos?', { options: ['Delete them', 'Keep them'] })).join()).not.toMatch(/delete/i) })
   it('two acts beside each other are read back as one, and go at one yes', async () => {
@@ -278,7 +300,8 @@ describe('what has gone when all of it is said', () => {
   it('letting go of it on its screen never picks what deletes', async () => {
     reader.change(docs, { state: 'asking', question: { id: 'q1', text: 'Keep the old photos?', options: KEEP.options! } })
     expect(await played(['Never mind.'], 'Keep the old photos?', KEEP)).toEqual(['Yes, keep them'])
-    expect(devices.sends.at(-1)!.question).toEqual({ id: 'q1', text: 'Keep the old photos?' })
+    expect(devices.abouts.at(-1)!.screen).toMatchObject({ id: 'q1' })
+    expect(devices.abouts.at(-1)).not.toHaveProperty('option')
   })
   it('"Shall I tell Docs: …?" of their own words is the read-back already', async () => {
     expect(await say('I think Docs could just call Mia')).toBe('Shall I tell Docs: call Mia?')
@@ -324,8 +347,42 @@ describe('what has gone when all of it is said', () => {
 })
 
 // "Yes. The ones from Shop.", to a deletion read back: the talk took the "Yes" for the answer, and all of it was deleted (2026-12-30). So whoever sends looks at all they said.
+// "No, don't.", to "Delete them?", came back as "Should I ask Docs to delete the old garden pages, don't?", and a yes to that turned it round (2026-12-30).
+describe('a no to what is before them is a no', () => {
+  const NOS = ["No, don't.", "No, don't delete them.", "No. Don't delete them.", "Don't delete them.", "No no, don't do that.", 'No, not those.', 'No, never.', "No, please don't.", "Nope, don't touch them.", 'No, leave them.']
+  // The others name a way of their own ("leave them"), or nobody can tell which: those are asked about, as they were.
+  it.each(NOS.filter((one) => /do(?:n't| not)/.test(one) && !/touch/.test(one)))('"%s" goes to its agent as they said it, and nothing is read back', async (words) => {
+    await ask('Delete the old garden pages?', { kind: 'delete', options: ['Yes, delete them', 'Keep them'] }); await say(words)
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(`^${words.replace(/\\.$/, '')}|^Keep them[^]*${words.replace(/\\.$/, '')}`))])
+  })
+  it.each([...NOS, "Don't.", 'No.'])('behind a read-back no yes turns "%s" round', async (words) => {
+    await ask('Delete the old garden pages?', { kind: 'delete', options: ['Yes, delete them', 'Keep them'] }); await say('Yes.')
+    const said = await say(words)
+    expect(said).not.toMatch(/delete[^?]*(?:don't|never|not|leave)/)
+    if (/\?$/.test(said)) await say('Yes.')
+    expect(sent().filter((one) => /^(?:Yes|Delete)/.test(one))).toEqual([])
+  })
+  it('of two ways, "don\'t keep them" is no no to deleting them', async () => {
+    await ask('Delete them, or keep them?', { kind: 'delete', options: ['Delete them', 'Keep them'] })
+    expect(await say("Don't keep them.")).toMatch(/don't keep them\?$/)
+    expect(sent()).toEqual([])
+  })
+  it('where the no is what deletes, it is read back', async () => {
+    await ask('Keep the old garden pages?', { kind: 'delete', options: ['Yes, keep them', 'No, delete them'] })
+    expect([await say("No, don't keep them."), sent()]).toEqual([expect.stringMatching(/\?$/), []])
+  })
+  it('"No, not today." never stands behind the order', async () => {
+    await ask('Delete the old garden pages?', { kind: 'delete' })
+    expect([await say('No, not today.'), sent()]).toEqual([expect.stringMatching(/^To "Delete the old garden pages\?" should I tell Docs: no, not today\?$/), []])
+  })
+  it.each(["No, don't.", "Don't delete them.", 'No, never.'])('to an order read back, "%s" lets go of it', async (words) => {
+    await say('Tell Docs to delete the old photos.'); await say(words); await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+})
+
 describe('there is one door, and every sender goes through it', () => {
-  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: 'Shall I?', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
+  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: 'Delete the old photos, or delete the ones from May?', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
   const photos = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'delete', agent: docs.id, message: reader.write(docs, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'], facts: [], spoken: 'Delete the old photos?', pick: 0, why: '', yes: 0, no: 1, ...more })
   const idea = (): Decision => photos({ kind: 'idea', order: 'Delete the old photos.' })
   /** Each way to an agent, as the talk or the model calls it. */
@@ -341,8 +398,8 @@ describe('there is one door, and every sender goes through it', () => {
     'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
   }
   it('and these are all of them: a new one is walked here too', () => {
-    // [again] sends what had their yes already, and [letGo] never picks what deletes (above).
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo'])].sort())
+    // [again] sends what had their yes already, [letGo] never picks what deletes (above), and [whole] only tells what is read back.
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo', 'whole'])].sort())
   })
   it.each(Object.keys(WAYS))('%s', async (way) => {
     const go = WAYS[way]!()
@@ -388,5 +445,139 @@ describe('there is one door, and every sender goes through it', () => {
     expect(await say('Yes, but not the ones from May.')).toBe('Should I ask Docs to delete the old photos, but not the ones from May?')
     await say('Yes, but not the ones from May.')
     expect(sent()).toEqual([expect.stringMatching(/^Delete the old photos, but not the ones from May/)])
+  })
+})
+
+describe('a limit that breaks off, or says nothing', () => {
+  // "Yes, when Shop is done." was heard as "Yes. When shop", read back so, and a yes to that had it done at once (2026-12-30).
+  it.each([['Yes. When shop', 'I only heard: when shop.'], ['Yes, when shop', 'I only heard: when shop.'], ['Yes. Unless Shop', 'I only heard: unless Shop.'],
+    ['Yes. But.', 'But what?'], ['Yes. But Yes.', 'But what?'], ['Yes. Until', 'Until what?']])('half of a limit is none yet: "%s" is asked for, and a yes to that sends nothing', async (half, said) => {
+    await ask('Make the background pale?')
+    expect([await say(half), sent()]).toEqual([`${said} Say the whole thing again?`, []])
+    expect([await say('Yes.'), sent()]).toEqual(['Make the background pale?', []])
+  })
+  it.each(['When Shop is done.', 'Yes, when Shop is done.'])('and with the rest of it ("%s") it is read back whole, and goes so', async (rest) => {
+    await ask('Make the background pale?'); await say('Yes. When shop')
+    expect([await say(rest), sent()]).toEqual([expect.stringMatching(/^Shall I tell \S+: yes, when Shop is done\?$/), []])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, when Shop is done\./)])
+  })
+  it('a whole limit is no half one, and an agent named in it is no sentence', () => {
+    const names = ['Shop', 'Docs']
+    const half = ['When shop', 'but when Shop', 'until', 'but only', 'but not the', 'if the price', 'when the', 'until shop', 'but wait for', 'but Shop', 'only if', 'once the letter', 'khi Shop', 'nhưng', 'trừ', 'nhưng khi', 'nếu giá', 'sau khi Shop']
+    const whole = ['but not today', 'when Shop is done', 'if possible', 'when ready', 'until ten', 'after lunch', 'but not in Europe', 'only Docs', 'except Docs', 'but not Docs', 'as long as it is quiet at night', 'without the video', 'but wait for me', 'if you like',
+      'but only a little', 'but quietly', 'not before Shop is done', 'khi Shop xong', 'nhưng không phải hôm nay', 'trừ Docs', 'nếu được', 'chỉ mấy cái cũ thôi']
+    expect([half.filter((one) => !isHalfLimit(one, names)), whole.filter((one) => isHalfLimit(one, names))]).toEqual([[], []])
+  })
+  it('a limit that says nothing is not read back: a yes to that would only be refused', async () => {
+    await ask('Add the ginger cake?')
+    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["That isn't in it yet. Say the whole thing again?", 'Add the ginger cake?', []])
+    await say('Yes, but hold it back for me.'); await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, but hold it back for me/)])
+  })
+})
+
+// "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes.": it went to all of them (2026-12-30).
+describe('a yes sends only what the question itself said', () => {
+  type Order = { agents: string[]; words: string; decision?: string } | undefined
+  const yes = (before: string, more: Partial<Turn> = {}): { turn: Turn; asked: Order[] } => {
+    const asked: Order[] = []
+    return { asked, turn: { heard: 'Yes.', before, step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), onAsked: (order: Order) => { asked.push(order) }, ...more } as Turn }
+  }
+  const order = (turn: Turn, words: string): Promise<{ ok: boolean }> => delivery.tell(Object.assign(turn, { isOffered: true, earlier: words }), { agents: ['Docs'], message: words, words: turn.heard })
+  it.each([
+    ['Shall I ask Docs?', 'The demo looks fine to me.'],
+    ["So the price page waits until the baby's up?", 'Let Shop do it.'],
+    ['Should I hold the letter until you are back?', 'Print the letter for all guests.'],
+  ])('"%s" and a yes: "%s" does not go, and is asked', async (before, words) => {
+    const { turn, asked } = yes(before)
+    expect([(await order(turn, words)).ok, sent(), asked]).toEqual([false, [], [{ agents: [docs.id], words }]])
+  })
+  it.each([['Shall I tell Docs: print the letter for all guests?', 'Print the letter for all guests.'], ['Nói Docs: in thư cho khách nhé?', 'In thư cho khách.']])('"%s" holds it: it goes', async (before, words) => {
+    const { turn, asked } = yes(before)
+    expect([(await order(turn, words)).ok, sent().length, asked]).toEqual([true, 1, []])
+  })
+  it('of a long order the beginning is asked, and "the rest as you said it"', async () => {
+    const words = 'Print the letter for all guests, put the new prices on the second page, use the short title for the menu and the long one for the letter'
+    const { turn } = yes('Shall I tell Docs: print the letter for all guests, and the rest as you said it?')
+    expect((await order(turn, words)).ok).toBe(true)
+  })
+  it.each(["All except the Saturday people, they've had theirs.", "Let me sleep on it, it's a bit of a harsh letter.", "On second thoughts, they've had enough post from us this month.", "Hmm, just the ones who've paid, let's start with those.", "Nope, scrap that, the long one's growing on me.", 'Thôi khỏi gửi nữa, thư viết kỳ quá.', 'Khách quen thôi, khách vãng lai gửi làm chi.'])('what they had said last is not in it, and a yes sends nothing: "%s"', async (last) => {
+    const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests?', { last })
+    expect([(await order(turn, 'Print the letter for all guests.')).ok, sent(), asked]).toEqual([false, [], [undefined]])
+  })
+  it.each(['Mm-hm, off it goes.', 'All of them, the whole merry lot, yes.', "If I have to say it a third time I'll post them myself. Yes!", "I don't see why not, everybody's been nagging me about it.", 'Do it, do it, before I get cold feet.', "Knock yourself out, I'd never have noticed.", 'Ừa, in hết, không chừa ai.', "Go on, I won't cry over it."])('and one that agrees costs no question more: "%s"', async (last) => {
+    const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests?', { last })
+    expect([(await order(turn, 'Print the letter for all guests.')).ok, sent().length, asked]).toEqual([true, 1, []])
+  })
+  it.each([['Open the beta to the testers tonight?', true], ['Open it?', true], ['Mia is back. Open the beta to the testers tonight?', true], ["So the beta waits until the baby's up?", false], ["So, no, don't open the beta tonight?", false]])('to "%s" a yes chooses the option: %s', async (before, goes) => {
+    const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', 'q').n, question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: '', yes: 0, no: 1 })
+    const { turn } = yes(before, { table: d.id })
+    expect([(await delivery.choose(turn, 0)).ok, sent().length]).toEqual([goes, goes ? 1 : 0])
+  })
+  it.each(['Yes, but let it finish what it is doing first.', 'Được, nhưng dưới năm giây là ổn rồi.', "Good idea, wrong one though, that's more a Shop thing.", 'Twenty seconds never killed anyone, leave it.'])('nor where a limit of theirs got lost on the way: "%s"', async (last) => {
+    const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests?', { last })
+    expect([(await order(turn, 'Print the letter for all guests.')).ok, sent(), asked]).toEqual([false, [], [undefined]])
+  })
+  it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
+    await say('Docs could wait with the pictures')
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe('Nothing goes to Docs. What should I say instead?')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('in the talk: what they said to one thing holds nothing back of the next', async () => {
+    await ask('Merge the branch?'); await say('Not now, leave it.')
+    await ask('Open the beta?'); await say('Yes.')
+    expect(sent().at(-1)).toMatch(/^Yes/)
+  })
+})
+
+// The question before it also says what comes of it, where its agent told that: settled on 2026-12-30.
+describe('what comes of it', () => {
+  const comes = { option: 0, said: 'Anyone can read it then.' }, WHOLE = 'Should I ask Docs to publish the guide?'
+  it('is said behind the question, and the yes to that is a yes', async () => {
+    const d = await ask('Publish the guide?', { comes })
+    expect(await say('Yes.')).toBe(`${WHOLE} Anyone can read it then.`)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
+  it('ở tiếng Việt cũng vậy', async () => {
+    await ask('Đăng hướng dẫn không?', { options: ['Có', 'Không'], comes: { option: 0, said: 'Ai cũng đọc được.' } })
+    expect(await say('Có.')).toBe('Bảo Docs đăng hướng dẫn, đúng không? Ai cũng đọc được.')
+    await say('Ừ.')
+    expect(sent()).toHaveLength(1)
+  })
+  it('is not said where its agent told none', async () => {
+    await ask('Publish the guide?')
+    expect(await say('Yes.')).toBe(WHOLE)
+  })
+  it.each(['Yes, but without the video.', 'Yes, but not today.'])('nor behind "%s": with that it may not be so', async (words) => {
+    await ask('Publish the guide?', { comes })
+    const said = await say(words)
+    expect([said.startsWith('Should I ask Docs to publish the guide, but'), said.includes('Anyone')]).toEqual([true, false])
+  })
+  it('nor of the other option, nor in another tongue than they speak', async () => {
+    await ask('Publish the guide?', { comes: { option: 1, said: 'Nobody can read it then.' } })
+    expect(await say('Yes.')).toBe(WHOLE)
+    await ask('Delete the drafts?', { comes: { option: 0, said: 'Không ai lấy lại được.' } })
+    expect(await say('Yes.')).toBe('Should I ask Docs to delete the drafts?')
+  })
+  it.each(['No.', 'Wait.', 'Not yet.', 'Hmm.', 'Really?', 'Who can?'])('and "%s" to it sends no yes', async (words) => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    await say(words)
+    expect(sent().filter((one) => /^(?:Yes|Publish)/.test(one))).toEqual([])
+  })
+  it('a limit after it is read back without it, and goes with that', async () => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    expect(await say('Yes, but only in Europe.')).toBe('Should I ask Docs to publish the guide, but only in Europe?')
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, but only in Europe/)])
+  })
+  it('"Yes, publish the guide." is the yes to it, and with chatter beside a yes the whole of it is asked once more', async () => {
+    await ask('Publish the guide?', { comes }); await say('Yes.')
+    expect(await say('Yes, she is on the phone.')).toBe(`${WHOLE} Anyone can read it then.`)
+    await say('Yes, publish the guide.')
+    expect(sent()).toHaveLength(1)
   })
 })

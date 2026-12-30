@@ -44,10 +44,11 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
     for (const one of all) heed(one)
-    const lines = all.filter((one) => !one.landed), news = lines.filter((one) => !one.over)
+    const lines = all.filter((one) => !one.landed && !one.lost), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
+    const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
     // It is one talk: what was asked at the other Pro is what their next words here are to.
     if (newest && !(talk.lastAt && newest.w < talk.lastAt)) {
       talk.lastAt = newest.w
@@ -56,7 +57,13 @@ export function openStandsOn(talk: Talking): StandsOn {
         talk.before = { ...newest.stands, text: newest.said, at: Date.parse(newest.t), step: '' }
         talk.queue = newest.stands?.queue ?? []
         if (newest.stands?.asks) talk.table = { id: newest.stands.asks, at: talk.before.at }
+        // Chief began anew there: what was asked before that is before them no more.
+        else if (lines.some((one) => one.began)) talk.table = undefined
       }
+    }
+    if (lost > (talk.lastAt ?? '')) {
+      talk.lastAt = lost
+      if (talk.before) talk.before.broke = true
     }
     return news
   }
@@ -80,6 +87,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.begun.times++
       return
     }
+    if (one.many && one.on === talk.book.me) talk.wasOfMany(at)
     // The end of an older one, at another computer, may be heard of late.
     if (one.over && at > Math.max(overAt, talk.endedAt)) { overAt = at; talk.begun.shutAt = one.by === 'tap' ? at : 0 }
     const asks = one.stands?.asks ?? one.table

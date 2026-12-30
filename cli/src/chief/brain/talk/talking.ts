@@ -21,6 +21,7 @@ import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
 import type { ByModel } from './byModel.js'
+import type { Standing } from './standing.js'
 import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
@@ -99,6 +100,8 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
   isSure?: boolean
+  /** The line to them broke since Chief said what stands: a bare yes or no is to it only once it was said again. */
+  broke?: true
   /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
   isFar?: true
   /** They name an agent, or what waits. */
@@ -162,11 +165,11 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; at: number; step: string; was?: Before }
+export interface Before extends Stands { text: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -201,6 +204,8 @@ export interface TalkOptions {
   tryNow?: () => void
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
+  /** Tells that now and at each change, until it is stopped. */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   log: Log
   now?: () => number
   limits?: Limits
@@ -332,6 +337,8 @@ export interface Turns {
   oddsOf(turn: Answering): Promise<number | undefined>
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
+  /** So a talk here had it that ended [at]: others work beside this desk. */
+  wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
@@ -347,4 +354,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost, Self {}
+export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self {}

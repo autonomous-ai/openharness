@@ -36,8 +36,6 @@ export const RETRY_MOST_MS = 60_000
 /** The longest Chief waits, as it starts, for every other computer that is on: thinking before it has heard them, it would
  *  bring again what the person has decided there. */
 export const FIRST_MS = 10_000
-/** The person is waiting for their words to go. */
-export const TAKE_MS = 700
 /** A decision is held for the computer that answers it for this long, unless its line says sooner what became of it. */
 export const TAKEN_MS = 2 * 60_000
 /** A word of where they are is told again with the next exchange. */
@@ -205,7 +203,9 @@ export class Share {
   private seenAt = -Infinity
   /** A talk is on at another computer, or none is, as Chief was told since it is there. */
   private isElsewhere: boolean | undefined
-  private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
+  /** A Pro is plugged in here or at another computer, or none is, as Chief was told since it is there. */
+  private isPlugged: boolean | undefined
+  private readonly taken = new Map<string, { by: string; w: string; at: number }>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone' | 'quiet', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
   private tickedAt = 0
@@ -231,7 +231,10 @@ export class Share {
   }
 
   /** The last Pro here was unplugged. */
-  proWent(): void { this.isHere('pro', false) }
+  proWent(): void {
+    this.isHere('pro', false)
+    this.plugs()
+  }
 
   /** Before it thinks here, every other computer that is on is to be heard, FIRST_MS at most: what is known of them may be
    *  old. With none it goes on as it was. */
@@ -251,6 +254,7 @@ export class Share {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
     this.isElsewhere = undefined
+    this.isPlugged = undefined
     // It read its files before it could be told of what came into them meanwhile.
     this.deps.tell({ shared: true })
     this.deps.changed?.()
@@ -822,38 +826,45 @@ export class Share {
       // Their next words are to what was said here: it is given now, and waits for no other line.
       void this.exchange(taker)
     }
-    if (this.isElsewhere === talks.length > 0) return
-    this.isElsewhere = talks.length > 0
-    this.deps.tell({ talks: this.isElsewhere })
+    if (this.isElsewhere !== talks.length > 0) {
+      this.isElsewhere = talks.length > 0
+      this.deps.tell({ talks: this.isElsewhere })
+    }
+    this.plugs()
+  }
+
+  /** Chief is told whether a Pro is plugged in at any of the computers, as that changes. */
+  private plugs(): void {
+    const is = this.here.pro === true || this.others().some(({ at }) => at?.pro)
+    if (!this.since || this.isPlugged === is) return
+    this.isPlugged = is
+    this.deps.tell({ plugged: is })
   }
 
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Whether the person's words for a decision may go from here: nobody has answered it, or is answering, elsewhere. */
+  /** The person's words for a decision are about to go: it leaves the light of every other Pro. False when they answered it at another
+   *  computer. That its agent gets an answer once, its own computer sees to (cable/chiefAnswer.ts): nobody is waited for here. */
   async take(id: string): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
     for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
     const held = this.taken.get(id)
-    if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
-    const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
-    this.taken.set(id, mine)
-    // One that does not answer in time stops nothing.
-    const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: { me, take: { id, w: mine.w } } }, TAKE_MS).then(({ ok }) => ok !== false, () => true)))
-    if (this.taken.get(id) !== mine) return false
-    if (answers.includes(false)) { this.taken.delete(id); return false }
-    mine.isSure = true
+    if (this.said.has(id) || (held && held.by !== me)) return false
+    const w = new Date(this.now()).toISOString()
+    this.taken.set(id, { by: me, w, at: this.now() })
+    for (const peer of this.others()) void this.deps.ask(peer.id, { chief: { me, take: { id, w } } }, ASK_MS).catch(() => {})
     return true
   }
 
-  /** Another computer answers it. False when this one does: it was first, or its words are on their way. */
+  /** Another computer answers it. False when this one does. */
   private giveUp(id: string, w: string, by: string): boolean {
     // Answered here, and the other has not had the line: what was taken is forgotten in minutes, and by a restart.
     this.book()?.readOn()
     if (this.said.has(id)) return false
     const held = this.taken.get(id)
-    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (held.isSure || held.w < w || (held.w === w && held.by < by))) return false
-    this.taken.set(id, { by, w, at: this.now(), isSure: false })
+    if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (held.by === this.book()?.me || held.w < w)) return false
+    this.taken.set(id, { by, w, at: this.now() })
     this.deps.tell({ taken: id })
     return true
   }
