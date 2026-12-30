@@ -155,6 +155,7 @@ function acts() {
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
+    own: vi.fn<ChiefActs['own']>(async () => {}),
   }
   return { did, handlers: chiefHandlers(did) }
 }
@@ -289,6 +290,22 @@ describe('Chief\'s messages', () => {
     expect(await handle(handlers.chiefForget, { type: 'chiefForget' })).toEqual({ ok: true, later: ['Laptop'] })
     expect(did.forget).toHaveBeenCalledOnce()
     expect(handlers.chiefForget.answerMs).toBe(CHIEF_FORGET_MS)
+  })
+
+  // "Your own model" (part 9): what is set goes on as it came, and nothing that could carry a key elsewhere or break a header does.
+  it('a mind set to their own model goes on as it was set, back to ours with null, and nothing that is not right', async () => {
+    const { did, handlers } = acts(), key = 'sk-made-up-0123456789abcdef'
+    expect(await handle(handlers.chiefOwnModel, { type: 'chiefOwnModel', mind: 'talk', url: 'https://models.example', model: 'their-talk', key })).toEqual({ ok: true })
+    expect(await handle(handlers.chiefOwnModel, { type: 'chiefOwnModel', mind: 'think', url: 'https://models.example', model: 'their-think' })).toEqual({ ok: true })
+    expect(await handle(handlers.chiefOwnModel, { type: 'chiefOwnModel', mind: 'ideas', gone: true })).toEqual({ ok: true })
+    expect(did.own.mock.calls).toEqual([['talk', { url: 'https://models.example', model: 'their-talk', key }], ['think', { url: 'https://models.example', model: 'their-think' }], ['ideas', null]])
+    for (const wrong of [{ mind: 'all', gone: true }, { mind: 'talk', url: 'http://models.example', model: 'm' }, { mind: 'talk', url: 'https://models.example/', model: 'm' },
+      { mind: 'talk', url: 'https://models.example', model: 'm', key: `${key}\n` }, { mind: 'talk', url: 'https://models.example', model: 'm m' }]) {
+      expect(await handle(handlers.chiefOwnModel, { type: 'chiefOwnModel', ...wrong })).toBe(REFUSED)
+    }
+    expect(did.own).toHaveBeenCalledTimes(3)
+    did.own.mockRejectedValueOnce(new Error('NOT_SIGNED_IN'))
+    expect(await handle(handlers.chiefOwnModel, { type: 'chiefOwnModel', mind: 'talk', gone: true })).toEqual({ ok: false })
   })
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {
