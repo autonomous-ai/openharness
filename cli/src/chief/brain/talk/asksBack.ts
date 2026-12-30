@@ -2,9 +2,11 @@
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
 import type { Decision } from '../../types.js'
+import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
@@ -119,9 +121,16 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isJustSaid = put !== undefined || isBack === true || [stands.leaves, stands.later, stands.offer?.decision].includes(d.id) || plain(before).includes(plain(questionsIn(d.spoken) || d.spoken))
     return talk.finish(turn, needlessSaid(isJustSaid ? undefined : d.topic, talk.tongue), { leaves: d.id, asks: d.id, heardBySession: true })
   }
+  /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
+  const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
+    const { text, option } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
+    turn.code.push("it is an idea of Chief's own: what they may have meant is asked back, and nothing is sent")
+    await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { option, how: 'back' } }) })
+  }
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
   const askOptions = async (turn: Answering, d: Decision): Promise<void> => {
+    if (isIdea(d)) return askIdea(turn, d)
     if (talk.lean.has(d.id)) return askNeeded(turn, d)
     if (turn.meant !== undefined) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.

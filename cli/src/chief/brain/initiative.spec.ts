@@ -20,7 +20,7 @@ const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The remin
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
-  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); await meddles?.(); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -484,6 +484,48 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?'], ['Yes, if there is time.', 'Do it, yes?']]) {
       await put(idea({ topic: words }))
       expect(await say(words!)).toBe(back)
+      expect(sent()).toEqual([])
+      talk.line({ over: 'silence' })
+    }
+  })
+})
+
+// "No, the map first." closed the idea where the model read it as a no: nobody was told, and the idea was gone (chief-brain.md, 2026-12-30).
+describe('a no in words that code does not know is asked back, also with a model that takes everything for one', () => {
+  beforeEach(() => { meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'No, leave it', words: turn.whole ?? turn.heard }) } })
+  it.each(['No, the map first.', 'No, the page order first.', 'No, in blue.', 'Không, cái bản đồ trước.', 'Nah, the other thing.'])('"%s": it stays open, and is closed by their yes to that', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^Leave it(?:, yes|, đúng không)?\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.'); await pass(200)
+    expect([sent(), decisions.get(d.id)]).toEqual([[], expect.objectContaining({ how: 'said', call: 1 })])
+  })
+  it.each(['Yes, leave it.', 'Right.', 'Leave it.', 'Okay.', 'Yeah, right.', 'Ừ.', 'Đúng rồi.', 'No, leave it.', 'No, too expensive.'])('and by "%s" to it', async (then) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    await say(then); await pass(200)
+    expect([sent(), decisions.get(d.id)]).toEqual([[], expect.objectContaining({ how: 'said', call: 1 })])
+  })
+  it.each(['The map first.', 'We need the map.', 'The blue one.'])('"%s" is no no at all: it stays open, and they are asked', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each([['Do it.', 'Do it, yes?'], ['Yes, do it.', 'Do it, yes?'], ['Go ahead.', 'Do it, yes?'], ['No.', 'Shall I have Timer end that?'], ['Không.', 'Shall I have Timer end that?']])('"%s" to it is asked about once more, and nothing goes before that', async (then, back) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    expect(await say(then)).toBe(back)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.'); await pass(200)
+    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+  })
+  it.each(['Yes, by Friday.', 'No, do it.', 'No, the map, I said.', 'Yes, but only for the shop.'])('"%s" to it sends nothing by itself', async (then) => {
+    const d = idea(); await put(d); await say('No, the map first.')
+    expect(await say(then)).toMatch(/\?$/)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and the same where the model only says nothing', async () => {
+    meddles = undefined; mind = () => '<say></say>'
+    for (const words of ['No, in blue.', 'No, the map first.']) {
+      const d = idea({ topic: words }); await put(d); await say(words); await say('Yes.'); await pass(200)
       expect(sent()).toEqual([])
       talk.line({ over: 'silence' })
     }

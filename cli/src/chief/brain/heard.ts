@@ -228,6 +228,8 @@ function fitting(options: string[], clause: string, but?: number): number | unde
 const skips_ = (options: string[], offered: ReturnType<typeof offers>): number | undefined => (offered.second === undefined ? undefined : fitting(options, offered.second))
 /** "Do it", where a yes says only that. */
 const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
+/** "Do it", "yes, go ahead": more than a yes to whatever was asked last. */
+export const saysDo = (words: string): boolean => forms(words).some((form) => DOES.test(form))
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))

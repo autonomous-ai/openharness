@@ -5,7 +5,7 @@
  */
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
-import { givesTo, ideaText, saysOfIdea } from './initiative.js'
+import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
@@ -261,11 +261,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     || (isYesOrNo(turn.heard) && (turn.put?.option !== undefined || plain(turn.before).includes(plain(questionsIn(d.spoken) || d.spoken))))))
   /** An idea of Chief's own: a yes sends the job, whatever more they said with it. A no is told to nobody, and closes it. What is neither goes nowhere. */
   const ideaGoes = async (turn: Turn, d: Decision, picked: number | null, { said, words, why, same, isOver, to }: { said: string; words: string; why?: string; same?: Again[]; isOver?: true; to?: string }): Promise<Delivered> => {
-    const [yes, none] = [d.yes ?? 0, d.no ?? 1], says = saysOfIdea(bareWords(said))
+    const [yes, none] = [d.yes ?? 0, d.no ?? 1], says = saysToIdea(bareWords(said), d, turn.put)
     // Only their own clear yes sends it, whatever the model makes of the rest: "yes, mum" and "yes, but nobody needs that" are asked back. "Right." to
     // "Do it, yes?" is one too.
     const isToBack = turn.put?.option === yes && turn.put.how !== 'view' && picked === yes && says === undefined && !isQuestion(said) && said.split(' ').length <= 3
-    const call = isOver ? none : to !== undefined || says === 'yes' || isToBack ? yes : says === 'no' || (picked === none && says === undefined) ? none : undefined, reason = why ? theirWords(turn.heard, why) : undefined
+    // "No, the map first." closed it without a word, for good: a no in words that code does not know is asked back as well.
+    const isLeft = picked === none && turn.put?.option !== none && ` ${plain(said)} `.includes(` ${plain(bareOption(d.options[none]!))} `)
+    const call = isOver ? none : to !== undefined || says === 'yes' || isToBack ? yes : says === 'no' || (says === undefined && isLeft) ? none : undefined, reason = why ? theirWords(turn.heard, why) : undefined
     if (call === undefined) {
       turn.onUnclear?.(d)
       return no(`"${said}" is neither a yes nor a no to ${d.id}, which is your own idea. Nothing was sent. ${says === 'later' ? 'They want it another time: put it off.' : 'Answer what they said, or ask whether you shall have it done.'}`)

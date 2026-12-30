@@ -3,7 +3,7 @@
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { content, has, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
+import { content, has, isGladYes, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, type Put, saysDo, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
 import { bareWords } from './lead.js'
 import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
@@ -121,6 +121,17 @@ export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   return undefined
 }
 
+const RIGHT = whole(['(?:(?:yes|yeah|ok|okay|oh) )*(?:that s )?right'])
+/** The same, with what was put to them last: a bare yes to "Leave it, yes?" leaves it, and sent the idea before (2026-12-30). A bare no to that, and "do it", are
+ *  asked about once more. */
+export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): ReturnType<typeof saysOfIdea> {
+  const says = saysOfIdea(words)
+  if (put?.option !== (d.no ?? 1) || put.how === 'view') return says
+  const isPlainly = isYes(words) || isGladYes(words) || RIGHT.test(plain(words))
+  if (says === 'yes' || isPlainly) return isPlainly && !saysDo(words) && !takesIt(words) ? 'no' : undefined
+  return says === 'no' && isNo(words) && !declines(words) ? undefined : says
+}
+
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
   const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : ''
@@ -147,10 +158,11 @@ export const ideaLater = (at: number, now: number, tongue: Tongue): string => {
   const when = whenSaid(at, now, tongue)
   return tongue === 'vi' ? `[calm] Chưa có ý nào đủ hay. ${when.charAt(0).toUpperCase()}${when.slice(1)} Chief nghĩ tiếp, có là báo ngay.` : `[calm] Nothing good enough yet. I'll think again ${when}, and come to you when I have one.`
 }
-/** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more. */
-export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue): { text: string; option?: number } {
+/** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more: also where "Leave it, yes?" was
+ *  asked already, and got one more no. */
+export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue, put?: Put): { text: string; option?: number } {
   const [first = ''] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), option = isYes(first) || takesIt(first) || likesIdea(first) ? d.yes ?? 0 : isNo(first) ? d.no ?? 1 : undefined
-  return option === undefined ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option }
+  return option === undefined || (option === (d.no ?? 1) && put?.option === option) ? { text: questionsIn(d.spoken) || d.spoken } : { text: backSaid(d.options[option]!, tongue), option }
 }
 /** "Docs could do it." */
 export const giveSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Giao cho ${who} nhé?` : `[curious] Shall I give it to ${who}?`)
