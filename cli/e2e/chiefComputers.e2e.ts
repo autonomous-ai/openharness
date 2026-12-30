@@ -214,7 +214,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(await heard(world, 'Tell Shop to use the new photo.')).toMatch(SAYS_SENT)
     await world.given(shop, 'use the new photo', desk)
     // They tap that talk shut, and go to the other computer.
-    pro.hangUp()
+    pro.tapsShut()
     other.swipe('decisions')
     const told = () => [pro, other].map((one) => one.heard.filter(({ answer }) => !answer).map(({ text }) => text))
     /** So much later by the clock, which moves no timer: they unlock the computer they sit at, and Chief looks whether it may begin. */
@@ -228,6 +228,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     other.swipe('live')
     // Nothing is lost for one who looks: the agent's tile has its words on both.
     await until('its words to be on both', () => [pro, other].every((one) => one.dial.messages.some((m) => m.t === 'summary' && m.agentId === shop && String(m.text).trim())) || null, 30_000, 100)
+    other.swipe('light')
     await until('Chief there to have the news', () => world.why(40, second).includes('they tapped the last talk shut') || null, 60_000, 250)
     for (const minutes of [5, 4]) await later(minutes * 60_000)
     expect(told(), 'nine minutes after they tapped it shut').toEqual([[], []])

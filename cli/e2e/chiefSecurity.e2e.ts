@@ -196,8 +196,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     const listening = execFileSync('lsof', ['-nP', '-a', '-p', chief.join(','), '-iTCP', '-sTCP:LISTEN'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes('LISTEN'))
     // Whoever else has an account here can list the arguments of these: no token and no key is in one.
     const commands = execFileSync('ps', ['-ww', '-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => [...chief, ...sessions].includes(Number(line.trim().split(' ')[0]))).join('\n')
-    // Three of them, for this computer alone: its tools, which its sessions are told of in their arguments, and the ways to the models of Talk and of Ideas (brain/door.ts).
-    expect(listening).toHaveLength(3)
+    // Four of them, for this computer alone: its tools, which its sessions are told of in their arguments, and the ways to the models of its three minds (brain/door.ts).
+    expect(listening).toHaveLength(4)
     for (const line of listening) expect(line).toMatch(/TCP 127\.0\.0\.1:\d+ \(LISTEN\)/)
     const ports = listening.map((line) => Number(/127\.0\.0\.1:(\d+)/.exec(line)![1])), port = ports.find((one) => commands.includes(`127.0.0.1:${one}`))!, doors = ports.filter((one) => one !== port)
     const send = (to: number, path: string, body: object, method: string, headers: Record<string, string>) => new Promise<number>((done, fail) => {

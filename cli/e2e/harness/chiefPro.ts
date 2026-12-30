@@ -369,8 +369,10 @@ export class ChiefPro {
     if (!this.shutBy) this.paused = Date.now()
     this.shutBy = by
   }
-  /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
-  hangUp(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
+  /** The talk that is on ends, as nobody says a word any more, which is at once here: until it is over, what comes from the agents waits. */
+  hangUp(): void { if (this.talk && !this.clip?.began) this.ends('silence') }
+  /** They tap it shut. After that Chief begins nothing by himself for ten minutes. */
+  tapsShut(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
   /** They record a note to an agent, on its tile of Live, until the function ends it. A talk that is on waits for it, and goes on. */
   note(agentId: string): () => void {
     this.seen()

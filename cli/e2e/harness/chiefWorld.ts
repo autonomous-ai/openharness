@@ -98,6 +98,9 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
   return daemon
 }
 
+/** What stands over a word of another agent's. */
+export const BY_ITS_LEAD = '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'
+
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
 
@@ -239,7 +242,7 @@ export class ChiefWorld {
   /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. Chief begins with that by itself, and never
    *  with what comes from the agent that they are typing to. */
   async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
-    await (await this.works(agentId, desk, '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'))(text)
+    await (await this.works(agentId, desk, BY_ITS_LEAD))(text)
   }
   /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
   async works(agentId: string, desk: Desk = this.desk, header = '', tells: (content: string) => unknown = (content) => desk.window.send('message', { agentId, content })): Promise<(text: string) => Promise<void>> {

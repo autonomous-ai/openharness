@@ -321,7 +321,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.plug()
       it.pro.touch()
       await until('the microphone to open', () => it.pro.isListening || null, 15_000, 50)
-      it.pro.hangUp()
+      it.pro.tapsShut()
       await until('the tap to end the talk', () => it.pro.talks.at(-1)?.over === 'tap' || null, 15_000, 50)
       const shut = it.pro.talks.at(-1)!.overAt!
       const { end } = await timedChoice(it, mind, site, 'Phone prices', minutes)
