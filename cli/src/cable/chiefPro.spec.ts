@@ -1888,6 +1888,24 @@ describe('a Pro that comes back from a talk that its cable cut off', () => {
     expect(desk.say(clip({ id: 8 }))).toBe(true)
   })
 
+  // 2026-12-30, a port that gave too little: the voice took the Pro down, and each start brought the same words again, forty times over.
+  it('and not again where it went as it said so', async () => {
+    const { deps, plug } = deskOf()
+    const spoke = texts(deps)
+    let pro = plug()
+    pro.control('talk')
+    pro.pro.close()
+    for (let i = 0; i < 3; i++) {
+      await pass(4_000)
+      pro = plug()
+      pro.plays = false
+      await pro.pro.ready()
+      await pass(500)
+      pro.pro.close()
+    }
+    expect(spoke).toEqual(['[sorry] Sorry, I dropped out for a second. Go on.'])
+  })
+
   it('in Vietnamese where that is what they speak', async () => {
     const { deps, plug } = deskOf()
     const spoke = texts(deps)

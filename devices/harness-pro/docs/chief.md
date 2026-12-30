@@ -268,7 +268,7 @@ two days 10 of 15 resets came within 50 ms of the lists it had asked for after a
 tabs, the agents, the drawer, the needs and the clock wait for the end of a talk, and go once then, as things are; an agent's line as
 it works is left out. Whenever lists go, there is a breath after each frame: 20 ms, and 1 ms for each 32 bytes. And a `resync` that
 names the frames it lost gets those again and no more: of a list the whole of it. A Pro that is back within 15 s of a talk that its
-cable cut off goes on with it: "Sorry, I dropped out for a second. Go on.", once, and the microphone opens. The devices say that
+cable cut off goes on with it: "Sorry, I dropped out for a second. Go on.", once, also where the Pro goes again as it says so, and the microphone opens. The devices say that
 themselves, and Chief, which keeps a talk that was `lost`, is told of no clip.
 
 ## At the devices' listener
