@@ -24,5 +24,6 @@ pub mod read_file;
 pub mod server;
 pub mod stream;
 pub mod transport;
+pub mod typing;
 #[cfg(unix)]
 mod unix_proc;

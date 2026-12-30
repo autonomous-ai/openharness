@@ -130,7 +130,7 @@ fn discovery_names_the_host() {
     assert_eq!(v["hello"]["instance"], harness_pty::instance::current());
     assert_eq!(v["hello"]["pid"], disc["pid"]);
     // A pre-G host sends no `features`; a client reads that as none.
-    assert_eq!(v["hello"]["features"], serde_json::json!(["seed"]));
+    assert_eq!(v["hello"]["features"], serde_json::json!(["seed", "type"]));
 }
 
 /// `data` as the `write` op carries it.
