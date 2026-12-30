@@ -74,6 +74,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     story.hears.push({ when: /but not on friday/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
     since = world.pro.heard.length
     world.tell('Yes, but not on Friday.')
+    // Opened to everyone, it cannot be taken back: the whole of it is read back, and goes at their next yes.
+    expect((await world.pro.says(since)).text).toBe('Should I ask site to open the beta to everyone tonight, but not on Friday?')
+    expect(world.allGiven(site)).toHaveLength(given)
+    since = world.pro.heard.length
+    world.tell('Yes')
     const words = await world.given(site, 'not on Friday')
     expect(words).toMatch(/^Yes\b/)
     expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
@@ -120,7 +125,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const since = world.pro.heard.length
     world.pro.tap()
     expect((await world.pro.says(since)).text).toContain('Renew it, or let it go?')
+    // A spend cannot be taken back: it goes at their yes to the whole of it.
+    const read = world.pro.heard.length
     world.tell('Renew it')
+    expect((await world.pro.says(read)).text).toBe('Should I ask site to renew the old domain?')
+    expect(world.allGiven(site).some((text) => text.startsWith('Renew it'))).toBe(false)
+    world.tell('Yes')
     expect(await world.given(site, 'Renew it')).toMatch(/^Renew it/)
     await world.pro.light(0)
   })
@@ -235,7 +245,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {
-      await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      // A question of its own: the one before, answered Not now, is not opened again while its agent did nothing since.
+      await asks(site, 'The shelf is full. Order another?', { ...BETA, kind: 'spend', question: 'Order another shelf?', options: ['Yes', 'Not now'], spoken: 'The shelf is full. Order another?' })
       // They leave its agent, as they talk on: beside it Chief would say nothing of it, microphone or not.
       await world.elsewhere()
       // Long past the twenty seconds after which it would have begun.
@@ -244,7 +255,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     } finally { await world.daemon.microphone(false) }
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
-    expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    expect(brought.text).toMatch(/^One thing still needs your attention\. The shelf is full\. Order another\?$/)
     // A call comes in while the Pro listens: the talk is over at once.
     const again = world.pro.heard.length, sent = world.allGiven(site).length
     await world.daemon.microphone(true)
@@ -271,7 +282,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(2)
     since = world.pro.heard.length
     world.pro.tap(0)
-    expect((await world.pro.says(since)).text).toBe('Banner: Red or green?')
+    expect((await world.pro.says(since)).text).toBe('The banner is drawn. Red or green?')
     // The next one, without an answer to this.
     since = world.pro.heard.length
     world.tell('Next.')
