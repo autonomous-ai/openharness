@@ -419,8 +419,9 @@ void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
 
 static void nothing_yet(struct pod_chief *c, uint32_t now)   // a recording begins: nobody was heard in it
 {
-    c->first_sound = c->last_sound = c->heard_at = c->word_at = 0;
+    c->first_sound = c->last_sound = c->heard_at = c->word_at = c->near_at = 0;
     c->noise = c->hushed = false;
+    c->level = 0;
     c->started = now;
 }
 
@@ -435,6 +436,7 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
     c->said_at = 0;
     c->shut_by = NULL;
     nothing_yet(c, now_ms);
+    c->pressed = c->led;
     if (c->led) anew(c, now_ms);   // it may have waited for a note
     u->dirty = true;
     if (on_line(c)) put(u, POD_FX_VOICE_BEGIN, c->line, "@chief");
@@ -445,10 +447,18 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
 
 static void recount(struct pod_chief *c) { c->turn_at = c->turned ? later(c->turns[c->turned - 1], c->sure_at) : c->sure_at; }
 
+static void first_goes(struct pod_chief *c)
+{
+    c->turned--;
+    memmove(c->turns, c->turns + 1, c->turned * sizeof c->turns[0]);
+    memmove(c->levels, c->levels + 1, c->turned * sizeof c->levels[0]);
+}
+
 static void goes(struct pod_chief *c, uint32_t now)   // a turn of theirs
 {
     enum { MOST = sizeof c->turns / sizeof c->turns[0] };
-    if (c->turned == MOST) memmove(c->turns, c->turns + 1, --c->turned * sizeof c->turns[0]);
+    if (c->turned == MOST) first_goes(c);
+    c->levels[c->turned] = c->level;
     c->turns[c->turned++] = now;
     recount(c);
 }
@@ -457,8 +467,11 @@ void pod_ui_turn_was(pod_ui_t *u, bool theirs)
 {
     struct pod_chief *c = &u->model.chief;
     if (!on_line(c) || !c->turned) return;
-    if (theirs) c->sure_at = later(c->turns[0], c->sure_at);
-    memmove(c->turns, c->turns + 1, --c->turned * sizeof c->turns[0]);
+    if (theirs) {
+        c->sure_at = later(c->turns[0], c->sure_at);
+        if (c->levels[0]) c->theirs = c->levels[0];
+    }
+    first_goes(c);
     recount(c);
 }
 
@@ -487,7 +500,7 @@ void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
     if (on_line(c)) {   // nobody thinks there, and each turn is a recording of its own
         goes(c, now_ms);
         nothing_yet(c, now_ms);
-        c->led = false;
+        c->led = c->pressed = false;
         u->dirty = true;
         put(u, POD_FX_VOICE_NEXT, c->line, "");
         return;
@@ -537,6 +550,7 @@ static void begin_talk(pod_ui_t *u, const char *to, uint32_t now)   // to: an ag
     c->fresh = false;
     set_id(c->line, to);
     c->turned = 0;
+    c->room = false;
     anew(c, now);
     c->early_at = *to ? 0 : now ? now : 1;
     if (*to) put(u, POD_FX_LINE, to, "talk");
@@ -618,6 +632,7 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     c->led = false;
     c->said_at = 0;
     c->turned = 0;
+    c->room = false;
     anew(c, now);
     set_id(c->line, a->id);
     put(u, POD_FX_LINE, a->id, "next");

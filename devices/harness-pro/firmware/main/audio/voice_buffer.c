@@ -121,9 +121,11 @@ static bool hums(const int16_t *low)
 // times each: their end is heard 1.2 s after the last word, 2.2 at the latest, and none is cut; without this, never in that office.
 enum { OTHERS = 100, LATELY = 80 };   // the least of a room where others are heard; and how many blocks half of "lately" is
 
+unsigned voice_activity_loudest(const voice_activity_t *state) { return state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1]; }
+
 static unsigned theirs(const voice_activity_t *state)
 {
-    const unsigned most = state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1], before = state->theirs * 7 / 8;
+    const unsigned most = voice_activity_loudest(state), before = state->theirs * 7 / 8;
     return most > before ? most : before;
 }
 
