@@ -103,7 +103,7 @@ static void key_with(const char *engine, bool works, bool green, unsigned lamp, 
 {
     begin();
     (void)pod_key(&S, X, Y, POD_KEY_UP, green ? 255 : 0, lamp);
-    pod_key_figure(&S, CX, CY, engine, works, green, much, now);
+    pod_key_figure(&S, CX, CY, engine, works, green ? 255 : 0, much, now);
     paint(out);
 }
 
@@ -147,7 +147,7 @@ static void every_engine_has_its_own(void)
     CHECK(!memcmp(one, nobody, sizeof one));
 }
 
-// Under green glass it stands before the lamp: what it hides is the same whether that is dim or full. The eyes of Muse were holes in its sprite, and shone green (jony, 2026-12-30).
+// Under green glass it stands before the lamp: what it hides is the same whether that is dim or full. The eyes of Muse were holes in its sprite, and shone green (2026-12-30).
 static void a_figure_before_the_lamp(void)
 {
     static uint8_t lit[G * G];
@@ -169,6 +169,18 @@ static void a_figure_before_the_lamp(void)
         }
         for (int i = 0; i < G * G; i++) holes += lit[i] == 1;
         CHECK(holes < (e == 1 ? 16 : 1));   // between codex's arms and its body one sees a little green
+    }
+}
+
+// As the green comes and goes, so does what the figure hides of it: no picture on the way is far from the one before.
+static void a_figure_as_the_green_goes(void)
+{
+    for (int e = 0; e < 6; e++) for (unsigned green = 0; green <= 255; green++) {
+        begin();
+        (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1);
+        pod_key_figure(&S, CX, CY, ENGINES[e], false, green, 255, 2000);
+        paint(green % 2 ? two : one);
+        for (int y = CY - 88; green && y < CY + 20; y++) for (int x = CX - 95; x < CX + 95; x++) CHECK(far(one[y * G + x], two[y * G + x]) <= 17);
     }
 }
 
@@ -233,7 +245,7 @@ static void any_part_is_as_the_whole(void)
         const int much = rand() % 3 ? 255 : rand() % 256;
         begin();
         const int down = pod_key(&S, X, Y, rand() % 3, rand() % 3 ? 255 : rand() % 256, rand() % POD_KEY_LAMPS);
-        pod_key_figure(&S, CX, CY + down, ENGINES[rand() % 6], rand() % 2, rand() % 2, much, (uint32_t)rand());
+        pod_key_figure(&S, CX, CY + down, ENGINES[rand() % 6], rand() % 2, (unsigned)(rand() % 256), much, (uint32_t)rand());
         paint(one);
         const ht_rect_t r = {(int16_t)(X - 20 + rand() % 200), (int16_t)(Y - 20 + rand() % 200), (int16_t)(1 + rand() % 90), (int16_t)(1 + rand() % 40)};
         ht_raster(&S, r, part);
@@ -250,6 +262,7 @@ int main(void)
     a_figure_in_black_glass();
     every_engine_has_its_own();
     a_figure_before_the_lamp();
+    a_figure_as_the_green_goes();
     a_part_of_a_figure();
     a_ring_is_added();
     any_part_is_as_the_whole();

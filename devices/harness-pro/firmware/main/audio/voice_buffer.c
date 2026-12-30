@@ -121,11 +121,11 @@ static bool hums(const int16_t *low)
 // times each: their end is heard 1.2 s after the last word, 2.2 at the latest, and none is cut; without this, never in that office.
 enum { OTHERS = 100, LATELY = 80 };   // the least of a room where others are heard; and how many blocks half of "lately" is
 
-unsigned voice_activity_loudest(const voice_activity_t *state) { return state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1]; }
+static unsigned loudest(const voice_activity_t *state) { return state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1]; }
 
 static unsigned theirs(const voice_activity_t *state)
 {
-    const unsigned most = voice_activity_loudest(state), before = state->theirs * 7 / 8;
+    const unsigned most = loudest(state), before = state->theirs * 7 / 8;
     return most > before ? most : before;
 }
 
@@ -134,6 +134,16 @@ static bool crowd(const voice_activity_t *state)
 {
     for (int i = 0; i < 4; i++) if (state->floors[i] < OTHERS * 16) return false;
     return true;
+}
+
+unsigned voice_activity_near(const voice_activity_t *state, unsigned person)
+{
+    unsigned behind = UINT32_MAX, blocks = 0;
+    for (int i = 0; i < 4; i++) if (state->floors[i] < behind) behind = state->floors[i];
+    behind = crowd(state) ? behind * 3 / 32 : 0;
+    const unsigned half = (person + 1) / 2, least = half > behind ? half : behind ? behind : 1;
+    while (blocks < VOICE_LATELY && state->hums[(state->at + VOICE_LATELY - 1 - blocks) % VOICE_LATELY] < least) blocks++;
+    return blocks * 10;
 }
 
 void voice_activity_word(voice_activity_t *state) { state->theirs = theirs(state); }

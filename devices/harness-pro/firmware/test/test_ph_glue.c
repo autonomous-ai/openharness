@@ -291,6 +291,56 @@ static void its_ends_give_way(void)
     }
 }
 
+// Whatever a finger does, and whenever it is lost: from one picture to the next the grid moves no farther than the finger did, or than its own speed takes it. Left alone it rests on a whole
+// row within a second. The names above it do the same.
+static void nothing_ever_jumps(void)
+{
+    enum { FASTEST = 3 };                    // px a ms, by itself
+    srand(6443);
+    for (int day = 0; day < 40; day++) {
+        live(day % 4 ? 125 : 14, POD_APPS_MAX);
+        const int limit = pod_live_max(day % 4 ? 125 : 14);
+        int x = 0, y = 0, was = 0, line = 0, alone = 0;
+        bool down = false;
+        for (int step = 0; step < 1500; step++) {
+            int moved = 0;
+            const int ms = 5 + rand() % 28, what = rand() % 100;
+            const bool lost = down && what == 0;
+            now += (uint32_t)ms;
+            bool changed;
+            if (lost) { pod_ui_touch_cancel(&U); down = false; }
+            else if (!down && what < 12) {
+                down = true;
+                x = 20 + rand() % 680;
+                y = rand() % 4 ? 90 + rand() % 600 : 40;
+                pod_ui_touch(&U, true, x, y, now, &changed);
+            } else if (down) {
+                const int dx = y < POD_LIVE_TOP ? rand() % 121 - 60 : rand() % 9 - 4, dy = y < POD_LIVE_TOP ? 0 : (rand() % 3 ? (step / 12 % 2 ? 1 : -1) : 1) * (rand() % 70);
+                const int nx = x + dx < 0 ? 0 : x + dx > 719 ? 719 : x + dx, ny = y < POD_LIVE_TOP ? y : y + dy < 80 ? 80 : y + dy > 719 ? 719 : y + dy;
+                moved = abs(nx - x) + abs(ny - y);
+                x = nx;
+                y = ny;
+                down = what >= 10;
+                pod_ui_touch(&U, down, x, y, now, &changed);
+            }
+            (void)asked();
+            C->recording = false;            // whatever a press began is another test's
+            C->direct[0] = 0;
+            const bool other = U.nav.app[0];   // a tap chose an app: another grid
+            U.nav.agent[0] = U.nav.app[0] = 0;
+            if (!on("live")) U.nav.screen = POD_LIVE;
+            render();
+            const int is = U.nav.live_y + U.nav.away, names = U.nav.apps_x + U.nav.apps_away;   // not by a name: a key that is down has it 11 px lower
+            CHECK(is >= -POD_GIVE && is <= limit + POD_GIVE && names >= -POD_GIVE && names <= U.frame.apps_max + POD_GIVE);
+            if (!other) CHECK(abs(is - was) <= moved + POD_TAP_SLOP + FASTEST * ms + 2 && abs(names - line) <= moved + POD_TAP_SLOP + FASTEST * ms + 2);
+            was = is;
+            line = names;
+            alone = down ? 0 : alone + ms;
+            if (alone > 1000) CHECK(!U.frame.moves && is % POD_LIVE_STEP == 0 && is == U.nav.live_y && names == U.nav.apps_x);
+        }
+    }
+}
+
 // An app shows its own agents, All brings everyone back, each where it was left. The computer is asked for nothing: they are all here.
 static void an_app_filters_the_grid(void)
 {
@@ -746,6 +796,7 @@ int main(void)
     a_stroke_glides_to_its_row();
     a_finger_holds_what_moves();
     its_ends_give_way();
+    nothing_ever_jumps();
     an_app_filters_the_grid();
     a_chosen_app_waits_for_its_agents();
     the_apps_slide();

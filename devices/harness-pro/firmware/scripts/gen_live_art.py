@@ -3,7 +3,7 @@
 
     python3 scripts/gen_live_art.py [--check]
 
-The keys and their plate are assets/live/*.png, path-traced by jony on 2026-12-30: 5, 6 and 5 bits a colour with the
+The keys and their plate are assets/live/*.png, path-traced on 2026-12-30: 5, 6 and 5 bits a colour with the
 grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
 pets by scripts/live_figures.c: a change of a pet changes them too. An engine without a pet has its logo
 (.github/assets/engines), all of them on one and the same rounded square. All of it is one DEFLATE stream (pod_inflate).

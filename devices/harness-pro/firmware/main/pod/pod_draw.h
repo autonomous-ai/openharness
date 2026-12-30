@@ -24,6 +24,7 @@ unsigned pod_cell_bakes(void);
 unsigned pod_cell_bake_px(void);
 // A ring slice: centre, radius and band width in sixteenths of a px, mid +- half degrees anticlockwise from
 // 3 o'clock, anti-aliased across the band with hard ends. w16 == 0 adds an empty run that keeps its slot.
+void pod_arc_smooth(ht_scene_t *s);   // the arc just added ends without steps too
 bool pod_arc(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid_deg, int half_deg, uint16_t ink);
 // A top-to-bottom gradient in a rect rounded like ht_pro_rect.
 bool pod_grad(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t top, uint16_t bottom);

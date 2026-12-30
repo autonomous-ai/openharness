@@ -42,7 +42,7 @@ def parse(path):
     for size in SIZES:
         alpha = re.search(r'alpha_%d\[\]=\{(.*?)\};' % size, text, re.S).group(1)
         glyphs = re.search(r'glyphs_%d\[\]=\{(.*?)\};' % size, text, re.S).group(1)
-        head = re.search(r'ht_pro_%d=\{(\d+),(\d+),(\d+),(\d+),glyphs_%d,alpha_%d,0,0\}' % (size, size, size), text)
+        head = re.search(r'ht_pro_%d=\{(\d+),(\d+),(\d+),(\d+),glyphs_%d,alpha_%d,0,0,0\}' % (size, size, size), text)
         assert head, 'ht_pro_%d definition' % size
         fonts[size] = dict(
             header=tuple(int(v) for v in head.groups()),
@@ -164,7 +164,7 @@ CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR
 def parse_cs(text, name):
     alpha = re.search(r'alpha_%s\[\]=\{(.*?)\};' % name, text, re.S).group(1)
     glyphs = re.search(r'glyphs_%s\[\]=\{(.*?)\};' % name, text, re.S).group(1)
-    head = re.search(r'%s=\{(\d+),(\d+),(\d+),(\d+),glyphs_%s,alpha_%s,(?:0,0|extras_%s,(\d+))\}' % (name, name, name, name), text)
+    head = re.search(r'%s=\{(\d+),(\d+),(\d+),(\d+),glyphs_%s,alpha_%s,(?:0,0|extras_%s,(\d+)),(?:0|fine_%s)\}' % (name, name, name, name, name), text)
     assert head, name
     tag = name.removeprefix('ht_pro_')
     table = re.search(r'extras_%s\[\]=\{(.*?)\};' % tag, text)
@@ -317,7 +317,7 @@ class ExtrasTableTests(unittest.TestCase):
             # ht_pro_extra_pos skips its search below U+0100 (Latin-1 is every face's own)
             self.assertTrue(all(cp >= 0x100 for cp in extras), name)
         for size in SIZES:
-            self.assertRegex(self.text, r'ht_pro_%d=\{32,255,\d+,326,glyphs_%d,alpha_%d,0,0\}' % (size, size, size))
+            self.assertRegex(self.text, r'ht_pro_%d=\{32,255,\d+,326,glyphs_%d,alpha_%d,0,0,0\}' % (size, size, size))
 
     def test_no_classic_faces(self):
         self.assertNotIn('ci_rg_', self.text)

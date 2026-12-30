@@ -1,5 +1,5 @@
 /**
- * The tap on the light, as the owner put it on 2026-12-30: "1 tap to wake it up, 20s renewable, 1 tap while it's listening to send it, 1 tap again to put it to idle"
+ * The tap on the light, since 30 December 2026: one wakes it, one while they talk sends what they said, one more puts it to rest
  * (devices/harness-pro/docs/chief.md, "A talk, and three screens"). A tap never ends a talk in which they have said something: it sends that, and the microphone is there again
  * behind the answer. With nothing said, or while Chief thinks, it is the end, with not a word. The world of chief.e2e.ts; the last of it on the Pro's real firmware.
  */

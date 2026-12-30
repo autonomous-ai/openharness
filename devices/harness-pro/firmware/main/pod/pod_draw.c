@@ -476,6 +476,10 @@ bool pod_arc(ht_scene_t *s, int cx16, int cy16, int r16, int w16, int mid_deg, i
     r->fg = ink;
     return true;
 }
+void pod_arc_smooth(ht_scene_t *s)
+{
+    if (s->count && s->runs[s->count - 1].pro_kind == POD_ARC) s->runs[s->count - 1].radius = 1;
+}
 static uint16_t mix565(uint16_t fg, uint16_t bg, unsigned a, unsigned levels)
 {
     unsigned half = levels / 2;
@@ -507,6 +511,7 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     const int core_lo = solid ? (ca > 0 ? ca * ca : 0) : 1, core_hi = solid ? (cb + 1) * (cb + 1) : 0;
     // A whole ring is inside its slice at every pixel: with |u| <= -cosh, dot^2 <= |v|^2 |u|^2 <= |v|^2 cosh^2 (Cauchy-Schwarz).
     const bool whole = p.cosh < 0 && (int64_t)p.ux * p.ux + (int64_t)p.uy * p.uy <= (int64_t)p.cosh * p.cosh;
+    const int sinh = r->radius ? imax(1, (int)isqrt((uint32_t)(16384 * 16384 - p.cosh * p.cosh))) : 0;
     for (int y = y1; y < y2; y++) {
         uint16_t *row = out + (y - clip.y) * clip.w - clip.x;
         int vy = p.cy16 - (y * 16 + 8);
@@ -534,7 +539,11 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                 cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
                 if (cov <= 0) continue;
             }
-            if (!whole) {
+            if (!whole && sinh) {   // how far inside the nearer end, in sixteenths
+                const int64_t in = ((int64_t)vx * p.ux + (int64_t)vy * p.uy - (int64_t)isqrt((uint32_t)dd) * p.cosh) / sinh + 8;
+                if (in <= 0) continue;
+                if (in < cov) cov = (int)in;
+            } else if (!whole) {
                 // Inside the slice when cos(angle from mid) >= cos(half); (ux, uy) is unit to 1e-5, hence the
                 // 1/4096 of slack at the two ends.
                 int64_t dot = (int64_t)vx * p.ux + (int64_t)vy * p.uy;
