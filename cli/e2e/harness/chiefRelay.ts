@@ -100,8 +100,8 @@ export class ChiefRelay {
   pace = { firstMs: 0, lettersMs: 0 }
   /** When it had written the last of an answer, ms since the epoch. */
   wroteAt = 0
-  /** The voice: how long it takes, and whether it works. */
-  voice: { delayMs: number; status: number } = { delayMs: 0, status: 200 }
+  /** The voice: how long it takes, whether it works, and how many letters it says in a second. */
+  voice: { delayMs: number; status: number; letters?: number } = { delayMs: 0, status: 200 }
   private readonly open = new Set<ServerResponse>()
   private ids = 0
   private constructor(private readonly server: Server, readonly url: string) {}
@@ -231,7 +231,7 @@ export class ChiefRelay {
     this.spoken.push(text)
     if (this.voice.delayMs) await new Promise((done) => setTimeout(done, this.voice.delayMs))
     if (this.voice.status !== 200) { res.writeHead(this.voice.status).end(); return }
-    res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text.replace(/\[[^\]]*\]\s*/g, '')))
+    res.writeHead(200, { 'content-type': 'audio/pcm' }).end(soundOf(text.replace(/\[[^\]]*\]\s*/g, ''), this.voice.letters))
   }
 }
 
@@ -244,11 +244,11 @@ const MARK = Buffer.from([0xf0, 0x5a, 0x0f, 0xa5])
 
 /** The words as sound, a tone for each bit, 2 kHz for a one and 4 kHz for a nought: what makes a voice louder, or takes out
  *  what a speaker does not play, changes no word. About as long as they take to say, 15 characters a second. */
-function soundOf(text: string): Buffer {
+function soundOf(text: string, letters = 15): Buffer {
   const words = Buffer.from(text, 'utf8'), size = Buffer.alloc(4)
   size.writeUInt32LE(words.length)
   const said = Buffer.concat([MARK, size, words])
-  const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8 * BIT, Math.ceil(text.length / 15 * 16_000)))
+  const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8 * BIT, Math.ceil(text.length / letters * 16_000)))
   for (let at = 0; at < said.length * 8 * BIT; at++) {
     const bit = Math.floor(at / BIT), cycle = (said[bit >> 3] >> (bit & 7)) & 1 ? 8 : 4
     pcm.writeInt16LE(Math.round(900 * Math.sin(2 * Math.PI * at / cycle + 0.4)), at * 2)
