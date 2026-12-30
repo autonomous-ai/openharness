@@ -1028,7 +1028,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         return [late ?? d.id]
       }
       // What did not arrive comes first, by itself.
-      const gone = all.filter((id) => talk.lost.has(id)), ids = gone.length ? gone : all, again = gone.length ? await talk.askAgain(gone) : undefined
+      const never = all.filter((id) => talk.lost.has(id)), again = never.length ? await talk.askAgain(never) : undefined, gone = again?.ids ?? [], ids = again ? gone : all
       const told = gone.length ? [] : news().filter(({ id }) => ids.includes(id)), leaves = gone.length ? [] : ids.filter(isLeave)
       const asks = ids.filter((id) => !told.some((one) => one.id === id) && !leaves.includes(id))
       // Who talked with Chief since they came back has been met: no welcome then.

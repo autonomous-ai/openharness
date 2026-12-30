@@ -465,8 +465,19 @@ export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' 
 export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): string {
   const to = [...new Set(who)], names = list(to, tongue === 'vi' ? 'và' : 'and')
   // One yes sends all of them: they hear how many.
-  if (who.length > to.length) return tongue === 'vi' ? `[sorry] ${who.length} lời nhắn cho ${names} chưa tới nơi. Gửi lại hết nhé?` : `[sorry] Your ${who.length} messages to ${names} did not arrive. Send them all again?`
+  if (who.length > to.length) {
+    const n = COUNTS[tongue][who.length] ?? `${who.length}`, isTwo = who.length === 2
+    if (tongue === 'vi') return `[sorry] Có ${n} lời nhắn không đến được ${names}. Gửi lại cả ${n} nhé?`
+    return `[sorry] ${n[0]!.toUpperCase()}${n.slice(1)} of your messages didn't reach ${names}. Should I resend ${isTwo ? 'both' : `all ${n}`}?`
+  }
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
+}
+/** Its agent took something else of theirs since: they may have said it another way, so it is not taken for granted that it is still wanted. [words]:
+ *  what never got there; without them where others may hear. */
+export function stillSaid(who: string, words: string | undefined, tongue: Tongue): string {
+  const what = words === undefined ? undefined : goesOut(words, tongue).replace(/^\p{L}/u, (first) => first.toUpperCase())
+  if (tongue === 'vi') return `[sorry] ${what === undefined ? 'Lời nhắn trước' : `Lời '${what}'`} chưa tới ${who}. Vẫn gửi chứ?`
+  return `[sorry] ${what === undefined ? `Your earlier word to ${who} never arrived.` : `'${what}' never reached ${who}.`} Still send it?`
 }
 /** Leave to run a command that [who] ask on the screen of [machine] (as said after "On your", names.ts `yourComputer`): where to answer it, and nothing asked, nor the command (part 8). */
 export function leaveSaid(who: string[], machine: string | undefined, tongue: Tongue): string {
