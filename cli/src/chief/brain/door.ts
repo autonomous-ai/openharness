@@ -17,6 +17,7 @@ import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
+import type { LookAccess } from './reason.js'
 import { strays, wholeSoFar } from './speech.js'
 
 export interface Door { url: string; close(): Promise<void> }
@@ -105,7 +106,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, log, now = D
       const asked = JSON.parse(body.toString('utf8'), (name, value: unknown) => (typeof value === 'string' && !NAMES.has(name) ? mask(value) : value)) as object
       body = Buffer.from(JSON.stringify({ ...asked, ...(isPlain() && /^\/v1\/messages(?:\?|$)/.test(request.url!) && { tool_choice: { type: 'none' } }) }))
     }
-    const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, ...(sent.length && { body: sent }) })
+    const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
     const other = instead && body.length ? () => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), over.signal) : undefined
     const first = async (): Promise<Response> => {
       if (!other) return ask(baseUrl, body, over.signal)
@@ -156,16 +157,24 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, log, now = D
   }
 }
 
-/** The door to the model of Ideas: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
-export async function openIdeasDoor(ours: ModelAccess, log: Log): Promise<{ model: ModelAccess; close(): Promise<void> }> {
-  const { isOurs: _, ...ideas } = ours.minds?.ideas ?? {}, model = { ...ours, ...ideas }, door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => false, log })
+/** Where Chief's own calls for [mind] go: the person's own model where they set one, with its key and nothing of ours in its place; else ours
+ *  (part 9). Whether words were for Chief, whether a yes is a yes, which option their words propose and whether an order can be taken back
+ *  are never asked here: they stay ours. */
+export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think'): LookAccess {
+  const its = ours.minds?.[mind]
+  return its?.isTheirs ? { baseUrl: its.baseUrl, model: its.model, key: its.key, isTheirs: true } : ours
+}
+
+/** The door to the model of Ideas, or of Think: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
+export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log): Promise<{ model: ModelAccess; close(): Promise<void> }> {
+  const { isOurs: _, isTheirs: __, ...its } = ours.minds?.[mind] ?? {}, model = { ...ours, ...its }, door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => false, log })
   return { model: { ...model, baseUrl: door.url }, close: door.close }
 }
 
 /** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place where that one is ours
  *  too (`isOurs`). [model]: as Talk's session has it. */
 export async function openTalkDoor(ours: ModelAccess, how: { isPlain: () => boolean; writes?: () => void; log: Log }): Promise<{ model: ModelAccess; close(): Promise<void> }> {
-  const { isOurs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
+  const { isOurs, isTheirs: _, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
   const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }) })
   return { model: { ...model, baseUrl: door.url }, close: door.close }
 }

@@ -120,9 +120,13 @@ const shared = (all: number[]): number[] => { const most = Math.max(...all), sum
 /** The likeliest of so many options over every order of them, and its share: a letter may be likely for its place alone. [logsOf]: how likely the letter in
  *  each place is, for one order. It rejects where one order has no answer. */
 export async function likeliest(count: number, logsOf: (order: number[]) => Promise<number[]>): Promise<{ pick: number; sure: number }> {
-  const all = await Promise.all(orders(count).map(async (order) => { const each = shared(await logsOf(order)); return order.map((_, option) => each[order.indexOf(option)]!) }))
-  const mean = shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length)), best = Math.max(...mean)
+  const mean = await means(count, logsOf), best = Math.max(...mean)
   return { pick: mean.indexOf(best), sure: Math.exp(best) }
+}
+/** How likely each option is over every order of them, as logs of shares of one. */
+async function means(count: number, logsOf: (order: number[]) => Promise<number[]>): Promise<number[]> {
+  const all = await Promise.all(orders(count).map(async (order) => { const each = shared(await logsOf(order)); return order.map((_, option) => each[order.indexOf(option)]!) }))
+  return shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length))
 }
 
 /** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest letter over every order of the options, a second in
@@ -131,10 +135,12 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
   const past = nearest(decision, known(decision, all)), count = decision.options.length, until = signal ?? new AbortController().signal
   if (!past.length || count < 2 || until.aborted) return undefined
   const words = decision.options.map((_, i) => letterOf(i).toLowerCase())
-  const found = await likeliest(count, async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST))))
+  const mean = await means(count, async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST))))
     .catch((error: unknown) => { if (error instanceof LookFailed) return undefined; throw error })
-  if (!found) return undefined
-  const { pick } = found
+  if (!mean) return undefined
+  // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9).
+  const best = Math.max(...mean), pick = mean.indexOf(best)
+  if (mean.filter((one) => one === best).length > 1) return undefined
   const why = async (): Promise<string> => {
     if (pick === decision.pick) return decision.why
     try {
