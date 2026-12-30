@@ -175,7 +175,7 @@ describe('in a talk', () => {
   it('asks nobody of what code knows to be the room\'s, and remembers that it talks', async () => {
     await say('how is Site')
     odds = -1
-    for (const words of ['Anna, dinner is ready', "I'll call you back in ten minutes, mum", 'Anna, wait for me', "I'll call you back tonight, mum"]) expect(await say(words), words).toBe('')
+    for (const words of ['Anna, dinner is ready', "I'll call you back in ten minutes, mum", 'anh Minh ơi xuống đây', "I'll call you back tonight, mum"]) expect(await say(words), words).toBe('')
     const asks = overheard.length
     expect(await say('they sat there for a day')).toBe('')
     expect([asks, overheard.length]).toEqual([0, 1])

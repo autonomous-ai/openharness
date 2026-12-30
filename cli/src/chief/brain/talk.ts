@@ -252,17 +252,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Where nobody else was heard lately, whatever Chief knows how to answer is for it, and so is what they say in a few words right after
     // "Sent!": "no, yellow".
     const isMore = hasSent && whom.to !== 'room' && plain(heard).split(' ').length <= A_FEW_WORDS
-    const isHome = (reads || isMore) && room.lean() > 0, isSure = isNamed || (isPlain && (!isOther || (isAsked_ && (isYesOrNo(heard) || agrees_(heard) || asksWhatFor(heard))))), isLikely = reads && !isSure && !isHome
-    const isOurs = whom.to !== 'room' && (isKnown || isNamed || speaksOfIt(talk.before?.text ?? '', heard, talk.reader.agents()) || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)
+    // So is whether a first word is somebody's name, at home as well: "Đúng, mở đi." was silence, however often they said it (2026-12-30).
+    const isNameOnly = whom.to === 'room' && whom.isLoose === true && !isAsked
+    const isHome = !isNameOnly && (reads || isMore) && room.lean() > 0, isSure = isNamed || (isPlain && (!isOther || (isAsked_ && (isYesOrNo(heard) || agrees_(heard) || asksWhatFor(heard))))), isLikely = !isNameOnly && reads && !isSure && !isHome
+    const isOurs = whom.to !== 'room' && (isKnown || isNamed || speaksOfIt(talk.before?.text ?? '', heard, talk.reader.agents()) || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // In a loud office nothing but the words tells who speaks. Another language than they talk to Chief in is somebody else's, where it
     // speaks of nothing of theirs and does not begin as an answer. Before they have said a word in this talk it is in none of theirs yet:
     // "Got a minute?" "Đang bận." Whatever else is in doubt is for the model to tell, however long it is.
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain' || asksIfSo(heard))
-    const isDoubt = !isSure && !isHome && whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue
-    const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
-    return { ...does, isOurs, isSure: isSure || isHome, ...(isHome && !isSure && { isHome: true as const }), isLikely, ...(isNamed && { isNamed }), ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
+    const isDoubt = !isSure && (isNameOnly || (!isHome && whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue))
+    const forRoom = (does.acting || does.maybe) && !isNameOnly ? undefined : whom.to === 'room' && !isAsked && !(isNameOnly && isSure) ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
+    return { ...does, isOurs, isSure: isSure || isHome, ...(isHome && !isSure && { isHome: true as const }), isLikely, ...(isNamed && { isNamed }), ...(forRoom && { forRoom, ...(isDoubt && { isDoubt }) }) }
   }
   /** Something in it says that it is somebody else's in the room. */
   const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }

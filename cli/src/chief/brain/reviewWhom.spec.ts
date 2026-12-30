@@ -55,6 +55,12 @@ describe('a judge that is wrong as it can be', () => {
     const first = await say(words), second = await say(words)
     expect(second).not.toBe('')
   })
+  // In the middle of a talk, where no touch tells that they are theirs.
+  it.each([['Đúng, mở đi.', 4], ['Chắc, anh thấy hơi sớm.', 4], ['Obviously, that is too early.', 4], ['Tom, I am coming', -5]] as const)('H1b "%s" right after Chief\'s question is whose the model says', async (words, says) => {
+    await puts(); await say('Can you say that again?'); odds = says
+    expect(await say(words)).toEqual(says > 0 ? expect.stringMatching(/\w/) : '')
+    if (says < 0) expect(devices.sends).toEqual([])
+  })
   it('H2 and said again in nearly the same words, or louder', async () => {
     await say('how is Site'); odds = -4
     expect(await say('the small one, please')).toBe(''); expect(await say('I said the small one!')).not.toBe('')

@@ -48,6 +48,17 @@ describe('words in the room', () => {
     // What is an answer whoever it is said to, is heard: a first word before a comma is more often no name.
     for (const heard of ["Frankly, I don't know", 'Seriously, you decide', 'Hmm, tonight']) expect(to(heard, ASKED), heard).not.toBe('room')
   })
+  // "Đúng, mở đi.", right after Chief's question: every first word that was in no English list was a name, and theirs got silence (2026-12-30).
+  it('a word that names nothing, or says yes, no or "good" by itself, is nobody\'s name in either language', () => {
+    for (const first of ['Đúng', 'Rồi', 'Được', 'Tốt', 'Tuyệt', 'Hay', 'Chuẩn', 'Thôi', 'Còn', 'Exactly', 'Excellent', 'Still', 'Agreed']) {
+      for (const rest of ['mở đi.', 'để tối nay.', 'that is too early.']) expect(to(`${first}, ${rest}`, ASKED), first).not.toBe('room')
+    }
+  })
+  it('any other first word before a comma may be a name, and is for the model to tell; who is called as one calls somebody is the room\'s', () => {
+    const isLoose = (heard: string): boolean | undefined => forWhom(heard, ASKED).isLoose
+    for (const heard of ['Anna, wait for me', 'Chắc, anh thấy hơi sớm.', 'Obviously, that is too early.']) expect([to(heard, ASKED), isLoose(heard)], heard).toEqual(['room', true])
+    for (const heard of ['Anna, dinner is ready', 'anh Minh ơi xuống đây']) expect([to(heard, ASKED), isLoose(heard)], heard).toEqual(['room', undefined])
+  })
   it('what they ask beside it is asked of Chief', () => {
     for (const heard of ['I was at lunch, what is new', 'the traffic was bad, what did I miss', 'I had lunch, go on']) expect(to(heard), heard).not.toBe('room')
   })
