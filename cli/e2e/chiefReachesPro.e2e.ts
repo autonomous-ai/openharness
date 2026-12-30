@@ -2,7 +2,7 @@
  * Chief reaches out by himself while the Pro is quiet, dark, on another screen or recording: end to end with a real Pro
  * (harness/realPro.ts, which `PRO_SIM` names), the daemon and Chief's process. Each story prints what happened, and after how many seconds.
  */
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { StoryMind, asked, said } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -18,7 +18,6 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
   /** They sit at their computer, its Pro at rest beside them. [letters]: how many Chief's voice says in a second; what the computer keeps of it is
    *  made as the Pro comes. */
   const sits = async (letters?: number): Promise<void> => {
-    show()
     story = new StoryMind([], [{ when: /^yes, put/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] }])
     facts.length = 0
     world = await ChiefWorld.start({ clock: true })
@@ -35,10 +34,11 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
   }
   afterEach(async (context) => {
     console.log(`TABLE ${context.task.name}\n${facts.map((line) => `  - ${line}`).join('\n')}`)
+    // Before the world is closed, which takes with it what Chief wrote down.
+    if (context.task.result?.state === 'fail') console.log(`${pro?.log.slice(-90).join('\n')}\n---- why\n${world?.why(10)}`)
     if (process.env.SHOW) console.log(`LOG\n${pro?.log.join('\n')}`)
     await pro?.close(); await world?.close()
   })
-  const show = (): void => { onTestFailed(() => { console.log(`${pro?.log.slice(-90).join('\n')}\n---- why\n${world?.why(10)}`) }) }
 
   /** An agent ends its turn with a question that needs them. */
   async function opens(topic: string, agent = site): Promise<number> {
@@ -81,6 +81,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     await sits()
     pro.swipe(to); await until(page, () => pro.screen.page === page || null, 3_000, 20)
     const at = await opens('poster')
+    await world.leaves('Poster')
     await begins(60_000)
     await talksOver(at, "the agent's turn")
     // The talk is over by itself, and the glass is back where they were.
@@ -119,6 +120,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     row(`a hold: ${held.length ? held.join(' | ') : 'nothing is said'}`)
     expect(held).toEqual([])
     const at = await opens('poster')
+    // Beside its agent he would be as silent without quiet.
+    await world.leaves('Poster')
     const said = await silent(45_000)
     row(`quiet, something opens, and in ${secs(Date.now() - at)} s he says: ${said.length ? said.join(' | ') : 'nothing'}`)
     expect(said).toEqual([])
