@@ -2504,7 +2504,7 @@ static void *cable_task(void *arg) {
     for (int at = 0; at < DEC_MAX; at += 12) {
         const int n = DEC_MAX - at < 12 ? DEC_MAX - at : 12;
         for (int i = 0; i < n; i++) { snprintf(page[i].id, sizeof page[i].id, "d%d", at + i); memset(page[i].topic, 'W', sizeof page[i].topic - 1); }
-        pro_app_chief_list(DEC_MAX, at, page, n);
+        pro_app_chief_list(DEC_MAX, at, page, n, "auto");
     }
     pro_app_chief_say(1, false, "d7", false);
     CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
