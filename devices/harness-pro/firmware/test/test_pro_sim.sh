@@ -1549,7 +1549,7 @@ slide(900, False)
 sim.cmd({"at": 1300})
 line = lines()
 check(line[:5] == ["Agent 0", "Open it now", "Agent 1", "The new one", "Agent 2"] and line[6:] == ["Agent 3"], f"each its own, and none where there is none yet: {line}")
-check(line[5].endswith("\u2026") and LONG.startswith(line[5][:-1] + " ") and len(line[5]) > 15, f"a long one is cut between two words: {line[5]}")
+check(LONG.startswith(line[5] + " ") and len(line[5]) > 15, f"a long one is cut between two words, and no dots say so: {line[5]}")
 ages = [r for r in sim.screen()["runs"] if r.get("text") == line[5]][0]
 check(ages["x"] + ages["w"] <= 672, "before the end of its row")
 capture("12-picks")
