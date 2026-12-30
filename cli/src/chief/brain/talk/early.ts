@@ -6,7 +6,7 @@
  */
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
-import { asksChanged } from '../change.js'
+import { asksApproval, asksChanged } from '../change.js'
 import { asksDecided, asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isQuestion, plain, saysBye, saysThanks, shortOf, stopsShort, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
@@ -58,7 +58,7 @@ export function openEarly(talk: Talking): Early {
   const asksModel = (heard: string, asked: Decision | undefined, { acting, maybe, forRoom, mayBeCall }: Pick<Answering, 'acting' | 'maybe' | 'forRoom' | 'mayBeCall'>): boolean => {
     if (acting || maybe || forRoom || mayBeCall || talk.isOut() || !wantsAnswer(heard, asked !== undefined) || stopsShort(heard)) return false
     const names = talk.reader.agents(), named = mentioned(names, heard)
-    if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || asksDecided(heard) || asksChanged(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, []) || asksReady(heard) || asksWhether(heard) !== undefined) return false
+    if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || asksDecided(heard) || asksChanged(heard) || asksApproval(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, []) || asksReady(heard) || asksWhether(heard) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false
     // What has its answer from code alone, whatever stands before the model.
