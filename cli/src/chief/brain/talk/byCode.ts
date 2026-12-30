@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
-import { afterYes, answersIt, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
+import { afterYes, answersIt, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
@@ -323,6 +323,18 @@ export function openByCode(talk: Talking): ByCode {
       if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : says === 'yes' ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
       if (gone?.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
     }
+    // "Sure. Just": they broke off behind their answer. It is said back in one go, and nothing goes on the half of it: to a question of an agent's that had been "And
+    // just?" after nine seconds, and "yes, but only" was sent as it stands (2026-12-30).
+    const half = breaksOff(heard, asked && [...asked.options, ...asked.options.map(bareOption)])
+    if (half !== undefined && turn.stands.opens) {
+      Object.assign(turn, { heard: half }, talk.looksLike(half, asked, undefined))
+      return await byCode(turn)
+    }
+    if (half !== undefined && asked && !turn.question && !turn.stands.offer && isAt(turn, asked) === 'said') {
+      const choice = understood(asked, half, turn.put, turn.before, turn.isBack)
+      if (typeof choice === 'object') return did('they broke off behind their answer: it is said back, and nothing goes', () => talk.sayBack(turn, asked, { ...choice, sure: false }))
+    }
+    if (half !== undefined && turn.stands.offer && turn.before.endsWith('?')) return did('they broke off behind their answer: they are asked again, and nothing goes', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     // To "Got a minute? I have an idea about the reminders." they want to hear it, in whatever words: "what idea?", "which reminders?", "really?".
     const [brought] = turn.stands.opens?.length === 1 ? talk.openOf(turn.stands.opens).filter(isIdea) : []
     // "Give it to Docs" and "yes, do it tonight" are to what they have not heard yet: it is put, and nothing goes.

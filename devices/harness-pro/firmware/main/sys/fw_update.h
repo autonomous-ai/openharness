@@ -71,6 +71,14 @@ static inline uint32_t bg_usj_hold_ms(uint32_t streak)
     return ms < BG_USJ_HOLD_MAX_MS ? ms : BG_USJ_HOLD_MAX_MS;
 }
 
+// The same second after a restart on purpose, as into a new image: the computer's port stays open through it, and what it sent waits in the
+// block. Read right behind the first picture, the block gave no answer, and the image on trial was taken back (0.1.6428, 2026-12-30).
+static inline uint32_t bg_cable_hold_ms(bool restarted, uint32_t usj_streak)
+{
+    const uint32_t ms = bg_usj_hold_ms(usj_streak), least = restarted ? bg_usj_hold_ms(1) : 0;
+    return ms > least ? ms : least;
+}
+
 // The count for this boot: from the stored one (valid: its magic held) and how the boot before it ended.
 static inline uint32_t bg_next(bool valid, uint32_t count, bg_end_t prev)
 {

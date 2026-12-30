@@ -75,10 +75,11 @@ void app_main(void)
     // The callbacks pro_cable makes are pro_app's, so the app is up first.
     // After usj.reset the cable waits, longer each time in a row (#4851's wedge): the daemon's reopen burst comes later,
     // so a fault it sets off again cannot cycle the port faster than a Mac will serve it.
-    const uint32_t usj_hold = bg_usj_hold_ms(last_words_usj_streak());
-    if (usj_hold) {
-        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
-        vTaskDelay(pdMS_TO_TICKS(usj_hold));
+    // So it does after a restart on purpose, whose port was never closed (bg_cable_hold_ms).
+    const uint32_t hold_ms = bg_cable_hold_ms(last_words_restarted(), last_words_usj_streak());
+    if (hold_ms) {
+        ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)hold_ms);
+        vTaskDelay(pdMS_TO_TICKS(hold_ms));
     }
     // The light first, then the cable, whose first words may put the glass to sleep (0.1.6401: a locked computer greeted
     // the Pro before its first frame, and the image was rolled back). Its texture is baked for that frame, a third of a

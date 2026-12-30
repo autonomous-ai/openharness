@@ -97,7 +97,8 @@ describe('Chief is there at once', () => {
     const first = await talk('Good morning, what waits?', 'Still the phone prices.')
     console.log(`ready ${ready - welcome} ms after the welcome, the list ${list - welcome}; words known ${first.known} ms after the tap, answered ${first.spoke}`)
     expect(ready - welcome).toBeLessThan(500)
-    // Its stream was open before its sound.
+    // Its stream was open before its sound. Its line comes once the recording is over, and with a pause behind it the answer is there before.
+    await until('a line for each', () => streams().length === 2 || null, 10_000, 20)
     expect(streams()).toEqual(['0', '0'])
   })
 

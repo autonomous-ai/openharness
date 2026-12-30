@@ -181,4 +181,27 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
     expect(pro.updates.at(-1)).toBe('0.1.6425')
     expect(first.began - greetedBefore(first.began)).toBeLessThan(4_000)
   }, 120_000)
+
+  // The computer is brought up to date while the image is still on its way to the Pro, which stays on the cable.
+  it('is cut off as Harness starts again: it goes over from the start, and the first words come after it', async () => {
+    onTestFailed(() => { console.log(`---- daemon\n${world.log.split('\n').filter((line) => /firmware|cable: dial|chief\] ready/.test(line)).slice(-30).join('\n')}`) })
+    // Else he comes with what the cable cut off, and the image waits for that.
+    pro.hangUp()
+    await world.unplug(pro)
+    await asks(ids[0]!, 'horn')
+    published = app('0.1.6426')
+    await sitsDown()
+    const { from, since, talks } = await plugs()
+    await until('half of it', () => pro.isUpdating > 150_000 || null, 15_000, 10)
+    await world.daemon.stop()
+    expect([pro.heard.length, begun().length]).toEqual([since, talks])
+    world.daemon['options'].scriptPath = buildOf('0.9.9-dev.3')
+    await world.daemon.start()
+    await world.reconnect()
+    const first = await begins(since, talks)
+    tells('Harness starts again in the middle of it', from, since)
+    expect(pro.updates.at(-1)).toBe('0.1.6426')
+    // A Chief that has just started gathers for twenty seconds what he comes with.
+    expect(first.began - at('welcome', from).find((ms) => ms > pro.updatedAt)!, 'from its first greeting on the new image').toBeLessThan(26_000)
+  }, 180_000)
 })

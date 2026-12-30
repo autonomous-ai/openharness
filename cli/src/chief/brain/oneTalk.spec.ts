@@ -1205,6 +1205,34 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  it('of a yes and "but", with nothing behind it, the yes is not lost: it is said back after some seconds', async () => {
+    const [phone] = await there('Phone prices', 'Button edges')
+    const begins = async (words: string): Promise<void> => { talk.line({ over: 'silence' }); await pass(60_000); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await say(words)).toBe('') }
+    await begins('yes, but')
+    const n = devices.clips.length
+    await pass(3_000)
+    expect(devices.clips).toHaveLength(n)
+    await pass(2_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/, yes\?$/)
+    expect(devices.sends).toEqual([])
+    // What they add meanwhile belongs to it, and nothing is said back over that.
+    await begins('yes, but')
+    await pass(2_000)
+    const said = await say('not in Europe'), after = devices.clips.length
+    expect(said).not.toMatch(/, yes\?$/)
+    await pass(9_000)
+    expect(devices.clips).toHaveLength(after)
+    // And while they are speaking it waits.
+    await begins('no, because')
+    talk.line({ speaking: true })
+    const before = devices.clips.length
+    await pass(6_000)
+    expect(devices.clips).toHaveLength(before)
+    talk.line({ speaking: false })
+    await pass(5_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/, yes\?$/)
+  })
+
   it('that is over has no question before them: an answer to it is no answer any more, and it is put to them again', async () => {
     const [phone] = await there('Phone prices', 'Button edges')
     for (const [over, words] of [['silence', 'yes'], ['tap', 'no'], ['end', 'yes, do it']] as const) {

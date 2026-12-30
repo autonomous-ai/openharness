@@ -6,7 +6,7 @@
  * aloud it has no path, host, date, id or shortcut, and no more than about four words.
  */
 import type { ChiefAgent } from '../types.js'
-import { isEveryday } from './words.js'
+import { BEFORE_A_THING, isEveryday } from './words.js'
 
 /** [say]: in every answer and every list. [full]: the whole title, tidied, to know it by when they say more or other words of it. */
 export interface Name { say: string; full: string }
@@ -291,8 +291,13 @@ function isAWord(name: string): boolean { return isEveryday(name) || isWhomever(
 const BESIDE = new Set('to do does did doing done is are was were has have had can could will would should must the a an this that what how when who why and or not now please it them him her about with for from of on at by if then so là có không đang đã sẽ đi nhé thì với cho bảo hỏi nhắn'.split(' '))
 /** So much alike by its letters it is the name all the same: "garden or". */
 const SURELY = 0.85
+/** "How is doc", of one called Docs. "Time" is no Timer, and "point" no Paint. */
+const isWritten = (said: string, name: string): boolean => said === `${name}s` || name === `${said}s` || like(said, name) > 0.8
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
+/** What only somebody does, and no thing: what stands before it is a name. */
+const DOES_AS_ONE = new Set('doing working pass passed waiting asking saying thinking stuck get got hear heard answer answered reply replied say said tell told know knows need needs want wants understand understood listen listening'.split(' '))
+const WHOSE = new Set('my our your his her their its some any của cái con'.split(' '))
 const DETERMINERS = new Set('the my our that this'.split(' ')), OURS = new Set(['my', 'our']), PLACES = new Set('in on at of from'.split(' '))
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
@@ -334,6 +339,9 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   /** Somebody is told or asked something before [at]: there even a word like any other may be a name that was heard wrong, "tell dogs to wait". Elsewhere
    *  it is what it always is: "how good is my cover" was of one called Guide, and of one called "book cover prices" that they had stopped (2026-12-30). */
   const isTold = (at: number): boolean => words.slice(0, at).some((word) => TOLD_TO.has(word))
+  /** Or somebody is meant by what they do, from [at] on for so many words: "what is time doing?" of one called Thyme, "did sight get my message?". The code, or
+   *  my coat, does nothing of the kind. */
+  const isOne = (at: number, length: number): boolean => isTold(at) || (stands(at) && !BEFORE_A_THING.has(words[at - 1]!) && DOES_AS_ONE.has(words[at + length]!))
   /** It is called as a word is that they say all day: only as it is written, and where a name stands, is that the agent. "Tell that one to wait" went
    *  to one called "1", and "yes, but only for the US" was lost to one called "Yes" (2026-12-29). */
   const isWord = (agent: ChiefAgent): boolean => isAWord(joined(names.get(agent.id)!.full))
@@ -384,16 +392,18 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     if (ends) for (let from = 0; from < words.length; from++) for (let length = 2; length <= Math.min(4, words.length - from); length++) if (windowAt(from, length).said === ends && stands(from)) take(agent, windowAt(from, length).heard, 1)
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length
-      const takesIn = (word: string): boolean => BESIDE.has(word) && !its.includes(word)
+      const takesIn = (word: string): boolean => (BESIDE.has(word) || AS_A_NAME.has(word) || WHOSE.has(word)) && !its.includes(word)
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(Math.max(size + 2, spelt[from]), words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
         else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
-          const alike = alikeWhole(said, whole, 0.64)
-          if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
-        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole) && (isTold(from) || !isEveryday(heard))) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
+          // By its sound alone it is the name only where somebody is told or asked something: elsewhere it has to be written nearly so. "I like the cattle" was of one
+          // called Kettle, and "is the car ready?" of one called Garden.
+          const isMeantSo = isOne(from, length), alike = isMeantSo ? alikeWhole(said, whole, 0.64) : like(said, whole)
+          if (alike >= 0.78 || (alike >= 0.64 && length > 1 && isMeantSo && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
+        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole) && (isTold(from) || (!isEveryday(heard) && !DETERMINERS.has(words[from - 1]!) && (isWritten(said, whole) || isOne(from, length))))) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
       }
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)

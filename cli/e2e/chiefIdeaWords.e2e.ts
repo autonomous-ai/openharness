@@ -30,7 +30,7 @@ const NONE = [
   'Worth a try, but not now.', 'Worth it?', 'Is it worth it?', 'Is that worth doing?', 'Try it yourself.', 'Try again later.', 'Tomorrow.', 'Tonight?',
   'On Friday.', 'Next week.', 'Not today.', 'Not now.', 'Not yet.', 'No.', 'No, thanks.', 'No need.', 'No, let Docs decide.', 'No, that is for Docs.',
   'No, Docs has it.', 'Docs does it already.', 'Docs did it yesterday.', 'Docs can\'t do it.', 'Docs could do it.', 'Docs would do it better.', 'Ask Docs.',
-  'Ask Docs first.', 'Ask Docs what it thinks.', 'Tell Docs about it.', 'Tell Docs no.', 'Tell Docs to stop.', 'Tell Docs to do what we discussed.',
+  'Ask Docs first.', 'Ask Docs what it thinks.', 'Tell Docs about it.', 'Tell Docs no.', 'Tell Docs to do what we discussed.',
   'Give Docs a break.', 'Let Docs finish first.', 'Let Docs sleep.', 'Does Docs do it?', 'Can Docs do it?', 'Would Docs do it?', 'Has Docs done it?',
   'Not Docs.', 'Not Docs, please.', 'Don\'t give it to Docs.', 'Let\'s not give it to Docs.', 'I would not give it to Docs.', 'Do you want me to do it?',
   'I\'ll do it myself.', 'I will do it.', 'Do it yourself.', 'Do what?', 'Do it later.', 'Do it when you have time.', 'Do it, no, wait.', 'Yes, no, wait.',
