@@ -37,7 +37,7 @@ static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard, s_voice;
 static atomic_bool s_speaking, s_word;
 static atomic_bool s_settled;   // the microphone's own start is over: what is in the ring may go
-static atomic_uint s_loudness, s_since, s_level, s_loudest;
+static atomic_uint s_loudness, s_since, s_level, s_near, s_person;
 static atomic_uint s_envelope;   // the meter's
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_to[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
@@ -71,7 +71,7 @@ static void next_begins(voice_gate_t *gate)
     atomic_store(&s_word, false);
     atomic_store_explicit(&s_since, VOICE_LATELY * 10, memory_order_relaxed);
     atomic_store_explicit(&s_level, 0, memory_order_relaxed);
-    atomic_store_explicit(&s_loudest, 0, memory_order_relaxed);
+    atomic_store_explicit(&s_near, VOICE_LATELY * 10, memory_order_relaxed);
     atomic_store(&s_turns, false);
 }
 
@@ -131,7 +131,7 @@ static void capture(void *unused)
                 atomic_store(&s_speaking, voice_activity_feed(&s_activity, pcm, (size_t)n / 2));
                 atomic_store_explicit(&s_since, voice_activity_since(&s_activity), memory_order_relaxed);
                 atomic_store_explicit(&s_level, s_activity.theirs, memory_order_relaxed);
-                atomic_store_explicit(&s_loudest, voice_activity_loudest(&s_activity), memory_order_relaxed);
+                atomic_store_explicit(&s_near, voice_activity_near(&s_activity, atomic_load_explicit(&s_person, memory_order_relaxed)), memory_order_relaxed);
                 (void)voice_level_feed(&meter, pcm, (size_t)n / 2);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
                 atomic_store(&s_heard, gate.heard);
@@ -325,7 +325,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     atomic_store(&s_word, false);
     atomic_store(&s_since, VOICE_LATELY * 10);
     atomic_store(&s_level, 0);
-    atomic_store(&s_loudest, 0);
+    atomic_store(&s_near, VOICE_LATELY * 10);
     atomic_store(&s_settled, false);
     atomic_store(&s_loudness, 0);
     atomic_store(&s_envelope, 0);
@@ -399,7 +399,8 @@ bool pro_rec_voice(void) { return atomic_load(&s_voice); }
 bool pro_rec_speaking(void) { return atomic_load(&s_speaking); }
 void pro_rec_word(void) { atomic_store(&s_word, true); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
-unsigned pro_rec_loudest(void) { return atomic_load_explicit(&s_loudest, memory_order_relaxed); }
+void pro_rec_person(unsigned level) { atomic_store_explicit(&s_person, level, memory_order_relaxed); }
+unsigned pro_rec_near(void) { return atomic_load_explicit(&s_near, memory_order_relaxed); }
 unsigned pro_rec_since(void) { return atomic_load_explicit(&s_since, memory_order_relaxed); }
 unsigned pro_rec_loudness(void) { return atomic_load_explicit(&s_loudness, memory_order_relaxed); }
 uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

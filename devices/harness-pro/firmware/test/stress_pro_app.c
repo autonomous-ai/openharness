@@ -178,7 +178,8 @@ bool pro_rec_speaking(void) { return atomic_load(&g_speaking_now); }
 bool pro_rec_voice(void) { return atomic_load(&g_speaking_now); }
 void pro_rec_word(void) {}
 unsigned pro_rec_level(void) { return atomic_load(&g_speaking_now) ? 900 : 0; }
-unsigned pro_rec_loudest(void) { return atomic_load(&g_speaking_now) ? 900 : 100; }
+void pro_rec_person(unsigned level) { (void)level; }
+unsigned pro_rec_near(void) { return atomic_load(&g_speaking_now) ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 60; }
 bool audio_capture_init(void) { return true; }
@@ -424,7 +425,7 @@ static void questions(void)
 static void welcome(void)
 {
     pro_app_needs_on(true, false);
-    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4);
+    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4, rnd() % 2);
     roster();
 }
 static void *computer(void *seed)
@@ -450,7 +451,7 @@ static void *computer(void *seed)
         }
         case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
         case 24: case 25: { const char *green[] = {id, g_ids[5], g_ids[rnd() % 120]}; pro_app_chief_news(green, (int)(rnd() % 4)); break; }
-        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4); break;
+        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4, rnd() % 2); break;
         case 10: case 11: case 12:
             if (atomic_exchange(&g_replies, 0)) pro_app_voice_result(rnd() % 6 ? PRO_VOICE_OK : PRO_VOICE_ERROR, rnd() % 2 ? "" : id, NULL);
             break;
@@ -535,7 +536,7 @@ int main(int argc, char **argv)
     pro_app_link(false, NULL);
     pro_app_link(true, "Mac");
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
-    (void)pro_app_chief_ready(true);
+    (void)pro_app_chief_ready(true, true);
     if (C.quiet) contact(360, 350, 360, 350, 1400);
     // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
     for (int i = 0; i < 6 && !rests(); i++) {

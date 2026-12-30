@@ -352,7 +352,9 @@ bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
 unsigned pro_rec_level(void) { return g_rec.activity.theirs; }
-unsigned pro_rec_loudest(void) { return voice_activity_loudest(&g_rec.activity); }
+static unsigned g_person;
+void pro_rec_person(unsigned level) { g_person = level; }
+unsigned pro_rec_near(void) { return voice_activity_near(&g_rec.activity, g_person); }
 unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }

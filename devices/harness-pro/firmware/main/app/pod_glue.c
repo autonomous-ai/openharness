@@ -438,7 +438,7 @@ void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
 
 static void nothing_yet(struct pod_chief *c, uint32_t now)   // a recording begins: nobody was heard in it
 {
-    c->first_sound = c->last_sound = c->heard_at = c->word_at = c->near_at = 0;
+    c->first_sound = c->last_sound = c->heard_at = c->word_at = c->near_at = c->near_from = 0;
     c->noise = c->hushed = false;
     c->level = 0;
     c->started = now;
@@ -464,13 +464,18 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
 
 // ---- the twenty seconds of a line ---------------------------------------------------------------------------
 
-static void recount(struct pod_chief *c) { c->turn_at = c->turned ? later(c->turns[c->turned - 1], c->sure_at) : c->sure_at; }
+static void recount(struct pod_chief *c)
+{
+    c->turn_at = c->sure_at;
+    for (int i = 0; i < c->turned; i++) if (c->nears[i]) c->turn_at = later(c->turns[i], c->turn_at);
+}
 
 static void first_goes(struct pod_chief *c)
 {
     c->turned--;
     memmove(c->turns, c->turns + 1, c->turned * sizeof c->turns[0]);
     memmove(c->levels, c->levels + 1, c->turned * sizeof c->levels[0]);
+    memmove(c->nears, c->nears + 1, c->turned * sizeof c->nears[0]);
 }
 
 static void goes(struct pod_chief *c, uint32_t now)   // a turn of theirs
@@ -478,7 +483,9 @@ static void goes(struct pod_chief *c, uint32_t now)   // a turn of theirs
     enum { MOST = sizeof c->turns / sizeof c->turns[0] };
     if (c->turned == MOST) first_goes(c);
     c->levels[c->turned] = c->level;
-    c->turns[c->turned++] = now;
+    c->nears[c->turned] = c->near_at && c->word_at;
+    const uint32_t last = c->last_sound ? c->last_sound : now;
+    c->turns[c->turned++] = c->near_at && (int32_t)(last - c->near_at) > 0 ? c->near_at : last;   // the room may have gone on after them
     recount(c);
 }
 
@@ -624,23 +631,18 @@ static void light_hold(pod_ui_t *u, uint32_t now)
     say(u, c->quiet ? "quiet" : "voice", "hold");
 }
 
-// A press on a tile where the computer knows lines. On the one whose line is open it sends what they have said, and that was it. Else they talk from here on, whatever
-// its agent does: only a green one says first what is new.
+// A press on a tile where the computer knows lines, as on a phone: it is picked up, or hung up. What they were saying goes as they hang up, and what its agent was saying stops. Picked up, a
+// green one says first what is new; with any other they talk, whatever it does.
 static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (!strcmp(c->line, a->id)) {   // it means what they saw as the finger came down
-        const bool said = hears_chief(c) && c->heard_at;
-        if (!said && u->down_ms - c->ended_at < c->late_ms) return;             // it was on its way for the voice that has just ended, or for the line that has
-        if (u->down_light == POD_LIGHT_SPEAKS && !c->speaking) return;          // … or that ended under it: the microphone opens by itself
-        if (u->down_light == POD_LIGHT_LISTENS) {
-            if (c->talk) closes(u, now);   // else it shut by itself under the finger
-            return;
-        }
+    if (!strcmp(c->line, a->id)) {
+        if (c->talk) { closes(u, now); return; }
+        if (u->down_light != POD_LIGHT_RESTS || u->down_ms - c->ended_at < c->late_ms) return;   // it ended by itself under the finger, or with that on its way to hang up
     }
     if (!pod_has_tile(&u->model, a->id)) return;   // a closer look at a plain terminal
     if (u->voice_out) { pod_ui_notice(u, "Still sending the last message", now); return; }   // a note, from before the computer knew lines
-    if (!pod_has_news(&u->model, a->id) || pod_on_line(&u->model, a->id)) {
+    if (!pod_has_news(&u->model, a->id)) {
         begin_talk(u, a->id, now);
         return;
     }

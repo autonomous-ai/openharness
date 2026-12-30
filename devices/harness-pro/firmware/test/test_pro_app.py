@@ -270,7 +270,9 @@ bool pro_rec_voice(void) { return false; }
 void pro_rec_word(void) {}
 static unsigned LEVEL, LOUDEST;   // how loud the words in it were, and what is heard now
 unsigned pro_rec_level(void) { return LEVEL; }
-unsigned pro_rec_loudest(void) { return LOUDEST; }
+static unsigned BEHIND, PERSON;
+void pro_rec_person(unsigned level) { PERSON = level; }
+unsigned pro_rec_near(void) { return LOUDEST && LOUDEST * 2 >= PERSON && LOUDEST * 2 >= BEHIND * 3 ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
 
@@ -412,7 +414,7 @@ static void to_note(void) {   // a1's, recording
 }
 static void to_chief(void) {
     notif_setup();
-    CHECK(!pro_app_chief_ready(false));
+    CHECK(!pro_app_chief_ready(false, false));
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
@@ -2468,7 +2470,7 @@ static void a_line_is_over_behind_its_last_words(void) {
     for (int way = 0; way < 4; way++) {   // by a press, with the words gone or on their way; by the next tile; by the computer that went
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true);
+        (void)pro_app_chief_ready(true, false);
         render();
         expect(tap_tile("a1"), POD_FX_VOICE_BEGIN, "@chief");
         CHECK(!strcmp(LINE_OP, "talk") && !strcmp(LINE_TO, "a1") && !strcmp(V.to, "a1") && U.model.chief.recording);
@@ -2496,7 +2498,7 @@ static void a_turn_goes_and_the_line_goes_on(void) {
     for (int full = 0; full < 2; full++) {
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true);
+        (void)pro_app_chief_ready(true, false);
         render();
         (void)tap_tile("a1");
         V.pending = false;
@@ -2538,7 +2540,7 @@ static void an_agent_waits_for_them_alone(void) {
     for (int way = 0; way < WAYS; way++) {
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true);
+        (void)pro_app_chief_ready(true, false);
         render();
         struct pod_chief *c = &U.model.chief;
         if (way < NEW) {   // they say something first, as loud as 1000
@@ -2588,32 +2590,60 @@ static void an_agent_waits_for_them_alone(void) {
     LEVEL = LOUDEST = 0;
 }
 
-// The last of the twenty seconds, in a room that hums all the time: who begins to speak then is not cut off, as they are heard to be near. That holds the line for ten more at most.
-static void nobody_is_cut_off_as_they_begin(void) {
-    for (int near = 0; near < 2; near++) {
+// The twenty seconds are over, on a line and on the light. Whatever the room does, a talk is over with them: only a voice as near as theirs holds it that began before that, until its pause is
+// over and it is known whose words those were.
+static void nothing_the_room_does_holds_a_talk(void) {
+    enum { SILENCE, FAR_WORDS, STEADY, NEAR_NO_WORD, NEAR, NEAR_THEN_ROOM, TOO_LATE, WAYS };
+    for (int line = 0; line < 2; line++) for (int way = 0; way < WAYS; way++) {
         notif_setup();
-        to_live();
-        (void)pro_app_chief_ready(true);
-        render();
-        (void)tap_tile("a1");
+        (void)pro_app_chief_ready(true, true);
+        if (line) { to_live(); render(); (void)tap_tile("a1"); }
+        else { render(); (void)pro_app_touch(true, 360, 330); now += 80; (void)pro_app_touch(false, 360, 330); }
         V.pending = false;
         struct pod_chief *c = &U.model.chief;
+        CHECK(c->recording);
         c->theirs = 1000;
-        c->pressed = false;
-        c->heard_at = now + 500;               // the room
-        now += 19700;
-        LOUDEST = near ? 900 : 300;
-        pro_app_tick();
-        now += 700;
-        pro_app_tick();
-        CHECK(c->talk == near);
-        if (!near) continue;
-        for (int k = 0; k < 9; k++) { now += 1000; pro_app_tick(); CHECK(c->talk); }
-        now += 1000;
-        pro_app_tick();
-        CHECK(!c->talk && R.end_send == 1);
+        c->pressed = c->led = false;
+        const uint32_t end = now + 20000;
+        now = end - 1000;
+        LOUDEST = way == SILENCE || way == TOO_LATE ? 0 : way == FAR_WORDS ? 400 : 900;
+        BEHIND = way == STEADY ? 800 : 0;
+        if (LOUDEST) c->heard_at = now;
+        for (int t = 0; t < 12000; t += 250) {
+            if (way == NEAR_THEN_ROOM && t >= 6000) LOUDEST = 400;
+            if (way == NEAR_THEN_ROOM && t >= 8000) break;
+            if (way == TOO_LATE && now > end) { LOUDEST = 900; if (!c->heard_at) c->heard_at = now; }
+            if (way != SILENCE && way != NEAR_NO_WORD) pro_app_chief_heard(false, false);
+            pro_app_tick();
+            const bool on = c->talk && !c->thinking && !R.nexts;
+            const bool held = way == NEAR || way == NEAR_THEN_ROOM || (way == NEAR_NO_WORD && now < end + 1300);
+            if (now < end) CHECK(on);
+            else if (now >= end + 1600 || way == NEAR || way == NEAR_THEN_ROOM) CHECK(on == held);
+            if (!held && now >= end + 1600) break;
+            now += 250;
+        }
+        if (way < NEAR || way == TOO_LATE) {   // over: what was said goes all the same, and on the light the computer still looks for a word of theirs
+            CHECK(line ? !c->talk : !c->talk || (c->thinking && c->shut_by));
+            LOUDEST = BEHIND = 0;
+            continue;
+        }
+        if (way == NEAR_THEN_ROOM) {           // the room's words go on without end, and their turn is over by their own pause
+            for (int t = 0; t < 2000; t += 250) { now += 250; pro_app_chief_heard(false, false); pro_app_tick(); }
+        } else pro_app_chief_heard(true, false);
+        LOUDEST = 0;
+        CHECK(line ? R.nexts == 1 && c->talk && c->recording : c->thinking && R.end_send == 1);
+        if (line) {                            // theirs: twenty more from their last word on. The room's: over at once, whatever is in the next one
+            pro_app_chief_heard(false, false);
+            pro_app_tick();
+            CHECK(c->talk);
+            pro_app_chief_end("a1", way == NEAR);
+            now += 250;
+            pro_app_chief_heard(false, false);
+            pro_app_tick();
+            CHECK(c->talk == (way == NEAR));
+        }
+        LOUDEST = BEHIND = 0;
     }
-    LOUDEST = 0;
 }
 
 // Chief ends while its light listens: nothing is left open, and the light is off.
@@ -2684,7 +2714,7 @@ static void *cable_task(void *arg) {
     // Chief's frames, a clip that plays, and the end of Chief and of the link.
     static const char *order[POD_FAMILIAR_MAX];
     for (int n = 0; n < POD_FAMILIAR_MAX; n++) order[n] = CIDS[POD_AGENTS_MAX - 1 - n];
-    (void)pro_app_chief_ready(true);
+    (void)pro_app_chief_ready(true, false);
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
     pro_app_chief_news(order, POD_NEWS_MAX);
     static uint8_t pcm[4096];
@@ -2718,7 +2748,7 @@ static void *cable_task(void *arg) {
 static void a_slow_voice_on_a_still_live(void) {
     setup();
     to_live();
-    (void)pro_app_chief_ready(true);
+    (void)pro_app_chief_ready(true, false);
     pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
     struct pod_chief *c = &U.model.chief;
     c->talk = c->thinking = c->fresh = true;     // they pressed its green key, and it is to say what is new
@@ -2748,7 +2778,7 @@ static void a_slow_voice_on_a_still_live(void) {
 // A clip that is there in the first seconds after a start waits until the supply stands still, and is not lost by it.
 static void a_voice_waits_for_the_start(void) {
     setup();
-    (void)pro_app_chief_ready(true);
+    (void)pro_app_chief_ready(true, false);
     static uint8_t pcm[4096];
     bool ok = true;
     const char *over;
@@ -2835,7 +2865,7 @@ int main(int argc, char **argv) {
         {"a_line_is_over_behind_its_last_words", a_line_is_over_behind_its_last_words},
         {"a_turn_goes_and_the_line_goes_on", a_turn_goes_and_the_line_goes_on},
         {"an_agent_waits_for_them_alone", an_agent_waits_for_them_alone},
-        {"nobody_is_cut_off_as_they_begin", nobody_is_cut_off_as_they_begin},
+        {"nothing_the_room_does_holds_a_talk", nothing_the_room_does_holds_a_talk},
         {"small_cable_stack", small_cable_stack},
         
         
