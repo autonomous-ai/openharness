@@ -102,8 +102,6 @@ const SPEAKING_MS = 60_000
 const BARE_MS = 10 * 60_000
 /** A word more on what was just sent is no longer than this. */
 const A_FEW_WORDS = 6
-/** "Can you hear me?" is answered without a judge once in this. */
-const HEARS_MS = 60_000
 /** This far under how loud they mostly are (toWhom.ts `nearer`), it is more often somebody else. */
 const FAR = -1.5
 /** At this the judge is as good as sure that words are somebody else's: what waits for a tap still does. */
@@ -143,7 +141,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
     queue: [],
     unheard: [],
-    hearsAt: -Infinity,
     unsaid: [],
     feelings: openFeelings(),
     halfHeard: new Set<string>(),
@@ -505,14 +502,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (talk.isOut()) return true
     // Code itself is sure whose they are.
-    // Silence to "Can you hear me?" says no. Nothing is sent by it, so no judge is waited for, once in a minute: a room says it as well.
-    const isHearsMe = asksOfItself(turn.heard) === 'hearsMe'
-    if (!turn.isCall && isHearsMe && talk.now() - talk.hearsAt >= HEARS_MS) {
-      turn.forRoom = turn.isDoubt = undefined
-      turn.isMine = true
-      turn.code.push('they ask whether it hears them: that is always answered, once in a minute')
-      return true
-    }
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     // Short, a question, or with a yes or a no at its head it may be about what waits for a tap, whoever is thought to have said it.
     const isWholeOne = turn.heard.split(/\s+/).length > 3 && !isQuestion(turn.heard) && yesOrNoIn(turn.heard) === undefined
@@ -576,7 +565,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isToAnother = !isNamed && turn.before.endsWith('?') && callsSomebody(turn.heard, talk.reader.agents())
     if (!isToJudge && !isToAnother && turn.isSure && !isToThem && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
     // Who is on the phone asks three times whether they are heard.
-    const wasPassed = !isToThem && !(isMany && isHearsMe) && isSaidAgain(turn.heard), isAsWas = (one: string): boolean => isSame(turn.heard, one) || isWordForWord(turn.heard, one)
+    const wasPassed = !isToThem && isSaidAgain(turn.heard), isAsWas = (one: string): boolean => isSame(turn.heard, one) || isWordForWord(turn.heard, one)
     // They say again what had got silence, and nobody else is there: it was theirs the first time too. Another Chief says its question again as well,
     // and what answers a question has its words in it: "Yes, I am coming."
     if (wasPassed && room.lean() > 0 && !isAcross) {
@@ -595,9 +584,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.isElses = odds !== undefined && odds <= ELSES && isWholeOne
     if (isMany && !isNamed && !wasPassed) turn.hushed = odds === undefined ? 'unclear' : odds < 0 ? 'room' : turn.hushed
     const isRooms = (): false => { notesOther(turn.heard); passed = { heard: turn.heard, at: talk.now() }; return false }
-    // No verdict in time: while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
+    // No verdict in time, which is every third on a bad evening: in the middle of a talk they get an answer, as silence says that Chief is gone.
+    // Between talks, while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
     if (odds === undefined) {
-      if (room.said().length && !isTold && !wasPassed && !turn.isSure) return isRooms()
+      if (room.said().length && !here.length && !isTold && !wasPassed && !turn.isSure) return isRooms()
       if (isMany || isToAnother) doubtsWhose(true)
       return true
     }

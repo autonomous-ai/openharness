@@ -1625,13 +1625,13 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.spoken || turn.signal.aborted) return
     const last = talk.recent(), hears = ofItselfSaid('hearsMe', talk.tongue)
     // What was read back waits for their tap, and that question had dropped it: it is read back with the answer, and a tap sends it.
-    if (last && await talk.askForTapAgain(turn, hears)) return void (talk.hearsAt = talk.now())
+    if (last && await talk.askForTapAgain(turn, hears)) return
     turn.spoken = true
     // While it is quiet the question may not be said again, and a "yes" would be to what they did not hear.
     const stood = talk.isQuiet() ? undefined : last, asks = questionsIn(stood?.text ?? '')
     const text = sayable([hears, asks, asks && stood?.second?.comes].filter(Boolean).join(' '))
     talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
-    if (await talk.speak({ text, answers: turn.id, ...(stood && { keeps: stood }), from: [turn.step], decision: turn.asked?.id }) !== undefined) talk.hearsAt = talk.now()
+    await talk.speak({ text, answers: turn.id, ...(stood && { keeps: stood }), from: [turn.step], decision: turn.asked?.id })
   }
   const turnUp = async (turn: Answering, wanted: Loudness): Promise<void> => {
     const last = talk.recent()

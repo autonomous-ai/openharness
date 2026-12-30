@@ -864,12 +864,12 @@ Chief to devices:
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
   nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
-  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time while others talk is
-  silence for what code can't tell either, and without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
+  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time is an
+  answer in the middle of a talk, as silence says that Chief is gone; between talks, while others talk, it is silence for what code can't tell
+  either. Without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
   in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
-  "Can you hear me?" alone waits for no judge there: code answers it, once in a minute, but for a call beside the Pro.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the
   model is asked whom that is for, also alone in the room and as the first words after a touch, and no sign that code sees in it counts
   against its verdict. Without one nothing is sent before a yes. The name of an agent of theirs, or Chief's, is no such call.
