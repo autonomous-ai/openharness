@@ -259,7 +259,7 @@ export function openSays(talk: Talking): Says {
     await speak({ text, ...(!on?.isOver && { answers: turn.id }), from: [turn.step], ends: true, quiet: talk.iso(quiet) }, on?.isOver ? undefined : on)
   }
   /** What waits stands on the Pro by its name: "Phone prices" is not for the screen alone, but a sum is, and "Salary of Anna". */
-  const openly = (text: string): string[] => hasNumber(text) ? [] : talk.decisions.all().map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
+  const openly = (text: string): string[] => hasNumber(text) ? [] : talk.decisions.all().filter((one) => one.isPrivate !== true).map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
   /** Said in place of what is not for aloud. An order of theirs that was to be read back first went nowhere, and they hear that too. */
   const keepsPrivate = (turn: Answering | undefined, isBack = false): string => [notAloud(talk.tongue), turn && !turn.sent.length && (turn.acting || isBack) ? SAID.unsaid[talk.tongue] : ''].filter(Boolean).join(' ')
   /** What a number in it is of may stand in what was left out: "The invoice is open. Send them 900?" */

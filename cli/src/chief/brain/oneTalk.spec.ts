@@ -785,6 +785,22 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toContain(said.split('. ').at(-1)!)
     expect(devices.sends).toHaveLength(sent)
   })
+  it.each([[4, 'Radio price'], [14, 'Radio price'], [4, 'Site price'], [14, 'Site price']] as const)('how many wait is no sum beside "price": they hear the list of %d, %s first', async (n, topic) => {
+    for (let i = 1; i < n; i++) waits(`Page ${String.fromCharCode(96 + i)}`, { isPrivate: false })
+    waits(topic, { due: new Date(Date.now() + 20 * 60 * 60_000).toISOString(), isPrivate: false })
+    await begins(); talk.line({ touch: 'talk' })
+    const said = await say(tongue === 'vi' ? 'Còn gì đang chờ?' : 'What is waiting?')
+    expect(said.toLowerCase()).toContain(topic.toLowerCase())
+    expect(said).toMatch(tongue === 'vi' ? (n === 4 ? /bốn việc/ : /mười bốn việc/) : n === 4 ? /four/i : /fourteen/i)
+  })
+  it.each([['a sum in its topic', 'Radio price 480', false], ['marked private', 'Radio price', true]] as const)('one with %s stays out of what is said', async (_, topic, isPrivate) => {
+    for (const one of ['Page order', 'Button edges', 'Menu words']) waits(one, { isPrivate: false })
+    waits(topic, { due: new Date(Date.now() + 20 * 60 * 60_000).toISOString(), isPrivate })
+    const clips = await begins(); talk.line({ touch: 'talk' })
+    await say(tongue === 'vi' ? 'Còn gì đang chờ?' : 'What is waiting?')
+    expect(devices.clips.slice(clips)).not.toHaveLength(0)
+    expect(devices.clips.slice(clips).map(({ text }) => text).join(' ')).not.toMatch(/480|radio/i)
+  })
   it('what they picked goes on by itself, and nothing they did not', async () => {
     for (const topic of ['Page order', 'Button edges', 'Menu words']) waits(topic)
     await begins(); talk.line({ touch: 'talk' })
