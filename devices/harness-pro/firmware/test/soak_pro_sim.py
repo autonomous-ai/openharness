@@ -55,7 +55,7 @@ class Day:
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
-        self.talked, self.swiped = False, 0            # a talk was on at the last look; when they last went to another screen
+        self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
         self.counts = {}
         self.noted = None                              # whom the last one that ended was for
@@ -88,6 +88,7 @@ class Day:
             self.log.append(c if len(json.dumps(c)) < 200 else {k: (v if len(json.dumps(v)) < 80 else "...") for k, v in c.items()})
         del self.log[:-900]
         a = self.sim.cmd(c)
+        looks = self.looks
         self.rule(a.get("fault") is None, f"a fault: {a.get('fault')}")
         while self.read < len(self.sim.sent):
             m = self.sim.sent[self.read]
@@ -101,7 +102,7 @@ class Day:
         if len(self.sim.sent) > 5000:
             del self.sim.sent[:self.read]
             self.read = 0
-        if "screen" in a:
+        if "screen" in a and self.looks == looks:   # else what the Pro said was answered, and the glass has been looked at since
             self.look(a["screen"])
         return a
 
@@ -120,6 +121,7 @@ class Day:
 
     # ---- what a person sees must always be so ----
     def look(self, s):
+        self.looks += 1
         if s["dark"]:   # it keeps its last picture, and shows none
             self.rule(not s["mic"] and s["light"] == "rests", f"in the dark the microphone is {'open' if s['mic'] else 'shut'} and Chief {s['light']}")
             self.thinks_since = None
