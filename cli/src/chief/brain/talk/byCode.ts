@@ -1086,7 +1086,9 @@ export function openByCode(talk: Talking): ByCode {
     const going = pageSays(heard, asked), isAll = asksPicture(heard)
     if (going) {
       turn.code.push(...going.code)
-      return did(isAll ? 'they ask how everything goes' : asksTrouble(afterPutOff(heard)) ? 'they ask whether anything is broken' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, going.text, { asks: asked?.id, ...(isAll && { told: talk.toldFirst('found') }) }))
+      const late = isAll ? talk.late.notes() : []
+      const text = [...late.map((one) => one.text), going.text].join(' ')
+      return did(isAll ? 'they ask how everything goes' : asksTrouble(afterPutOff(heard)) ? 'they ask whether anything is broken' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, text, { asks: asked?.id, ...(isAll && { told: [...talk.toldFirst('found'), ...late.map((one) => one.id)] }) }))
     }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))

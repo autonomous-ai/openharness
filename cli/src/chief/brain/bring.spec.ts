@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { answers, bring, join, onScreen, repeats, shorter, wordings, type Desk, type Seen } from './bring.js'
 import { unspeakable } from './check.js'
-import type { Decisions, NewDecision } from './decisions.js'
+import { openDecisions, type Decisions, type NewDecision } from './decisions.js'
+import { FakeReader, folder } from './testing/fakes.js'
+import { Book } from '../shared/book.js'
 import { clock, type Kept } from './testing/kept.js'
 import type { Answer } from './look.js'
 
@@ -95,6 +97,39 @@ describe('a question open on a screen', () => {
     expect(await bring({ agent, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({
       decision: { options: ['Yes', 'No, and tell me why'], pick: 1 }, code: [expect.any(String), 'Its options are those open on the screen, word for word: no other can be chosen there.'],
     })
+  })
+
+  it('is told to be on the screen where it is, and only there', async () => {
+    const question = { id: 'q', text: 'Allow the deploy?', options: ['Yes', 'No'] }, look = { ...yes, question: 'Allow the deploy?', options: ['Yes', 'No'], spoken: 'The shop wants to go live. Allow it?', facts: [], pick: 1 }
+    for (const [message, isShown] of [['Allow the deploy?\n- Yes\n- No', true], ['The shop is done. Allow the deploy?', false]] as const) {
+      const at = desk({ shop: message })
+      expect(await bring({ agent: { ...at.reader.agent('shop')!, state: 'asking', question }, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({ decision: { isShown } })
+    }
+  })
+
+  // The older one was the only one they had, and no answer to it could reach the screen. Closed for it, it was lost where it is another question.
+  it.each([
+    ['Paint the garden lamp blue tonight?', 'Meanwhile the help page is written.', 'Paint the garden lamp blue tonight?', true],
+    ['Paint the garden lamp blue tonight?', undefined, 'Paint the garden lamp blue tonight?', false],
+    ['Print the poster before the card?', undefined, 'Print the card before the poster?', true],
+    ['Use plan A for the shop?', undefined, 'Use plan B for the shop?', true],
+    ['Sort the old orders?', 'Now the live shop.', 'Sort the old orders?', true],
+  ])('"%s", then %j and "%s" on its screen: both wait where an answer to the first is none to that', async (first, between, then, isBoth) => {
+    const reader = new FakeReader(), shop = reader.add('shop'), decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), at = { reader, decisions, now: () => Date.now() }
+    const look = (question: string) => ({ ...yes, question, options: ['Yes', 'No'], spoken: question, facts: [], pick: 1 })
+    const { decision } = await bring({ agent: shop, name: 'shop', message: reader.write(shop, 'agent', first).n, answers: [look(first)] }, at)
+    if (between) reader.write(shop, 'agent', between)
+    const { n } = reader.write(shop, 'agent', `${then}\n- Yes\n- No`, { state: 'asking', question: { id: 'q', text: then, options: ['Yes', 'No'] } })
+    for (let look_ = 0; look_ < 3; look_++) await bring({ agent: reader.agent(shop.id)!, name: 'shop', message: n, answers: [look(then)] }, at)
+    expect(decisions.all().map(({ message, how }) => [message, how])).toEqual([[decision!.message, undefined], ...(isBoth ? [[n, undefined]] : [])])
+    decisions.stop()
+  })
+
+  it('gives its options to no other question of its agent', async () => {
+    const at = desk({ shop: 'Allow the deploy?' })
+    const agent = { ...at.reader.agent('shop')!, state: 'asking' as const, question: { id: 'q', text: 'Delete the old shop?', options: ['Yes, delete it', 'No'] } }
+    const look = { ...yes, question: 'Allow the deploy?', options: ['Yes, allow it', 'No, stop'], spoken: 'The shop wants to go live. Allow it?', facts: [], pick: 1 }
+    expect(await bring({ agent, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({ decision: { options: ['Yes, allow it', 'No, stop'] } })
   })
 })
 

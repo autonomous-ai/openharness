@@ -459,6 +459,102 @@ describe('Chief begins', () => {
     expect(last().match(/[.!?]/g)).toHaveLength(1)
   })
 
+  describe('a deadline that passed while Chief was away', () => {
+    const friday = new Date(2026, 11, 25, 16, 50)
+    const monday = new Date(2026, 11, 28, 9)
+    const prepare = async (outcome: 'chose' | 'waiting' | 'unknown' | 'stopped', sleep = false, viWords = false) => {
+      vi.setSystemTime(sleep ? new Date(2026, 11, 27, 22, 50) : friday)
+      const shop = agents[2]!
+      reader.change(shop, { state: 'working' })
+      const text = 'In ten minutes I choose A unless you say no.'
+      const message = reader.write(shop, 'agent', text)
+      const d = decisions.add({
+        agent: shop.id, message: message.n, due: new Date(Date.now() + 10 * 60_000).toISOString(),
+        kind: 'other', topic: 'Shop colours', question: 'A or B?', options: ['A', 'B'],
+        spoken: text, facts: [], pick: 0, why: 'It is ready.',
+      })
+      if (!sleep) {
+        await talk.close()
+        decisions.stop()
+        if (viWords) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
+      }
+      vi.setSystemTime(new Date(Date.now() + 12 * 60_000))
+      if (outcome === 'stopped') reader.change(shop, { state: 'idle' })
+      if (outcome === 'chose') reader.write(shop, 'agent', 'I went ahead with A.', { state: 'idle' })
+      if (outcome === 'waiting') reader.write(shop, 'agent', 'I am still waiting for your answer. A or B?', { state: 'idle' })
+      if (outcome === 'unknown') reader.write(shop, 'agent', 'The rest of the work is done.', { state: 'idle' })
+      vi.setSystemTime(sleep ? new Date(2026, 11, 28, 8) : monday)
+      if (!sleep) {
+        decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+        await start()
+      } else {
+        talk.line({ pro: true, quiet: false })
+      }
+      await pass(61_000)
+      return d
+    }
+
+    it.each([
+      ['chose', 'Shop chose A.'],
+      ['unknown', "The deadline was Friday. I don't know if Shop has decided."],
+    ] as const)('keeps Friday’s %s outcome for a question on Monday, once', async (outcome, words) => {
+      await prepare(outcome)
+      expect(devices.clips).toHaveLength(0)
+      expect(await say('What waits?')).toContain(words)
+      expect(last()).not.toContain('In ten minutes')
+      expect(await say('What waits?')).not.toContain(words)
+      if (outcome === 'chose') expect(decisions.open()).toEqual([])
+    })
+
+    it('asks on Monday when Shop stopped with its question and wrote nothing else', async () => {
+      const d = await prepare('stopped')
+      expect(last()).toBe('Shop has been waiting for your answer since Friday. Do you want A or B?')
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+      talk.line({ over: 'silence' })
+      expect(await say('What waits?')).toMatch(/Shop.*A or B/i)
+      expect(last()).not.toContain('In ten minutes')
+    })
+
+    it('keeps an unknown outcome on the list after saying it once', async () => {
+      const d = await prepare('unknown')
+      expect(devices.clips).toHaveLength(0)
+      expect(await say('What waits?')).toContain("I don't know if Shop has decided.")
+      expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+      const again = await say('What waits?')
+      expect(again).toMatch(/Shop colours/i)
+      expect(again).not.toMatch(/deadline|I don't know|In ten minutes/i)
+    })
+
+    it('asks only when Shop still waits, and says how long it has waited', async () => {
+      const d = await prepare('waiting')
+      expect(last()).toBe('Shop has been waiting for your answer since Friday. Do you want A or B?')
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(await say('B')).toMatch(WENT)
+      expect(reader.said.get(d.agent)?.at(-1)?.text).toContain('B')
+    })
+
+    it.each([
+      ['chose', 'Shop đã chọn A.'],
+      ['waiting', 'Shop vẫn chờ câu trả lời từ thứ Sáu. Chọn A hay B?'],
+      ['unknown', 'Hạn chót là hôm thứ Sáu. Chưa rõ Shop đã quyết định hay chưa.'],
+    ] as const)('uses the same evidence for %s in Vietnamese', async (outcome, words) => {
+      await prepare(outcome, false, true)
+      if (outcome !== 'waiting') {
+        expect(devices.clips).toHaveLength(0)
+        await say('Có gì đang chờ không?')
+      }
+      expect(last()).toContain(words)
+    })
+
+    it('recognises a night’s sleep without a restart', async () => {
+      await prepare('unknown', true)
+      expect(devices.clips).toHaveLength(0)
+      expect(await say('What waits?')).toContain("The deadline was last night. I don't know if Shop has decided.")
+      expect(last()).not.toContain('In ten minutes')
+    })
+  })
+
   // Part 13a: not while they work, and at the next prompt they send.
   it('waits while they work, and begins as they send a prompt to an agent', async () => {
     reader.is = { there: true, since: new Date().toISOString(), lastWord: new Date().toISOString() }

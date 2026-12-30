@@ -3,9 +3,10 @@
  * itself: they wrote to an agent about two other things, it worked on, and its question waited an hour while Chief said
  * that nothing waits (2026-12-29).
  */
-import type { ChiefMessage, Decision, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
+import { content } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, dueToday } from './sound.js'
@@ -20,6 +21,55 @@ const SINCE = 20_000
 /** All that was written after message [n] of an agent's, oldest first. [isFresh]: with what it writes at this moment. */
 export const writtenSince = (reader: Pick<Reader, 'agent' | 'read'>, agent: string, n: number, isFresh = false): Promise<ChiefMessage[]> =>
   reader.read(agent, { after: n, ...(!isFresh && { before: (reader.agent(agent)?.last ?? n) + 1 }), limit: SINCE })
+
+type Question = NonNullable<ChiefAgent['question']>
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
+const rowsOf = (text: string): string[] => text.split('\n').map(flat).filter(Boolean)
+/** Codex puts one more under each question on its screen (cable/chiefQuestion.ts). */
+const NONE_OF_THEM = 'None of the above'
+/** [text] is [question] as a conversation keeps it (listen/history.ts `questionIn`): its words, be they in more lines there, and then a row for each choice
+ *  and no other. A question of several has their words in as many rows, and its choices between them. */
+function isWritten({ text: words, options }: Question, text: string): boolean {
+  const but = (all: string[], last: string): string[] => (all.at(-1) === last ? all.slice(0, -1) : all)
+  const rows = rowsOf(text), asked = rowsOf(words), choices = but(options.map(flat), NONE_OF_THEM)
+  const end = rows.findIndex((_, i) => rows.slice(0, i + 1).join(' ') === flat(words)) + 1, rest = but(rows.slice(end), `- ${NONE_OF_THEM}`)
+  if (end > 0 && flat(words) !== '') return rest.length === choices.length && choices.every((one, i) => rest[i] === `- ${one}` || rest[i]!.startsWith(`- ${one}: `))
+  return asked.length > 1 && !options.length && rows[0] === asked[0] && asked.every((one) => rows.includes(one)) && rows.every((row) => row.startsWith('- ') || asked.includes(row))
+}
+/** All since [message], that one first. */
+const from = (reader: Pick<Reader, 'read'>, agent: string, message: number): Promise<ChiefMessage[]> => reader.read(agent, { after: message - 1, limit: SINCE })
+/** What [agent] asks on its screen, where its [message] is that very question: the last one written so. Read off its screen it may stand there once more,
+ *  from its history, with what the agent had said just before it between the two. Any other is asked anew, be it in the same words. */
+export async function shownIn(reader: Pick<Reader, 'read'>, agent: ChiefAgent | undefined, message: number): Promise<Question | undefined> {
+  const { question } = agent ?? {}
+  if (agent?.state !== 'asking' || !question || question.isLeave || !message) return undefined
+  const [asked, ...since] = await from(reader, agent.id, message)
+  if (asked?.n !== message || !isAskedIn(question, asked)) return undefined
+  const at = since.findIndex((one) => isAskedIn(question, one)), isLast = !since.slice(at + 1).some((one) => isAskedIn(question, one))
+  return at < 0 || (isLast && asked.onScreen && !since[at]!.onScreen && since.slice(0, at).every((one) => one.from === 'agent' || one.from === 'tool')) ? question : undefined
+}
+const isAskedIn = (question: Question, one: ChiefMessage): boolean => one.from === 'agent' && isWritten(question, one.text)
+/** "Should I open it?" in its text is "Open it?" on its screen. */
+const SHALL = /^(?:(?:so|and|now|ok|okay|please),? )*(?:(?:should|shall|can|may|could|do) (?:i|we)|(?:do|would) you (?:want|like) (?:me|us) to|(?:tôi|em|mình) (?:có nên|nên|có)) /u
+/** Every sign counts: "C#" is not "C", nor "-5" "5". */
+const asWords = (text: string): string => flat(text.normalize('NFC')).toLowerCase().replace(/[?!.…\s]+$/u, '').replace(SHALL, '')
+/**
+ * What [agent] asks on its screen, where it is what [d] asks in its [message]: an answer to [d] goes there. A "Yes" to a picture was picked for another
+ * question of the same agent, which was to delete its pages (2026-12-30). Known by the question alone, as its conversation has it or as [d] does, and
+ * never by [Decision.screen], which says when a decision is over: a wrong one there closes it late, and here it would answer for them. By its words
+ * only where they say what it is of ("Shall I go ahead?" does not), and where nothing else was said there since.
+ */
+export async function onItsScreen(reader: Pick<Reader, 'read'>, agent: ChiefAgent | undefined, d: Pick<Decision, 'question'>, message: number): Promise<Question | undefined> {
+  const { question } = agent ?? {}
+  if (agent?.state !== 'asking' || !question || question.isLeave) return undefined
+  const shown = await shownIn(reader, agent, message)
+  if (shown || asWords(d.question) !== asWords(question.text) || new Set(content(asWords(d.question))).size < 2) return shown
+  // Whatever was said between the two, by its agent or to it, may have made another matter of the same words.
+  const [asked, ...since] = message ? await from(reader, agent.id, message) : []
+  if (asked?.n !== message || isAskedIn(question, asked)) return undefined
+  const at = since.findIndex((one) => isAskedIn(question, one)), isNext = since.slice(0, at < 0 ? undefined : at).every((one) => one.from === 'tool')
+  return isNext && (at < 0 || await shownIn(reader, agent, since[at]!.n)) ? question : undefined
+}
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
 const words = (text: string) => text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')

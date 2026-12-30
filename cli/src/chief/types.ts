@@ -23,6 +23,8 @@ export interface ChiefMessage {
   cut?: true
   /** Of `agent`: told in passing, between two calls of its turn (listen/history.ts). What a turn ends with is its answer. */
   update?: true
+  /** Of `agent`: read off its screen, before its history had it or because that never does. The same question may follow from there. */
+  onScreen?: true
   /** Of `other`: words that answer nothing and are learnt from by nobody, as the agent still waits: a program's, a hook's or a
    *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/computer.ts
    *  `settleGuests`). */
@@ -254,7 +256,7 @@ export interface Devices {
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
    *  tells their end. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; question?: OnScreen }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
   /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. */
   take(id: string): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
@@ -273,6 +275,10 @@ export type Tone = (typeof TONES)[number]
 
 /** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
 export interface Saw { at: string; text: string }
+
+/** The question open on an agent's screen that the person answers, as Chief read it. [option]: the choice, where they said no more than that. It is picked
+ *  in that very question alone. */
+export interface OnScreen { id: string; text: string; option?: string }
 
 /**
  * A line of `decisions.jsonl`. Of the lines with an id, from every computer of the person's, the one that says what they

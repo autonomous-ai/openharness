@@ -276,8 +276,9 @@ describe('what has gone when all of it is said', () => {
     expect(await played(['Yes.'])).toEqual([])
   })
   it('letting go of it on its screen never picks what deletes', async () => {
-    docs.state = 'asking' as never
+    reader.change(docs, { state: 'asking', question: { id: 'q1', text: 'Keep the old photos?', options: KEEP.options! } })
     expect(await played(['Never mind.'], 'Keep the old photos?', KEEP)).toEqual(['Yes, keep them'])
+    expect(devices.sends.at(-1)!.question).toEqual({ id: 'q1', text: 'Keep the old photos?' })
   })
   it('"Shall I tell Docs: …?" of their own words is the read-back already', async () => {
     expect(await say('I think Docs could just call Mia')).toBe('Shall I tell Docs: call Mia?')

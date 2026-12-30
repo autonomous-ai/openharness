@@ -260,6 +260,56 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(d.id)!.how).toBe('moved_on')
   })
 
+  it('is not of the question on the screen where its own was written before that, and stays when that goes', async () => {
+    const { n } = reader.write(site, 'agent', 'Use the green roof picture?')
+    reader.write(site, 'agent', 'Delete the old pages?\n- Yes\n- No', { state: 'asking', question: { id: 'q7', text: 'Delete the old pages?', options: ['Yes', 'No'] } })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Use the green roof picture?', options: ['Yes', 'No'], facts: [], spoken: 'Use the green roof picture?', pick: 0, why: 'x' })
+    expect(d.screen).toBeUndefined()
+    reader.change(site, { state: 'working', question: undefined })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+  })
+
+  it('is of the question on the screen where that is known, though its agent wrote on, and goes with it', async () => {
+    const { n } = reader.write(site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'q1', text: 'Which colour?', options: ['Blue', 'White'] } })
+    reader.write(site, 'tool', 'Bash: ls')
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, isShown: true, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
+    expect(d).toMatchObject({ screen: 'q1' })
+    expect(d).not.toHaveProperty('isShown')
+    reader.change(site, { state: 'working', question: undefined })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBe('moved_on')
+  })
+
+  it('goes with its question where the next is in the same words, with other choices', async () => {
+    const { n } = reader.write(site, 'agent', 'Shall I go ahead?\n- Yes\n- No', { state: 'asking', question: { id: 'q1', text: 'Shall I go ahead?', options: ['Yes', 'No'] } })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Shall I go ahead?', options: ['Yes', 'No'], facts: [], spoken: 'Go ahead with the roof?', pick: 0, why: 'x' })
+    reader.write(site, 'agent', 'Shall I go ahead?\n- Yes\n- No\n- Only the drafts', { question: { id: 'q2', text: 'Shall I go ahead?', options: ['Yes', 'No', 'Only the drafts'] } })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBe('moved_on')
+  })
+  it('goes with a plan that was approved at the keyboard, whatever its screen calls it', async () => {
+    const { n } = reader.write(site, 'agent', 'Approve this plan?\n\nFirst the roof.', { state: 'asking', question: { id: 'q1', text: 'Would you like to proceed?', options: ['Yes', 'No'] } })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, isShown: false, question: 'Do the roof first?', options: ['Yes', 'No'], facts: [], spoken: 'Do the roof first?', pick: 0, why: 'x' })
+    reader.change(site, { state: 'working', question: undefined })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBeDefined()
+  })
+
+  it('stays when its agent wrote on and its question is read under another id', async () => {
+    const question = { text: 'Which colour?', options: ['Blue', 'White'] }
+    const { n } = reader.write(site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'toolu_1', ...question } })
+    reader.write(site, 'tool', 'Bash: ls')
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, isShown: true, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
+    reader.change(site, { question: { id: 'q_1', ...question } })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)).toMatchObject({ screen: 'q_1' })
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    reader.change(site, { question: { id: 'q_2', text: 'Delete the old pages?', options: ['Yes', 'No'] } })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBe('moved_on')
+  })
+
   it('is moved on when the question went and nobody answered', async () => {
     const { n } = reader.write(site, 'agent', 'Allow it?', { state: 'asking', question: { id: 'q1', text: 'Allow it?', options: ['Yes', 'No'] } })
     const d = decisions.add({ kind: 'access', agent: site.id, message: n, question: 'Allow it?', options: ['Yes', 'No'], facts: [], spoken: 'Allow it?', pick: 0, why: 'x' })
@@ -490,6 +540,11 @@ describe('one Chief on two computers', () => {
     await vi.advanceTimersByTimeAsync(61_000)
     await share()
     expect([a.decisions.open(), b.decisions.open()]).toMatchObject([[{ screen: 'q1' }], [{ screen: 'screen:1' }]])
+    // Read once more under another id, with more written: still that one.
+    b.reader.write(b.site, 'tool', 'Bash: ls')
+    b.reader.change(b.site, { question: { id: 'screen:2', text: 'It waits on you.', options: [] } })
+    await settled()
+    expect(b.decisions.open()).toMatchObject([{ screen: 'screen:2' }])
     vi.advanceTimersByTime(1_000)
     b.reader.change(b.site, { state: 'working', question: undefined, at: new Date(Date.now()).toISOString() })
     expect(b.decisions.open()).toEqual([])
