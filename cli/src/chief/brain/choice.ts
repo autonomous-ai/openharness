@@ -3,7 +3,7 @@
  * model that did nothing with one left it unsent, and what a model does not do is never done for it (deliver.ts, byModel.ts).
  */
 import type { Decision } from '../types.js'
-import { type Advice, type Choice, content, isNo, isQuestion, isYes, plain, saysHowItStands, saysNot, tellsOf, understood, wantsForMe } from './heard.js'
+import { type Advice, type Choice, content, isNo, isQuestion, isYes, plain, restsIn, saysHowItStands, saysNot, tellsOf, understood, wantsForMe } from './heard.js'
 import { led } from './words.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
@@ -28,13 +28,11 @@ export function choiceOf(d: Asked, heard: string): Choice | undefined {
 }
 
 const FORWARD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$`, 'u')
-/** An option that lets the thing rest. */
-const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
 /** "Go ahead", "move forward with it", "why not": the option that does the thing, whichever way the question was put. "Hold it?" took them
  *  for its yes, and held it. */
 export function goesAhead(d: Asked, heard: string): Choice | undefined {
   const all = heard.split(/[.,;!?…]+(?:\s+|$)/u).filter((one) => plain(one) !== '')
   if (!all.length || !all.every((one) => FORWARD.test(plain(one)) || (all.length > 1 && isYes(one))) || !all.some((one) => FORWARD.test(plain(one)))) return undefined
-  const yes = understood(d, 'yes'), rests = d.options.flatMap((option, index) => RESTS.test(plain(option).replace(/^(?:yes|no|có|không) /u, '')) ? [index] : [])
-  return d.options.length === 2 && rests.length === 1 && typeof yes === 'object' && yes.sure ? { option: 1 - rests[0]!, sure: d.advice?.option !== rests[0] } : undefined
+  const yes = understood(d, 'yes'), rests = restsIn(d.options)
+  return rests !== undefined && typeof yes === 'object' && yes.sure ? { option: 1 - rests, sure: d.advice?.option !== rests } : undefined
 }

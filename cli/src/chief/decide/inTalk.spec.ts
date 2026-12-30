@@ -283,3 +283,15 @@ describe('the mode, by voice', () => {
     expect([modes.get(), got().split('\n')[0]]).toEqual(['advice', 'Auto'])
   })
 })
+
+const LETTER = { question: 'Wait with the letter?', spoken: 'The letter to all customers is written. Wait with it?', options: ['Wait', 'Send it now'], yes: 0, no: 1 }
+const OLD = { question: 'Keep the old page?', spoken: 'The new page is there. Keep the old one?', options: ['Keep it', 'Delete it'], yes: 0, no: 1 }
+/** A question whose yes leaves all as it is: what cannot be taken back goes only on words that can mean nothing else. */
+describe.each<[Mode, string[]]>([['ask', ['Not yet.', 'Hold off.']], ['advice', ['Not yet.', 'Hold off.', 'Yes.', 'Okay.']]])('in %s', (mode, all) => {
+  beforeEach(async () => { await talk.close(); start(mode) })
+  it.each(all.flatMap((words) => [[words, 'Wait with it?', LETTER, 'ship'], [words, 'Keep the old one?', OLD, 'delete']] as Array<[string, string, typeof LETTER, Decision['kind']]>))('"%s" to "%s"', async (words, _, asks, kind) => {
+    await tap(open(site, asks, 1, { kind }))
+    await say(words)
+    expect(got()).not.toMatch(/^(?:Send it now|Delete it)/)
+  })
+})
