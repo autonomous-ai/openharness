@@ -153,8 +153,6 @@ export interface Stands {
   leaves?: string
   /** It asked whether to go to this one from now on, as nobody could tell that they had said so (decide/mode.ts). */
   mode?: Mode
-  /** They were asked for permission to learn from their old sessions. */
-  history?: true
   /** It asked for their words once more, and they would not: what they had been asked before that is not before them any more, and a yes has it put again. */
   left?: string
   /** It asked for a minute, for these. */
