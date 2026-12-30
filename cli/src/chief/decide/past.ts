@@ -16,7 +16,7 @@ import type { Book } from '../shared/book.js'
 import type { Log, PastAnswer, Reader, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
-import { flat, isOlder, type None, PASS, pastId, read as readOne } from './read.js'
+import { flat, isOlder, LOOK, type None, PASS, pastId, read as readOne } from './read.js'
 
 /** Read at once while the model is as fast as ever, and one while nobody can tell. */
 export const AT_ONCE = 4
@@ -32,9 +32,9 @@ const SOON_MS = 10_000, SOON = 3
 /** A computer that was not there for so long is not waited for. */
 const GONE_MS = 7 * 24 * 60 * 60_000
 
-/** `past.json`: which pass it is, since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
+/** `past.json`: which look back it is (`LOOK`; the number 2 is one of before), since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
  *  [isAll]: nothing more is to come. One that says `isOver` in its place had stopped at a thousand decisions, and goes on. */
-interface Saved { pass: number; began: string; looked: number; machines: Record<string, string>; isAll?: true }
+interface Saved { pass: string; began: string; looked: number; machines: Record<string, string>; isAll?: true }
 const ALL = 'all'
 
 export interface Past {
@@ -69,11 +69,12 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const silent = new Set<string>()
   let again: NodeJS.Timeout | undefined
   const kept = readState(file, 'cache', jsonObject)
-  const is: Saved = kept.state === 'ok' && kept.value.pass === PASS ? kept.value as unknown as Saved : { pass: PASS, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
-  /** How far back another computer's Chief had come, which did this before: what it kept is here. */
+  const is: Saved = kept.state === 'ok' && kept.value.pass === LOOK ? kept.value as unknown as Saved : { pass: LOOK, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
+  /** How far back another computer's Chief had come, which did this before: what it kept is here. Only those with no option say so: a look of before kept none, and
+   *  what it passed over is still to be looked at. */
   function elsewhere(): Record<string, string> {
     const far: Record<string, string> = {}
-    for (const { id, machine, called = '' } of decisions.past()) if (id.startsWith(`p${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
+    for (const { id, machine, call, called = '' } of decisions.past()) if (call === null && id.startsWith(`p${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
     return far
   }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision, PastAnswer, Step, Trace } from '../types.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
 import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
-import { PASS, pastId, type None } from './read.js'
+import { LOOK, PASS, pastId, type None } from './read.js'
 
 /** What somebody who does not exist typed on two computers. How one answer is read is read.spec.ts's, and who finds them collect.spec.ts's. */
 const at = (n: number): string => new Date(Date.parse('2026-10-01T00:00:00.000Z') + n * 60 * 60_000).toISOString()
@@ -95,7 +95,7 @@ describe('Chief looks back', () => {
   it('a page at a time, at every one that is there, however many it has already', async () => {
     shelf = numbers(3 * PAGE, 1).map((n) => typed(n, { machine: 'desk' }))
     kept = numbers(4_000, 1).map((n) => ({ ...decided(typed(n, { words: `other ${n}` })), id: `d${n}-aaa` }))
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 30_000, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date().toISOString(), looked: 30_000, machines: {} }))
     open()
     await isDone()
     expect(seen).toEqual(numbers(3 * PAGE, 1))
@@ -103,7 +103,7 @@ describe('Chief looks back', () => {
     expect(asked.filter(({ machine }) => machine === 'desk')).toHaveLength(3)
   })
   it('on from where one stopped that had thought it was enough', async () => {
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 10_000, machines: { desk: at(31), laptop: at(30) }, isOver: true }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date().toISOString(), looked: 10_000, machines: { desk: at(31), laptop: at(30) }, isOver: true }))
     open()
     expect(past!.isOver()).toBe(false)
     await isDone()
@@ -172,7 +172,7 @@ describe('Chief looks back', () => {
     await past!.close()
     kept = []
     neverGives.add('laptop')
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
     open()
     await isDone()
     expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3))
@@ -197,7 +197,7 @@ describe('Chief looks back', () => {
     // And not longer.
     kept = []
     isOff.add('laptop')
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
     open()
     await isDone()
     expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3))
@@ -225,10 +225,18 @@ describe('what counts once', () => {
 
 describe('of more than one Chief of theirs', () => {
   it('the next one goes on where another stopped', async () => {
-    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
+    // The oldest of each computer that took none of the options: 21 of the laptop, 22 of the other.
+    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb', ...(n < 25 && { call: null }) }))
     open()
     await isDone()
     expect(seen).toEqual(numbers(20, 1))
+    expect(found()).toEqual(numbers(40, 1))
+  })
+  it('and looks at all of it where the other was of before: that one kept none in a way of their own', async () => {
+    kept = numbers(40, 21).filter((n) => n % 2).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
+    open()
+    await isDone()
+    expect(seen).toEqual(numbers(40, 1).filter((n) => n <= 20 || n % 2 === 0))
     expect(found()).toEqual(numbers(40, 1))
   })
 })
@@ -242,6 +250,25 @@ it('takes back what an older way of reading brought in, and is done anew', async
   expect(tookBack).toEqual([pastId(older, PASS - 1), 'p0123456789'])
   expect(found()).toEqual([50, ...numbers(40, 1)])
   expect(logs[0]).toBe('[chief] past: 2 of an older pass are taken back')
+})
+it('looks at all of it once more where less made a decision when it did, and what is there stays, each once', async () => {
+  kept = numbers(40, 1).filter((n) => n % 4 === 0).map((n) => decided(typed(n)))
+  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date().toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+  reads = (answer) => (numberOf(answer) % 4 === 1 ? { ...decided(answer), call: null } : 'settles nothing')
+  open()
+  expect(past!.isOver()).toBe(false)
+  await isDone()
+  expect(seen).toEqual(numbers(40, 1).filter((n) => n % 4))
+  expect([tookBack, found()]).toEqual([[], numbers(40, 1).filter((n) => n % 4 < 2)])
+  expect(new Set(kept.map(({ id }) => id)).size).toBe(kept.length)
+  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: LOOK, isAll: true })
+  // And that is the last time.
+  await past!.close()
+  const before = seen.length
+  open()
+  expect(past!.isOver()).toBe(true)
+  await past!.close()
+  expect(seen).toHaveLength(before)
 })
 it('does not find again what they had Chief forget', async () => {
   forgot = { w: at(30) }

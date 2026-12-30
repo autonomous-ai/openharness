@@ -11,7 +11,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { gunzipSync } from 'node:zlib'
 
-export interface Call { id: string; question: string; options: string[]; call?: number; [field: string]: unknown }
+export interface Call { id: string; question: string; options: string[]; /** Null: in a way of their own. */ call?: number | null; [field: string]: unknown }
 /** [texts]: all that it was asked, an order of the options each. */
 export interface Asked { question: string; options: string[]; texts: string[]; at: number }
 /** So many of the newest judge it, and fewer than so many of them judge nothing (training/nightly.py). */
@@ -97,7 +97,7 @@ export class ChiefTrainer {
       // A decision has a line for each time that more of it was known, the last of them with the answer.
       const its = new Map<string, Call>()
       for (const line of calls) its.set(line.id, { ...its.get(line.id), ...line })
-      const answered = [...its.values()].filter(({ call }) => call !== undefined && call >= 0), held = Math.floor(answered.length * HELD), of = JSON.stringify(answered)
+      const answered = [...its.values()].filter(({ call }) => call !== undefined), held = Math.floor(answered.filter(({ call }) => call !== null).length * HELD), of = JSON.stringify(answered)
       this.isLearning = false
       this.last = { at: new Date(this.now()).toISOString(), calls: answered.length, knew, newest: answered.map(({ called, t }) => String(called ?? t)).sort().at(-1) }
       if (held < ENOUGH || this.of === of) return

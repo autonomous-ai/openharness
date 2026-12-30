@@ -4,6 +4,7 @@
  * the pick that was there stands, and no question and no answer is later for it. And nothing is ever sent by it. The world of chief.e2e.ts.
  */
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { OWN_WAY } from '../src/chief/decide/recall.js'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
@@ -96,7 +97,7 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     // Every order of the options at once, in the words that it learned from.
     expect(own.asked).toHaveLength(1)
     const [{ texts }] = own.asked as [typeof own.asked[number]]
-    expect(texts.map((text) => /^A\. (.*)$/m.exec(text)![1]).sort()).toEqual([...OPTIONS].sort())
+    expect(texts.map((text) => /^A\. (.*)$/m.exec(text)![1]).sort()).toEqual([...OPTIONS, OWN_WAY].sort())
     for (const text of texts) {
       expect(text).toContain(`The agent itself proposes: ${OPTIONS[0]}`)
       expect(text).not.toContain('What they chose before')

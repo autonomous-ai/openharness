@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFailed } from 'vitest'
 import { momentOf } from '../src/chief/decide/trainer.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { KEY } from './harness/chiefRelay.js'
-import { goesOn, past, pickOf, range, reads, Shelf } from './harness/chiefShelves.js'
+import { answered, goesOn, NEITHER, past, pickOf, range, reads, Shelf } from './harness/chiefShelves.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -53,6 +53,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody who has a sign-in and nothing else', () 
       await until('the two to know of each other', () => /share: \d+ lines from another computer/.test(second.daemon.log()) || null, 90_000, 100)
       await goesOn(world, 'it to learn', () => trainer.nights.length > 0)
       expect(ids(0).size).toBeGreaterThanOrEqual(300)
+      expect(trainer.nights[0]!.calls.filter(({ call }) => call === null).map(({ words }) => words), 'what they wanted in a way of their own').toEqual([answered(NEITHER)])
       await until('its model to be there', () => trainer.isReady || null, 20_000, 50)
       await until('all to be read', () => past(world).length >= 360 || null, 180_000, 100)
       expect(ids(0).size, 'it waited for the last of them').toBeLessThan(360)

@@ -12,8 +12,10 @@ import { until, type IsolatedDaemon } from './daemon.js'
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000
 export type Line = Record<string, unknown>
+/** The one shelf that they wanted in neither. */
+export const NEITHER = 50
 /** What they once decided: an agent has cut shelf [n], and they say which wood. Every third is pine. */
-export const wood = (n: number): string => (n % 3 ? 'Oak' : 'Pine')
+export const wood = (n: number): string => (n === NEITHER ? 'Neither' : n % 3 ? 'Oak' : 'Pine')
 export const asked = (n: number): string => `Shelf ${n} is cut and sanded. Oak, or pine?`
 export const answered = (n: number): string => `${wood(n)} for shelf ${n}.`
 /** The session's id, the same wherever a copy of it lies. */
@@ -51,10 +53,11 @@ export class Shelf {
 }
 export const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 
-/** The model that reads old answers: a shelf's wood is a decision, everything else settles nothing. [asks]: what it was shown, for one word or for the question. */
+/** The model that reads old answers: a shelf's wood is a decision, or neither of them, everything else settles nothing. [asks]: what it was shown, for one word or for the question. */
 export function reads(world: ChiefWorld, story: StoryMind, shown: string[]): void {
-  const ASK = prompt('past-ask')
+  const ASK = prompt('past-ask'), OWN = prompt('past-own')
   world.relay.mind = (look) => {
+    if (look.request.system === OWN) { shown.push(look.asked); return [JSON.stringify({ proposal: 'takes oak', decided: 'no shelf of either wood', word: 'wrong' })] }
     if (look.request.system !== ASK) return story.mind(look)
     shown.push(look.asked)
     const n = /Shelf (\d+)/.exec(look.asked)?.[1]
@@ -63,8 +66,8 @@ export function reads(world: ChiefWorld, story: StoryMind, shown: string[]): voi
   world.relay.says = (system, told) => {
     const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
     if (step) shown.push(told)
-    const its = /The owner answered:\n\| (Oak|Pine) for shelf/.exec(told)?.[1]
-    return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
+    const its = /The owner answered:\n\| (Oak|Pine|Neither) for shelf/.exec(told)?.[1]
+    return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Neither' ? '0' : its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
   }
 }
 export const past = (world: ChiefWorld, desk?: Desk) => world.decisions(desk).filter(({ imported }) => imported)

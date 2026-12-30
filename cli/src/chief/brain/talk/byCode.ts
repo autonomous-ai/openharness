@@ -1305,7 +1305,7 @@ export function openByCode(talk: Talking): ByCode {
       if (others.length === 1) { turn.spoken = true; return did('they ask what else waits: that is one, and it is brought', () => talk.bring(talk.openOf([others[0].id]), '', { answers: turn.id, from: turn.step })) }
     }
     if (asksDecided(heard) || asksChanged(heard) || asksApproval(heard)) {
-      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past()], talk.tongue, talk.past, talk.now())
+      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past().filter(({ call }) => call !== null)], talk.tongue, talk.past, talk.now())
       if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
     }
     if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {

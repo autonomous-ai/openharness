@@ -23,6 +23,7 @@ const LETTERS = 10_000
 const PICK_MS = 15_000
 /** A letter that is not among the likeliest. */
 const LEAST = 1e-6
+const EVEN = 1e-9
 const WHY_THINKING = 1_000
 /** The light is on already, and the person hears a why only when they ask for it. */
 const WHY_MS = 60_000
@@ -30,6 +31,11 @@ const WHY_CHARS = 400
 /** Its standing prompts, `prompts/think-pick.md` and `prompts/think-why.md`. */
 export const PICK_PROMPT = 'think-pick'
 export const WHY_PROMPT = 'think-why'
+/** One option more than were written, always the last, and only in what a model is shown: more than a third of what one person decided took none of the options
+ *  (2026-12-31), and a model that never sees that believes that people always take one. It is in no decision, is never picked, and nobody is told of it. */
+export const OWN_WAY = 'None of these: something of their own'
+/** Each of the options has a letter, and so has [OWN_WAY]. */
+export const MOST_OPTIONS = 25
 
 /** A pick that takes the place of the look's, while the decision is open and has no answer. */
 export interface Better {
@@ -65,9 +71,12 @@ function day(t: string, zone: string): string {
   return `${of('weekday')} ${of('hour')}:${of('minute')}`
 }
 
-/** What the person had answered with one of its options when [asked] was opened, the oldest first. */
+/** They took none of the options, and said what they want. With no `call` at all nobody has said yet which option it was: Think is asked that (brain/think.ts). */
+const isOwnWay = ({ call, how, words }: Decision): boolean => call === null && (how === 'said' || how === 'typed') && !!words?.trim()
+/** What the person had answered when [asked] was opened, with one of its options or in a way of their own, the oldest first. */
 export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
-  const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
+  const isOption = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options[d.call!] !== undefined
+  const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.options.length > 1 && d.options.length <= MOST_OPTIONS && (isOption(d) || isOwnWay(d))
   return all.filter(isTheirs).map((d) => ({ d, at: answeredAt(d) })).filter(({ at }) => at < opened).sort((a, b) => a.at - b.at || (a.d.id < b.d.id ? -1 : 1)).map(({ d }) => d)
 }
 
@@ -110,16 +119,17 @@ function told(d: Decision, zone: string): string {
   return [
     `- ${clip(d.kind, 40)}, ${day(d.t, zone)}: ${clip(d.question, 300)}`,
     ...(d.facts.length ? [`  Facts: ${d.facts.slice(0, 5).map((fact) => clip(fact, 160)).join('; ')}`] : []),
-    `  Options: ${d.options.map((option) => clip(option, 120)).join(' / ')}`,
-    `  They chose: ${clip(d.options[d.call!], 120)}${words && `. Their words: "${words}"`}`,
+    `  Options: ${[...d.options, OWN_WAY].map((option) => clip(option, 120)).join(' / ')}`,
+    `  They chose: ${clip(d.options[d.call ?? -1] ?? OWN_WAY, 120)}${words && `. Their words: "${words}"`}`,
   ].join('\n')
 }
 
 /** The first fact of all, where it is known: no other says as much of what they will choose. */
 const proposal = ({ proposed, options }: Asked): string[] => (proposed === undefined ? [] : [options[proposed] === undefined ? 'The agent itself proposes none of them' : `The agent itself proposes: ${clip(options[proposed], 200)}`])
 
-/** What the model is asked: the question, with [past] before it. [order]: the options as they are laid out, each by its place. */
-export function put(asked: Asked, past: readonly Decision[], zone = HERE, order: readonly number[] = asked.options.map((_, i) => i)): string {
+/** What the model is asked: the question, with [past] before it. [order]: the options as they are laid out, each by its place, and [OWN_WAY] by the
+ *  one behind them. */
+export function put(asked: Asked, past: readonly Decision[], zone = HERE, order: readonly number[] = [...asked.options.keys(), asked.options.length]): string {
   const facts = [...proposal(asked), ...asked.facts.slice(0, 12).map((fact) => clip(fact, 300))]
   const question = [
     `Kind: ${clip(asked.kind, 40)}`,
@@ -128,7 +138,7 @@ export function put(asked: Asked, past: readonly Decision[], zone = HERE, order:
     ...(facts.length ? ['Facts:', ...facts.map((fact) => `- ${fact}`)] : []),
     ...(asked.spoken ? [`Chief says: ${clip(asked.spoken, 600)}`] : []),
     'Options:',
-    ...order.map((option, place) => `${letterOf(place)}. ${clip(asked.options[option], 200)}`),
+    ...order.map((option, place) => `${letterOf(place)}. ${clip(asked.options[option] ?? OWN_WAY, 200)}`),
   ].join('\n')
   return past.length ? `What they chose before:\n\n${past.map((d) => told(d, zone)).join('\n')}\n\nWhat they are asked now:\n\n${question}` : question
 }
@@ -143,22 +153,23 @@ export function meanOf(count: number, logs: readonly number[][]): number[] {
   return shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length))
 }
 
-/** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest letter over every order of the options, a second in
- *  all. Undefined when there are none, or the model gave no answer: then the look's stands. */
+/** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest of its options over every order of them and
+ *  [OWN_WAY], a second in all. Undefined when there are none, or the model gave no answer: then the look's stands. */
 export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
-  const past = nearest(decision, known(decision, all)), count = decision.options.length, until = signal ?? new AbortController().signal
-  if (!past.length || count < 2 || until.aborted) return undefined
-  const words = decision.options.map((_, i) => letterOf(i).toLowerCase())
+  const past = nearest(decision, known(decision, all)), options = decision.options.length, count = options + 1, until = signal ?? new AbortController().signal
+  if (!past.length || options < 2 || options > MOST_OPTIONS || until.aborted) return undefined
+  const words = Array.from({ length: count }, (_, i) => letterOf(i).toLowerCase())
   const logs = await Promise.all(orders(count).map(async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST)))))
     .catch((error: unknown) => { if (error instanceof LookFailed) return undefined; throw error })
   if (!logs) return undefined
-  // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9).
-  const mean = meanOf(count, logs), best = Math.max(...mean), pick = mean.indexOf(best)
-  if (mean.filter((one) => one === best).length > 1) return undefined
+  // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9). The same logs added up in another
+  // order differ in the last place.
+  const mean = meanOf(count, logs).slice(0, options), best = Math.max(...mean), pick = mean.indexOf(best)
+  if (mean.filter((one) => best - one < EVEN).length > 1) return undefined
   const why = async (): Promise<string> => {
     if (pick === decision.pick) return decision.why
     try {
-      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, [])}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
+      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, [], HERE, decision.options.map((_, i) => i))}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
       return clip(text.trim().split('\n')[0], WHY_CHARS)
     } catch (error) {
       if (error instanceof LookFailed) return ''

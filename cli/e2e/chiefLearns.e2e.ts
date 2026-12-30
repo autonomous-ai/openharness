@@ -10,12 +10,13 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, onTestFailed } from 'vitest'
+import { LOOK } from '../src/chief/decide/read.js'
 import { momentOf } from '../src/chief/decide/trainer.js'
 import { chiefFolder } from '../src/chief/folder.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
-import { answered, goesOn, past, pickOf, range, reads, Shelf, uuid, wood, type Line } from './harness/chiefShelves.js'
+import { answered, goesOn, NEITHER, past, pickOf, range, reads, Shelf, uuid, wood, type Line } from './harness/chiefShelves.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { sourcesCli, until, type IsolatedDaemon } from './harness/daemon.js'
 
@@ -64,12 +65,14 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       expect(past(world), 'the copy counts twice').toHaveLength(110)
       const words = past(world).map((one) => one.words).sort()
       expect(words).toEqual(range(1, 110).map(answered).sort())
-      expect(past(world).filter(({ question, options, call }) => options[call!] !== wood(Number(/\d+/.exec(question)![0]))), 'read the wrong way round').toEqual([])
+      expect(past(world).filter(({ question, options, call }) => (call === null ? 'Neither' : options[call!]) !== wood(Number(/\d+/.exec(question)![0]))), 'read the wrong way round').toEqual([])
 
       // What left for it: every call of theirs, by the sign-in, and nothing that names a person, an agent, a computer or a key.
       expect(trainer.nights).toHaveLength(1)
       const [{ calls, zone, knew }] = trainer.nights as [typeof trainer.nights[number]], sent = JSON.stringify(calls)
       expect(new Set(calls.map(({ id }) => id)).size).toBeGreaterThanOrEqual(110)
+      // And the one that they answered in a way of their own.
+      expect(calls.filter(({ words: said }) => said === answered(NEITHER))).toEqual([expect.objectContaining({ call: null, how: 'typed', proposed: 0 })])
       // The pick of before it learned was asked of a question that nobody has answered.
       expect(knew).toBe(110)
       expect(zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -94,9 +97,9 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     const book = new Book(folder)
     for (let i = 1; i <= n; i++) {
       const at = new Date(now - (n + 1 - i) * 60 * MINUTE).toISOString()
-      book.write('decisions', { id: `p2-${String(i).padStart(10, '0')}`, t: at, agent: uuid(1), machine: machineId, message: 0, kind: 'design', question: `Which wood for shelf ${i}?`, options: ['Oak', 'Pine'], facts: [], spoken: '', call: i % 3 ? 0 : 1, read: 0.99, proposed: 0, pick: -1, why: '', by: 'm', words: answered(i), how: 'typed', called: at, imported: true })
+      book.write('decisions', { id: `p2-${String(i).padStart(10, '0')}`, t: at, agent: uuid(1), machine: machineId, message: 0, kind: 'design', question: `Which wood for shelf ${i}?`, options: ['Oak', 'Pine'], facts: [], spoken: '', call: i === NEITHER ? null : i % 3 ? 0 : 1, read: 0.99, proposed: 0, pick: -1, why: '', by: 'm', words: answered(i), how: 'typed', called: at, imported: true })
     }
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date(now - DAY).toISOString(), looked: n, machines: { [machineId]: 'all' }, isAll: true }), { mode: 0o600 })
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(now - DAY).toISOString(), looked: n, machines: { [machineId]: 'all' }, isAll: true }), { mode: 0o600 })
   }
 
   it('learns again in the night where enough is new, and not before that', async () => {
@@ -125,6 +128,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       console.log(`it began ${Math.round((Date.now() - begun) / 1_000)} s after the clock was set, at ${new Date(trainer.nights[0]!.at + ahead).toTimeString().slice(0, 8)}`)
       expect(new Date(trainer.nights[0]!.at + ahead).getHours()).toBe(3)
       expect(new Set(trainer.nights[0]!.calls.map(({ id }) => id)).size).toBe(130)
+      expect(trainer.nights[0]!.calls.filter(({ call }) => call === null)).toHaveLength(1)
       await sleep(5_000)
       expect(trainer.nights, 'twice in a night').toHaveLength(1)
       expect(world.pro.heard).toEqual([])

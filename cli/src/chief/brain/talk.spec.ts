@@ -728,6 +728,17 @@ describe('what they decided and whether they changed their mind', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('passes over an old answer that took none of the options: there is no choice of theirs to name', async () => {
+    choice(0)
+    const [d] = decisions.all()
+    const old = (n: number, call: number | null): void => decisions.bringIn({ ...d!, id: `p2-000000000${n}`, t: `2026-11-0${n}T09:00:00.000Z`, called: `2026-11-0${n}T09:00:00.000Z`, topic: undefined, question: 'Which colour for the fence?', options: ['White', 'Blue'], call, words: 'as I said', how: 'typed' })
+    old(1, 1)
+    old(2, null)
+    hear('Did I change my mind about the fence?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Blue. That's the only decision I found.")
+  })
+
   it('does not infer a change from an agent moving on or from Chief’s pick', async () => {
     choice(0)
     const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Ten dollars', 'Twelve dollars'], pick: 1 })
