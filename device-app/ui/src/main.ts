@@ -1,10 +1,13 @@
 // The window's entry: draws what Rust says the window shows, and sends back what the person presses.
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { act, onView, view, type View } from './api'
+import { act, chiefModels, onView, view, type View } from './api'
+import { startChief } from './chief'
 import { render } from './screens'
 
 export async function start(root: HTMLElement): Promise<void> {
-  const draw = (next: View | null) => render(root, next, (action) => void act(action))
+  // Chief models answers through its own command; the other screens through act.
+  const draw = (next: View | null) =>
+    next?.screen === 'chief_models' ? void startChief(root, chiefModels) : render(root, next, (action) => void act(action))
   // A close is a close request, which Rust answers as Sign in's Later.
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') void getCurrentWindow().close()

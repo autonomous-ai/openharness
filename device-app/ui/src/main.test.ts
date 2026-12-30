@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCurrentWindow, type Window } from '@tauri-apps/api/window'
-import { onView, view, type View } from './api'
+import { chiefModels, onView, view, type View } from './api'
 import { start } from './main'
 
 vi.mock('./api')
@@ -28,6 +28,24 @@ describe('main', () => {
     answer({ screen: 'sign_in', phase: 'offer', lines: [] })
     await started
     expect(document.querySelector('h1')?.textContent).toBe('Finish in your browser')
+  })
+
+  it('Chief models draws its own screen, read through its own command', async () => {
+    vi.mocked(chiefModels).mockResolvedValue({ talk: { own: false }, ideas: { own: false }, think: { own: false } })
+    let push: (next: View | null) => void = () => {}
+    vi.mocked(onView).mockImplementation(async (listener) => {
+      push = listener
+      return () => {}
+    })
+    vi.mocked(view).mockResolvedValue({ screen: 'chief_models', phase: 'offer', lines: [] })
+    await start(document.getElementById('app')!)
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Chief models'))
+    expect(chiefModels).toHaveBeenCalledWith({ verb: 'read' })
+
+    push({ screen: 'sign_in', phase: 'offer', lines: [] })
+    expect(document.querySelector('h1')?.textContent).toBe('Sign in')
+    push(null)
+    expect(document.getElementById('app')?.textContent).toBe('')
   })
 
   it('Escape closes the window', async () => {
