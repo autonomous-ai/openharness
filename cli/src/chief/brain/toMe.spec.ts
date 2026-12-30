@@ -350,12 +350,22 @@ describe('an order for another is no part of an answer', () => {
     expect(goes().sort()).toEqual(['shelf: Use title 2.', its])
   })
   // Shelf had "Later, tell Shelf to use title 2": the wait is for the question that was before them.
-  it.each([['Later. Tell Shelf to use title 2.', 'Use title 2.'], ['Not now, tell Shelf to use title 2.', 'Use title 2.'], ['Ask me again in an hour. Tell Shelf to use title 2.', 'Use title 2.'], ['Keep it closed. Tell Shelf to use title 2.', 'Use title 2.'], ['Để sau. Bảo Shelf dùng tiêu đề hai.', 'Dùng tiêu đề hai.']])('and what it had of "%s" is the order alone', async (words, message) => {
+  it.each([['Later. Tell Shelf to use title 2.', 'Use title 2.'], ['Ask me again in an hour. Tell Shelf to use title 2.', 'Use title 2.'], ['Keep it closed. Tell Shelf to use title 2.', 'Use title 2.'], ['Để sau. Bảo Shelf dùng tiêu đề hai.', 'Dùng tiêu đề hai.']])('and what it had of "%s" is the order alone', async (words, message) => {
     const d = await asks()
     isClumsy = true
     mind = doesBoth(d, message, 'tell')
     await say(words)
     expect(goes()).toEqual([`shelf: ${message}`])
+  })
+  // "Deploy, not tonight" is no "Deploy.", so what they quoted has to say as much as the message does. The model hears why, and quotes the order alone.
+  it('"Not now, tell Shelf to use title 2." goes as soon as the model takes the order by itself', async () => {
+    await asks()
+    isClumsy = true
+    const why: unknown[] = []
+    mind = async () => { for (const words of ['Not now, tell Shelf to use title 2', 'tell Shelf to use title 2']) why.push(await delivery.tell(talk.turn(), { agents: ['Shelf'], message: 'Use title 2.', words })); return '<say></say>' }
+    await say('Not now, tell Shelf to use title 2.')
+    expect(why).toMatchObject([{ ok: false, why: expect.stringContaining('copy into words only the part that is this order') }, { ok: true }])
+    expect(goes()).toEqual(['shelf: Use title 2.'])
   })
   // A time before an order that no question was put before is the order's own.
   it('"Tomorrow, tell Shelf to use title 2" is told with its time', async () => {
