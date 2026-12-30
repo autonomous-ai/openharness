@@ -272,11 +272,12 @@ export class FakeBackend {
         return
       }
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
-        const transcript = backend.speech.replaceAll(' … ', ' ')
-        let bytes = 0
-        req.on('data', (chunk: Buffer) => { bytes += chunk.length })
+        const all: Buffer[] = []
+        let transcript = backend.speech.replaceAll(' … ', ' '), bytes = 0
+        req.on('data', (chunk: Buffer) => { bytes += chunk.length; if (backend.numbered.length > 1) all.push(chunk) })
         req.on('end', () => {
           backend.spokenBytes.push(bytes)
+          if (backend.numbered.length > 1) transcript = backend.numbersIn(Buffer.concat(all))
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           setTimeout(() => res.end(json({ success: true, data: { transcript, lang } })), backend.speechMs)
         })
@@ -774,6 +775,17 @@ export class FakeBackend {
     refuse(404, 'Not Found')
   }
 
+  /** The numbered words that a whole recording holds, wherever its sound begins in [body] (a header may stand before it). */
+  private numbersIn(body: Buffer): string {
+    const pcm = body.subarray(body.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0), blocks = new Map<number, number>()
+    for (let at = 0; at + 320 <= pcm.length; at += 320) {
+      let word = 0
+      for (let i = 0; i < 16; i++) word |= (pcm.readInt16LE(at + i * 2) & 1) << i
+      if (word && this.numbered[word]) blocks.set(word, (blocks.get(word) ?? 0) + 1)
+    }
+    return [...blocks].filter(([, n]) => n > 12).map(([word]) => this.numbered[word]).join(' ')
+  }
+
   // ── speech ───────────────────────────────────────────────────────────────────────────────────
 
   private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>): void {
@@ -790,6 +802,12 @@ export class FakeBackend {
     /** In how many blocks of 10 ms each numbered word is, and in which stretch. */
     const heard: Array<{ word: number; blocks: number; part: number }> = []
     let rest = Buffer.alloc(0)
+    /** A block of [pcm] has the number of a word, where blocks begin as they do in `reads`. */
+    const hasWord = (pcm: Buffer): boolean => {
+      const all = Buffer.concat([rest, pcm])
+      for (let at = 0; at + 320 <= all.length; at += 320) for (let i = 0; i < 16; i++) if (all.readInt16LE(at + i * 2) & 1) return true
+      return false
+    }
     const reads = (pcm: Buffer): void => {
       if (this.numbered.length === 1) return
       rest = Buffer.concat([rest, pcm])
@@ -809,8 +827,9 @@ export class FakeBackend {
     ws.on('message', (raw, binary) => {
       if (binary) {
         const pcm = raw as Buffer, ms = pcm.length / 32
-        let isLoud = false
-        for (let i = 0; i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
+        // Of somebody whose words are numbered it is their words that it hears, and no hum: how loud that is says nothing.
+        let isLoud = this.numbered.length > 1 && hasWord(pcm)
+        for (let i = 0; this.numbered.length === 1 && i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
           if (!isSounding) { said[++part] = (this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true

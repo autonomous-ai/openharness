@@ -50,7 +50,7 @@ class Computer {
   }
   private openOwn(): Own {
     const own = openOwn({
-      folder: this.folder, machine: this.id, log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => this.forgotten,
+      folder: this.folder, data: join(root, 'data'), machine: this.id, log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => this.forgotten,
       source: { list: async () => this.talks, follow: (changed) => { this.changed = changed; return () => {} } }, stores: () => ({ follow() {}, leave() {}, async close() {} }),
     })
     own.follow(({ messages }) => { if (messages.length) this.words.wrote('words') })

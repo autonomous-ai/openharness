@@ -3,6 +3,7 @@ import type { ChiefMessage, Decision } from '../../types.js'
 import type { Tongue } from '../heard.js'
 import type { Talking } from './talking.js'
 import { warningSaid } from './warning.js'
+import { isBreach } from '../check.js'
 
 const DAY = 86_400_000
 const LIMIT = 80
@@ -63,7 +64,7 @@ export function openLate(talk: Talking) {
       && await talk.reader.runs(d.agent).catch(() => null) === 0
     return result(d, later, onScreen || atRest, d.saw?.at ?? asked?.at)
   }
-  const active = (d: Decision): boolean => !talk.toldOf(key(d)) && (!d.how || d.how === 'moved_on')
+  const active = (d: Decision): boolean => !talk.toldOf(key(d)) && (d.warning?.did ? isBreach(d) : !d.how || d.how === 'moved_on')
   const check = (): void => {
     const now = talk.now(), tick = performance.now()
     const since = wall ? wall + tick - steady : 0

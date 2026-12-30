@@ -25,6 +25,8 @@ let borne: (one: string) => boolean, judged: Stated[]
 
 const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Cut back desk plants', 'Pumps', 'Prices']
 
+/** It is noon there: after ten in the evening "tonight at ten" is another time. */
+const TO_NOON = new Date().setHours(12, 0, 0, 0) - Date.now()
 beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader()
@@ -39,7 +41,7 @@ beforeEach(async () => {
   borne = () => false
   judged = []
   const session: Session = { ask: async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, now: () => Date.now() + TO_NOON, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 

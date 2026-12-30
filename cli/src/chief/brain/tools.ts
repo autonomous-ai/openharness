@@ -227,6 +227,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         options: { type: 'array', items: { type: 'string' }, description: '2 to 4 answers, each a few words the agent can act on.' },
         facts: { type: 'array', items: { type: 'string' }, description: 'Up to 5 facts from the messages that bear on the choice.' },
         spoken: { type: 'string', description: 'What the person hears: which work, the choice, the one fact that decides it. Under 180 letters, a question, never your own view.' },
+        isPrivate: { type: 'boolean', description: 'True for money, pay, names of people, customers or deals, health, passwords, addresses, or when unsure.' },
         pick: { type: 'integer', description: 'The option you would choose: 0 for the first.' },
         why: { type: 'string', description: 'Why, in one sentence. Kept from the person unless they ask.' },
         also: { type: 'array', items: { type: 'object', properties: { agent: { type: 'string' }, message: { type: 'integer' } }, required: ['agent', 'message'] }, description: 'The other agent it lies between, or that the same answer settles it for, with its own message about this choice.' },
@@ -261,7 +262,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['id'],
       async run(input) {
-        const checked = await checkClose(input as unknown as CloseInput, world())
+        const checked = await checkClose(input as unknown as CloseInput, { ...world(), sentByUs: decisions.sentByUs })
         if (!checked.ok) throw new Refused(checked.why)
         decisions.close(checked.id, checked.how, checked.settled)
         return 'Closed.'
@@ -349,6 +350,17 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
         turn.did = true
         return `Put off until ${stamp(until)}. Say so in a few words.`
+      },
+    },
+    {
+      name: 'quiet',
+      description: 'They want you quiet, or say that somebody is with them who should not hear. Call it before anything else, and write nothing after it: they are told how long.',
+      properties: { minutes: { type: 'integer', description: 'For how long, if they said. Left out: an hour.' } },
+      required: [],
+      async run(input) {
+        const turn = spokenTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        turn.hush ??= now() + minutes * 60_000
+        return 'It is quiet from here on. Write nothing.'
       },
     },
     {

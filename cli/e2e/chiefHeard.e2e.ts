@@ -56,7 +56,8 @@ describe.skipIf(!REAL_CLAUDE)('What was heard', () => {
   }, 60_000)
 
   // "Sure. Just", and they were called away: after nine seconds came "And just?", which nobody could answer.
-  it.each(['Sure. Just', 'Okay, and'])('a yes that they broke off is said back whole, soon, and goes with the next yes: “%s”', async (words) => {
+  // Behind "but" and "and" something was to come that a yes to the whole would leave out: they are asked for all of it.
+  it.each([['Sure. Just', /paint it[^|]*\?$/i], ['Yes, but', /^But what\?/], ['Okay, and', /^And what\?/]])('a yes that they broke off does not meet silence, and nothing goes on the half of it: “%s”', async (words, back) => {
     failure()
     const { pro } = world, topic = `shelf ${++n}`
     story.brings.push({ when: `The ${topic} is up`, open: { kind: 'other', topic: `Shelf ${n}`, question: `Paint the ${topic}?`, options: ['Yes, paint it', 'No, leave it'], spoken: `The ${topic} is up. Paint it?` } })
@@ -67,9 +68,14 @@ describe.skipIf(!REAL_CLAUDE)('What was heard', () => {
     await pro.says(since)
     const { heard, ms } = await says(words)
     expect(given(), 'sent on half of it').toEqual(before)
-    expect(heard, 'said back').toMatch(/paint it[^|]*\?$/i)
+    expect(heard, 'said back').toMatch(back)
     // They may only be looking for the word: a moment is left to them.
     expect(ms, 'until then').toBeLessThan(12_000)
+    if (words !== 'Sure. Just') {
+      // A yes to "could you say the whole message again?" is one to nothing: the question comes again.
+      expect((await says('Yes.')).heard).toMatch(/paint it\?$/i)
+      expect(given(), 'sent on a yes to half of it').toEqual(before)
+    }
     expect((await says('Yes.')).heard).toMatch(SAYS_SENT)
     await until('it to have that', () => given().length > before.length || null, 15_000, 50)
     expect(given().at(-1)).toBe('porter: Yes, paint it')

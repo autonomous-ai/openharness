@@ -92,7 +92,7 @@ export interface Raised {
   isTheirs?: boolean
 }
 /** What was begun before, on any of their computers. */
-export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
+export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** Nor before this, which their wish for quiet set: over as it is opened again. */ hush: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
 export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>, now: number): boolean => there || now - Date.parse(lastWord) < NEAR_MS
 /** How long what Chief has begun with so often is let be. */
@@ -174,7 +174,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   }
   /** What became of it since it came up. */
   const raised = (id: string): Raised | undefined => {
-    const was = begun().raised.get(id)
+    const was = toldOf(id)
     return was && was.at >= came.get(id)! ? was : undefined
   }
   const warning = (id: string): number => {
@@ -205,6 +205,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const was = raised(id), end = deadline(id)
     if (promised(id) && (end === undefined || end > now())) return reminder(id)!
     if (end !== undefined) {
+      if (was?.due === Infinity) return end <= now() ? Infinity : warning(id)
       // A missed opening or a return never repeats a deadline. A time they asked for still stands.
       if (end <= now() || (was && (!was.isTheirs || was.due >= end))) return Infinity
       if (was) return was.due
@@ -225,7 +226,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
     if (at < endedAt + AFTER_MS && !ids.some((id) => promised(id) || (isWarning(id) && deadline(id) === undefined) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
-    if (at < before.until && !ids.some(promised)) return { why: 'they said not now', until: before.until }
+    // Not now, for a time they named or the one their wish for quiet set: a warning that something is about to go against their word
+    // still comes, as it does when they are away.
+    const notNow = Math.max(before.until, before.hush)
+    if (at < notNow && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they said not now', until: notNow }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
     const shutUntil = before.shutAt + SHUT_MS
     if (at < shutUntil && !ids.some((id) => {
@@ -443,8 +447,8 @@ export function introSaid(n: number, { agents, isReading, tongue, readsOutside }
 
 /** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
  *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it.
- *  `new`: what this version of it brings, or is new on their Pro. `fast`: how soon it answers. `voice`: whose voice it has. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'send' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice'
+ *  `new`: what this version of it brings, or is new on their Pro. `fast`: how soon it answers. `voice`: whose voice it has. `voices`: whether it has another. */
+export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'send' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice' | 'voices'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
@@ -481,7 +485,8 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
   ['fast', [`how (?:fast|quick|quickly|soon) (?:do|can|will|would) you (?:usually |normally |mostly )?${ANSWERS_THEM}`, 'how (?:fast|quick|slow) (?:are|r) you', 'why (?:are|r) you (?:(?:so|this|that|always|being) )*slow(?: (?:today|now))?', `how long (?:do|does|will|would) (?:it (?:usually )?take(?: for)? you|you (?:usually )?(?:take|need)) (?:to|till you|until you) ${ANSWERS_THEM}`, `why (?:do|does|did) (?:it take you|you (?:always )?take) (?:so|this|that) long(?: to ${ANSWERS_THEM})?`,
     `(?:em|chief) (?:thường )?${TRẢ_LỜI} (?:nhanh|chậm|lâu|mau)(?: (?:cỡ|tới|đến|mức|như thế))*${NHÉ}`, `(?:em|chief) (?:thường )?(?:${TRẢ_LỜI} (?:mất |hết |cần )?bao lâu|(?:mất |hết |cần )?bao lâu (?:(?:thì|mới|để) )*${TRẢ_LỜI})${NHÉ}`, `(?:(?:tại|vì) )?sao (?:em|chief) (?:${TRẢ_LỜI} )?(?:chậm|lâu)${NHÉ}`]],
   ['voice', ['(?:what|which|whose) (?:kind of )?voice (?:is (?:that|this|it|yours)|are you(?: (?:using|speaking (?:in|with)))?|(?:do|did) you (?:have|use|speak (?:in|with)))', 'what(?: s| is) your voice(?: called)?', '(?:is|was) (?:that|this|it) (?:a |your )?(?:own |real |human |computer |robot |ai )+voice', 'is your voice (?:a )?(?:real|human|computer|robot|ai|fake|recorded)(?: (?:one|person))?',
-    '(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got|(?:can|could) i (?:have|get|pick|choose)) (?:any |an|a )?(?:other|more|different) voices?', 'how many voices do you have', '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
+    '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*']],
+  ['voices', ['(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got|(?:can|could) i (?:have|get|pick|choose)) (?:any |an|a )?(?:other|more|different) voices?', 'how many voices do you have', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet|interrupt) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt|ngắt) (?:em|chief|cái này|nó)(?: (?:im|dừng))?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
   // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
@@ -509,9 +514,10 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   this: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   // It says "Let me look that up." first. No number: what each part took is on `harness chief watch` alone.
-  fast: { en: '[cheerful] I answer in a few seconds, mostly. When I have to look something up it takes longer, and I tell you so.', vi: '[cheerful] Chief thường trả lời trong vài giây. Phải đi tìm thì lâu hơn, và Chief sẽ nói trước.' },
+  fast: { en: '[cheerful] I usually answer in a few seconds. Looking things up can take longer.', vi: '[cheerful] Chief thường trả lời trong vài giây. Phải đi tìm thì có thể lâu hơn.' },
   // VOICE in model.ts, and in the backend's chiefRelay.ts.
-  voice: { en: '[cheerful] My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', vi: '[cheerful] Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.' },
+  voice: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs.' },
+  voices: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs. I have no other.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs. Chief không có giọng khác.' },
   how: { en: '[cheerful] Just talk to me, as you would to a person. Ask how your agents are, tell me what to pass on, or answer what they ask you.', vi: '[cheerful] Cứ nói như nói với một người thôi. Hỏi các agent sao rồi, nhờ chuyển lời, hay trả lời khi có agent hỏi.' },
   send: { en: '[cheerful] Just stop talking, and I answer.', vi: '[cheerful] Cứ ngừng nói là Chief trả lời.' },
   off: { en: '[calm] Just say "be quiet", and you have ten minutes.', vi: '[calm] Cứ nói "im lặng" là yên mười phút.' },

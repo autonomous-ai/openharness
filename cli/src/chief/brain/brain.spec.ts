@@ -288,7 +288,7 @@ describe('though this Mac slept in between', () => {
   const waits = async (more: Record<string, unknown> = {}): Promise<void> => {
     brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'light' })
     await pass(5 * 60_000); over(); await pass(5 * 60_000); over()
-    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], isPrivate: false, spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
   }
   it('what they put off comes in time', async () => {
     await waits({ how: 'later', called: t, until: new Date(START + 2 * 60 * 60_000).toISOString() })

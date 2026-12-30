@@ -36,6 +36,19 @@ afterEach(() => {
 })
 
 describe('what waits for the person', () => {
+  it('replaces only the reported plan even when two plans share the same instruction', async () => {
+    const against = 'Wait for my review.'
+    const cards = ask(site, 'Turn on gift cards?', { topic: 'Gift cards', warning: { against, plan: 'I will turn on gift cards.' } })
+    const prices = ask(site, 'Publish prices?', { topic: 'Prices', warning: { against, plan: 'I will publish prices.' } })
+    const report = ask(site, 'I turned on gift cards.', { topic: 'Gift cards', warning: { against, did: 'I turned on gift cards.' } })
+    expect(decisions.rows().map((d) => d.id)).toEqual([prices.id, report.id])
+    decisions.close(report.id, 'moved_on', { outcome: 'Left alone.' })
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.rows().map((d) => d.id)).toEqual([prices.id])
+    expect(decisions.rows()).not.toContainEqual(cards)
+  })
+
   it('reads an older answer without a view mark as it was', async () => {
     const before = ask(site, 'Open the beta?')
     decisions.called(before.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
@@ -428,12 +441,53 @@ describe('an answer through Chief', () => {
     expect(lights).toEqual([1, 0])
   })
 
+  // Another computer gave it, or this one before it started anew: the words alone tell.
+  it('is for the question that it names, and for no other of its agent', async () => {
+    const move = ask(site, 'Move the shop?'), beta = ask(site, 'Open the beta?')
+    reader.write(site, 'person', 'Yes\n\nThat is my answer to "Move the shop?" What I said aloud to Chief: "Yes."')
+    await settled()
+    expect(decisions.open().map((d) => d.id)).toContain(beta.id)
+    // The first that is not for another is to it, as ever.
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
+    expect(decisions.get(move.id)!.words ?? '').not.toBe('yes')
+  })
+
+  // An agent that asks again on its screen has both before them (bring.ts): they answer that once where it is the same question.
+  it('ends both where its agent asked the same in the same words twice, and only its own where the words differ', async () => {
+    const lamp = ask(site, 'Paint the lamp blue?')
+    reader.write(site, 'agent', 'Meanwhile the help page is written.')
+    const again = ask(site, 'Paint the lamp blue?'), card = ask(docs, 'Print the poster before the card?'), poster = ask(docs, 'Print the card before the poster?')
+    for (const [agent, d] of [[site, again], [docs, poster]] as const) {
+      const over = decisions.answering(d.id)
+      decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: agent.id, ok: true }] })
+      over()
+      // Picked on its screen, its conversation has the choice alone.
+      reader.write(agent, 'person', 'Yes')
+    }
+    await settled()
+    expect([lamp, again, poster].map(({ id }) => decisions.get(id)!.how !== undefined)).toEqual([true, true, true])
+    expect(decisions.open().map(({ id }) => id)).toEqual([card.id])
+  })
+
   it('counts an order Chief passed on as no answer to the question', async () => {
     const beta = ask(site, 'Open the beta?')
     decisions.sending(site.id, 'Fix the footer first.')
     reader.write(site, 'person', 'Fix the footer first.')
     await settled()
     expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
+  })
+
+  it('distinguishes a later keyboard answer even when it repeats words Chief sent', async () => {
+    const beta = ask(site, 'Open the beta?', { options: ['Yes', 'No'] })
+    decisions.sending(site.id, 'Yes')
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect(decisions.get(beta.id)?.how).toBeUndefined()
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
   })
 
   it('still waits while no agent took it, with their call on it', () => {
@@ -455,6 +509,75 @@ describe('one more agent that waits on the same answer', () => {
     expect(written().at(-1)).toMatchObject({ id: both.id, spoken })
     expect(decisions.join(both.id, { agent: docs.id, message: n }, spoken)).toBeUndefined()
     expect(decisions.join(both.id, { agent: site.id, message: n }, spoken)).toBeUndefined()
+  })
+
+  it('is said with the names of those that still wait, and as it was once one is left', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    const { n } = reader.write(docs, 'agent', 'Which logo, blue or white?')
+    decisions.join(both.id, { agent: docs.id, message: n }, 'Site and Docs ask the same. Blue, or white?')
+    // Docs needs it no longer.
+    decisions.settled(both.id, docs.id, 'moved_on')
+    expect(decisions.get(both.id)).toMatchObject({ spoken: 'Blue, or white?' })
+    expect(decisions.get(both.id)).not.toHaveProperty('also')
+    expect(decisions.get(both.id)).not.toHaveProperty('alone')
+    // The first of the two: the other is asked by itself.
+    const next = reader.write(docs, 'agent', 'Which logo then, blue or white?')
+    decisions.join(both.id, { agent: docs.id, message: next.n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.settled(both.id, site.id, 'moved_on')
+    expect(decisions.open()).toMatchObject([{ agent: docs.id, spoken: 'Blue, or white?' }])
+  })
+
+  it('and where they had heard it of both, what is left is asked anew: a yes to both is no yes to one', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Which logo, blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.put(both.id)
+    decisions.settled(both.id, docs.id, 'moved_on')
+    expect(decisions.get(both.id)!.how).toBe('moved_on')
+    expect(decisions.open()).toMatchObject([{ agent: site.id, spoken: 'Blue, or white?' }])
+    expect(decisions.open()[0]!.id).not.toBe(both.id)
+  })
+
+  it('keeps both names whatever is found to say it better, and says it of one alone where one did not get the answer', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    decisions.better(both.id, { spoken: 'The logo is drawn. Blue, or white?', yes: 1, pick: 0 })
+    expect(decisions.get(both.id)).toMatchObject({ spoken: 'Site and Docs ask the same. Blue, or white?', pick: 0 })
+    decisions.called(both.id, { call: 0, words: 'blue', sent: [{ agent: site.id, ok: true }, { agent: docs.id, ok: true }] })
+    expect(decisions.lost(both.id, docs.id)).toMatchObject({ agent: docs.id, spoken: 'Blue, or white?' })
+  })
+
+  it('and once one of three has its answer, the others are asked each by itself in one breath', async () => {
+    const lamps = reader.add('Lamps')
+    const all = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    for (const agent of [docs, lamps]) decisions.join(all.id, { agent: agent.id, message: reader.write(agent, 'agent', 'Blue or white?').n }, 'Site, Docs and Lamps ask the same. Blue, or white?')
+    decisions.settled(all.id, site.id, 'typed', { call: 0, words: 'blue' })
+    expect(decisions.open().map((d) => [d.spoken, d.also ?? []]).sort()).toEqual([['Docs asks the same: blue too?', []], ['Lamps asks the same: blue too?', []]])
+  })
+
+  it('and one asked again is not what its agent shows on its screen by now', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    reader.change(docs, { state: 'asking', question: { id: 'q9', text: 'Clear the cache?', options: ['Yes', 'No'] } })
+    expect(await decisions.parted(both.id)).toBe(true)
+    const its = decisions.open().find((d) => d.agent === docs.id)!
+    expect(its).toMatchObject({ question: 'Blue or white?' }); expect(its).not.toHaveProperty('screen')
+  })
+
+  it('of three where two did not get it, "again" is for each of them, also where there is no room to name both', async () => {
+    const long = `The banner for the spring fair is drawn in two ways, and the printer waits for one of them today. ${'Blue, or white, for the big one? '.trim()}`
+    for (const spoken of ['Blue, or white?', long.padStart(200, 'So. ')]) {
+      const names = ['Lamps for the garden', 'Letters for the season'].map((name) => reader.add(name)), all = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken })
+      for (const agent of names) decisions.join(all.id, { agent: agent.id, message: reader.write(agent, 'agent', 'Blue or white?').n }, 'All ask the same. Blue, or white?')
+      decisions.called(all.id, { call: 0, words: 'blue', sent: [{ agent: site.id, ok: true }, ...names.map(({ id }) => ({ agent: id, ok: false }))] })
+      const left = decisions.open().filter((d) => names.some(({ id }) => id === d.agent))
+      expect(left.flatMap((d) => d.sent?.map(({ agent }) => agent) ?? []).sort()).toEqual(names.map(({ id }) => id).sort())
+      for (const d of left) decisions.close(d.id, 'moved_on')
+    }
+  })
+
+  it('keeps no key in what it asks of one alone', () => {
+    const key = `gh${'p_'}${'a1B2'.repeat(9)}`, d = ask(site, 'Use it?', { alone: `Use ${key}?`, also: [{ agent: docs.id, message: 1 }] })
+    expect(d.alone).toBeDefined(); expect(d.alone).not.toContain(key)
   })
 
   it('does not change what they are answering now, or have answered', async () => {

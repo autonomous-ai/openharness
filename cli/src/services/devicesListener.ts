@@ -1103,7 +1103,7 @@ export interface ChiefStream {
   handler: ListenerStreamHandler
   isOpen(): boolean
   /** Whether a Pro with Chief is there and awake, and set quiet: said as a stream opens and on each change. */
-  pro(state: { pro: boolean; quiet: boolean }): void
+  pro(state: { pro: boolean; quiet: boolean; pros?: string[] }): void
   /** Whether this computer's screen is locked, said so too once that is known. */
   locked(is: boolean): void
   /** False, with nothing kept, when nobody hears it: no stream is open, or it reads nothing. */
@@ -1123,7 +1123,7 @@ export function chiefStream({ log, opened, ended }: {
   /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
   ended(): void
 }): ChiefStream {
-  let state = { pro: false, quiet: false }
+  let state: { pro: boolean; quiet: boolean; pros?: string[] } = { pro: false, quiet: false }
   let locked: boolean | undefined
   let open: { put(line: ChiefLine): boolean } | undefined
 
@@ -1167,8 +1167,8 @@ export function chiefStream({ log, opened, ended }: {
     },
     isOpen: () => open !== undefined,
     pro: (now) => {
-      if (now.pro === state.pro && now.quiet === state.quiet) return
-      state = { pro: now.pro, quiet: now.quiet }
+      if (now.pro === state.pro && now.quiet === state.quiet && now.pros?.join() === state.pros?.join()) return
+      state = { pro: now.pro, quiet: now.quiet, ...(now.pros && { pros: now.pros }) }
       open?.put(state)
     },
     locked: (is) => {
@@ -1259,7 +1259,8 @@ const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => t
 /** Seconds since 1970, as a Pro holds them. */
 const isSecond = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 32
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, since, urgent, options, pick } = (row ?? {}) as Record<string, unknown>
+  const { id, topic, agent, since, urgent, options, pick, cover } = (row ?? {}) as Record<string, unknown>
+  if (cover !== undefined && !isRowText(cover)) return false
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
     && (pick === undefined || isRowText(pick, CHIEF_OPTION_MAX))
@@ -1284,7 +1285,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       perSecond,
       handle: ({ rows, mode }) => {
         if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow) || (mode !== undefined && !MODES.includes(mode as Mode))) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, since, urgent, options, pick }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }) })), mode as Mode | undefined)
+        chief.list(rows.map(({ id, topic, agent, since, urgent, options, pick, cover }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }), ...(cover && { cover }) })), mode as Mode | undefined)
       },
     },
     chiefSay: {

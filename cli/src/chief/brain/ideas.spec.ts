@@ -6,7 +6,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Presence, Step, Trace } from '../types.js'
 import { isIdea } from './check.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { isSame, openIdeas, readIdeas, unheardIn, type IdeaMind } from './ideas.js'
+import { isSame, openIdeas, readIdeas, unheardIn, type IdeaMind, KINDS, TONE, isNew } from './ideas.js'
 import { LookFailed } from './reason.js'
 import { SessionFailed } from './session.js'
 import { FakeReader, folder } from './testing/fakes.js'
@@ -482,4 +482,8 @@ describe('what it wrote down', () => {
 it('is the same idea in other words, where most of the shorter one is in the other', () => {
   expect(isSame(slow, { topic: 'orders lost', spoken: 'The shop loses orders when a card is slow. Shall I ask Checkout to end that?' })).toBe(true)
   expect(isSame(slow, menu)).toBe(false)
+})
+
+it('its tone tells for good whether an idea is new or had slipped through (counts.ts)', () => {
+  expect(KINDS.filter((kind) => isNew({ tone: TONE[kind] }))).toEqual(['product', 'day', 'join'])
 })

@@ -18,6 +18,8 @@ const SEEDS = process.env.CHIEF_SEED?.split(',').map(Number) ?? [7]
 const STEPS = Number(process.env.CHIEF_STEPS ?? 40)
 const AGENTS = process.env.CHIEF_NAMES?.split(',') ?? ['site', 'shop', 'docs', 'radio']
 type Agent = string
+/** Chief says that something did not go. */
+const SAYS_NOT_SENT = /\b(?:won't|will not|didn't|did not|couldn't|could not) send\b|\bnot sent\b/i
 
 /** What an agent asks: of a thing that is only its own. */
 const ASKS: Array<(thing: string) => { says: string; question: string; yes: string; no: string }> = [
@@ -72,6 +74,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const settled = new Set<string>()
     /** Who got a word of theirs last. */
     let latest: Agent | undefined
+    /** Who got something when, and by which words. */
+    let went: { agents: Agent[]; at: number } | undefined
     const note = (line: string) => { diary.push(line) }
     const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-Number(process.env.CHIEF_DIARY ?? 9)).join('\n    ')}\n    why:\n    ${world.why(7).replace(/\n/g, '\n    ')}`) }
 
@@ -187,6 +191,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       // "What was that?" has it said again.
       if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => SAYS_SENT.test(text))) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
+      // "Done, it is with shop.", and a moment later "That is not sent yet. Say it once more?" to something else: who says it again sends it twice.
+      // So "not sent" is of what nobody got, and right behind a sending it says whose words it means.
+      if (SAYS_NOT_SENT.test(told)) {
+        if (got.length) amiss(`it said “${told}”, and ${got[0]!.agent} got it`)
+        else if (went && Date.now() - went.at < 20_000 && !told.includes(words.replace(/[.?!]+$/, ''))) amiss(`it said “${told}” right after ${went.agents.join(', ')} got something`)
+      }
+      if (got.length) went = { agents: got.map(({ agent }) => agent), at: Date.now() }
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
     }
 

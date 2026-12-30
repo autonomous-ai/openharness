@@ -10,6 +10,10 @@ import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
 import { handles } from './names.js'
 import { stamp } from './page.js'
+import { privateRow } from './private.js'
+import { tongueOf } from './heard.js'
+import { DOES_EN, DOES_VI } from './words.js'
+import { reportTime } from './talk/warning.js'
 
 /** A time that has passed presses on for so long. */
 const LATE_MS = 60 * 60_000
@@ -47,15 +51,59 @@ export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decisi
   })
 }
 
+/** A topic can describe an outcome even while the agent only plans it. Keep the subject and reserve space for the time. */
+function rowTopic(d: Decision, agent: string): string {
+  const topic = topicFor(d, agent)
+  if (!d.isPlan && !d.warning) return topic
+  const vi = tongueOf(topic, tongueOf(d.spoken)) === 'vi'
+  const done = !!d.warning?.did
+  const time = done ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : ''
+  const tail = done
+    ? vi ? ` · Đã làm trái lời dặn${time ? ', ' + time : ''}` : ` · Went against instructions${time ? ' at ' + time : ''}`
+    : vi ? `: dự định${time ? ' ' + time : ''}` : ` planned${time ? ' for ' + time : ''}`
+  const words = topic.split(/\s+/u)
+  const end = words.findIndex((word, index) => {
+    // The first word can name the subject, as in "Wedding photos" and "Shared folder".
+    if (index === 0) return false
+    const lower = word.toLowerCase()
+    return vi ? DOES_VI.has(lower) || /^(?:đã|xong|bật|tắt|hoàn tất|sẽ|dự|đang)$/u.test(lower)
+      : DOES_EN.has(lower) || /(?:ed|ing)$|^(?:live|done|sent|ready|complete|finished|on|off|up|out|now|was|is|will|has|already|went|gone|built|made|at|by|for)$/u.test(lower)
+  })
+  const head = words.slice(0, end < 0 ? words.length : end).join(' ') || (vi ? 'Việc' : 'Action')
+  const room = 48 - Buffer.byteLength(tail)
+  let subject = ''
+  for (const letter of head) {
+    if (Buffer.byteLength(subject + letter) > room) break
+    subject += letter
+  }
+  return subject.trimEnd() + tail
+}
+
+/** A covered report shows the act's clock. Only an upcoming plan has a time to intervene. */
+function coverOf(d: Decision, now: number): string {
+  const vi = tongueOf(d.spoken) === 'vi'
+  if (d.warning?.did) {
+    const time = reportTime(d)
+    return vi ? 'Riêng tư · Đã làm trái lời dặn' + (time ? ', ' + time : '')
+      : 'Private · Went against instructions' + (time ? ' at ' + time : '')
+  }
+  if ((d.isPlan || d.warning) && d.due && Date.parse(d.due) > now) {
+    const time = stamp(d.due).slice(-5)
+    return (vi ? 'Riêng tư · Chạm để xem trước ' : 'Private · Tap to review before ') + time
+  }
+  return vi ? 'Riêng tư · Chạm để xem' : 'Private · Tap to see'
+}
+
 /** Those that wait, which are in their order already, as rows, each with what Chief would choose, as it is said behind the question. [why]: why each stands
- *  where it does, for whoever watches. */
-export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number, mode: Mode = 'ask'): Array<ChiefRow & { why: string }> {
+ *  where it does, for whoever watches. [mayBeHeard]: others may be there. */
+export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number, mode: Mode = 'ask', mayBeHeard = false): Array<ChiefRow & { why: string }> {
   const names = handles(reader.agents())
   const agentOf: AgentOf = (id) => reader.agent(id)
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? '', pick = pickOf(d, mode, now)
-    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
+    const cover = mayBeHeard && privateRow(d) ? coverOf(d, now) : undefined
+    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(cover && { cover }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }
