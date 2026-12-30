@@ -11811,7 +11811,8 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(recorded).toEqual(['a2'])
       expect(session.focusRecorded()).toBe('a2')
       expect(ofType(port, 'focus')).toEqual([])
-      expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
+      // Its ✕ ends a card the tap cannot open (#6459).
+      expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d', false, true]])
     })
 
     // No window focus brings the Pro to an agent in another app, so the card's open does, as a round dial's tap does
@@ -11823,7 +11824,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       clear(port)
       port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
       await settled()
-      expect(opened(host)).toEqual([['h3', undefined, '0a1b2c3d']])
+      expect(opened(host)).toEqual([['h3', undefined, '0a1b2c3d', false, true]])
       expect(ofType(port, 'focus')).toEqual([{ t: 'focus', agentId: 'h3' }])
       expect(session.focusRecorded()).toBe('h3')
       expect(turned).not.toHaveBeenCalled()

@@ -126,7 +126,7 @@ export interface ServiceHostOptions {
   exit?: (code: number) => void
   /** How it ends itself by SIGKILL (`ServiceProcess.exitsByKill`); this process's own when absent. */
   kill?: () => void
-  /** How the master's stop (SIGTERM) reaches this process; this process's own signal when absent. */
+  /** How a stop's signals reach this process, the master's SIGTERM among them; this process's own when absent. */
   onSignal?: (signal: NodeJS.Signals, handler: () => void) => void
   /** How long its services get to stop before it exits all the same. */
   leaveGraceMs?: number
@@ -190,7 +190,11 @@ export function hostServices(options: ServiceHostOptions): ServiceHost {
   channel.once('disconnect', () => leave(0))
   // Windows: the master's stop is a message, as its SIGTERM is elsewhere (harnessd/services.ts `stopByMessage`).
   channel.on('message', (message) => { if (isMasterMessage(message) && message.type === 'harnessd:shutdown') leave(0) })
-  ;(options.onSignal ?? ((signal, handler) => { process.once(signal, handler) }))('SIGTERM', () => leave(0))
+  // Heard for as long as it stops, and all three: a shutdown signals every process at once, and the master's own SIGTERM
+  // a moment later ended a process that heard one only, in the middle of its stop. A Ctrl-C on `harness start -f`
+  // ended it before any (#6462).
+  const onSignal = options.onSignal ?? ((signal, handler) => { process.on(signal, handler) })
+  for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) onSignal(signal, () => leave(0))
   return { add: (service) => { services.push(service) }, leave }
 }
 
