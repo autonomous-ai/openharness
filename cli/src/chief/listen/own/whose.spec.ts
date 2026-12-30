@@ -123,6 +123,43 @@ describe('1. what the engine marks itself', () => {
     expect(whose()).toEqual(['agent'])
   })
 
+  describe('in Codex\'s file, at the start of a turn', () => {
+    const event = (payload: object, at = NOW - HOUR): string => `${JSON.stringify({ timestamp: iso(at), type: 'event_msg', payload })}\n`
+    /** A turn as Codex 0.180 writes it: `user` of one typed in its terminal, null of an editor's, `exec` of `codex exec`, a resumed one too. */
+    const begins = (turn_trigger?: string | null): string => event({ type: 'task_started', turn_id: 't', ...(turn_trigger !== undefined && { turn_attribution: { turn_id: 't', turn_trigger } }) })
+    const prompt = (text: string): string => event({ type: 'item_completed', turn_id: 't', item: { type: 'UserMessage', id: `u${++uuid}`, content: [{ type: 'text', text }] } })
+    const answer = (text: string): string => event({ type: 'item_completed', turn_id: 't', item: { type: 'AgentMessage', id: `m${++uuid}`, content: [{ type: 'Text', text }] } })
+    const ends = event({ type: 'task_complete', turn_id: 't' })
+    const inCodex = (path: string): Conversation => ({ ...talk(path), engine: 'codex' })
+
+    it('is a script\'s for its turn alone, though the person began the conversation', async () => {
+      const { own } = start(agents([inCodex(file('shed',
+        begins('user'), prompt('Paint the shed'), answer('It is red.'), ends,
+        begins('exec'), prompt('Paint the door'), answer('It is blue.'), ends,
+        begins(null), prompt('Paint the gate'), ends, begins('exec'), prompt('Paint the fence'),
+        // That one was stopped, and wrote no end.
+        begins('user'), prompt('Paint the wall'), ends, begins(), prompt('Paint the roof')))]))
+      await own.settled()
+      expect(whose()).toEqual(['person', 'agent', 'other, a program', 'agent', 'person', 'other, a program', 'person', 'person'])
+    })
+
+    it('is nobody\'s by a mark that is not known here', async () => {
+      const { own } = start(agents([inCodex(file('shed', begins('made-up'), prompt('Paint the shed')))]))
+      await own.settled()
+      expect(whose()).toEqual(['other, a program'])
+    })
+
+    it('is a script\'s too where it is read on from within its turn', async () => {
+      const path = file('shed', begins('exec'), answer('Looking.')), source = agents([inCodex(path)])
+      const { own } = start(source)
+      await own.settled()
+      await own.close()
+      appendFileSync(path, prompt('Paint the shed'))
+      await start(source).own.settled()
+      expect(whose()).toEqual(['agent', 'other, a program'])
+    })
+  })
+
   it('is a program\'s in OpenClaw\'s rows, whose person it names too', async () => {
     const app = new Openclaw(work), [session] = app.sessions
     now = APP_NOW
