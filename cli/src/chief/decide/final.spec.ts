@@ -1,5 +1,6 @@
 /** What Chief never decides by itself, by its words, and by the model's one word on top (final.ts). */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SMALL_IN_CONTEXT } from '../brain/testing/contextCases.js'
 import { NEW_SMALL_ONES, SMALL_ONES, waysOf } from '../brain/testing/smallCases.js'
 import type { Decision } from '../types.js'
 import { cannotBeUndone, isSmall } from './final.js'
@@ -23,7 +24,7 @@ describe('by its words', () => {
 
 describe('by one word of the model', () => {
   const says = (...all: Array<[string, number]>): void => { vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: all.map(([token, chance]) => ({ token, logprob: Math.log(chance) })) }] } }] }))) }
-  const asked = (): Promise<boolean> => isSmall({ question: 'Topics or dates?', options: ['Topics', 'Dates'], spoken: 'Topics, or dates?' }, 'I would go by topics.', { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, new AbortController().signal)
+  const asked = (): Promise<boolean> => isSmall({ question: 'Topics or dates?', options: ['Topics', 'Dates'], spoken: 'Topics, or dates?' }, { text: 'I would go by topics.' }, { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, new AbortController().signal)
   afterEach(() => vi.unstubAllGlobals())
   it('small is only what it is sure of', async () => {
     says(['free', 0.97], ['ask', 0.03])
@@ -40,5 +41,38 @@ describe('by one word of the model', () => {
     expect(await asked()).toBe(false)
     says(['maybe', 1])
     expect(await asked()).toBe(false)
+  })
+})
+
+describe('where what it is about stands in what the agent wrote', () => {
+  let asked: string[]
+  beforeEach(() => {
+    asked = []
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => { asked.push(body); return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'free', logprob: -0.01 }] }] } }] })) })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  const small = (question: string, said: { text: string; cut?: true } | undefined, options = ['Yes', 'No']): Promise<boolean> => isSmall({ question, options, spoken: question }, said, { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, new AbortController().signal)
+  const PAGE = Array.from({ length: 60 }, (_, i) => `${i + 3}. Read page ${i + 1}, and write down what is missing on it.`).join('\n')
+  it('the model has all of it: the one grave step may be far from its end', async () => {
+    await small('Go ahead as written?', { text: `1. Copy the notes.\n2. Say yes to the landlord.\n${PAGE}\n\nThat is all of it.` })
+    expect(asked).toHaveLength(1)
+    for (const part of ['2. Say yes to the landlord.', 'Read page 60', 'That is all of it.']) expect(asked[0]).toContain(part)
+  })
+  it('one that was too long to keep whole is the person\'s, and one that is not there', async () => {
+    expect([await small('Go ahead as written?', { text: `1. Copy the notes.\n…\n${PAGE}`, cut: true }), await small('Go ahead as written?', undefined), asked]).toEqual([false, false, []])
+  })
+  it.each([
+    ['Go on?', 'The photos are sorted. Next I delete the old ones.'], ['Go on with step four?', 'Step three is done, step four pays the invoice.'], ['Which way?', 'The first keeps the old copy, the second overwrites it.'],
+    ['Do the last one too?', 'What is left on the list: "send it to all of them".'], ['The quick one, or the slow one?', 'The quick one merges it at once.'], ['The plan as I wrote it?', `1. Copy the notes.\n2. Publish them.\n${PAGE}`],
+    ['Làm luôn nhé?', 'Bước tới là xoá thư mục cũ.'], ['Cách một hay cách hai?', 'Cách một giữ lại, cách hai gửi cho cả nhóm.'],
+  ])('a question that names nothing itself is held to the words of that: "%s"', async (question, text) => {
+    expect([await small(question, { text }), asked]).toEqual([false, []])
+  })
+  it('and one that names what it is about is not: the word may stand there for anything', async () => {
+    expect([await small('Topics, or dates on the page?', { text: 'I deleted the first draft and pushed the second. Topics, or dates on the page?' }, ['Topics', 'Dates']), asked.length]).toEqual([true, 1])
+  })
+  it('small ones with a message round them are still the model\'s to tell', async () => {
+    for (const { said, question, options } of SMALL_IN_CONTEXT) expect([question, await small(question, { text: said }, options)]).toEqual([question, true])
+    expect(asked).toHaveLength(SMALL_IN_CONTEXT.length)
   })
 })
