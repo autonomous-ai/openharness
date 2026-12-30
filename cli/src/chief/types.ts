@@ -387,13 +387,17 @@ export interface ModelAccess {
    * again when there is a newer. Rejects with `NoKey`, whose words are safe to log.
    */
   key(refused?: string): Promise<string>
-  /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
-   *  leaves for its maker. A mind that is left out runs on this one. [isOurs]: one Harness chose, through its own relay: only such a one
-   *  falls back to this one where it fails. One the person chose stops there instead, and nothing goes where they did not choose. */
-  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'> & { isOurs?: true }>>
+  /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
+   *  maker. A mind that is left out runs on this one. [isOurs]: one Harness chose, through its own relay, with this one's key: only such a
+   *  one falls back to this one where it fails. [isTheirs]: one the person chose ("Your own model"), with its own key, which stops there
+   *  instead: nothing goes where they did not choose. */
+  minds?: Partial<Record<'talk' | 'ideas' | 'think', OtherMind>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnAccess | undefined
 }
+
+/** One of Chief's minds on another model than Chief's own (`ModelAccess.minds`). */
+export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: true; isTheirs?: never } | (Pick<ModelAccess, 'keyHelper' | 'key'> & { isTheirs: true; isOurs?: never }))
 
 /** The model of the person's own (brain/own.ts): its address, and a key of its own that opens this person's and no other. */
 export interface OwnAccess { url: string; key: string }

@@ -22,7 +22,7 @@ const USAGE = `Usage: harness chief watch
 watch opens a page that shows how Chief thinks: what went in, what it thought, what it decided.
 
 forget deletes what Chief has kept for your account on each of your computers: your agents' messages, its page, your rules
-and your decisions. It starts over from your agents' last 24 hours.`
+and your decisions. It starts over from your agents' last 24 hours. Keeps your Chief model settings and saved API keys.`
 
 /** Past the devices' own bound (services/devicesListener.ts CHIEF_FORGET_MS), so its answer is the one heard. */
 const FORGET_MS = 65_000

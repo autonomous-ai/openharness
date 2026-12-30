@@ -195,6 +195,8 @@ export interface TalkOptions {
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
   isElsewhere?: boolean
+  /** The model that talks with them is their own ("Your own model", model.ts): where it fails, they are told it is theirs. */
+  isTheirs?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
