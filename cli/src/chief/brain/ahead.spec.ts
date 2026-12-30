@@ -158,3 +158,20 @@ it('asks ahead of four orders in one breath, and of no more', async () => {
   over(true)
   expect([await going, asked.length, went().length]).toEqual([true, 4, 1])
 })
+
+it('asks ahead of an order with a grave word too, once, and goes or is read back by that', async () => {
+  const named: Array<boolean | undefined> = []
+  for (const [what, isGrave] of [['the sentence you just put in your draft', false], ['all the old photos', true]] as const) {
+    const DELETE = order('Site', `Delete ${what}.`, `Tell Site to delete ${what}.`)
+    asked = []; lasts = async (going) => { named.push(going.isNamed); return isGrave }
+    const over = paused(DELETE.words, [DELETE]), going = call(DELETE)
+    await until(() => asked.length === 1)
+    expect(went()).toHaveLength(isGrave ? 1 : 0)
+    over(true)
+    expect(await going).toBe(!isGrave)
+    expect(asked).toHaveLength(1)
+  }
+  expect(named).toEqual([true, true])
+  expect(went()).toHaveLength(1)
+  expect(readBack).toEqual(['Delete all the old photos.'])
+})

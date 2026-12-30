@@ -262,13 +262,14 @@ export function openAsksBack(talk: Talking): AsksBack {
     const quote = turn.stands.quote, back = quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
     const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== back), option = isMore ? undefined : option_
-    const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, option === undefined || !blind.isAll ? undefined : d?.options[option], back, talk.tongue) : back
+    const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
     const said_ = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, afterYes(words_)) ? afterYes(words_) : words_
     const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : said_, key = isMore ? keyOf(agents, words, decision) : key_
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
     if (whole) return whole
-    if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.tooLong[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
+    // What is cut from it would be done and was never heard.
+    if (text.length > MOST_WHOLE || sayable(text, MOST_WHOLE) !== sayable(text)) return talk.finish(turn, SAID.tooLong[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
     const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }

@@ -19,7 +19,7 @@ let lasts: NonNullable<Parameters<typeof openDelivery>[0]['lasts']>
 let tells: { agents: string[]; message: string; words: string } | undefined
 const of = (name: string): ChiefAgent => reader.agents().find((one) => one.name === name)!
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; mind = []; asked = []; tells = undefined; lasts = async () => false
+  clock = Date.now(); voices = 0; odds = 4; mind = []; asked = []; tells = undefined; lasts = async ({ isNamed }) => isNamed === true
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['Docs', 'Shop', 'Mail']) reader.add(name)

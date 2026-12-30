@@ -435,6 +435,7 @@ export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' |
   return !TELLS_HOW.test(said.join(' ')) && (shares(words, about) || TIME.test(said.join(' ')) || NUMBER.test(said.join(' '))) ? 'maybe' : undefined
 }
 export const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu
+const LINKS = /(?<=^| )(?:trong(?= )|tức(?= là ))/gu
 export const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
 /**
  * They know what they say yes to. An option may say more than they heard where nothing is lost with it. What cannot be taken
@@ -443,7 +444,8 @@ export const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
  */
 export function isTold(d: Pick<Decision, 'kind' | 'options' | 'yes' | 'no'>, choice: Choice, told: string): boolean {
   const option = d.options[choice.option]
-  if (within(option, told)) return true
+  // "Hide the column in the table" says no more than "The table is wide. Shall I hide the column?": the word between is nothing new.
+  if (within(plain(option).replace(LINKS, ' '), told)) return true
   const isLasting = (plain(option).match(FINAL) ?? []).some((word) => !within(word, told))
   // "Did you mean for the label to go?" is "Drop the label" in other words: Think said so, and they heard what it is done to.
   const isSame = (choice.not ? d.no : d.yes) === choice.option && within(plain(option).replace(FINAL, ' '), told)
