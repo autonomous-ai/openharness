@@ -268,12 +268,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       name: 'tell',
       description: 'Pass on an order or an answer the person just gave for one or more agents, when it is not one of the waiting decisions.',
       properties: {
-        agents: { type: 'array', items: { type: 'string' }, description: 'Who gets it, by name.' },
+        agents: { type: 'array', items: { type: 'string' }, description: 'Who gets it, by the names their lines begin with. ["everyone"] is all of them.' },
         message: { type: 'string', description: 'What the agent should read: their order, in the language they spoke, with "it" and "that" spelled out. Add nothing they did not say.' },
+        who: { type: 'string', description: 'Their own words for whom it is for, copied: "the PM", "it". They are left out of the message. Leave it out when they named nobody.' },
         words: { type: 'string', description: 'Their own words that order it, copied from what they just said.' },
       },
       required: ['agents', 'message', 'words'],
-      run: (input) => delivered(talk?.delivery.tell(talk.turn(), { agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), words: text(input.words) })),
+      run: (input) => delivered(talk?.delivery.tell(talk.turn(), { agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), words: text(input.words) })),
     },
     {
       name: 'later',

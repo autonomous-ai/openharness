@@ -110,16 +110,6 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await said('docs should take more time', 'Take 45 more minutes.')).toBe('docs should take more time')
   })
 
-  it('sends an order to those they named, and to no other', async () => {
-    const said = turn('tell docs to use the picture')
-    expect(await delivery.tell(said, { agents: ['Docs', 'Site'], message: 'Use the picture.', words: said.heard })).toMatchObject({ ok: false, why: expect.stringContaining('They named Docs, not Site') })
-    expect(await delivery.tell(turn('tell docs to use the picture'), { agents: ['Site'], message: 'Use the picture.', words: 'use the picture' })).toMatchObject({ ok: false })
-    expect(devices.sends).toEqual([])
-    expect(await delivery.tell(turn('tell docs and the others to stop'), { agents: ['Docs', 'Site'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    // No name was made out: whoever got it is named to them.
-    expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ name: true }] })
-  })
-
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
     const desk = reader.add('Cut back desk plants on the server')
     reader.add('Tomorrow list')
@@ -139,27 +129,25 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     ])
   })
 
-  it('does not let the model choose between two that fit alike', async () => {
-    reader.add('Desk')
-    const other = reader.add('Desk check')
-    const twin = reader.add('desk', { id: 'twin-0000', machineName: 'Mac 2' })
-    expect(await delivery.tell(turn('tell the desk agent to stop'), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: false, why: expect.stringMatching(/"desk" could be .* or .*Ask which, with both names/) })
-    expect(devices.sends).toEqual([])
+  it('goes to one of two that are called alike, and to both where the model says both', async () => {
+    const other = reader.add('Desk check'), one = reader.add('Desk'), twin = reader.add('desk', { id: 'twin-0000', machineName: 'Mac 2' })
+    expect(await delivery.tell(turn('tell the desk agent to stop'), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([twin.id])
     expect(await delivery.tell(turn('tell both desk agents to stop'), { agents: ['desk on Mac 2', 'Desk on Mac 1'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    expect(await delivery.tell(turn('the mac two one', { before: 'Desk on Mac 1, or desk on Mac 2?', earlier: 'tell the desk agent to stop' }), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    expect(devices.sends.at(-1)!.agentId).toBe(twin.id)
-    expect(devices.sends.some((one) => one.agentId === other.id)).toBe(false)
+    expect(devices.sends.slice(1).map(({ agentId }) => agentId).sort()).toEqual([one.id, twin.id].sort())
+    expect(devices.sends.some(({ agentId }) => agentId === other.id)).toBe(false)
   })
 
   // "They named camera, not the PM": they were asked which agent should check the camera, right after "Sent to the PM!" (2026-12-30).
-  it('"tell it" is the one just spoken of, also where another is called as the thing it should look at', async () => {
-    const camera = reader.add('camera'), words = 'Yeah. Tell tell it to check the camera, microphone, and speaker.', message = 'Check the camera, microphone, and speaker.'
-    expect(await delivery.tell(turn(words, { about: [docs.id] }), { agents: ['Docs'], message, words })).toMatchObject({ ok: true })
-    expect(await delivery.tell(turn('bảo nó kiểm tra camera đi', { about: [docs.id] }), { agents: ['Docs'], message: 'Kiểm tra camera đi.', words: 'bảo nó kiểm tra camera đi' })).toMatchObject({ ok: true })
-    expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id, docs.id])
-    // Named before it, that is "it"; and with several just spoken of, or another one than the model means, nobody can tell.
-    for (const [heard, about, agents] of [['How is camera? Tell it to wait.', [docs.id], ['Docs']], ['tell it to check the camera', [docs.id, site.id], ['Docs']], ['tell it to check the camera', [site.id], ['Docs']], ['tell Site to check the camera', [docs.id], ['Docs']], ['check the camera', [docs.id], ['Docs']]] as const) {
-      expect(await delivery.tell(turn(heard, { about: [...about] }), { agents: [...agents], message: 'Check the camera.', words: heard }), heard).toMatchObject({ ok: false })
+  it('goes to whom the model of the talk says: whom they mean is its to know, whatever they call it', async () => {
+    const camera = reader.add('camera')
+    for (const [heard, message, whom] of [
+      ['Yeah. Tell tell it to check the camera, microphone, and speaker.', 'Check the camera, microphone, and speaker.', docs], ['bảo nó kiểm tra camera đi', 'Kiểm tra camera đi.', docs],
+      ['Tell the PM to ship the page.', 'Ship the page.', site], ['Tell dogs to stop.', 'Stop.', docs], ['Make the title shorter, please.', 'Make the title shorter, please.', site],
+    ] as const) {
+      expect(await delivery.tell(turn(heard), { agents: [whom.name], message, words: heard }), heard).toMatchObject({ ok: true, sent: [{ agent: whom.id, name: true }] })
+      expect(devices.sends.at(-1)!.agentId, heard).toBe(whom.id)
+      expect(devices.sends.at(-1)!.text.split('\n')[0], heard).toBe(message)
     }
     expect(devices.sends.some((one) => one.agentId === camera.id)).toBe(false)
   })
@@ -182,9 +170,11 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('reaches only the person\'s own agents that run, twenty at most, or none', async () => {
     const old = reader.add('Old', { state: 'stopped' })
-    for (const agents of [['Nobody'], ['Docs', 'Nobody'], [old.name], [], Array.from({ length: 21 }, (_, i) => reader.add(`A${i}`).name)]) {
+    for (const agents of [['Nobody'], ['Docs', 'Nobody'], [], Array.from({ length: 21 }, (_, i) => reader.add(`A${i}`).name)]) {
       expect(await delivery.tell(turn('tell them to stop'), { agents, message: 'Stop.', words: 'tell them to stop' })).toMatchObject({ ok: false })
     }
+    // One that does not run gets nothing, and they are told that.
+    expect(await delivery.tell(turn('tell the old one to stop'), { agents: [old.name], message: 'Stop.', words: 'tell the old one to stop' })).toMatchObject({ ok: true, sent: [{ agent: old.id, ok: false, resting: true }] })
     expect(devices.sends).toEqual([])
   })
 

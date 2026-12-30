@@ -295,7 +295,7 @@ export function openSays(talk: Talking): Says {
     // What Chief took for them comes behind the first thing they asked or ordered in a talk, where nothing is asked back.
     const took = !up && !ends && !busy && !turn.isLast && !its.asks && !its.took && !its.redo && text && !text.includes('?') && !again.length ? talk.tookFirst((on?.text.length ?? 0) + rest.length) : undefined
     if (took) Object.assign(its, { took: took.ids, tells: true })
-    const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.which, its.opens].every((one) => !one)
+    const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.opens].every((one) => !one)
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
     const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), behind = (said: string): string => [said, took?.said, advice?.said].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_

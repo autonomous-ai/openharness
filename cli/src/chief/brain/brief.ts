@@ -28,6 +28,8 @@ const FACTS_SHOWN = 2
 const LAST_WORDS = 140
 /** More agents than have room for a line. */
 const READ_AT_START = 60
+/** What they wrote to an agent last is told of so many, the newest first, and this much of it. */
+const WROTE_TO = 12, THEIR_WORDS = 100
 /** What they lately decided or ordered, and what came of it. */
 const DONE_SHOWN = 6
 export const LATELY_MS = 24 * 60 * 60_000
@@ -90,8 +92,6 @@ export interface Stands {
   later?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
-  /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
@@ -186,14 +186,18 @@ export const oneLine = (text: string, most: number): string => {
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
-  /** The newest thing each agent said, in a line, and when. */
-  const lastWords = new Map<string, { text: string; at: string }>()
+  /** The newest thing each agent said, in a line, and when; and what they wrote to it last: whom an order is for is often told by that. */
+  const lastWords = new Map<string, { text: string; at: string }>(), theirWords = new Map<string, { text: string; at: string }>()
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
-    const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
-    // What was written before Chief ran comes in behind what is new.
-    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
+    for (const [from, known, most] of [['agent', lastWords, LAST_WORDS], ['person', theirWords, THEIR_WORDS]] as const) {
+      const last = messages.findLast((message) => message.from === from && message.text.trim())
+      // What was written before Chief ran comes in behind what is new.
+      if (last && last.at >= (known.get(agent)?.at ?? '')) known.set(agent, { text: oneLine(last.text, most), at: last.at })
+    }
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
+  /** Those that they wrote to last. */
+  const theirLast = (): ChiefAgent[] => listed().filter(({ personAt }) => personAt).sort((a, b) => (a.personAt < b.personAt ? 1 : -1)).slice(0, WROTE_TO)
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
   const cannot = (): ReturnType<Brief['cannot']> => {
     const theirs = [...new Set(decisions.open().filter((d) => !isIdea(d)).flatMap(sides))], of = (state: ChiefAgent['state']): ChiefAgent[] => listed().filter((agent) => agent.state === state && !theirs.includes(agent.id)).slice(0, NEWS)
@@ -202,6 +206,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))
   void (async () => {
     for (const agent of listed().slice(0, READ_AT_START)) if (!lastWords.has(agent.id)) keepWords(agent.id, await reader.read(agent.id, { limit: 8 }))
+    for (const { id } of theirLast()) if (!theirWords.has(id)) keepWords(id, await reader.read(id, { by: 'person', limit: 1 }))
   })().catch((error) => log(`talk: the agents' last words were not all read: ${errorKind(error)}`))
 
   /** When they last talked, before this conversation. */
@@ -215,13 +220,26 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     return now() - LATELY_MS
   }
 
-  const agentLine = (agent: ChiefAgent, { say, full }: Name, isBare = false): string => {
-    const words = lastWords.get(agent.id)
+  const agentLine = (agent: ChiefAgent, { say, full }: Name, isBare = false, wrote?: ReadonlySet<string>): string => {
+    const words = lastWords.get(agent.id), theirs = wrote?.has(agent.id) ? theirWords.get(agent.id) : undefined
     return [
       `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
+      ...(agent.personAt ? [`they wrote to it last at ${stamp(agent.personAt)}${theirs ? `: "${theirs.text}"` : ''}`] : []),
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
       ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
     ].join(' · ')
+  }
+
+  /** Every agent that runs, as the model alone tells whom they mean: those they wrote to last and those that were at work last with a line, as far as there is
+   *  room, and the others by their name. Of 125 agents it had known 25, and "100 more". */
+  const everyAgent = (names: ReadonlyMap<string, Name>, isBare = false): Array<[string, string]> => {
+    const lately = theirLast(), wrote = new Set(lately.map(({ id }) => id))
+    let left = ROOM.agents
+    return [...lately, ...listed().filter(({ id }) => !wrote.has(id))].map((agent) => {
+      const name = names.get(agent.id)!, line = agentLine(agent, name, isBare, wrote)
+      left -= line.length + 1
+      return [name.say, left >= 0 ? line : name.say]
+    })
   }
 
   return {
@@ -285,7 +303,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
-        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!, isBare)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
+        ...everyAgent(names, isBare),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
@@ -336,20 +354,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
           + 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n'
       }
-      // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant
-      // is settled here, so the model asks back only when two fit alike.
-      const { one, either } = named(all, turn.heard)
-      const meant = [
-        ...one.filter(({ agent, heard }) => letters(heard) !== letters(nameOf(agent.id))).map(({ agent, heard }) => `By "${heard}" they mean ${nameOf(agent.id)}: do not ask whether they do.`),
-        ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
-      ]
-      if (meant.length) text += `${meant.join(' ')}\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {
       const names = namesOf(reader.agents())
       return [
-        notes.page(), within(ROOM.agents, listed().map((agent) => [agent.id, agentLine(agent, names.get(agent.id)!)]), () => '').map(([, line]) => line).filter(Boolean).join('\n'),
+        notes.page(), everyAgent(names).map(([, line]) => line).join('\n'),
         asked ? [asked.spoken, asked.about, asked.facts.join('; ')].filter(Boolean).join('\n') : '',
       ].filter(Boolean)
     },

@@ -104,11 +104,6 @@ export function openByModel(talk: Talking): ByModel {
         code.push('one of these words may have been heard wrong: they are asked first, and nothing is sent')
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
-      turn.onWhich = (agents) => {
-        if (turn.spoken) return
-        code.push(agents.length > 1 ? `they named nobody, and it could be ${agents.map(talk.nameOf).join(' or ')}: they are asked which, and nothing is sent` : 'they named nobody, and nobody was just spoken of: they are asked which, and nothing is sent')
-        void talk.finish(turn, whichSaid(agents.map(talk.nameOf), talk.tongue), { heardBySession: true })
-      }
       turn.onCrowd = (order) => {
         if (turn.spoken) return
         code.push(`that is for ${order.agents.length} agents at once: they are asked first, with how many`)
@@ -293,14 +288,6 @@ export function openByModel(talk: Talking): ByModel {
     if (background && !turn.spoken && !turn.words && tellsNothingNew(reply.text, `${asked!.spoken} ${turn.before}`, alike, SAME_AGAIN)) {
       code.push('it said again what they had not understood, and is asked for what is behind it')
       reply = await askMore(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(talk.tongue)}`)
-    }
-    // "The desk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
-    const whom = isOrder(heard) || maybe || turn.earlier ? named(talk.reader.agents(), heard) : undefined
-    const only = whom?.one.length === 1 && !whom.either.length ? whom.one[0].agent : undefined
-    const back = questionsIn(reply.text)
-    if (!did() && only && !turn.spoken && back && mentioned(talk.reader.agents(), back).some((one) => one.agent.id === only.id)) {
-      code.push(`it asked whether they mean ${talk.nameOf(only.id)}, and no other agent fits: it is told so`)
-      reply = await askMore(`They mean ${talk.nameOf(only.id)}: no other agent fits what they said. Call tell with it now.`)
     }
     // "Why?" is no order, whatever it wanted to send for that: its reason is heard.
     if (!did() && turn.isRefused && !turn.spoken && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
