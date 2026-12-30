@@ -32,8 +32,8 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
 /** [text] has [words] just as they are, one after the other: "but not the ones from May" is nothing but common words, and was taken for a plain yes. */
 export const hasAll = (text: string, words: string): boolean => ` ${plain(text)} `.includes(` ${plain(words)} `)
 /** Beside a yes these say nothing of what is to be done: "yes, mum", "yes, she is here", "yes, that is right". */
-const CHATTER = /^(?:(?:mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she) (?:is|s|was) (?:here|coming|back|home|asleep|calling|ready|in|out|at \S+|on the (?:phone|way))|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
-const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào)(?= )/u
+const CHATTER = /^(?:(?:(?:that|it) (?:would|d|will|ll) (?:really |also |surely )?(?:help(?: (?:me|us))?(?: a lot)?|be (?:great|good|nice|lovely|perfect|wonderful|fine|a (?:great |big )?help)|do|work)|that helps|(?:thanks|thank you|cheers) (?:a lot|so much|very much)|i d (?:like|love|appreciate) (?:that|it)|vậy (?:thì )?tốt quá|thế (?:thì )?tốt quá|right now|right away|at once|for sure|mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she) (?:is|s|was) (?:here|coming|back|home|asleep|calling|ready|in|out|at \S+|on the (?:phone|way))|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
+const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào|miễn|provided|as long as|unless)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
 /** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
@@ -58,6 +58,20 @@ const ONLY_NO = /^(?:(?:no|stop|never|nothing|please|leave|keep|it|them|that|thi
 export function isOnlyNo(heard: string): boolean {
   const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all)
   return then !== all && isNo(all.slice(0, all.length - then.length)) && ONLY_NO.test(plain(then))
+}
+const NOES = /^(?:(?:no|nope|nah|never|không|thôi|please|just|oh|hey|ấy|ơi)(?: |$))*/u, NOT_IT = /^(?:(?:please|just) )?(?:don t|do not|dont|never|not|đừng(?: có)?)(?= |$) ?/u
+const THAT = /^(?:it|them|that|this|those|these|do|touch|ever|even|dare|please|you|now|all|at|any|of|yet|the|a|chief|nó|cái đó|nữa|nha|nhé|đi|em|mà|đó|hết|gì|làm|vậy)$/u
+/** They say no to what they were asked, in more words than one: "No, don't.", "Don't delete them.", "Đừng xoá nữa." It is a no, and nothing else is read into it:
+ *  behind the order, as "delete the old pages, don't?", the next yes would have turned it round (2026-12-30). [other]: the way that is not what was asked. */
+export function isNoToIt(heard: string, before: string, other = ''): boolean {
+  const all = heard.trim().replace(/[.!…]+$/, '')
+  if (/\?/.test(all) || saysWhen(all)) return false
+  if (isOnlyNo(all) && !/(?:^| )(?:stop|nothing|forget)(?: |$)/u.test(plain(all))) return true
+  const rest = plain(all).replace(NOES, ''), said = rest.replace(NOT_IT, ''), known = new Set(plain(before).split(' '))
+  // "Don't keep them", to "Delete them, or keep them?", is the other way.
+  if (said === rest || NOT_IT.test(plain(before).replace(/^.*(?:[.?] )/u, ''))) return false
+  const words = said.split(' ').filter((word) => word !== '' && !THAT.test(word)), elses = new Set(plain(other).split(' '))
+  return words.every((word) => known.has(word)) && !words.some((word) => elses.has(word))
 }
 /** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
 export function limitToIdea(heard: string, names: string[]): string | undefined {
@@ -90,6 +104,8 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
   const answers = (words: string): string => (tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`)
   if (d && option === undefined && !lastingOf(heard) && limitOf(heard) === undefined && afterYes(heard) === heard) return answers(inside(heard))
+  // "No, not today.": what goes with a no never stands behind the order.
+  if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim()) && NOT_IT.test(plain(afterYes(heard)))) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
   const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   const own = lastingOf(said) && !isIt ? said : undefined, more = d ? beside(heard, `${act ?? ''} ${said}`) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more)
@@ -108,6 +124,10 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
   const first = asked.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
   return before ? `${before} ${asked}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : asked
 }
+/** What they said behind the yes, where it is something and no mere chatter. */
+export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
+/** Their words were no yes, and what would be read back is the same as before: what they want is not in it, and a yes to it would be to something else. */
+export const notInSaid = (tongue: Tongue): string => (tongue === 'vi' ? 'Phần đó chưa có. Nói lại cả câu giúp nhé?' : "That isn't in it yet. Say the whole thing again?")
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
 export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. Vậy nói sao?` : `Nothing goes to ${who}. What should I say instead?`)
 export const keyOf = (agents: string[], words: string, decision?: string): string => `${decision ?? ''}|${[...agents].sort().join()}|${plain(words)}`

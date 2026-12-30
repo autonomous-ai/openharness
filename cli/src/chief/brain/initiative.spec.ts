@@ -78,8 +78,10 @@ describe('a yes', () => {
     // Where code leaves it to the model, the model calls the tool with their words.
     const turned = say(words); await turned
     if (!devices.sends.length) return void expect(last()).toMatch(/\?$|once more|nhé/)
-    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\nThat is Chief's idea, and I said yes to it: "[^"]*" I agreed to that, and to nothing beside it\. What I said aloud to Chief: "/)])
+    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\n(?:And this from me counts with it: [^\n]+\n\n)?That is Chief's idea, and I said yes to it: "[^"]*" I agreed to that(?:, with what I added)?, and to nothing beside it\. What I said aloud to Chief: "/)])
     expect(sent()[0]).toContain(words)
+    // A thank-you is nothing its agent has to heed.
+    expect(sent()[0]!.includes('And this from me counts with it')).toBe(!/help/.test(words))
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
   it.each([
@@ -479,11 +481,20 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(whom)
     if (then === 'No.') expect([last(), decisions.get(d.id)!.how]).toEqual(['Shall I have Timer end that?', undefined])
   })
+  it('"Okay, tomorrow." is asked back with it, and a thank-you with nothing', async () => {
+    meddles = undefined; mind = () => '<say></say>'
+    for (const [words, back] of [['Okay, tomorrow.', /, tomorrow\?$/], ['Yes, thanks a lot.', /^Do it, yes\?$/]] as const) {
+      await put(idea({ topic: words }))
+      expect(await say(words)).toMatch(back)
+      expect(sent()).toEqual([])
+      talk.line({ over: 'silence' })
+    }
+  })
   it('what is asked back is the idea, and never whether its agent is told their words', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?'], ['Yes, if there is time.', 'Do it, yes?']]) {
+    for (const [words, back] of [['Yes, when we have time.', /, when we have time\?$/], ['Yes, mum.', /^Do it, yes\?$/], ['Yes, if there is time.', /, if there is time\?$/]] as const) {
       await put(idea({ topic: words }))
-      expect(await say(words!)).toBe(back)
+      expect(await say(words)).toMatch(back)
       expect(sent()).toEqual([])
       talk.line({ over: 'silence' })
     }

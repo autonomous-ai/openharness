@@ -67,6 +67,9 @@ export class Look {
 const textOf = (content: unknown): string => typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((block) => block?.type === 'text').map((block) => String(block.text)).filter((text) => !text.startsWith('<system-reminder>')).join('\n') : ''
 
+/** Of the words that are to go, in a request as it comes. */
+const TOLD = /(?:It is told|The agent is told to do this): \\"/
+
 export class ChiefRelay {
   /** Every request, whole: its path, headers and body, as text. */
   readonly sent: string[] = []
@@ -106,6 +109,9 @@ export class ChiefRelay {
   /** How likely it is a small thing, that can be made the other way tomorrow, where Chief asks the model for that one word before it takes one alone
    *  (decide/final.ts). Without it the server has no such question, and Chief takes nothing. */
   frees?: (question: string) => number | { status: number }
+  /** Whether what an agent is about to be told can never be taken back, where Chief asks the model for that one word (brain/effect.ts). It asks that of every
+   *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
+  lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
@@ -170,6 +176,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && this.frees && body.includes('Write one word: free or ask.')) return this.free(body, res)
     if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
     if (path.endsWith('/chat/completions') && this.recalls && body.includes('What they chose before:')) return this.recall(body, res)
+    if (path.endsWith('/chat/completions') && TOLD.test(body)) return this.weigh(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
     const look = new Look(JSON.parse(body) as ModelRequest, path.startsWith('/deepseek/'))
     if (look.isElsewhere) {
@@ -235,6 +242,11 @@ export class ChiefRelay {
   private propose(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word([this.proposes!(/^The question: (.*)$/m.exec(messages.at(-1)!.content)?.[1] ?? ''), '0'], 0.95, res)
+  }
+  private weigh(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, is = this.lasts(/(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '')
+    if (is === undefined) { res.writeHead(404).end('{}'); return }
+    this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
   }
   /** The letter that its option has in this order. */
   private recall(body: string, res: ServerResponse): void {

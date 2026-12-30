@@ -33,6 +33,14 @@ it('a longer sentence, or one that turns an offer down, only with nothing before
   for (const text of ['louder', 'get louder', 'quieter']) expect(loudness(text, undefined, true), text).toBeDefined()
 })
 
+it('somebody else who speaks up, or is to, is not Chief', () => {
+  for (const text of [
+    "nah, leave it alone, it'll speak up", 'wait a bit, it will speak up when it is done', 'Mia should speak up more in the meeting', 'he can talk louder than that', "let them speak up first", 'I told her to speak up',
+    "she'll turn it up later", 'they never talk that much louder', "somebody has to speak up for the guests", "she'll speak more quietly next time", "he can't turn it down", 'kệ, lát nó sẽ nói to lên', 'để họ nói nhỏ lại đã',
+  ]) expect(loudness(text), text).toBeUndefined()
+  for (const text of ['if you could speak up, the fan is on', "you'll have to speak up, it is loud here", 'I need you to speak up a bit here', 'would you mind, speak up a little, it is loud', 'your voice should be a bit louder in here', 'it could be a bit louder in here']) expect(loudness(text), text).toBe('louder')
+})
+
 it('nothing else is', () => {
   for (const text of ['the music is too loud in the video', 'make the logo louder', 'keep it closed', 'yes', 'more', 'what is the volume of orders', 'to do list', 'turn it off', "I can't hear the difference between the two voices", 'volume two of the book', "it's too low", 'go up', 'the top one', 'full']) expect(loudness(text), text).toBeUndefined()
 })

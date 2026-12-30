@@ -38,11 +38,13 @@ const SIZE: Array<[Kind, RegExp]> = [
   ['most', whole('(?:to|lớn) (?:nhất|hết cỡ|hết mức)(?: có thể)?')], ['least', whole('(?:nhỏ|bé) nhất(?: có thể)?')], ['unheard', whole('(?:nhỏ|bé) quá')],
   ['louder', whole(`make (?:it|that) ${MUCH}louder`, '(?:to|lớn)(?: (?:lên|hơn|ra))+')], ['quieter', whole(`make (?:it|that) ${MUCH}(?:quieter|softer)`, `${MUCH}softer`, '(?:nhỏ|bé|khẽ)(?: (?:lại|thôi|hơn|xuống|bớt))+', '(?:to|lớn|ồn) quá')],
 ]
+/** Not behind somebody else who does it, or is to: "it'll speak up", "let them speak up", "Mia should talk louder". "You" is Chief. */
+const NOT_THEIRS = `(?<!(?:^| )(?:(?!(?:you|ll|will|would|should|must|may|might|can|could) )\\S+ (?:ll|will|would|should|must|may|might|can|could|has to|have to|had to|needs to|to)(?<!you (?:\\S+ )?(?:have|need|want|got) to)|it|he|she|they|we|him|her|them|us|who|somebody|someone|everybody|everyone|people|(?:nó|họ|ổng|bả)(?: (?:sẽ|phải|nên|cũng|tự|đang))?)(?: (?:not|t|just|also|soon|really|probably|never|always|to|that|this))* )`
 /** Somewhere in a longer sentence, or in words that turn an offer down too: only with nothing before them that it could be about. */
 const LONGER: Array<[Kind, RegExp]> = [
   ['unheard', inside(`${HEAR} you`, '(?:không|chẳng) nghe (?:thấy|rõ|được)')],
-  ['louder', inside('(?:speak|talk|say it|say that|be) (?:\\S+ ){0,3}louder', 'speak (?:\\S+ ){0,2}up', `turn ${IT} (?:\\S+ ){0,2}up`, '(?:nói|đọc|mở|vặn) (?:to|lớn)(?: tiếng)? (?:lên|hơn)')],
-  ['quieter', inside('(?:speak|talk|be) (?:\\S+ ){0,3}(?:quieter|softer|quietly|softly)', `(?:turn|keep) ${IT} (?:\\S+ ){0,2}down`, 'you re (?:\\S+ ){0,2}too loud', '(?:nói|đọc|mở|vặn) (?:nhỏ|bé|khẽ)(?: tiếng)? (?:lại|hơn|thôi|xuống)')],
+  ['louder', inside('be (?:\\S+ ){0,3}louder', `${NOT_THEIRS}(?:(?:speak|talk|say it|say that) (?:\\S+ ){0,3}louder|speak (?:\\S+ ){0,2}up|turn ${IT} (?:\\S+ ){0,2}up|(?:nói|đọc|mở|vặn) (?:to|lớn)(?: tiếng)? (?:lên|hơn))`)],
+  ['quieter', inside('be (?:\\S+ ){0,3}(?:quieter|softer|quietly|softly)', 'you re (?:\\S+ ){0,2}too loud', `${NOT_THEIRS}(?:(?:speak|talk) (?:\\S+ ){0,3}(?:quieter|softer|quietly|softly)|(?:turn|keep) ${IT} (?:\\S+ ){0,2}down|(?:nói|đọc|mở|vặn) (?:nhỏ|bé|khẽ)(?: tiếng)? (?:lại|hơn|thôi|xuống))`)],
 ]
 const DIGITS = new Map(['one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười'].flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n + 1])))
 const LEVEL = /^(?:(?:set|put|turn|bring|để|chỉnh|đặt|mở|vặn) )?(?:the |your )?(?:volume|âm lượng)(?: (?:up|down|to|at|level|on|mức|số|lên|xuống|ở|thành|về))* (\p{L}+|\d{1,3})(?: (percent|phần trăm))?$/u

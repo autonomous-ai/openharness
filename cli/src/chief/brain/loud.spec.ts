@@ -76,6 +76,19 @@ describe('what makes no sense to Chief', () => {
     expect((await heard('okay, I mean, something green')).said).toBe('')
   })
   it.each([
+    ['Someone should check the door.', 'Should I ask Shelf to check the door?'],
+    ['It needs to be checked.', 'Should I ask Shelf to check it?'],
+    ['It has to be checked.', 'Should I ask Shelf to check it?'],
+    ['Someone ought to check the door.', 'Should I ask Shelf to check the door?'],
+    ['Cần kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
+    ['Nên kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
+    ['Phải kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
+  ])('keeps the offer to ask about a wish: "%s"', async (words, back) => {
+    mind = `<say>[curious] ${back}</say>`
+    expect((await heard(words)).said).toContain(back)
+    expect(devices.sends).toEqual([])
+  })
+  it.each([
     ['The front page looks too dark.', 'Shall I tell Site about that?'], ['The site still has the old price.', 'Want me to tell Site to change it?'],
     ['Someone should look at the shelf again.', 'Should I ask Shelf to look at it?'], ['It needs the new logo by Friday.', 'Which one do you mean, Site or Shelf?'],
   ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back) => {
