@@ -64,6 +64,8 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
   slowMs?: number
 }): Past {
   const file = join(book.folder, 'past.json'), stop = new AbortController(), tries = new Map<string, number>(), none = new Map<None, number>()
+  /** Computers that are there and gave no page the last time they were asked. */
+  const silent = new Set<string>()
   let again: NodeJS.Timeout | undefined
   const kept = readState(file, 'cache', jsonObject)
   const is: Saved = kept.state === 'ok' && kept.value.pass === PASS ? kept.value as unknown as Saved : { pass: PASS, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
@@ -112,7 +114,14 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
       await Promise.all(shelves.map(async (shelf) => {
         while (!shelf.answers.length && shelf.more) {
           const page = await reader.past!(shelf.id, { before: shelf.before, limit: PAGE })
-          if (!page) throw new Later()
+          if (!page) {
+            // It still reads, most likely, and the newest of all of them go first: it is waited for once. One whose Harness is older has none to give
+            // for as long as nobody updates it, and nobody else's wait for that.
+            if (!silent.has(shelf.id)) { silent.add(shelf.id); throw new Later() }
+            shelf.more = false
+            continue
+          }
+          silent.delete(shelf.id)
           shelf.answers = page.answers.filter(({ at }) => !book.forgot || at > book.forgot.w)
           shelf.before = page.answers.at(-1)?.at
           shelf.more = page.more && shelf.answers.length === page.answers.length
@@ -151,7 +160,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
     }
     await Promise.all(under)
     if (cut) throw cut
-    if (isAll) for (const id of ids) is.machines[id] = ALL
+    if (isAll) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
   }
 
   const lookBack = async (): Promise<void> => {
