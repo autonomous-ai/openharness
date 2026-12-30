@@ -18,6 +18,7 @@ describe('the toast lines (#5364)', () => {
       model_in_app: 'Change its model in {app}.',
       stop_in_app: 'Stop it in {app}.',
       answer_in_app: 'Answer it in {app}.',
+      open_in_its_app: 'Open it in its app.',
       not_opened: '{app} did not open it.',
       fork_after_turn: "Fork after {name}'s turn.",
       fork_gone: 'That agent is gone.',

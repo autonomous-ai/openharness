@@ -62,6 +62,17 @@ it.skipIf(!posix)('waits on while the process\'s file threads are all taken by o
   expect(await asked).toEqual([{ status: 'fulfilled', value: expect.arrayContaining(['pipe-0']) }])
 }, 20_000)
 
+// A spec counts the timers that are left after it: the way to a folder is asked link by link, each with a timer of its own.
+it('is over for a spec once who asks one thing after another has all of it', async () => {
+  const deep = join(folder('a'), 'b', 'c', 'd')
+  mkdirSync(deep, { recursive: true })
+  let over = false
+  const asked = answered(deep, () => stat(deep)).finally(() => { over = true })
+  await answers()
+  expect(over).toBe(true)
+  await asked
+})
+
 describe('one volume that does not answer', () => {
   it('is asked once, however many folders on it are asked for, and holds nothing else', async () => {
     silentDisk.path = VOLUME

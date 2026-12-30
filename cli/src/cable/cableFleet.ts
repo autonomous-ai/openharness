@@ -12,6 +12,7 @@ import {
 } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
+import { GENUINE_SLEEP_MS } from '../lib/wsLiveness.js'
 import { askLine, glassLine, type AskKind, type CableSession, type CableHost, type CablePort, type DialStatus, type PortOpener } from './cableSession.js'
 import type { DialLog } from './dialLog.js'
 
@@ -123,6 +124,8 @@ export class CableFleet {
   private readonly handling = new AsyncLocalStorage<string>()
   private timer?: ReturnType<typeof setInterval>
   private scanTask?: Promise<void>
+  /** When this process was last known to run (awake). */
+  private awakeAt = 0
   private stopped = true
   private readonly arrivals?: CableFleetOptions['arrivals']
   private unwatchArrivals?: () => void
@@ -192,13 +195,25 @@ export class CableFleet {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    this.timer = setInterval(() => void this.scan(), this.options.intervalMs ?? 2000)
+    this.awakeAt = Date.now()
+    this.timer = setInterval(() => {
+      this.awake()
+      void this.scan()
+    }, this.options.intervalMs ?? 2000)
     try {
       this.unwatchArrivals = this.arrivals?.(() => this.arrived())
     } catch (error) {
       this.host.log(`cable: device arrivals cannot be watched (${errorKind(error)}) — a new dial is found by the next scan`)
     }
     void this.scan()
+  }
+
+  /** A scan late by more than a loaded computer makes one is the computer's sleep. By the wall clock: Linux's monotonic one stands
+   *  still in a sleep. */
+  private awake(): void {
+    const from = this.awakeAt
+    this.awakeAt = Date.now()
+    if (this.awakeAt - from - (this.options.intervalMs ?? 2000) >= GENUINE_SLEEP_MS) this.host.onSlept?.(from, this.awakeAt)
   }
 
   async stop(): Promise<void> {
@@ -398,6 +413,8 @@ export class CableFleet {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
           if (key === 'glassState') return () => this.glass
+          // The dial can be back before the scan that a sleep made late.
+          if (key === 'onDialHeard') this.awake()
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'isKnownPro') return () => this.knownP4(port) === 'pro'

@@ -471,10 +471,13 @@ export class Notices {
 
   /** The person tapped that agent's card: the one [id] names, on a dial that says `needs`, else the one shown. A caller
    *  no list holds has no face on the dial to ask on, and with no session its next turn is never heard: the card goes, and
-   *  the next comes up. Any other's tap keeps it. By its id, as callers with no session in one folder share an agent. */
-  tapped(agentId: string, id?: string): void {
+   *  the next comes up, but on a dial that [clears] a row with a ✕, where it stays for that (#6459). Any other's tap keeps
+   *  it. By its id, as callers with no session in one folder share an agent. Whether the card is such a caller's. */
+  tapped(agentId: string, id?: string, clears = false): boolean {
     const card = id === undefined ? this.faces().get(agentId)?.card : this.found(id)
-    if (card?.who && card.agentId === agentId) this.drop([card], 'tapped')
+    if (!card?.who || card.agentId !== agentId) return false
+    if (!clears) this.drop([card], 'tapped')
+    return true
   }
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang

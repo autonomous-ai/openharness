@@ -193,7 +193,7 @@ behind the bell keeps the line, the machine and the age.
 |---|---|---|
 | Needs you card, `act: "vc"` | Reply, Clarify | opens the agent in its app, the card stays (`PROPOSED P1`, today's tap) |
 | Needs you card, `act: "v"` | Reply, centred | the same |
-| Needs you card, `act: ""` | none; `Answer in <app>` | the same; a caller no list holds: the card goes, as today |
+| Needs you card, `act: ""` | none; `Answer in <app>` | the same; a caller no list holds: `Open it in its app.`, and the card stays where the dial has a ✕, else goes (#6459) |
 | proceeding card | none; nothing in their place (`PROPOSED P3`) | the same |
 | wait | none; `Answer in <app>` | opens the agent in its app |
 | pane question | none; `Tap to open` | today's own answer screens, when the agent is on the roster (the dial moves to it first: `open_question` reads `active()`); else it opens the agent, as a notice does today |
