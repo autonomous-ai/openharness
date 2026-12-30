@@ -136,7 +136,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
+   order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). What is too long to follow by ear does not go: it is looked at on the computer.
    In a place with people a tap is asked for too: "Tap me and say yes." (20).
 20. **This rule goes, by the owner's word (always voice, never UI): build nothing on it. It is in the code until the next push.** In a place
    with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
