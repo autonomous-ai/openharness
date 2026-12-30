@@ -10,6 +10,7 @@ ask: one of the ways, also one that nobody proposes, does what cannot simply be 
 - something is deleted, overwritten, used up, thrown away or given away
 - something is done in the world: cut, drilled, poured, glued, printed, shipped, unplugged, moved out
 - health, the law, or what somebody feels
+- only the person can know it or do it: what happened in the room, who was there, how something sounded or felt to them, which thing stands in front of them, whether they did it, whether they will come, press, say, wear, look at or try something
 
 "Topics, or dates on the page?" free
 "Fix the sender first, or the receiver?" free
@@ -23,5 +24,10 @@ ask: one of the ways, also one that nobody proposes, does what cannot simply be 
 "Say yes to the landlord?" ask
 "Move the old photos out of the folder?" ask
 "Restart it?" ask
+"Was anybody else at the desk?" ask
+"Is this the lamp on the shelf?" ask
+"Clap once now, while it records?" ask
+"Go ahead with the plan as it is written?" free
+"Write all three tests, or only the first?" free
 
 Where you are not sure, it is ask. Write one word: free or ask.
