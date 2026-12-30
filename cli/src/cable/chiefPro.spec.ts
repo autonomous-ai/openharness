@@ -150,13 +150,14 @@ class FakePro {
 function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const lines: ChiefLine[] = []
   const states: Array<{ pro: boolean; quiet: boolean }> = []
+  const ears: string[][] = []
   const heard = { open: true }
   const stopped = vi.fn()
   const levels = new Map<string, number>()
   /** The record of quiet that every computer of the person's shares (chief/shared/share.ts), as this one holds it. */
   const quiet = { is: false }
   const deps = {
-    lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
+    lines: { isOpen: () => heard.open, pro: ({ pro, quiet, pros }: { pro: boolean; quiet: boolean; pros?: string[] }) => { states.push({ pro, quiet }); ears.push(pros ?? []) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
@@ -184,7 +185,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   }
   /** As another computer set it, or ended it. */
   const setQuiet = (is: boolean): void => { quiet.is = is; desk.quieted() }
-  return { desk, deps, lines, states, heard, stopped, plug, setQuiet, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
+  return { desk, deps, lines, states, ears, heard, stopped, plug, setQuiet, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
 }
 const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', ...over })
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
@@ -323,7 +324,7 @@ describe('a Pro that says hello', () => {
   })
 
   it('Chief hears whether one is awake, and whether it is to be quiet', () => {
-    const { states, plug, setQuiet } = deskOf()
+    const { states, ears, plug, setQuiet } = deskOf()
     const one = plug()
     const two = plug()
     setQuiet(true)
@@ -332,6 +333,8 @@ describe('a Pro that says hello', () => {
     two.pro.sleep(false)
     setQuiet(false)
     two.pro.close()
+    expect(ears.map(value => value.length)).toEqual([1, 2, 2, 1, 0, 1, 1, 0])
+    expect(ears[0]).toEqual([one.pro.its])
     expect(states).toEqual([
       { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
       { pro: false, quiet: true }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
@@ -405,6 +408,22 @@ describe('a Pro that greets a Harness that has just started', () => {
 })
 
 describe('what Chief shows', () => {
+  it.each(['end', 'timeout'])('a covered topic opens only here and is covered again at %s', async (how) => {
+    const { desk, plug } = deskOf()
+    const one = plug(), other = plug()
+    const covered = { id: 'd1', topic: 'Refund 340 to Mary', agent: 'Shop', cover: 'Check the screen' }
+    const topic = (pro: FakePro) => (pro.sentOf('chief.list').at(-1)?.items as ChiefRow[])[0].topic
+    desk.list([covered])
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
+    one.control('next')
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.topic, covered.cover])
+    if (how === 'end') one.control('over', { by: 'end' })
+    else await pass(60_000)
+    await settled()
+    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
+  })
   it('the decisions and Live\'s order go to every Pro, within what one holds, and as a frame does', async () => {
     const { desk, plug } = deskOf()
     const pros = [plug(), plug()]

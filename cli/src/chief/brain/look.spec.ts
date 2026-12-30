@@ -9,6 +9,9 @@ const yes = {
 }
 
 let server: Server | undefined
+it.each([true, false])('keeps the look’s privacy mark %s', (isPrivate) => {
+  expect(readAnswer(JSON.stringify({ ...yes, isPrivate }))).toMatchObject({ isPrivate })
+})
 afterEach(async () => { server?.closeAllConnections(); await new Promise((done) => (server ? server.close(done) : done(undefined))); server = undefined })
 
 type Asked = { headers: Record<string, unknown>; body: { system: string; messages: Array<{ content: string }>; [key: string]: unknown } }
