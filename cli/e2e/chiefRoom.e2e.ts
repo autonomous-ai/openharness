@@ -48,7 +48,7 @@ const roomOf = () => {
   const brought = async (): Promise<string> => {
     const poster = `poster ${++posters}`
     story.brings.push({ when: `The ${poster}`, open: { kind: 'ship', question: `Print the ${poster} today?`, options: ['Yes, print it', 'No, wait with it'], spoken: `The ${poster} is drawn. Print it today?` } })
-    await world.says(site, `The ${poster} is drawn. Should I print it today?`)
+    await world.goesOn(site, `The ${poster} is drawn. Should I print it today?`)
     await world.pro.light(1)
     return poster
   }
@@ -196,7 +196,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     expect((await say('Yes.')).text).toMatch(/print it today\?/i)
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
-    expect((await say('Yes, print it.')).text).toMatch(SAYS_SENT)
+    // Others were about in this room: it is said back once.
+    if (!SAYS_SENT.test((await say('Yes, print it.')).text)) expect((await say('Yes.')).text).toMatch(SAYS_SENT)
     await room.world.pro.light(0)
     // Right after that.
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)

@@ -61,7 +61,7 @@ export interface WorldOptions {
   /** Nobody has ever spoken with Chief here: it says first who it is. */
   isNew?: true
   /** The Pro they have, where it is not the newest. */
-  pro?: Parameters<typeof ChiefPro.open>[0]
+  pro?: Omit<Parameters<typeof ChiefPro.open>[0], 'backend'>
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
@@ -97,6 +97,9 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
   await writeE2ee(daemon, { 'identity.json': { priv: b64e(who.identity.priv), pub: b64e(who.identity.pub) } })
   return daemon
 }
+
+/** What stands over a word of another agent's. */
+export const BY_ITS_LEAD = '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'
 
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
@@ -161,7 +164,7 @@ export class ChiefWorld {
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
       backend.speechStream = { wordMs: 20, finalMs: Number(process.env.CHIEF_FINAL_MS ?? 20) }
-      pro = await ChiefPro.open(options.pro)
+      pro = await ChiefPro.open({ ...options.pro, backend })
       return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
       await pro?.close()
@@ -191,7 +194,7 @@ export class ChiefWorld {
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
-    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d' })
+    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d', backend: this.backend })
     this.more.push(pro)
     return pro
   }
@@ -236,9 +239,10 @@ export class ChiefWorld {
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk))(text)
   }
-  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. */
+  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. Chief begins with that by itself, and never
+   *  with what comes from the agent that they are typing to. */
   async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
-    await (await this.works(agentId, desk, '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'))(text)
+    await (await this.works(agentId, desk, BY_ITS_LEAD))(text)
   }
   /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
   async works(agentId: string, desk: Desk = this.desk, header = '', tells: (content: string) => unknown = (content) => desk.window.send('message', { agentId, content })): Promise<(text: string) => Promise<void>> {

@@ -449,7 +449,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const limit = is === 'advice' ? limitOf(heard) : undefined, limited = limit === undefined ? undefined : withLimit(d.options[advice!.option]!, limit)
       const what = limited ?? (picked === null ? (isYesAlone && d.yes !== undefined ? d.options[d.yes]! : first) : d.options[picked]!)
       const option = picked ?? (isYesAlone ? d.yes : undefined)
-      const it: Second = { key: keyOf(agents, what, d.id), agents, words: limited ?? (turn.isOffered && turn.earlier ? turn.earlier : heard), decision: d.id, ...(option !== undefined && { option }), ...(to !== undefined && { to }) }
+      // Read back with more in it than the option says, it is known by their words (talk/asksBack.ts askSecond): looked for by the option alone, each yes got the very same
+      // question again (2026-12-30).
+      const theirs = limited ?? (turn.isOffered && turn.earlier ? turn.earlier : heard), byWords = keyOf(agents, theirs, d.id)
+      const it: Second = { key: turn.second?.key === byWords ? byWords : keyOf(agents, what, d.id), agents, words: theirs, decision: d.id, ...(option !== undefined && { option }), ...(to !== undefined && { to }) }
       if (needsSecond) { if (waits(turn, it)) return no(SECOND) }
       else { const why = await mayWait(turn, it, isIdea(d) ? { chosen: d.order ?? d.question } : { d, chosen: what }); if (why) return no(why) }
     }
@@ -670,6 +673,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const heard = `${d.spoken} ${said.turn.before} ${said.turn.heard}`
       const isTold = option === undefined || within(option, heard)
       const all = { heard: said.turn.isOffered ? said.turn.earlier ?? said.turn.heard : said.turn.heard, words, why: input.reason }
+      // What goes is what was read back: their own words, whatever option they come near to, but where that was the option alone.
+      if (isWhole && (option === undefined || said.turn.second!.key !== keyOf(said.turn.second!.agents, option, d.id))) return give(said.turn, d, null, { first: words, ...all })
       if (isTold && option !== undefined) return give(said.turn, d, picked, { first: option, ...all })
       if ((!saysWhat(words) && !isWhole) || (option !== undefined && await onScreen(d) !== undefined)) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
       return give(said.turn, d, isTurned ? null : picked, { first: isTurned ? theirs_ : words, ...all })

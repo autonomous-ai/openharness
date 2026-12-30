@@ -40,7 +40,8 @@ the agent after it.
 Right after a press of theirs on a tile that was not green they are theirs: the press says so. From then on the microphone has opened by itself, in an open office, beside a lamp that
 talks, and hears whoever is there. So the model of the talk is asked, beside the other question and in the same moment, whether what was said is for that agent or for somebody in the
 room: by what the agent said last, what they said to it before, and how loud it was against them. What is for somebody else goes to nobody, and does not begin the twenty seconds anew.
-In doubt it goes, as they would think that it had; but a bare yes or no goes only from somebody who is as loud as they are. How loud that is their first words after a press tell, and
+In doubt it goes, as they would think that it had; but a bare yes or no goes only from somebody who is as loud as they are. While no model answers, the loudness alone tells, and
+after three such turns in a row the line gets no more time and what the agent has is green: a lamp and an agent that answer each other would never stop. How loud that is their first words after a press tell, and
 what was surely theirs on the light. `brain/line/whose.ts`, measured by `brain/testing/lineWhomScore.ts`.
 
 ## How it looks
@@ -94,8 +95,9 @@ runs, empty ones where it shows nothing.
 
 What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
 
-An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
-is never answered by voice: the agent says that it waits at the computer. Of an agent that does not get them the key turns green, and a press says why: "That did not reach me. I'm
+An agent with a question on its screen gets them as its answer, where they had heard that question as they began: one that opens while they talk is said behind their words, and those
+are none to it. Where it takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt is never answered by voice: the agent says that it waits at the
+computer. Of an agent that does not get them the key turns green, and a press says why: "That did not reach me. I'm
 offline." So it does for words that wait, behind a draft in its prompt or for the end of its turn: "That waits until my prompt is free.", until they are there.
 
 A tile may be an agent outside Harness, as Claude Code in another terminal or a thread of the ChatGPT app. It has their words, but what it writes is never read here: its key is green once,

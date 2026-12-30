@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { BY_ITS_LEAD, ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import { RealPro } from './harness/realPro.js'
 
@@ -24,6 +24,8 @@ const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('But
 const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
 
 /** Somebody at a desk, with three agents and a Pro. */
+/** What waits is gathered for twenty seconds, and then he waits for a pause of theirs, for two minutes in all at most. */
+const BEGINS_MS = 140_000
 class Desk {
   private readonly from = Date.now()
   private readonly log: string[] = []
@@ -80,9 +82,9 @@ class Desk {
 
   /** The agent ends its turn with that question. */
   async asks(agent: string, of: Matter): Promise<void> { await (await this.works(agent))(of) }
-  /** They give it something to do, and are gone by the time it asks. */
+  /** Another agent gave it something to do: of the one that they type to he begins nothing. */
   async works(agent: string): Promise<(of: Matter) => Promise<void>> {
-    const says = await this.world.works(agent)
+    const says = await this.world.works(agent, undefined, BY_ITS_LEAD)
     return async ({ words }) => { await says(words); this.note(`an agent asks: “${words}”`) }
   }
   /** He begins, within [ms], and listens as soon as he has said it. */
@@ -141,12 +143,12 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     }
   }, 420_000)
 
-  story('to somebody who sits there while the Pro rests: twenty seconds after an agent asked, and never again once it is answered', async (desk) => {
+  story('to somebody who sits there while the Pro rests: twenty seconds after an agent asked, in a pause of theirs that is a minute at most, and never again once it is answered', async (desk) => {
     await desk.asks(desk.site, PHONE)
-    const { text, afterMs } = await desk.reaches(60_000)
+    const { text, afterMs } = await desk.reaches(BEGINS_MS)
     expect(text).toMatch(/phone prices/i)
     expect(afterMs).toBeGreaterThan(18_000)
-    expect(afterMs).toBeLessThan(25_000)
+    expect(afterMs).toBeLessThan(65_000)
     await desk.settles(text, PHONE, 'Yes, put them up.')
     await desk.rests()
     desk.later(11, 'eleven minutes later')
@@ -162,7 +164,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     desk.later(12, 'nobody has touched anything for twelve minutes')
     await desk.isStill(8)
     await asks(PHONE)
-    await desk.reaches(60_000)
+    await desk.reaches(BEGINS_MS)
     await desk.rests()
     await desk.isStill(75)
     desk.touches('they are back, and touch the Pro')
@@ -197,7 +199,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
   story('while they talk with a colleague: none of that is an answer, and it is once more there as they touch the Pro', async (desk) => {
     desk.world.relay.whom = (heard) => /lunch|table|coming/i.test(heard) ? 0.03 : 0.9
     await desk.asks(desk.site, PHONE)
-    await desk.reaches(60_000)
+    await desk.reaches(BEGINS_MS)
     for (const words of ['Are you coming for lunch?', 'Yes, I am coming.']) expect(await desk.says(words, 5_000), words).toBe('')
     await desk.rests()
     expect(desk.given()).toEqual([])
@@ -210,14 +212,14 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
 
   story('and to “Got a minute?” they say nothing, and work on: once more by himself after an hour', async (desk) => {
     await desk.asks(desk.site, PHONE)
-    await desk.reaches(60_000)
+    await desk.reaches(BEGINS_MS)
     await desk.rests()
     const n = desk.heard.length
     await desk.worksOn(55, 'they work on for fifty-five minutes')
     expect(desk.heard.slice(n)).toEqual([])
     desk.note('nothing in all that time')
     await desk.worksOn(6, 'and six more')
-    const { text } = await desk.reaches(30_000, n)
+    const { text } = await desk.reaches(BEGINS_MS, n)
     expect(text).toMatch(/phone prices/i)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
@@ -225,7 +227,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
   for (const [words, early, late] of [['Later.', 50, 62], ['In ten minutes.', 8, 11], ['No.', 50, 62], ["I'm in a meeting.", 50, 62]] as const) {
     story(`and to “Got a minute?” they say “${words}”: not after ${early} minutes, and by himself after ${late}`, async (desk) => {
       await desk.asks(desk.site, PHONE)
-      await desk.reaches(60_000)
+      await desk.reaches(BEGINS_MS)
       expect(await desk.says(words)).not.toBe('')
       await desk.rests()
       expect(desk.given()).toEqual([])
@@ -234,7 +236,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
       desk.touches('they touch the Pro')
       await desk.isStill(20)
       desk.later(late - early, `${late} minutes after it`)
-      const { text } = await desk.reaches(80_000)
+      const { text } = await desk.reaches(BEGINS_MS)
       expect(text).toMatch(/phone prices/i)
       await desk.settles(text, PHONE, 'Yes, put them up.')
     })
@@ -243,7 +245,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
   story('with three at once, in one breath; one that is settled at the keyboard meanwhile is not asked', async (desk) => {
     const all = [[PHONE, desk.site, 'Yes, put them up.'], [BUTTON, desk.shop, 'Yes, use it.'], [LAMP, desk.lamp, 'Yes, hang it up.']] as const
     await Promise.all(all.map(([of, agent]) => desk.asks(agent, of)))
-    const { text } = await desk.reaches(60_000)
+    const { text } = await desk.reaches(BEGINS_MS)
     expect(text).toMatch(/three/i)
     const one = await desk.says('Yes.'), first = all.find(([of]) => one.includes(of.question))!
     expect(first, one).toBeDefined()

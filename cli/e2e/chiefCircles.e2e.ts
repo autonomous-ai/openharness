@@ -53,7 +53,13 @@ it.skipIf(!REAL_CLAUDE)('an update takes back what was brought of one that only 
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const from = pro.heard.length
     world.tell('Yes.')
-    expect((await pro.says(from)).text).toMatch(SAYS_SENT)
+    // The line to them broke since that was first put to them, and a bare yes may be to anything: it is asked once more.
+    if (!SAYS_SENT.test((await pro.says(from)).text)) {
+      await until('it to listen', () => pro.isListening || null, 10_000, 20)
+      const again = pro.heard.length
+      world.tell('Yes.')
+      expect((await pro.says(again)).text).toMatch(SAYS_SENT)
+    }
     expect(await world.given(garden, 'Yes, the roses')).toContain('That is my answer to')
     await sleep(1_500)
     expect(world.allGiven(counter).filter((text) => /stop/i.test(text)), 'given to the one that only waited').toEqual([])

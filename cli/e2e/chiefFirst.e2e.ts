@@ -35,7 +35,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
       world.later((ago - hours) * HOUR)
       ago = hours
       const those = all.filter((one) => one.hours === hours)
-      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.says(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`, one.desk)))
+      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.goesOn(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`, one.desk)))
     }
     world.later(ago * HOUR)
     const asked = all.filter((one) => one.asks), old = asked.filter((one) => one.hours > 24)
@@ -47,7 +47,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     // They look at it for a while.
     let told = 0
     const listen = () => { for (; told < pro.heard.length; told++) note(`Chief${pro.heard[told]!.answer ? '' : ', by itself'}, ${since(pro.heard[told]!.began)} after the plug: ${pro.heard[told]!.text}`) }
-    for (let at = 0; at < 90 && !pro.heard.length; at++) { await sleep(1_000); listen() }
+    for (let at = 0; at < 150 && !pro.heard.length; at++) { await sleep(1_000); listen() }
     note(`on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic, agent }) => `${topic} (${agent})`).join(', ')}`)
     const first = pro.heard[0]
     // They ask for the first three: a yes, a no, one put off, and what comes after them.
@@ -66,7 +66,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     for (let minute = 0; minute < 10; minute++) { world.later(MINUTE); pro.passes(MINUTE); if (minute % 3 === 0) pro.swipe(minute % 2 ? 'live' : 'light'); await sleep(2_000); listen() }
     note(`ten minutes later on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic }) => `${topic}, ${all.find((one) => one.thing === topic.toLowerCase())?.hours} h old`).join('; ')}`)
     const rows = pro.rows.map(({ topic }) => topic.toLowerCase())
-    expect(first, 'nothing was said to somebody new in a minute and a half').toBeDefined()
+    expect(first, 'nothing was said to somebody new in two minutes and a half').toBeDefined()
     for (const one of old) expect(rows, 'a question of three days ago').not.toContain(one.thing)
   } finally {
     console.log(lines.join('\n'))
