@@ -1407,6 +1407,39 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: phone!.agent }])
   })
+  it.each(['Why is that?', 'Hello.', 'Yes, no.'])('but once its question was said again, their yes goes: after "%s"', async (words) => {
+    const d = waits('Rose page border', { question: 'Make the border thin?', options: ['Make it thin', 'Leave it'], spoken: 'The rose page has a border now. Make it thin?' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    back()
+    mind = () => '<say>[calm] It looks cleaner. Make it thin?</say>'
+    expect(await say(words)).toMatch(/\?$/)
+    expect(devices.sends).toEqual([])
+    await say('Do it.')
+    if (!devices.sends.length) await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+  describe('of an offer', () => {
+    const offers = async (): Promise<string> => {
+      mind = () => '<say>[curious] Shall I tell Docs: add the logo to the first page?</say>'
+      talk.line({ touch: 'talk' })
+      return await say('the first page of Docs has no logo')
+    }
+    it.each(['Never mind.', 'Forget it.', 'Drop it.', 'Skip it.', 'Leave it.', 'Cancel that.', 'Bỏ đi.', 'Thôi khỏi.'])('"%s" is no yes, however often they say it', async (words) => {
+      expect(await offers()).toContain('Shall I tell Docs')
+      back()
+      mind = () => '<say></say>'
+      await say(words); await say(words); await say(words)
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Perfect.', 'Great.', 'Wonderful.', 'Tuyệt.', 'Tell them.', 'Ask them.'])('"%s" has it asked once more, and goes the next time', async (words) => {
+      const asks = await offers()
+      back()
+      expect(await say(words)).toBe(asks)
+      expect(devices.sends).toEqual([])
+      await say('Yes.')
+      expect(devices.sends).toMatchObject([{ agentId: agents[1]!.id }])
+    })
+  })
   it('nor to a question of Chief\'s own', async () => {
     const docs = reader.add('Docs'), asks = 'Do you want Docs to go on with the page?'
     mind = () => `<say>[curious] ${asks}</say>`

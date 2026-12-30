@@ -101,12 +101,12 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const id of talk.opened) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isMissed: undefined, ...(until && { due: until, isTheirs: true }) })
     talk.opened = []
   }
-  /** A talk that is over has no question before them. */
   /** The line to them broke: whatever is before them they may not have heard, until it is said again. */
   const breaks = (): void => {
     if (talk.before) talk.before = { ...talk.before, broke: true }
     if (talk.table) talk.table = { ...talk.table, broke: true }
   }
+  /** A talk that is over has no question before them. */
   const forget = (last: { id: string; at: number } | undefined): void => {
     talk.askedLast = last
     talk.before = talk.table = talk.some = undefined
