@@ -42,6 +42,24 @@ describe('what became of words Chief sends', () => {
     expect(far.deps.elsewhere).toHaveBeenCalledWith({ ...TO, machine: 'm2' })
   })
 
+  it('Chief\'s own go only while that agent rests: its way is told so, and what asks on its screen is never answered by them', async () => {
+    const OWN = { ...TO, rests: true as const }, near = setup({ pane: vi.fn(async () => ({ end: 'reached' as const })) }), far = setup()
+    expect(await near.send(OWN)).toEqual({ ok: true, held: false })
+    expect(near.deps.pane).toHaveBeenCalledWith('a1', TO.text, true)
+    await far.send({ ...OWN, machine: 'm2' })
+    expect(far.deps.elsewhere).toHaveBeenCalledWith({ ...OWN, machine: 'm2' })
+    const app = setup({ outside: vi.fn(() => ({ ok: false as const, message: REASONS.busy })) })
+    expect(await app.send(OWN)).toEqual({ ok: false, reason: REASONS.busy })
+    expect(app.deps.outside).toHaveBeenCalledWith('a1', TO.text, expect.any(Function), true)
+    const open = { requestId: 'q1', questions: [{ question: 'Open it?', options: [{ label: 'Open it to everyone.' }, { label: 'No' }] }] } as unknown as OpenQuestion
+    for (const over of [{ question: () => open }, { pane: async () => ({ end: 'refused' as const, reason: 'question_open' }), asked: async () => open }]) {
+      const { deps, send } = setup(over)
+      expect(await send(OWN)).toEqual({ ok: false, reason: REASONS.question })
+      expect(deps.answer).not.toHaveBeenCalled()
+    }
+    for (const reason of ['not_resting', 'cancelled']) expect(await setup({ pane: async () => ({ end: 'refused', reason }) }).send(OWN)).toEqual({ ok: false, reason: REASONS.busy })
+  })
+
   it.each<[string, Partial<ChiefSendDeps>, Sent]>([
     ['taken in a pane', { pane: async () => ({ end: 'reached' }) }, { ok: true, held: false }],
     ['held by the core', { pane: async () => ({ end: 'queued' }) }, { ok: true, held: true, id: 'h1' }],

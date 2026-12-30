@@ -38,7 +38,7 @@ import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { STANDBY } from '../chief/standby.js'
-import { createChiefSend } from '../cable/chiefSend.js'
+import { createChiefSend, REASONS } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import { createDisplayWake } from '../cable/displayWake.js'
@@ -1931,22 +1931,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     asked: (agentId) => openQuestions.soon(agentId),
     answer: (agentId, answer) => chiefLine.answer(machineOf(agentId), agentId, answer),
     // Words its app holds are told of as a dial's are, to Chief.
-    outside: (agentId, text, ended) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
       const end = endOf(line)
       if (end) ended(end)
-    } }) : undefined,
+    } }),
     follow: ({ agentId, text, machine }, { at, said, isOutside }) => chiefHeld.follow({ agentId, words: text, at, said, ...(!isOutside && { machine: machine ?? machineOf(agentId) }) }),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
-    pane: (agentId, text) => {
+    pane: (agentId, text, rests) => {
       const own = paneAgent(core.agents, agentId)
       // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
-      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state, rests).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
     },
-    elsewhere: ({ agentId, text, machine }) => chiefLine.say(machine ?? machineOf(agentId), agentId, text),
+    elsewhere: ({ agentId, text, machine, rests }) => chiefLine.say(machine ?? machineOf(agentId), agentId, text, rests),
     taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)

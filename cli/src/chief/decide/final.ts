@@ -38,17 +38,23 @@ const RUNS = words(
 const LOSES = words(
   `clean (?:${IT} )?(?:up|out)|clean ?ups?`, 'throw|trash|pour|solder|unplug|plug in|use up|last (?:one|sample|copy)|bin it|empty|get rid|squash|rebase|amend|force|forced|history|void|drill|knock|saw|glue|burn|tear|demolish', 'cut (?:the|it|them|off|out|down|all)', 'file (?:the|a|an|it) \\S+', 'format the', 'order (?:it|them|the|an?|more|some|two|three|new)',
 )
+/** The words of FINAL (brain/heard.ts) as they stand in "start deleting the old ones?" and "have it sent?". */
+const FORMS = words(
+  '(?:delet|remov|eras|wip|purg|discard|cancell?|terminat|disabl|uninstall|clear|destroy|revert|charg|refund|releas|deploy|launch|push|post|email|invit|announc|grant|revok|shar|order|publish|pay|spend|send|buy)(?:ing|ed|es|s)',
+  '(?:dropp|resett|transferr|shipp|merg|sign)(?:ing|ed)', 'drops|resets|transfers|ships|merges|signs|overwrites|overwriting|overwritten|overwrote|sent|spent|bought',
+  'deletions?|removals?|cancellations?|terminations?|deployments?|payments?|publications?|shipments?|revocations?|purchas(?:es|ing|ed)',
+)
 const VI = words(
   'xác nhận|chốt (?:giá|lịch|đơn)|đơn|nghỉ việc|cọc|bê tông|khoan luôn|cắt|đổ|chạy thật|rút|mọi người|công khai|khách|khách hàng|người dùng|lên mạng|trang chủ|lên sóng|máy chủ|dịch vụ|máy thật|máy mới|tên miền|mật khẩu|quản trị|quyền|tài khoản|khoá|khóa|chìa|hợp đồng|giá(?! trị)|tiền|đô|đô la|gói|hoá đơn|hóa đơn|cơ sở dữ liệu|kho|cửa hàng|đối tác|cả nhóm',
   'nhắn|báo(?! cáo)|gọi(?! nó là| là)|trả lời|viết cho|nộp|đặt (?:vé|phòng|bàn|hàng|mua|chỗ|luôn|cọc)|thuê|bán|ký|gia hạn|nâng (?:gói|cấp)|hạ|chuyển|bỏ|vứt|dọn|tắt|dừng|ngưng|khởi động lại|nạp|đóng|ra mắt|chia sẻ|mời|đổi (?:mật khẩu|tên miền)|ghi đè|lưu trữ|nhận lời|từ chối|chấp nhận|phê duyệt',
-  'mở (?:cho|luôn|cửa|bán|tối|từ|vào)', 'cho \\S+ vào', 'thêm \\S+ làm', 'chạy trên', 'đưa (?:\\S+ )?lên', 'in (?:\\d\\S*|hết|luôn|ra|thử)(?: \\S+)?',
+  'đẩy (?:\\S+ ){0,3}lên', 'mở (?:cho|luôn|cửa|bán|tối|từ|vào)', 'cho \\S+ vào', 'thêm \\S+ làm', 'chạy trên', 'đưa (?:\\S+ )?lên', 'in (?:\\d\\S*|hết|luôn|ra|thử)(?: \\S+)?',
 )
 /** A sum of money, which is gone with the marks. */
 const SUM = /[$€£¥₫]\s?\d|\d\s?(?:[$€£¥₫]|(?:k|usd|eur|vnd|đ)\b)/iu
 
 const isFinal = (text: string): boolean => {
   const said = plain(text)
-  return (said.match(FINAL) ?? []).some((word) => word !== 'order') || SUM.test(text) || [REACHES, BINDS, LETS_IN, RUNS, LOSES, VI].some((one) => one.test(said))
+  return (said.match(FINAL) ?? []).some((word) => word !== 'order') || SUM.test(text) || [REACHES, BINDS, LETS_IN, RUNS, LOSES, FORMS, VI].some((one) => one.test(said))
 }
 /** It deletes, costs, goes out or lets in, and says so: "you decide" is said back then, though they leave it to Chief. */
 export const isGrave = ({ kind, question, options }: Pick<Decision, 'kind' | 'question' | 'options'>): boolean => FINAL_KINDS.includes(kind) || [question, ...options].some((text) => (plain(text).match(FINAL) ?? []).length > 0)

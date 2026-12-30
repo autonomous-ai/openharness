@@ -37,8 +37,8 @@ const MOST_BYTES = 9_000_000
 const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called'] as const
 
 /** Where it stands (training/serve.py): [calls] is what it last learned from, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
- *  had not seen it had [right], and past calls beside the question [recalled]. */
-interface State { ready: boolean; learning: boolean; at?: string; calls?: number; newest?: string; right?: number; of?: number; recalled?: number }
+ *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before. */
+interface State { ready: boolean; learning: boolean; failed?: boolean; at?: string; calls?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
 
 /** The last time that a night of theirs began. */
 function lastNight(now: number): number {
@@ -47,13 +47,17 @@ function lastNight(now: number): number {
   if (at.getTime() > now) at.setDate(at.getDate() - 1)
   return at.getTime()
 }
-const time = (iso: string | undefined): number => (iso === undefined ? 0 : Date.parse(iso) || 0)
+/** A server of before today says only that it learned from none. */
+const hasFailed = ({ failed, at, calls = 0 }: State): boolean => failed === true || (at !== undefined && calls === 0)
+const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
 /** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
-export function isDue(calls: readonly Decision[], { at, calls: before = 0, newest }: State, isAll: boolean, now: number): boolean {
+export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number): boolean {
+  const { at, calls: before = 0, newest } = state
   const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
-  return calls.length >= MORE * before || time(at) < lastNight(now)
+  // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
+  return (calls.length >= MORE * before && !hasFailed(state)) || time(at) < lastNight(now)
 }
 
 /** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */
@@ -118,7 +122,12 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
     waits = againMs
     if (is.learning) later(againMs)
   }
-  const learned = ({ ready, calls: from = 0, right = 0, of = 0, recalled = 0 }: State): void => {
+  const learned = (state: State): void => {
+    const { ready, calls: from = 0, right = 0, of = 0, recalled = 0 } = state
+    if (hasFailed(state)) {
+      log('[chief] their own model: a night failed, and is tried again the next one')
+      return void trace({ kind: 'think', title: 'Your own model could not learn from your calls this time. It tries again tonight' })
+    }
     log(`[chief] their own model: it learned from ${from} calls, right ${right} of ${of}, recalling ${recalled}, ${ready ? 'in use' : 'not used'}`)
     trace({ kind: 'think', title: ready ? `Your own model learned from ${from} of your calls: ${right} right of ${of} it had not seen, ${recalled} without it` : `Your own model learned from ${from} of your calls, and is not better than your past calls yet` })
   }
