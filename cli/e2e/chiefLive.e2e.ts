@@ -26,8 +26,12 @@ class Live {
   given(agent: string): string[] { return this.world.allGiven(agent) }
   async lines(pro = this.pro): Promise<void> { await until('both to know lines', () => pro.hasLines || null, 60_000, 20) }
   async listens(agent: string, pro = this.pro): Promise<void> { await until('the microphone to be open for it', () => (pro.isListening && pro.line === agent) || null, 20_000, 10) }
-  /** They press its tile and it listens. */
-  async picksUp(agent: string): Promise<void> { this.pro.tile(agent); await this.listens(agent) }
+  /** They press its tile and it listens. Where its answer to what they said before had just opened that line by itself, the press closed it: once more. */
+  async picksUp(agent: string): Promise<void> {
+    this.pro.tile(agent)
+    if (this.pro.talk === null) this.pro.tile(agent)
+    await this.listens(agent)
+  }
   /** They say it into the line that is open, and [agent] has exactly that. */
   async says(agent: string, words: string): Promise<void> {
     const had = this.given(agent).length
@@ -233,7 +237,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.picksUp(harbor)
     const since = pro.heard.length
     await live.says(harbor, 'Paint the boat white.')
-    await live.hears(harbor, since)
+    // On a busy computer an answer to what they said before may still come first.
+    await until('its answer to that', () => pro.heard.slice(since).some(({ text }) => /boat white/.test(text)) || null, 30_000, 20)
     await live.listens(harbor)
     const had = live.given(harbor).length, heard = pro.heard.length, at = Date.now()
     world.tell('Are you coming to lunch?', pro, 0.3)
@@ -580,11 +585,11 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, and with a Pro that knows n
       await live.lines()
       const voiceOf = async (agent: string, words: string): Promise<string> => {
         await live.picksUp(agent)
-        const since = pro.heard.length, voices = world.relay.voiced.length
+        const since = pro.heard.length
         await live.says(agent, words)
-        await live.hears(agent, since)
+        const { text } = await live.hears(agent, since)
         await live.listens(agent)
-        return [...new Set(world.relay.voiced.slice(voices).map(({ voice }) => voice))].join()
+        return world.relay.voiced.findLast((one) => one.text === text)!.voice
       }
       const first: string[] = []
       for (const agent of agents) first.push(await voiceOf(agent, 'What do you do?'))
