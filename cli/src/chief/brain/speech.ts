@@ -483,6 +483,8 @@ export const needlessSaid = (topic: string | undefined, tongue: Tongue): string 
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). */
 export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+/** They had asked something, and know no more than they did. */
+export const saysNoAnswer = (said: string): boolean => Object.values(SAID.noAnswer).some((way) => said.endsWith(way.replace(/^\[\w+\] /, '')))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string, spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${who}: ${spoken}` : `[calm] That's ${who}'s. ${spoken}`)
 /** Chief asked for the whole of what they said once more. */
