@@ -932,9 +932,10 @@ order it happened, and each decision from the message it came from to what came 
 thought, what it wrote, and what code did with that are four different things on it, and nothing is summed up by a model.
 The person marks a step right or wrong; Chief is tested and trained on the marks.
 
-Chief keeps this log only for who looks at it. The first `harness chief watch` turns it on, from then on, at each computer of theirs that
-is on: `steps/` being there is what says so (`store.ts`), and without it no step is written. `harness chief watch off` ends that and
-deletes the log at each of them, and `harness chief forget` does too.
+Chief keeps this log only for who looks at it: where there is no `steps/`, no step is written (`store.ts`). The first `harness chief watch`
+turns it on, from then on, and `harness chief watch off` ends that and deletes the log, both at every computer of theirs: it is a line of
+`settings.jsonl`, so one that is off does the same once it is back ([One Chief, every computer](#one-chief-every-computer)). The steps they
+marked stay, with what was said in them (`marks.jsonl`). `harness chief forget` deletes all of it.
 
 - **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
@@ -1025,7 +1026,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `journal.jsonl`: each line that left the page, as it stood there, with its project and the time of its fact ([What left the page](#what-left-the-page)) | as Think writes the page | about 300 bytes each; how many a week is not measured yet | a year, and the oldest first past 64 MB; of each computer's last line its number stays |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
-| `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
+| `settings.jsonl`: each Pro's loudness, by a digest of its mac, and whether the log of the steps is kept | as they ask for another, or watch | 120 bytes each | kept |
 | `quiet.jsonl`: whether Chief is to be quiet, a line each time they hold a light or say so | as they do | 100 bytes each | 30 days; the last line of each computer is kept |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
@@ -1068,7 +1069,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
 | `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over, and there whether others spoke in it (`many`), never what. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
-| `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
+| `settings.jsonl`: how loud each Pro speaks, and whether the log of the steps is kept ([Watching it](#watching-it)), a line each time the person says so | Every line. The newest stands: for the Pro it is about, wherever that is plugged in, and for the log at every computer. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |
 | `page.json` | Project by project, also at a Chief that thinks (`shared/pages.ts`): the form that was written with the other in sight. Two that were written apart stand there both, the newest line first, until Think writes that project as one, which it is asked for at once. A project taken off is off, unless it was written meanwhile. Of each agent the further of the two marks: the lines that were made of it came along. |
 

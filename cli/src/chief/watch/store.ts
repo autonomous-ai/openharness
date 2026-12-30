@@ -3,7 +3,9 @@
  * the UTC day, a line a step. A step added to later is a second line with its id: read as laid over the first. A day past
  * PART_BYTES goes on in `<day>.1.jsonl`, so that also the oldest of one very busy day can go.
  *
- * They are kept only for who looks at them: `steps/` being there is what turns them on, and `harness chief watch` makes it.
+ * They are kept only for who looks at them: `steps/` being there is what turns them on. `harness chief watch` says so, and `off` the
+ * opposite, in a line of `settings.jsonl` ([sayKept]), which goes to every computer of the person's as Chief's other lines do, to one that
+ * is off once it is back; there `steps/` is made or deleted by the newest of them (shared/share.ts).
  */
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -13,6 +15,7 @@ import { openTeller } from './live.js'
 import { openPace } from './pace.js'
 import { processExists } from '../../lib/processLiveness.js'
 import { atomicWriteJson } from '../../lib/secureState.js'
+import { Book } from '../shared/book.js'
 import type { Log, Step, Trace } from '../types.js'
 
 export const KEEP_DAYS = 7
@@ -23,14 +26,21 @@ export const WAITING_BYTES = 32 * 1024 * 1024
 
 export const stepsFolder = (folder: string): string => join(folder, 'steps')
 
-/** From now on Chief keeps its steps in [folder]: somebody watches it. Where no Chief has ever been there is nothing to keep. */
-export function keepSteps(folder: string): void {
-  try { mkdirSync(stepsFolder(folder), { mode: 0o700 }) } catch (error) {
-    if (!['EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-  }
-}
+/** From now on Chief keeps its steps in [folder]: somebody watches it. */
+export function keepSteps(folder: string): void { mkdirSync(stepsFolder(folder), { recursive: true, mode: 0o700 }) }
 /** It keeps none any more, and those there are go. */
 export function dropSteps(folder: string): void { rmSync(stepsFolder(folder), { recursive: true, force: true, maxRetries: 3 }) }
+
+/** Whether Chief keeps its steps from now on, at every computer of theirs: done here, and written down for the others. */
+export function sayKept(folder: string, is: boolean): void {
+  const book = new Book(folder)
+  let last: string | undefined
+  // After whatever was said before, by whichever clock.
+  book.news('settings', ({ steps, w }) => { if (typeof steps === 'boolean' && !(last !== undefined && last > w)) last = w })
+  book.write('settings', { steps: is }, last)
+  if (is) keepSteps(folder)
+  else dropSteps(folder)
+}
 
 /** The day and part a file of steps is, or null for another file. */
 export function stepsFile(name: string): { day: string; part: number } | null {
