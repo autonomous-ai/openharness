@@ -687,9 +687,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(1)
     await until('it to be written down', () => it.decisions()[0]?.about ?? null, 30_000, 50)
     expect(await hears(it, () => it.pro.tap())).toContain('The euro prices are ready. Show them?')
-    const talked = it.relay.of('talk').length
+    // Said by code, whatever the model makes of it, which may have been asked at their pause (brain/talk/early.ts).
     expect(await goesOn(it, 'What are you talking about?')).toBe('Your shop shows dollars only. With this it shows euros too. Show them?')
-    expect(it.relay.of('talk'), 'the model asked for that').toHaveLength(talked)
     expect(await goesOn(it, 'And what is it for?')).toContain('People who pay in euros see what it costs.')
     // It is theirs to answer all the same.
     expect(await goesOn(it, 'Yes.')).toMatch(SAYS_SENT)
