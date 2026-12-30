@@ -292,6 +292,9 @@ describe('Chief\'s messages', () => {
     expect([await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa' }), await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd2-bbb' })]).toEqual([{ ok: true }, { ok: false }])
     for (const id of ['', '../x', 7, 'd'.repeat(41)]) expect(handle(handlers.chiefTake, { type: 'chiefTake', id })).toBe(REFUSED)
     expect(did.take).toHaveBeenCalledTimes(2)
+    expect(await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: true })).toEqual({ ok: true })
+    expect(did.take).toHaveBeenLastCalledWith('d1-aaa', true)
+    expect(handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa', forThem: 1 })).toBe(REFUSED)
   })
 
   it('forget is answered once it is done, with who could not be told yet', async () => {

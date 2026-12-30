@@ -44,6 +44,9 @@ export interface Decisions {
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
+  /** Chief is about to answer it for them. It is written down before the words go: whatever ends in the middle, no Chief sends them a second time. Undefined
+   *  where it is over by now. */
+  tries(id: string): Decision | undefined
   /** Chief answered it for them, by the mode they chose (decide/auto.ts), and [sent] took it. It is no call of theirs: nothing learns from it, and no score counts it. */
   took(id: string, call: number, sent: NonNullable<Decision['sent']>): Decision | undefined
   /** The answer that [agent] was to get when its turn ended never reached it: it waits again, as one of its own, with what they said. */
@@ -497,10 +500,14 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       tell()
       return made
     },
+    tries(id) {
+      const d = decisions.get(id)
+      return d && isOpen(d) ? save({ ...d, tried: true }) : undefined
+    },
     took(id, call, sent) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return undefined
-      const { until: _, ...rest } = d
+      const { until: _, tried: __, ...rest } = d
       const made = save({ ...rest, call, sent, how: 'auto', called: new Date(now()).toISOString() })
       answering.delete(id)
       tell()

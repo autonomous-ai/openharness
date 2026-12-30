@@ -381,8 +381,11 @@ export class Share {
 
   /** The newest word on each Pro's loudness. */
   private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
+  /** And on the mode (decide/mode.ts), which is one for the person. */
+  private mode: { w: string; on: string; is: string } | undefined
   private setTo(line: Line): void {
-    const { on, w, pro, volume: level } = line as Line & { pro: string; volume: number }, had = this.volumes.get(pro)
+    const { on, w, pro, volume: level, mode } = line as Line & { pro: string; volume: number; mode?: string }, had = this.volumes.get(pro)
+    if (mode !== undefined && !(this.mode && (this.mode.w > w || (this.mode.w === w && this.mode.on > on)))) this.mode = { w, on, is: mode }
     // The mode is a setting too, and none of a Pro's.
     if (level === undefined || (had && (had.w > w || (had.w === w && had.on > on)))) return
     this.volumes.set(pro, { w, on, level })
@@ -541,8 +544,9 @@ export class Share {
       return { ok: true }
     }
     if (take !== undefined) {
-      const { id, w } = object(take)
-      return typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) ? { ok: this.giveUp(id, w, me) } : { error: 'BAD_REQUEST' }
+      const { id, w, mode } = object(take)
+      if (!(typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) && (mode === undefined || mode === '' || isTime(mode)))) return { error: 'BAD_REQUEST' }
+      return { ok: (mode === undefined || this.leavesIt(mode)) && this.giveUp(id, w, me) }
     }
     const said = saidIn(payload)
     if (!said) return { error: 'BAD_REQUEST' }
@@ -731,8 +735,9 @@ export class Share {
 
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Whether the person's words for a decision may go from here: nobody has answered it, or is answering, elsewhere. */
-  async take(id: string): Promise<boolean> {
+  /** Whether the person's words for a decision may go from here: nobody has answered it, or is answering, elsewhere. [forThem]: it is Chief that answers it, in Auto
+   *  (decide/auto.ts). Their own words wait for no computer that is silent; Chief's do, as they may be answering it there. */
+  async take(id: string, forThem = false): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
     for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
@@ -740,12 +745,20 @@ export class Share {
     if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
     const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
     this.taken.set(id, mine)
-    // One that does not answer in time stops nothing.
-    const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: { me, take: { id, w: mine.w } } }, TAKE_MS).then(({ ok }) => ok !== false, () => true)))
+    if (forThem) this.book()?.readOn()
+    // One that does not answer in time stops nothing of theirs.
+    const asks = { me, take: { id, w: mine.w, ...(forThem && { mode: this.mode?.w ?? '' }) } }
+    const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: asks }, TAKE_MS).then(({ ok }) => (forThem ? ok === true : ok !== false), () => !forThem)))
     if (this.taken.get(id) !== mine) return false
     if (answers.includes(false)) { this.taken.delete(id); return false }
     mine.isSure = true
     return true
+  }
+
+  /** Chief may answer for them at another computer: not while they talk with it here, nor where they went out of Auto after [w], the last that was known there. */
+  private leavesIt(w: string): boolean {
+    this.book()?.readOn()
+    return !this.here.talk && !(this.mode && this.mode.is !== 'auto' && this.mode.w > w)
   }
 
   /** Another computer answers it. False when this one does: it was first, or its words are on their way. */

@@ -285,6 +285,11 @@ describe('what Chief sends', () => {
     expect(await take({ ok: false })).toBe(false)
     expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
+    // Chief's own go only on a yes.
+    const own = (answer: Awaited<ReturnType<typeof askDevices>>) => createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).take('d1-aaa', true)
+    expect(await own({ ok: true })).toBe(true)
+    expect(asked.at(-1)).toEqual({ type: 'chiefTake', id: 'd1-aaa', forThem: true })
+    for (const answer of [{ ok: false }, {}, null, 404, 429]) expect(await own(answer)).toBe(false)
   })
 
   it('a page of what they answered before is what the devices give, and none is none', async () => {

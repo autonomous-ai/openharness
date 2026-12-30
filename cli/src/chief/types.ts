@@ -263,10 +263,11 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
-  /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. */
-  take(id: string): Promise<boolean>
+   *  tells their end. [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
+  /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. [forThem]: they are Chief's own, in the mode
+   *  Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
+  take(id: string, forThem?: true): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** The model is refused, or answers again. While it is [out], Chief is not there on the Pros. One that is only slow is not out. */
@@ -364,6 +365,9 @@ export interface Decision {
   /** `said` to Chief, `typed` to the agent, put off for `later`, the agent `moved_on` without it, or Chief took it itself, in their name (`auto`, decide/auto.ts): that is no
    *  call of theirs, and nothing learns from it. */
   how?: 'said' | 'typed' | 'later' | 'moved_on' | 'auto'
+  /** Chief has sent its own choice, in their name, before anybody knew what came of that (decide/auto.ts). Where `how` is not there its agent did not take it, or nobody
+   *  knows: then it is theirs, and Chief never sends it again. */
+  tried?: true
   /** Put off: when it comes back, ISO. */
   until?: string
   called?: string
