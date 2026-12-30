@@ -204,7 +204,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
-    if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
+    if (at < endedAt + AFTER_MS && !ids.some((id) => warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
     const shutUntil = before.shutAt + SHUT_MS
@@ -229,9 +229,18 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const until = Math.min(isHere ? didAt + PAUSE_MS : Infinity, from + MOST_PAUSE_MS)
     return didAt > from || at >= until ? undefined : until
   }
+  // A hold on another row must never replace a deadline's wake-up. Once it comes due, a hard hold
+  // still wins: a change of presence or of the Pro will poke us again.
   const wait = (ms: number): void => {
     clearTimeout(timer)
-    if (!isClosed) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
+    if (isClosed) return
+    const at = now()
+    for (const id of open()) {
+      if (raised(id) || deadline(id) === undefined) continue
+      const warn = warning(id)
+      if (warn > at) ms = Math.min(ms, warn - at)
+    }
+    if (Number.isFinite(ms)) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
   }
   /** What was let be at the last look because they talk with its agent: while they still do, only its deadline wakes Chief. */
   let withIt = new Set<string>()
@@ -270,12 +279,13 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
     withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
+    ready.sort((a, b) => Number(warning(b) <= at) - Number(warning(a) <= at))
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)
-      return no.until === undefined ? undefined : wait(no.until - at)
+      return wait((no.until ?? Infinity) - at)
     }
     const until = atWork(ids, at)
     if (until !== undefined) {

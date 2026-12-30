@@ -188,6 +188,9 @@ biggest feature"). `brain/opening.ts`:
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
+  A pause for another item keeps its own end. Chief checks the deadline at the warning time even if the pause had
+  no end time. The warning can come within a minute of the previous talk. Quiet, a lock, absence, a live talk or
+  a missing Pro still prevents speech.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
