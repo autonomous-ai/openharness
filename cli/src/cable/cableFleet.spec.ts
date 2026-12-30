@@ -108,7 +108,7 @@ describe('what a dial\'s log and the scan say of a disconnect (#6454)', () => {
     await f.fleet.stop()
   })
 
-  it('takes a scan a minute late for the computer\'s sleep, and a slow one for none', async () => {
+  it('takes a scan over 3 minutes late for the computer\'s sleep, and a slow one for none', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     onTestFinished(() => { vi.useRealTimers() })
     const f = fixture({ intervalMs: 5 })
@@ -118,15 +118,28 @@ describe('what a dial\'s log and the scan say of a disconnect (#6454)', () => {
     const scans = async () => { const n = f.options.discover.mock.calls.length; await vi.waitFor(() => expect(f.options.discover.mock.calls.length).toBeGreaterThan(n + 1)) }
     await scans()
     const from = Date.now()
-    vi.setSystemTime(from + 59_000); await scans()
+    vi.setSystemTime(from + 170_000); await scans()
     expect(slept).toEqual([])
-    vi.setSystemTime(from + 59_000 + 3_600_000); await scans()
+    vi.setSystemTime(from + 170_000 + 3_600_000); await scans()
     expect(slept).toHaveLength(1)
     const [began, ended] = slept[0]!
-    expect(began).toBeGreaterThanOrEqual(from + 59_000)
-    expect(began).toBeLessThan(from + 60_000)
-    expect(ended).toBeGreaterThanOrEqual(from + 59_000 + 3_600_000)
-    expect(ended).toBeLessThan(from + 60_000 + 3_600_000)
+    expect(began).toBeGreaterThanOrEqual(from + 170_000)
+    expect(began).toBeLessThan(from + 171_000)
+    expect(ended).toBeGreaterThanOrEqual(from + 170_000 + 3_600_000)
+    expect(ended).toBeLessThan(from + 171_000 + 3_600_000)
+    await f.fleet.stop()
+  })
+  // Linux's timers stand still in a sleep: a dial may be back before the scan that is late.
+  it('tells the sleep before a line that comes ahead of the late scan', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const f = fixture(), told: string[] = []
+    f.host.onSlept = () => { told.push('slept') }
+    f.host.onDialHeard = () => { told.push('heard') }
+    await f.start()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    for (let i = 0; i < 2; i++) f.ports[0].raw(Buffer.from(encodeCableFrame(CableType.Log, Buffer.from('I (5000) max: alive'))))
+    expect(told).toEqual(['slept', 'heard', 'heard'])
     await f.fleet.stop()
   })
 })
