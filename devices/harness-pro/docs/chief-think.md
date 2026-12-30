@@ -25,13 +25,13 @@ an agent only with the order whose substance the person heard.
 
 The specs hold the code. A prompt or a model is judged on the real one, in `cli`, with a key file; nothing is sent and nothing kept.
 
-| What | Command (`npx tsx src/chief/brain/testing/…`) | It took |
+| What | Command (`npx tsx src/chief/brain/testing/…`) | What it asks |
 |---|---|---|
-| A look's prompt, quickly | `lookScore.ts` (12 calls), then `lookScore.ts --all` (51 moments, three looks each) | 1 min, 5 min |
-| Whether a question still waits | `lookScore.ts --still` | 1 min |
-| Think with its session and tools | `score.ts`, `score.ts --edges`, `score.ts --work` | 10 min |
-| How a project is told aloud | `passingScore.ts` | 3 min |
-| A day of your own, at speed | `replay.ts ~/.harness/cli/data/chief/<you>/ --since 6h` | long; it prints your agents' words, so keep it to yourself |
+| A look's prompt, quickly | `lookScore.ts`, then `lookScore.ts --all` | 12 calls; three looks at each of 51 moments |
+| Whether a question still waits | `lookScore.ts --still` | 17 moments |
+| Think with its session and tools | `score.ts`, `score.ts --edges`, `score.ts --work` | 30 cases; 16 in pairs, one on each side of a rule; 6 in the middle of work |
+| How a project is told aloud | `passingScore.ts` | made-up projects |
+| A day of your own, at speed | `replay.ts ~/.harness/cli/data/chief/<you>/ --since 6h` | it takes long, and prints your agents' words: keep it to yourself |
 
 - The server that runs Qwen4 is shared. At more than eight short calls at once everybody waits, the Chief on your desk first (`CHIEF_SCORE_CALLS`).
 - One run proves nothing where two prompts are close. Three did not always agree on the same case.
@@ -45,15 +45,13 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
    Only the questions in `opening.ts` (`ITS_OWN`, `WHATS_NEW`) have a fixed answer. `WHATS_NEW` is written anew with each release.
 3. **An answer that is not said.** Each sentence is held against what the model was told (`borne.ts`), and in some runs one to four of 46 right
    answers were taken for made up; then they hear the bare fact. Compare before you loosen it: without it, wrong ones are said as surely as right ones.
-4. **"Half twelve"** is read as 11:30 and meant as 12:30 by the English (`time.ts`).
-5. **A talk they tapped shut** is quiet for as long as any other. I would leave them alone for longer after that (`opening.ts`).
-6. **Ideas need the page to be good.** They see the notes alone: what Think has left out cannot become one. Read the page before you change the prompt.
-7. **DECISIONS after a long night** can hold twenty. The order is right (`list.ts`), but nobody goes through twenty. Several of one project could be one talk.
+4. **A talk they tapped shut** is quiet for as long as any other. I would leave them alone for longer after that (`opening.ts`).
+5. **Ideas need the page to be good.** They see the notes alone: what Think has left out cannot become one. Read the page before you change the prompt.
+6. **DECISIONS after a long night** can get long. The order is right (`list.ts`), but nobody goes through all of it. Several of one project could be one talk.
 
 ## Measured, and dropped
 
-- **One look instead of two that agree**: twice as fast, and it brought what needed nobody.
-- **A look at each message of a busy agent**: it finds nothing that the end of the turn does not, but for a question on the way, and that one is looked for.
+- **One look instead of two that agree**: it brings what needs nobody.
 - **"Going in circles" by counting the same call**: eight times the same call is how an agent waits. Of 41 such looks in two days two were brought, both
   wrong. It counts now only where the agent itself says that the same thing failed again.
 - **Asking a model what would go wrong without the person**: it makes something up. Ask what the message says.
