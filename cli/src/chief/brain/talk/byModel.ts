@@ -396,13 +396,17 @@ export function openByModel(talk: Talking): ByModel {
       if (!reply.text) {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
-        reply = await askMore('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
+        reply = await askMore('You sent nothing: you called no tool. If they decided or gave one of their agents an order, call decide or tell now, also where it seems done already. If it is for somebody you cannot reach, say so. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
           // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then. Where they answered what they
-          // were asked, named an agent or wanted something passed on, nothing but a question is said: "not sent yet" had been the answer to eleven sentences in an hour that
-          // nobody had wanted sent (2026-12-29).
+          // were asked, named an agent or wanted something passed on, a second reader says what sounds so (claims.ts): "not sent yet" had been the answer to eleven sentences in an
+          // hour that nobody had wanted sent (2026-12-29), and to orders whose agent had done it already.
           const isMeant = (asked !== undefined && isAnswer(asked, heard)) || mentioned(talk.reader.agents(), heard).length > 0 || passesOn(heard) || !isOrder(heard)
-          if (acting && isMeant) reply.text = onlyQuestions(reply.text)
+          if (acting && isMeant) {
+            const all = sentences(reply.text), states = all.filter((one) => !one.endsWith('?')), open = states.length ? await talk.claims({ ordered: heard, sentences: states }, signal) : []
+            if (states.length > open.length) code.push(`took out "${states.filter((one) => !open.includes(one)).join(' ')}": it sounds as if that went`)
+            reply.text = open.length ? all.filter((one) => one.endsWith('?') || open.includes(one)).join(' ') : onlyQuestions(reply.text)
+          }
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
           reply.text ||= (acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? SAID.unsent : SAID.cannot)[talk.tongue]

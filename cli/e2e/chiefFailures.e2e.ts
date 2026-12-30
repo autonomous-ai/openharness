@@ -200,6 +200,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await rested(it, 70_000)
     const isSent = await wasSent(it)
     it.relay.isKeyRefused = false
+    // Where it was refused no Chief is on the Pro, until the model answers again.
+    await until('Chief to be back', () => it.pro.dial.messages.findLast(({ t }) => t === 'chief.ready' || t === 'chief.gone')?.t === 'chief.ready' || null, 45_000, 50)
     if (!isSent) {
       await hear(it)
       it.tell(YES)

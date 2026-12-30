@@ -74,7 +74,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     return all.length === 1 && !offersToAsk(questionsIn(text)) && isItsQuestion(d, questionsIn(text)) && !asksEither(questionsIn(text)) ? { option: all[0], how: 'back' } : undefined
   }
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
-  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question)
+  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question) && saysWhatOf(d, question)
+  /** It says what is to be done, or what tells the options apart. The one word of "The first page, or the last?" stands in "Open the price page tonight?" too, and "Price page." had
+   *  opened it (2026-12-30). */
+  const saysWhatOf = (d: Decision, question: string): boolean => {
+    const options = d.options.map((one) => content(bareOption(one))), isEither = options.every((own) => own.length > 0) && !d.options.some((one) => isYesOrNo(one.split(/[,:–-]/u)[0]!))
+    const acts = [content(questionsIn(d.spoken) || d.question), content(d.question), ...options].flatMap((words) => words.slice(0, 1))
+    const apart = isEither ? options.flatMap((own) => own.filter((word) => !options.every((one) => one.includes(word)))) : []
+    return content(question).some((word) => acts.includes(word) || apart.includes(word))
+  }
   const wordsOf = (d: Decision): string => `${d.spoken} ${d.question} ${d.options.join(' ')}`
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)

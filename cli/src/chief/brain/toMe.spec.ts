@@ -396,6 +396,58 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes()).toEqual([its])
   })
+  // The one word of the model's own question stood in the agent's, and so it was taken for that one: "Price page." opened it (2026-12-30).
+  describe('a question of the model\'s own is not the agent\'s because its few words stand in that one', () => {
+    const PAGE = { question: 'Open the price page tonight?', options: ['Yes, open the price page', 'No, wait'], spoken: 'The price page is ready. Open the price page tonight?' }
+    const BOAT = { question: 'Paint the boat today, or on Monday?', options: ['Paint it today', 'Paint it on Monday'], spoken: 'The boat is dry. Paint it today, or on Monday?' }
+    const asks = async (d: typeof PAGE, question: string): Promise<void> => {
+      await ask(d)
+      isClumsy = true
+      mind = () => `<say>[curious] ${question}</say>`
+      await say('How is the front page?')
+      mind = () => '<say>[calm] I see.</say>'
+    }
+    it.each([
+      [PAGE, 'The first page, or the last?', 'Price page.'], [PAGE, 'The first page, or the last?', 'Yes.'], [PAGE, 'The first page, or the last?', 'Open it.'], [PAGE, 'Now, or tonight?', 'Yes.'], [PAGE, 'Now, or tonight?', 'No.'], [PAGE, 'Now, or tonight?', 'Do it.'],
+      [PAGE, 'Which page do you mean?', 'Price page.'], [BOAT, 'Which boat?', 'The first one.'], [BOAT, 'The old boat, or the dry one?', 'The dry one.'],
+    ] as const)('nothing goes by code: %j', async (d, question, words) => {
+      await asks(d as typeof PAGE, question)
+      await say(words)
+      expect(devices.sends).toEqual([])
+    })
+    // Where it puts the agent's to them again in a few words, a plain answer is one to that.
+    it.each([
+      [PAGE, 'Open it tonight?', 'Yes.', 'Yes, open the price page'], [PAGE, 'All checks passed. Open the page?', 'Yes.', 'Yes, open the price page'], [BOAT, 'Today, or on Monday?', 'On Monday.', 'Paint it on Monday'],
+    ] as const)('and what it puts to them again is: %j', async (d, question, words, option) => {
+      await asks(d as typeof PAGE, question)
+      await say(words)
+      expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining(option)])
+    })
+  })
+  // "The painter.", to "Which one, Site painter or Site planner?", had a word of "Paint it", and that went to whoever had asked before.
+  describe('what they answer is what Chief asked last, also where that is the model\'s own question', () => {
+    const PAINT = { question: 'Paint the roof tonight?', options: ['Yes, paint it', 'No, leave it'], spoken: 'The roof is dry. Paint it tonight?' }
+    let given: number
+    beforeEach(async () => {
+      for (const name of ['Site painter', 'Site planner']) reader.add(name)
+      await ask(PAINT)
+      isClumsy = true
+      mind = () => '<say>[curious] Which one, Site painter or Site planner?</say>'
+      await say('Tell the site one to wait until Friday.')
+      given = 0
+      mind = () => { given++; return '<say>[calm] The painter, then.</say>' }
+    })
+    it.each(['The painter.', 'The painter', 'painter', 'Site painter.', 'the paint one'])('"%s" is the model\'s to read', async (words) => {
+      await say(words)
+      expect([devices.sends, given > 0]).toEqual([[], true])
+    })
+    // Also what does answer the one before: the model says so, with its tool.
+    it('"Paint it." goes there once the model has read it so', async () => {
+      mind = async () => { await delivery.decide(talk.turn(), { decision: decisions.open()[0]!.id, option: 'Yes, paint it', words: 'Paint it.', clear: true }); return '<say></say>' }
+      await say('Paint it.')
+      expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining('Yes, paint it')])
+    })
+  })
   it('and a plain yes is not for it either, once something else came in between', async () => {
     const d = await asks()
     await say('tell Shelf to use euros')
