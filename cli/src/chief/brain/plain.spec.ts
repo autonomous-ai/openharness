@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { handles } from './names.js'
-import { asksDone, order, sinceSaid, type SentTo, type Since, whetherDone } from './plain.js'
+import { asksDone, order, leavesWhom, saysWhom, sinceSaid, type SentTo, type Since, whetherDone, whomAsked } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Studio', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
 const TEAM = ['Site', 'Docs', 'Mail', 'Cleaner', 'Pumps', 'Shop planner', 'Low mountain bakery business model', 'chief-cable', 'Desk plants', 'Painter 2B'].map((name) => agent(name))
@@ -314,4 +314,32 @@ describe('what became of it', () => {
     expect(said.length).toBeLessThan(180)
     expect(said).toMatch(/…$/)
   })
+})
+
+describe('which agent an order is for, asked back about', () => {
+  const agents = [agent('Docs'), agent('Site'), agent('Shop')]
+  it.each([
+    ['Tell Shop to add a link.', 'To Docs or to Site?', 'To the docs, at the top.'], ['Tell it to add a link.', 'To the docs or the site?', 'To both pages.'], ['Tell Site to start the backup.', 'When should it start?', 'When Docs is done.'],
+    ['Tell Site and Docs to publish it.', 'Should I ask Site and Docs to publish it?', 'Yes.'], ['Tell Shop to add a link.', 'Which one?', 'The docs one.'], ['Update the docs page.', 'Which part?', 'The shop part.'],
+  ])('"%s" "%s" "%s" is no answer to that', (order, asks, words) => { expect(whomAsked(agents, order, asks, words)).toBeUndefined() })
+  it.each([
+    ['Tell Shop to wait.', 'Do you mean Docs or Site?', "Docs can't.", ['Docs', 'Site']], ['Tell Docs or Site to wait.', 'Docs or Site?', 'Yes.', ['Docs', 'Site']], ['Tell them the docs are out.', 'Which one should know?', "Site can't.", []], ['Bảo tụi nó sửa Docs.', 'Con nào?', 'Site được đó.', []], ['Tell it to stop.', 'Do you mean Docs?', "Docs can't.", ['Docs']],
+    // "The docs" there is what the order is about, and who has "Should Site and Docs wait?" to answer says no to one of them.
+    ['Get the docs updated.', 'Which one should do that?', "Site can't.", []], ['Make the docs shorter.', 'Which one should do that?', "Site can't.", []], ['Have the shop closed.', 'Who should do it?', "Docs can't.", []],
+    ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', "Docs can't.", ['Site', 'Docs']], ['Tell Site and Docs to publish it.', 'Should I ask Site and Docs to publish it?', 'Docs is busy.', ['Site', 'Docs']],
+  ])('"%s" "%s" "%s" is one', (order, asks, words, among) => { expect(whomAsked(agents, order, asks, words)).toEqual(among) })
+  it.each([['Shop.', true], ['Shop and Docs.', true], ['The shop one.', true], ['Phone.', false], ['Undo.', false], ['Archive.', false], ['Reject.', false], ['Scrap.', true], ['For Mute.', true], ['Yes, for Mute.', true], ['Mute.', false]])('with "Shop redesign", "Undo history" and "Archive photos" named to them, "%s" says it plainly: %s', (words, isPlain) => {
+    const its = [agent('Docs'), agent('Shop redesign'), agent('Undo history'), agent('Archive photos'), agent('Reject list'), agent('Phone app'), agent('Mute'), agent('Scrap')]
+    expect(saysWhom(its, words, [...its.slice(0, 5), its.at(-1)!].map(({ id }) => id))).toBe(isPlain)
+  })
+  it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
+    expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)
+  })
+})
+describe('leavesWhom', () => {
+  const agents = [agent('Archive'), agent('Site'), agent('Docs'), agent('Ignore list'), agent('Mail')]
+  it.each([
+    ['Which one should do that?', 'Archive.', false], ['Which one, Docs, Site, Mail or another?', 'Archive.', false], ['Which one should do that?', 'Ignore.', true], ['Which one should do that?', 'Cancel.', true],
+    ['Where should they go?', 'Archive.', true],
+  ])('to "%s" "%s": %s', (question, heard, isLeft) => { expect(leavesWhom(agents, [], question, heard)).toBe(isLeft) })
 })

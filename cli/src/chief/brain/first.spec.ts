@@ -720,18 +720,20 @@ describe('who hears them, and what is kept', () => {
 
 // The model had been told nothing of these either, and made something up (2026-12-30).
 describe('how fast it is, whose voice it has, and what is new on the Pro', () => {
-  const FAST = 'I answer in a few seconds, mostly. When I have to look something up it takes longer, and I tell you so.', FAST_VI = 'Chief thường trả lời trong vài giây. Phải đi tìm thì lâu hơn, và Chief sẽ nói trước.'
-  const VOICE = 'My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', VOICE_VI = 'Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.'
+  const FAST = 'I usually answer in a few seconds. Looking things up can take longer.', FAST_VI = 'Chief thường trả lời trong vài giây. Phải đi tìm thì có thể lâu hơn.'
+  const VOICE = "That's Will, a computer-generated voice from ElevenLabs.", VOICE_VI = 'Đó là Will, giọng do máy tạo của ElevenLabs.'
+  const VOICES = `${VOICE} I have no other.`, VOICES_VI = `${VOICE_VI} Chief không có giọng khác.`
   const NEW = bare(ofItselfSaid('new', 'en')), NEW_VI = bare(ofItselfSaid('new', 'vi'))
   const rows = (words: string[], said: string): Array<[string, string]> => words.map((one) => [one, said])
   const OF_FAST = ['How fast do you answer?', 'how quickly do you reply', 'How fast can you respond?', 'How fast are you?', 'So how quick are you?', 'How long do you take to answer?', 'How long does it take you to answer?', 'Why are you so slow?', 'Why do you take so long?', 'Why does it take you so long to answer?', 'How long does it take for you to answer?']
-  const OF_VOICE = ['What voice do you use?', 'Whose voice do you have?', "What's your voice called?", 'Is your voice real?', 'Is that your real voice?', 'Can you change your voice?', 'Can I change your voice?', 'Do you have another voice?', 'Do you have a different voice?', 'Can I pick another voice?', 'How many voices do you have?']
+  const OF_VOICE = ['What voice do you use?', 'Whose voice do you have?', "What's your voice called?", 'Is your voice real?', 'Is that your real voice?']
+  const OF_VOICES = ['Can you change your voice?', 'Can I change your voice?', 'Do you have another voice?', 'Do you have a different voice?', 'Can I pick another voice?', 'How many voices do you have?']
   /** Said of "that" alone. */
   const LOOSE = ['Which voice is that?', 'Whose voice is this?', 'What voice is that?', 'Is that a real voice?', 'Đây là giọng của ai?']
   const OF_NEW = ["What's new on my Pro?", 'what is new on this Pro', "What's new with my Harness Pro?", 'What changed on my Pro?', 'Anything new on my Pro?', 'Is there anything new on my Pro?']
   const all = [
     ...rows(OF_FAST, FAST), ...rows(['Em trả lời nhanh cỡ nào?', 'Em trả lời mất bao lâu?', 'Sao em trả lời lâu vậy?', 'Sao Chief chậm thế?'], FAST_VI),
-    ...rows([...OF_VOICE, ...LOOSE.slice(0, 4)], VOICE), ...rows(['Em dùng giọng gì vậy?', 'Giọng của em là giọng ai?', 'Em đổi giọng được không?', LOOSE[4]!], VOICE_VI),
+    ...rows([...OF_VOICE, ...LOOSE.slice(0, 4)], VOICE), ...rows(['Em dùng giọng gì vậy?', 'Giọng của em là giọng ai?', LOOSE[4]!], VOICE_VI), ...rows(OF_VOICES, VOICES), ...rows(['Em đổi giọng được không?'], VOICES_VI),
     ...rows(OF_NEW, NEW), ...rows(['Pro này có gì mới?', 'Có gì mới trên con Pro của anh không?'], NEW_VI),
   ]
   const puts = async (question: string): Promise<Decision> => {

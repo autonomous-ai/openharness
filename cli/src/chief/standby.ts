@@ -32,6 +32,9 @@ export const AWAY = {
 export const SHORT = {
   nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
   noneLeft: { en: '[cheerful] Nothing is left on your list.', vi: '[cheerful] Trong danh sách hết việc rồi.' },
+  /** They ask what else there is, and the one that was left is closed as it is looked at. Nobody is told who answered it. */
+  allForNow: { en: "[calm] That's all for now.", vi: '[calm] Tạm thời hết rồi.' },
+  otherClosed: { en: '[calm] The other question is closed.', vi: '[calm] Câu hỏi kia đóng rồi.' },
   noMore: { en: '[calm] That was the last one.', vi: '[calm] Danh sách tới đây là hết.' },
   later: { en: "[calm] I'll remind you.", vi: '[calm] Sẽ nhắc giúp sau.' },
   sorry: { en: "[curious] I couldn't make that out. Once more?", vi: '[curious] Chưa nghe ra câu đó. Nói lại giúp nhé?' },

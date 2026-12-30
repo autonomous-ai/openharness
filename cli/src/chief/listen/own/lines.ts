@@ -19,6 +19,7 @@ import { piMessagesToEvents } from '../../../engines/pi/normalizer.js'
 import { epochMs } from '../../../lib/sessionSearch/externals/support.js'
 import { copilotOwnLine, museOwnStream } from '../../../lib/transcriptReader.js'
 import { saidIn, type Said, type Standing } from '../history.js'
+import { scheduledIn } from './whose.js'
 
 /** The most that is kept for the calls still open. The samples have 3 at once at most; one that never gets its result (an
  *  engine that was killed) stays, and each new line reads all that is kept again. */
@@ -81,6 +82,8 @@ function isSidechain(line: string): boolean {
 export class Lines {
   /** The last line held a command's call. */
   hasCalled = false
+  /** What a call in it has a schedule ask later. */
+  scheduled: string[] = []
   /** The call that has no result yet, and the question it asks. */
   standing: Standing | undefined
   private kept: KeptLine[] = []
@@ -102,6 +105,7 @@ export class Lines {
   /** What [line], which starts at [at], says: no line for a command, only `hasCalled`. */
   read(line: string, at: number): Said[] {
     this.hasCalled = false
+    this.scheduled = []
     if ((this.engine === 'muse' && !museOwnStream(line, this.session)) || (this.engine === 'copilot' && !copilotOwnLine(line)) || (this.engine === 'claude' && isSidechain(line))) return []
     const { before } = this
     let all: Read
@@ -111,6 +115,7 @@ export class Lines {
     this.keep({ line, at }, all)
     this.standing = all.standing
     this.hasCalled = said.some(({ from }) => from === 'tool')
+    this.scheduled = scheduledIn(said)
     return said.filter(({ from }) => from !== 'tool')
   }
 

@@ -244,11 +244,13 @@ describe('reading', () => {
 })
 
 describe('Think', () => {
+  /** What the two may be asked together: nothing of it is beyond taking back, and both are named. */
+  const two = { ...one, kind: 'design', question: 'Keep the new menu in the beta tonight?', options: ['Yes', 'The old one'], spoken: 'Site and Docs both changed the beta. Keep the new menu tonight?' }
   /** The other side of it: what Docs wrote of the same beta. */
   const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to the testers again: the checks for tonight do not pass on its page.').n }]
 
   it('opens a decision only on a message that is there and still waits', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     reader.write(site, 'person', 'Get the beta ready')
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
@@ -275,7 +277,7 @@ describe('Think', () => {
   })
 
   it('opens none that was answered while its messages were read', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     const read = reader.read.bind(reader)
     reader.read = async (...args) => {
@@ -288,7 +290,7 @@ describe('Think', () => {
   })
 
   it('does not take a decision from under the person as they answer it', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
@@ -326,7 +328,7 @@ describe('Think', () => {
   })
 
   it('writes down what came of a decision, once it was made', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })

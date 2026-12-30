@@ -64,7 +64,9 @@ const FILE = 'ideas.json'
 
 export const KINDS = ['forgotten', 'trouble', 'again', 'clash', 'product', 'day', 'join'] as const
 type Kind = (typeof KINDS)[number]
-const TONE: Record<Kind, Tone> = { forgotten: 'curious', trouble: 'concerned', again: 'concerned', clash: 'curious', product: 'cheerful', day: 'cheerful', join: 'cheerful' }
+export const TONE: Record<Kind, Tone> = { forgotten: 'curious', trouble: 'concerned', again: 'concerned', clash: 'curious', product: 'cheerful', day: 'cheerful', join: 'cheerful' }
+/** An idea is new, or it is of what had slipped through: the tone it is kept with says which. */
+export const isNew = ({ tone }: { tone?: Tone }): boolean => tone === 'cheerful'
 const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave it'], vi: ['Ừ, làm đi', 'Không, để đó'] }
 
 /** One that can be brought. [agent]: by its id. */

@@ -11,6 +11,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
 import type { ChiefMessage } from '../types.js'
 import type { Place } from './own/types.js'
+import { takenBack } from './theirs.js'
 
 /** How far a conversation was read as a message of it was written, in the message's own line, so that a crash cannot part the two
  *  (own/own.ts). Letters for names: a search goes through the whole line (search.ts), and a word here would be found there. */
@@ -33,6 +34,11 @@ export interface KeptLine extends ChiefMessage {
   aside?: true
   /** Before `update`, which a search looks for at a line's end (search.ts `IS_PASSING`). */
   p?: Reached
+  /** Of an answer of just now that is the person's as far as is known: when its question was asked, in ms. It is looked at once
+   *  more, also where this ended before (own/own.ts). */
+  q?: number
+  /** The numbers of lines before it that were kept as the person's and are not (theirs.ts `takenBack`), `BACK_MOST` at most. */
+  b?: number[]
 }
 
 export const KEPT_DAYS = 30
@@ -145,6 +151,8 @@ export class Kept {
   private readonly numbers = new Map<string, number>()
   /** What `newest` found, for as long as the file is as it was. */
   private readonly tops = new Map<string, Newest & { size: number; changedAt: number }>()
+  /** The computers whose folder is there and nobody else's, as far as is known. */
+  private readonly secured = new Set<string>()
   /** Each file as it was when all of it was last known to be on the disk. */
   private readonly onDisk = new Map<string, string>()
 
@@ -190,20 +198,50 @@ export class Kept {
   /** Writes [lines] after the newest, numbered from past [least] at least. On disk once it returns. Throws once Chief's
    *  folder is gone: the person had it forgotten, and nothing of it is made again. */
   append(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, least = 0): KeptLine[] {
-    const path = this.path(machine, agent)
-    let n = Math.max(least, this.last(machine, agent))
+    return this.add(machine, agent, lines, least).lines
+  }
+
+  /** The same, and has the lines right that they tell of (`b`), in the one write: whatever happens, both are there or neither.
+   *  Tells which of those before them were not. */
+  add(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, least = 0): { lines: KeptLine[]; tookBack: number[] } {
+    const path = this.path(machine, agent), last = this.last(machine, agent), by = new Map<number, KeptLine>()
+    let n = Math.max(least, last)
     const numbered = lines.map((line): KeptLine => ({ n: ++n, ...line }))
-    try { mkdirSync(join(this.folder, machine), { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-    secureStateDirectory(join(this.folder, machine), false)
+    for (const line of numbered) for (const one of line.b ?? []) by.set(one, line)
+    const right = (line: KeptLine): KeptLine => { const its = by.get(line.n); return its ? takenBack(line, its) : line }
+    const tookBack = this.wrongOf(machine, agent, [...by.keys()]), all = numbered.map(right)
     try {
-      // not a state file: lines are added to it, and a torn last one is taken off at the next start
-      appendFileSync(path, numbered.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 })
+      if (tookBack.length) this.amend(machine, agent, right, all)
+      else this.appendTo(machine, path, all)
     } catch (error) {
       this.numbers.delete(path)
       throw error
     }
-    this.numbers.set(path, n)
-    return numbered
+    this.numbers.set(path, all.at(-1)?.n ?? last)
+    return { lines: all, tookBack }
+  }
+
+  private appendTo(machine: string, path: string, lines: readonly KeptLine[]): void {
+    // not a state file: lines are added to it, and a torn last one is taken off at the next start
+    const append = (): void => appendFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 })
+    if (this.secured.has(machine)) try { append(); return } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    // Its folder is looked after once: on Windows that is far more work than the line.
+    const folder = join(this.folder, machine)
+    try { mkdirSync(folder, { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    secureStateDirectory(folder, false)
+    this.secured.add(machine)
+    append()
+  }
+
+  /** Those of [numbers] whose lines are kept as the person's, the lowest first. */
+  private wrongOf(machine: string, agent: string, numbers: readonly number[]): number[] {
+    if (!numbers.length) return []
+    const asked = new Set(numbers), least = numbers.reduce((a, b) => Math.min(a, b)), marks: Mark[] = []
+    for (const mark of this.marks(machine, agent)) {
+      if (mark.n < least) break
+      if (asked.has(mark.n)) marks.push(mark)
+    }
+    return marks.length ? this.lines(machine, agent, marks).filter(({ from }) => from === 'person').map(({ n }) => n).reverse() : []
   }
 
   /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]. */
@@ -215,9 +253,9 @@ export class Kept {
     return there.length ? numbered : []
   }
 
-  /** Writes each line anew as [amend] has it. */
-  amend(machine: string, agent: string, amend: (line: KeptLine) => KeptLine): void {
-    this.write(machine, agent, this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend))
+  /** Writes each line anew as [amend] has it, and [more] after them. */
+  amend(machine: string, agent: string, amend: (line: KeptLine) => KeptLine, more: readonly KeptLine[] = []): void {
+    this.write(machine, agent, [...this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend), ...more])
   }
 
   private write(machine: string, agent: string, lines: readonly KeptLine[]): void {
@@ -323,15 +361,12 @@ export class Kept {
 
   // ── Between computers (shared/words.ts) ───────────────────────────────────────────────────────────
 
-  /** Writes another computer's [lines], the oldest first, with the numbers they came with, and tells how many: what is not
-   *  newer than all there is has come before. */
-  take(machine: string, agent: string, lines: readonly KeptLine[]): number {
+  /** Writes another computer's [lines], the oldest first, with the numbers they came with, and tells how many, and which before
+   *  them were put right: what is not newer than all there is has come before. */
+  take(machine: string, agent: string, lines: readonly KeptLine[]): { fresh: number; tookBack: number[] } {
     const last = this.last(machine, agent), fresh = lines.filter(({ n }) => n > last)
-    if (!fresh.length) return 0
     // A line's own number stands before the one it would be given.
-    this.append(machine, agent, fresh)
-    this.numbers.set(this.path(machine, agent), fresh.at(-1)!.n)
-    return fresh.length
+    return { fresh: fresh.length, tookBack: fresh.length ? this.add(machine, agent, fresh).tookBack : [] }
   }
 
   /** The newest whole line of each of [machine]'s files. Unlike `last` it changes no file, so it is for a process that does
@@ -365,8 +400,9 @@ export class Kept {
     const fd = openSync(this.path(machine, agent), 'r')
     try {
       return marks.flatMap(({ n, start, length }) => {
-        const bytes = readAt(fd, start, length)
-        if (headOf(bytes)?.n !== n) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
+        const bytes = readAt(fd, start, length + 1)
+        // By its end too: one that was put right begins where it did, and has another length.
+        if (headOf(bytes)?.n !== n || bytes.indexOf(NEW_LINE) !== length) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
         return parseLine(bytes.toString('utf8')) ?? []
       })
     } finally { closeSync(fd) }

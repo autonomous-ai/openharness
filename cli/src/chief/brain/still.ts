@@ -5,9 +5,8 @@
  */
 import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
-import { content } from './heard.js'
+import { content, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, dueToday } from './sound.js'
@@ -76,6 +75,38 @@ export async function isAskedAnew(reader: Pick<Reader, 'read'>, agent: ChiefAgen
   if (agent?.state !== 'asking' || !question || !message) return false
   const [asked, ...since] = await from(reader, agent.id, message)
   return asked?.n === message && since.some((one) => one.from === 'agent' && (flat(one.text) === flat(asked.text) || isAskedIn(question, one)))
+}
+
+/** What Chief gives an agent says which question it is to (answerText in deliver.ts), and what they said for it. */
+const TO = /^([^]*?)\n\nThat is my answer to "([^]*?)"(?: What I said aloud to Chief: "([^]*)")?\s*$/
+/** They say that it is for more than the question before them. "Both" and "everything" alone may be what that question asks of. */
+const FOR_MORE = /(?:^| )(?:(?:to|for) (?:both|all of them|all three)|both questions|same (?:for|to|goes for) (?:the|that) others?|cho cả hai|cả hai câu|cho cả mấy)(?= |$)/u
+const sidesOf = (d: Decision): Array<{ agent: string; message: number }> => [d, ...d.also ?? []]
+/** [one] and [other] ask the same, to the word and the sign: "plan A" is not "plan B" nor "a plan", "now" not "then", "-5" not "5". */
+const isSame = (one: string, other: string): boolean => { const [a, b] = [one, other].map((text) => asWords(text.trim().replace(/^(?:(?:so|and|ok|okay|vậy|thế),? )+/iu, '')).split(' ').filter((word) => word !== 'the').join(' ')); return a !== '' && a === b }
+/** The question that Chief gave an answer to with this message, where that is another than [d]. [all]: the questions that Chief knows. Two that were
+ *  opened on one message are one question, whatever words each computer put it in. So is one asked of two agents, where [d] is what was left of it. */
+export function namesAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
+  const to = TO.exec(text)?.[2]
+  if (to === undefined || [d.spoken, d.alone, d.question].some((own) => own && isSame(own, to))) return undefined
+  const mine = sidesOf(d), isIts = (one: Decision): boolean => sidesOf(one).some((its) => its.message > 0 && mine.some((own) => own.agent === its.agent && own.message === its.message))
+    || (one.alone !== undefined && one.alone === (d.alone ?? d.spoken) && one.sent?.some(({ agent }) => mine.some((own) => own.agent === agent)) === true)
+  return all.some((one) => (one.spoken === to || one.alone === to) && isIts(one)) ? undefined : to
+}
+/**
+ * The same, where the answer is for that one alone: one yes was the end of both that an agent had asked, and nobody heard of the second again
+ * (2026-12-30). Not where they said themselves that it is for more, or say what [d] asks: that is for the model, as what they type is. One word of
+ * it is chance ("keep it small", "Keep the draft?"), and with that it stays open and is asked again.
+ */
+export function givenToAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
+  const to = namesAnother(d, text, all)
+  if (to === undefined) return undefined
+  const [, given = '', , aloud = given] = TO.exec(text)!
+  const its = all.find((one) => one.spoken === to || one.alone === to), asked = [to, ...(its ? [its.question, ...its.options, ...its.facts] : [])].join(' '), known = new Set(content(asked))
+  // Of two colours "for both" may be the colours, and of "Anna and Ben" those two.
+  const isForMore = (FOR_MORE.test(plain(aloud)) && (!its || its.options.some((one) => /^(?:yes|no|có|không)(?= |$)/u.test(plain(one)))) && !/(?:^| )(?:both|all|and|cả hai|tất cả|và)(?= |$)|&/u.test(`${plain(asked)} ${asked}`))
+  const own = new Set(content(d.question)), told = new Set(content(aloud).filter((word) => own.has(word))), isOfThis = told.size >= Math.min(2, own.size) && [...told].some((word) => !known.has(word))
+  return isForMore || isOfThis ? undefined : to
 }
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
@@ -152,10 +183,11 @@ export function asks(text: string): boolean {
   return /\?(?=[\s"'”’)*_]|$)/.test(said) || REQUEST.test(said) || !!choice(said)
 }
 
-/** Whether all that a message asks is [question] once more, in much the same words. */
+/** Whether all that a message asks is [question] once more, to the word: a yes to "Print the card before the poster?" was the end of "Print the poster
+ *  before the card?" as well. What is only much like it is for the model. */
 export function asksSame(question: string, text: string): boolean {
   const all = (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim())
-  return all.length > 0 && all.every((one) => alike(question, one) >= 0.85)
+  return all.length > 0 && all.every((one) => isSame(question, one))
 }
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
@@ -185,11 +217,11 @@ export function settledItself(options: string[], since: ChiefMessage[]): { by: C
 
 /** The question, the message it came from, and what was said since: all there is to judge by. [left]: so many were read
  *  before, and answer nothing. */
-export function stillText({ name, decision: d, asked, since, left = 0 }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[]; left?: number }): string {
+export function stillText({ name, decision: d, asked, since, left = 0, isAnothers = () => false }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[]; left?: number; /** It answers another question of its agent (givenToAnother). */ isAnothers?: (m: ChiefMessage) => boolean }): string {
   return [
     `The question, of the agent ${name}${asked ? `, asked ${stamp(asked.at)}` : ''}:\n${quoted([d.question, ...d.options.map((o, i) => `${i}: ${o}`)].join('\n'))}`,
     ...(asked ? [`The message it came from:\n${shown(asked, THEIRS_CHARS)}`] : []),
-    `What was said since, oldest first${left ? `, without ${left} earlier messages that answer nothing` : ''}:\n${since.map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS)).join('\n')}`,
+    `What was said since, oldest first${left ? `, without ${left} earlier messages that answer nothing` : ''}:\n${since.map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS) + (isAnothers(m) ? '\n(They gave that to another question of its. It is no answer to this one.)' : '')).join('\n')}`,
   ].join('\n\n')
 }
 

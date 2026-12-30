@@ -331,6 +331,8 @@ export interface Decision {
   saw?: Saw
   /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
   also?: Array<{ agent: string; message: number; saw?: Saw; /** When it joined one that was open, ISO: they may have heard it before. */ since?: string }>
+  /** How it is said for one of them, where [spoken] names them all. */
+  alone?: string
   /** Nothing that was said to its agent, or by it, until then answers it, ISO: they wrote about something else. */
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
