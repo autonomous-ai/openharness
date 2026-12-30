@@ -39,6 +39,7 @@ import type { OpenTarget } from './open.js'
 import { createOrcaAdapter, MAX_TEXT, type OrcaDeps } from './orca.js'
 import { createOrcaChatAdapter } from './orcaChat.js'
 import { type Fresh, FRESH_WITHIN_MS, type Nested, type NestedPlace, type OuterLookup } from './outer.js'
+import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import { appRoots, learnApps, type ProcessName, scannedApps } from './scannedApp.js'
 import { pagesOf } from './select.js'
 import { createTabsAdapter, type TabApp, type TabTty } from './tabs.js'
@@ -1444,6 +1445,100 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.list()[0].app).toBe('ghostty')
     expect(src.otherApp(id)).toBeUndefined()
     expect(src.otherApp('observed:unknown')).toBeUndefined()
+  })
+
+  // A Claude Code tab in Windsurf: its bundle id is dropped as no editor's of ours (ownHints), and the walk reads it (#6463).
+  it("otherApp from the caller's parents when its hints name nothing, for that caller alone", async () => {
+    const apps = vi.fn(async (pids: readonly number[], _rows?: readonly ProcessName[], others?: Map<number, DialOtherApp>) => {
+      if (pids[0] === 100) others?.set(100, 'windsurf')
+      return new Map<number, string>()
+    })
+    const { src, ev } = setup({ apps })
+    const tab = { hostHints: { __CFBundleIdentifier: 'com.exafunction.windsurf', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }
+    src.ingest(ev('session-start', tab))
+    const id = src.list()[0].id
+    await src.placing(id)
+    expect(src.list()[0].app).toBe('terminal')
+    expect(src.otherApp(id)).toBe('windsurf')
+    src.ingest(ev('turn-start', { ...tab, callerPid: 200 }))
+    expect(src.otherApp(id)).toBe('unknown')
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    // A hint that names one wins.
+    src.ingest(ev('turn-start', { hostHints: { TERM_PROGRAM: 'zed' } }))
+    expect(src.otherApp(id)).toBe('zed')
+  })
+
+  it('placing waits for the lookups of its place, one after another, and is none when none runs', async () => {
+    const steps: Array<() => void> = []
+    const step = (): Promise<void> => new Promise((resolve) => { steps.push(resolve) })
+    const { src, ev } = setup({
+      served: async () => { await step(); return [undefined] },
+      apps: async (pids) => { await step(); return new Map([[pids[0], 'codex']]) },
+    })
+    expect(src.placing('observed:unknown')).toBeUndefined()
+    src.ingest(ev('turn-start', { engine: 'codex' }))
+    const id = src.list()[0].id
+    let placed = false
+    const placing = src.placing(id)!.then(() => { placed = true })
+    await flushed()
+    steps[0]()
+    await flushed()
+    // No daemon: its hints name no app, so its parents are walked.
+    expect([steps.length, placed]).toEqual([2, false])
+    steps[1]()
+    await placing
+    expect(src.list()[0].app).toBe('codex')
+    expect(src.placing(id)).toBeUndefined()
+  })
+
+  it('placing waits for the host that made its terminal, whose pane is held until then', async () => {
+    let answer!: (owner: string) => void
+    const { src, ev } = setup({ ptyOwner: () => new Promise((resolve) => { answer = resolve }) })
+    src.ingest(ev('turn-start', { hostHints: { TERM_PROGRAM: 'ghostty', ZELLIJ: '0', ZELLIJ_SESSION_NAME: 's', ZELLIJ_PANE_ID: '1' } }))
+    const id = src.list()[0].id
+    expect(src.placing(id)).toBeDefined()
+    answer('zellij')
+    await src.placing(id)
+    expect(src.placing(id)).toBeUndefined()
+  })
+
+  it('placing waits for the nested lookup of a session the scan found', async () => {
+    let answer!: (place: NestedPlace) => void
+    const rows: ProcessName[] = [{ pid: 11, ppid: 90, executable: 'claude' }, { pid: 90, ppid: 80, executable: 'zsh' }, { pid: 80, ppid: 1, executable: 'zellij' }]
+    const s = setup({
+      table: async () => rows, madeBy: async () => new Map([[11, { host: 'zellij', maker: 80, tty: 'ttys010' }]]),
+      nested: () => new Promise((resolve) => { answer = resolve }),
+    })
+    s.open.set('a', 'terminal')
+    s.owners.set('a', { pid: 11, engine: 'claude' })
+    s.externals.set('a', { cwd: '/x/a', transcriptPath: '/t/a.jsonl' })
+    const scan = s.src.scanOpen()
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    const id = s.src.list()[0].id
+    expect(s.src.placing(id)).toBeDefined()
+    answer({ app: 'ghostty' })
+    await s.src.placing(id)
+    await scan
+    expect(s.src.list()[0].app).toBe('ghostty')
+  })
+
+  // Its landing tells the listeners, one of which may throw.
+  it('a lookup whose landing throws says so, and placing ends', async () => {
+    const { src, ev, logs } = setup({ apps: async (pids) => new Map([[pids[0], 'vscode']]) })
+    src.ingest(ev('turn-start', { hostHints: {} }))
+    const id = src.list()[0].id
+    src.onChange(() => { throw new TypeError('private') })
+    await src.placing(id)
+    expect(logs.filter((line) => line.includes('not landed'))).toEqual(['[observed] place · not landed · TypeError'])
+  })
+
+  it('placing ends when a lookup fails', async () => {
+    const { src, ev } = setup({ served: async () => { throw new Error('no') } })
+    src.ingest(ev('turn-start', { engine: 'codex' }))
+    const id = src.list()[0].id
+    await src.placing(id)
+    expect(src.placing(id)).toBeUndefined()
   })
 
   it('scanOpen hands every owner it read to scanned, once a scan', async () => {
@@ -4708,7 +4803,7 @@ describe('ObservedSource and the Herdr terminal a session the scan found runs in
     expect(placeOf(s.src.list()[0])).toEqual({ host: 'herdr', app: 'herdr', appPending: undefined, paneKeys: ['herdr-app:t7'] })
     apps.mockImplementationOnce(() => new Promise((resolve) => { walked = resolve }))
     s.src.ingest(s.ev('turn-start', { sessionId: 'a', callerPid: 11, cwd: '/x/a', hostHints: {} }))
-    expect(apps).toHaveBeenLastCalledWith([11])
+    expect(apps.mock.lastCall?.[0]).toEqual([11])
     expect(placeOf(s.src.list()[0])).toEqual({ host: 'terminal', app: 'vscode', appPending: undefined, paneKeys: undefined })
     walked(new Map())
     await flushed()
@@ -5616,7 +5711,7 @@ describe('ObservedSource and the app a hook\'s caller runs in', () => {
     s.src.ingest(s.ev('turn-start', inApp))
     expect(s.agent()).toMatchObject({ app: 'codex', host: 'terminal' })
     expect(s.src.hasPane(s.agent())).toBe(true)
-    expect(s.apps.mock.calls).toEqual([[[100]], [[100]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100], [100]])
     await s.walks[1].answer('codex')
     expect(apps).toEqual(['codex', 'codex'])
     expect(s.agent()).toMatchObject({ app: 'codex', host: 'terminal' })
@@ -5665,7 +5760,7 @@ describe('ObservedSource and the app a hook\'s caller runs in', () => {
   it('a hook that names VS Code by TERM_PROGRAM alone is placed in the editor its caller\'s parents name', async () => {
     const s = walked()
     s.src.ingest(s.ev('session-start', { hostHints: { TERM_PROGRAM: 'vscode' } }))
-    expect(s.apps.mock.calls).toEqual([[[100]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100]])
     await s.walks[0].answer('cursor')
     expect(s.agent('s1').app).toBe('cursor')
   })
@@ -5686,7 +5781,7 @@ describe('ObservedSource and the app a hook\'s caller runs in', () => {
   it('a hook that names Orca by TERM_PROGRAM alone is placed in the app its caller\'s parents name', async () => {
     const s = walked()
     s.src.ingest(s.ev('session-start', { hostHints: { TERM_PROGRAM: 'Orca' } }))
-    expect(s.apps.mock.calls).toEqual([[[100]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100]])
     await s.walks[0].answer('kitty')
     expect(s.agent('s1').app).toBe('kitty')
   })
@@ -5725,10 +5820,10 @@ describe('ObservedSource and the app a hook\'s caller runs in', () => {
     s.src.ingest(s.ev('session-start', { ...inApp, callerPid: 100 }))
     // Resumed in another process while the first walk runs: one walk at a time.
     s.src.ingest(s.ev('session-start', { ...inApp, callerPid: 200 }))
-    expect(s.apps.mock.calls).toEqual([[[100]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100]])
     await s.walks[0].answer('codex')
     expect(s.agent().app).toBe('terminal')
-    expect(s.apps.mock.calls).toEqual([[[100]], [[200]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100], [200]])
     await s.walks[1].answer('vscode')
     expect(s.agent().app).toBe('vscode')
   })
@@ -5742,7 +5837,7 @@ describe('ObservedSource and the app a hook\'s caller runs in', () => {
     expect(s.src.list()).toEqual([])
     s.changes.mockClear()
     await s.walks[0].answer('codex')
-    expect(s.apps.mock.calls).toEqual([[[100]]])
+    expect(s.apps.mock.calls.map(([pids]) => pids)).toEqual([[100]])
     expect(s.changes).not.toHaveBeenCalled()
   })
 

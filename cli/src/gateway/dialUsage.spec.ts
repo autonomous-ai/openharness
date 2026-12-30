@@ -560,7 +560,8 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
     const file = join(dir, DIAL_USAGE_FILE)
     const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
     const sink = new DialUsageFile({ file, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
-    const usage = createDialUsage({ sink, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
+    const usage = createDialUsage({ sink, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined,
+      whenPlaced: (_, run) => run(), working: () => false,
       away: () => false, log: () => {}, skills: () => [] })
     usage.attached(true)
     usage.waitOpened('k', 'a', true)
@@ -610,7 +611,8 @@ describe('a day\'s gaps, from what the dial did (#6012)', () => {
     const path = join(dir, DIAL_USAGE_FILE)
     const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
     const file = new DialUsageFile({ file: path, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
-    const usage = createDialUsage({ sink: file, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
+    const usage = createDialUsage({ sink: file, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined,
+      whenPlaced: (_, run) => run(), working: () => false,
       away: () => false, log: () => {}, skills: () => [] })
     usage.attached(true)
     act(usage)
