@@ -46,7 +46,7 @@ class FakePro {
   /** A whole clip is said to its end at once; else the test says when. */
   plays = true
   up = true
-  private clip: { id: number; bytes: Buffer; total: number; ends: boolean } | undefined
+  clip: { id: number; bytes: Buffer; total: number; ends: boolean } | undefined
   private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
@@ -631,6 +631,23 @@ describe('a hold of the light', () => {
     expect(desk.say(clip())).toBe(true)
     await settled()
     expect([pro.sentOf('chief.say').length, other.frames]).toEqual([2, []])
+  })
+
+  // What waited is tried two seconds after the hold, and the sentence may take longer: refused for it, he came a minute later (2026-12-30).
+  it('what waited begins right behind its sentence', async () => {
+    const { desk, pro } = held()
+    pro.quiet = true
+    pro.plays = false
+    pro.hold()
+    await settled()
+    const [sentence] = pro.sentOf('chief.say'), begun = desk.begin(clip())
+    await settled()
+    expect(pro.sentOf('chief.say')).toEqual([sentence])
+    pro.plays = true
+    pro.say({ t: 'chief.played', id: sentence!.id, ok: true })
+    pro.clip = undefined
+    expect(await begun).toBe(true)
+    expect(pro.sentOf('chief.say').slice(1)).toEqual([expect.objectContaining({ id: clip().id, answer: false })])
   })
 
   it('held again while it says so, it says the other', async () => {

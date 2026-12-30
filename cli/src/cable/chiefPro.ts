@@ -236,6 +236,9 @@ export class ChiefDesk {
   /** As `say`; but of what Chief begins a talk with, once it sounds, or never will: taken alone it had counted as said, and the voice or the
    *  cable failed before anybody heard a word of it. */
   begin(clip: ChiefClip): boolean | Promise<boolean> {
+    // "I'll speak up again." is on: he begins right behind it. Refused for that he came a minute later.
+    const aside = [...this.pros].map((pro) => pro.aside).find((over) => over !== undefined)
+    if (aside) return aside.then(() => this.begin(clip))
     const isOn = [...this.pros].some((pro) => pro.talks)
     if (!this.say(clip)) return false
     return isOn || clip.answers !== undefined || [...this.pros].find((pro) => pro.says === clip.id)!.sounds
@@ -438,6 +441,8 @@ export class ChiefPro {
   get about(): string | undefined { return this.talk?.about }
   /** The clip it says, by its id, and whether that is heard. */
   get says(): number | undefined { return this.clip?.id }
+  /** Until the one sentence of its own is over that it says now, as a hold of its light gets it. */
+  get aside(): Promise<void> | undefined { return this.clip?.own?.isAside ? this.clip.over : undefined }
   get sounds(): Promise<boolean> { return this.clip!.begun }
 
   // ── what the Pro shows ────────────────────────────────────────────────────────────────────────────────────────
