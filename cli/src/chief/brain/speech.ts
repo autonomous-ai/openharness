@@ -224,10 +224,6 @@ const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
 }
-/** To a bare yes in a place with people: Chief had asked just that, and who touches it for something else hears what a tap does. */
-export const tapSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Muốn gửi cho ${who} thì chạm một lần.` : `[calm] To send that to ${who}, tap once.`)
-/** Behind a tap that sent nothing. */
-export const notSentTo = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[sorry] Không gửi được cho ${who}.` : `[sorry] I couldn't send that to ${who}.`)
 /** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. */
 export function waitsSaid(who: string[], tongue: Tongue, isBrought = false): string {
   const all = tongue === 'vi' ? some(who, 'và', (n) => `${n} agent khác`) : some(who, 'and', (n) => `${n} others`)

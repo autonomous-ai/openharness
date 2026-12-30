@@ -1215,7 +1215,7 @@ export class ChiefPro {
     return true
   }
 
-  private takes({ answers, taps, to }: ChiefClip, own: Clip['own']): boolean {
+  private takes({ answers, to }: ChiefClip, own: Clip['own']): boolean {
     if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
     // What its agent says is for its line, and what Chief says for none.
     if (this.talk && !own && this.talk.to !== to) return false
@@ -1224,8 +1224,6 @@ export class ChiefPro {
     if (answers !== undefined) return answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
-    // Their tap was a yes, and the microphone it opened waits for nothing: what came of it had been turned down there (2026-12-30).
-    if (taps) return this.talk !== undefined
     const talking = this.port.talking()
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.

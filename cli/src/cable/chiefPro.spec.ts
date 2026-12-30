@@ -201,37 +201,6 @@ const shown = (n: number) => [{ t: 'chief.list', total: n, at: 0, items: rows(n)
 /** The loudest a Pro's power is known to take, until the person asks for less. */
 const VOLUME = { t: 'chief.control', op: 'volume', volume: 60 }
 
-describe('a tap that is a yes', () => {
-  it('is answered at once, over the microphone that it opened, and by nothing else', async () => {
-    const { desk, lines, plug } = deskOf()
-    const pro = plug()
-    pro.control('talk')
-    pro.talks = 'chief'
-    pro.unheard = true
-    expect(desk.say(clip({ id: 8, ends: true }))).toBe(false)
-    expect(desk.say(clip({ id: 9, taps: true, ends: true }))).toBe(true)
-    await settled()
-    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 9, answer: false, ends: true }])
-    expect(said(lines)).toEqual([{ said: { id: 9, ok: true } }])
-  })
-  it('and not over the first word they say behind it', async () => {
-    const { desk, lines, plug } = deskOf()
-    const pro = plug()
-    pro.control('talk')
-    pro.talks = 'chief'
-    pro.unheard = false
-    desk.say(clip({ id: 9, taps: true, ends: true }))
-    await pass(3_000)
-    expect(said(lines)).not.toContainEqual({ said: { id: 9, ok: true } })
-    expect(pro.began).toBeUndefined()
-  })
-  it('nor where no talk is on', () => {
-    const { desk, plug } = deskOf(), pro = plug()
-    pro.talks = 'chief'
-    expect(desk.say(clip({ id: 9, taps: true, ends: true }))).toBe(false)
-  })
-})
-
 describe('a Pro that says hello', () => {
   it('is told this computer has Chief, then how loud it speaks, what waits and Live\'s order, after every welcome', async () => {
     const { desk, plug } = deskOf()

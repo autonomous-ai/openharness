@@ -245,8 +245,6 @@ export interface ChiefClip {
   text: string
   /** The voice note this answers. Without it Chief begins a talk, or goes on in one while the microphone has heard nothing. */
   answers?: string
-  /** It answers the tap that has just begun this talk: a yes to what was read back. It is said at once, over a microphone that has heard nothing. */
-  taps?: true
   /** The decision it is about: its row is lit until a clip about another or about none, or the talk's end. */
   about?: string
   /** The agent that says it, on its line of LIVE, and the voice it has (voices.ts). Chief's own have neither. */

@@ -92,21 +92,22 @@ describe('people beside the Pro', () => {
     await say('Print it now.')
     expect(devices.sends).toEqual([])
   })
-  it('no yes sends anything there, however often it is said', async () => {
+  it('a yes is said back while others were heard in the last ten minutes, and goes once they say so', async () => {
     await others(...CHAT); later(5 * MINUTE)
     await puts('poster')
-    expect(await say('Yes.')).toMatch(/tap once\.$/)
-    await say('Yes.')
+    expect(await say('Yes.')).toMatch(/yes\?$/)
     expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
   })
-  it('nor an hour later', async () => {
+  it('and an hour later at once, but not with something in it that Chief had not spoken of', async () => {
     await others(...CHAT); later(HOUR)
     await puts('poster')
     await say('Yes, until six.')
     expect(devices.sends).toEqual([])
     later(HOUR); await puts('label')
     await say('Yes.')
-    expect(devices.sends).toEqual([])
+    expect(devices.sends).toHaveLength(1)
   })
   it.each(['Ask Lisa.', 'Do it before noon.', 'Then wait for the lift.'])('"%s" is no yes to what was said back', async (words) => {
     await others(...CHAT); await puts('poster'); await say('Yes.')
@@ -127,7 +128,7 @@ describe('people beside the Pro', () => {
     await others(...CHAT); talk.line({ touch: 'talk' }); odds = -6
     expect(await say('the small one, please')).not.toBe('')
   })
-  it.each([['Yes.', "I'm not sure which part you mean. What should I pass on?"], ['Yeah, go ahead.', "I'm not sure which part you mean. What should I pass on?"], ['Ừ, làm đi.', 'Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?'], ['Okay.', '']])('"%s" to “Say it once more?” hears once what is needed instead, but for who is about to say it, and nothing goes', async (words, answer) => {
+  it.each([['Yes.', "A yes won't do here. What exactly shall I pass on?"], ['Yeah, go ahead.', "A yes won't do here. What exactly shall I pass on?"], ['Ừ, làm đi.', 'Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?'], ['Okay.', '']])('"%s" to “Say it once more?” hears once what is needed instead, but for who is about to say it, and nothing goes', async (words, answer) => {
     await others(...CHAT); await puts('poster'); said = "[calm] I've sent it to Site."; expect(await say('put the long ladder behind the blue shed')).toMatch(/Say it once more\?$/)
     expect(await say(words)).toBe(answer)
     expect(await say(words)).toBe('')
@@ -140,7 +141,7 @@ describe('people beside the Pro', () => {
     await say('what is next')
     expect(overheard).toHaveLength(1)
   })
-  it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
+  it.each([['after five days', 5, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)
     later(1_000); await again(days * DAY)
     await say('what is next')
