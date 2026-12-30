@@ -21,7 +21,7 @@ const SAYS_MS = 8_000, TOKENS = 200
 
 const LIST = /^\s*(?:[-*•]|\d+[.)])\s/mu, HEADING = /^\s*#/mu
 /** It can be heard as it stands. */
-export const isPlain = (text: string): boolean => text.length <= SHORT && !LIST.test(text) && !HEADING.test(text) && !/\n\s*\n/.test(text.trim()) && unsayable(text) === undefined
+export const isPlain = (text: string): boolean => text.length <= SHORT && !LIST.test(text) && !HEADING.test(text) && !/\n\s*\n|:$/.test(text.trim()) && unsayable(text) === undefined
 
 /** That it begins to look, and nothing yet: "Let me look at the tests first." What it will do, or leave, is something: "I'll wait for your word." */
 const LOOKS = 'look|check|read|start|begin|run|dig|see|find|go|take a look|investigate|explore|fetch|open|search|examine|review|inspect|trace|verify|gather|map|figure', LOOKING = 'looking|checking|reading|starting|running|digging|searching|investigating|exploring|gathering|tracing'
@@ -31,8 +31,10 @@ const ONLY_OKAY = /^(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|underst
 export const saysNothingYet = (text: string): boolean => { const said = text.trim(); return said === '' || (said.length <= 220 && (ANNOUNCES.test(said) || ONLY_OKAY.test(said))) }
 
 /** What can be said of [text] by code: how it begins, and what it asks at its end. */
-function byCode(text: string): string {
-  const all = sentences(sayable(text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, ''), 4_000)).filter((one) => /\p{L}/u.test(one) && unsayable(one) === undefined)
+export function byCode(text: string): string {
+  const written = sentences(text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')), whole = written.filter((one) => unsayable(one) === undefined && !one.endsWith(':'))
+  // "The head is named, `81fe2c0a`." has a hole in it, and "My three days:" has nothing behind it.
+  const all = (whole.length ? whole : written).map((one) => sayable(one)).filter((one) => /\p{L}/u.test(one) && unsayable(one) === undefined)
   const [first = ''] = all, last = all.at(-1) ?? '', said = last !== first && last.endsWith('?') ? `${first} ${last}` : [first, all[1]].filter(Boolean).join(' ')
   return sayable(said.length <= MOST ? said : first, MOST)
 }
@@ -53,8 +55,9 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
+export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing', Record<Tongue, string>> = {
   working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
+  waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
   resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
   outside: { en: "I'm in another app, and I answer there.", vi: 'Đang ở app khác, trả lời ở bên đó nhé.' },
@@ -69,7 +72,7 @@ export const OWN: Record<'working' | 'offline' | 'resting' | 'outside' | 'permis
 }
 /** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
 export function whyNot({ reason = '', unknown }: { reason?: string; unknown?: true }, tongue: Tongue): string {
-  if (unknown) return OWN.unknown[tongue]
+  if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]

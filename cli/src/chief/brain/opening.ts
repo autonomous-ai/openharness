@@ -51,6 +51,8 @@ export interface Around {
   there: boolean
   /** A talk is on, or they are speaking. */
   isTalking: boolean
+  /** They are at LIVE, with their agents (line/line.ts). A talk tells of its end, and this does not. */
+  onLive?: boolean
   /** When the last talk ended, 0 for never. */
   endedAt: number
   /** Nobody has spoken with Chief yet: nothing is begun before this, and first it says who it is. */
@@ -137,12 +139,13 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
     return was ? was.due : came.get(id)! + GATHER_MS
   }
   const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, there, isTalking, endedAt, notYet } = around(), before = begun(), at = now()
+    const { pro, quiet, locked, there, isTalking, onLive, endedAt, notYet } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
     if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
+    if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }

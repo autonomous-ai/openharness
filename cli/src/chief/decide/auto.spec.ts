@@ -140,6 +140,20 @@ describe('taking it', () => {
     await settle()
     expect(devices.sends).toHaveLength(1)
   })
+  it('as its agent comes to rest, where their model had picked before that', async () => {
+    const d = opens()
+    reader.change(agent, { state: 'working' })
+    auto.look(d.id); await settle()
+    expect(devices.sends).toEqual([])
+    reader.change(agent, { state: 'idle' }); await settle()
+    expect(devices.sends).toHaveLength(1)
+    // And no more once Chief is over.
+    const next = opens({ question: 'Red or blue for the button?' })
+    reader.change(agent, { state: 'working' })
+    await auto.close()
+    reader.change(agent, { state: 'idle' }); await settle()
+    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
+  })
   it('nor what is being put to them, or answered', async () => {
     const d = opens()
     decisions.put(d.id)
@@ -233,6 +247,18 @@ describe('taking it', () => {
       decisions.better(d.id, { pick: 0, proposed: 0, by: 'own', sure: 0.95, enough: true })
       auto.look(d.id); await settle()
       expect([decisions.get(d.id)!.how, told.filter((n) => n > 0)]).toEqual(['auto', []])
+    })
+    it('nor while it is on its way; and where its agent does not take it, it is there', async () => {
+      await before()
+      const told: string[][] = []
+      let ends: (is: { ok: boolean; reason?: string }) => void = () => {}
+      decisions.follow((open) => told.push(open.map((one) => one.id)))
+      devices.taking = () => new Promise((done) => { ends = done })
+      const d = opens()
+      auto.look(d.id); await settle(); await vi.advanceTimersByTimeAsync(WEIGHS_MS + 2_000)
+      const meanwhile = [decisions.get(d.id)!.tried, decisions.open().length, told.length]
+      ends({ ok: false, reason: 'no window' }); await settle()
+      expect([meanwhile, decisions.open().map((one) => one.id), told]).toEqual([[true, 0, 0], [d.id], [[d.id]]])
     })
     it('and is there as soon as it is known to be theirs, or after so many seconds with no word of that model', async () => {
       await before()

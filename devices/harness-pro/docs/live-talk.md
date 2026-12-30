@@ -40,7 +40,8 @@ another app, and I answer there.", and its tile is never green.
 ## What is news, and what is spoken
 
 - News: a message of the agent's that they have not heard, and that is for them. Its turn is over and they had begun it, or it was the first thing it wrote after
-  their words of LIVE, or it has a question for them. Of the last four hours. No longer: once they heard it, here or from Chief, or wrote to that agent since.
+  their words of LIVE, or it has a question for them. Of the last four hours. No longer: once they heard it, here or from Chief, or wrote to that agent since. An agent
+  that went on working after its question says the question, and not what it wrote of its work.
 - Of a message that is short and plain (up to 200 letters, no code, no list) its own words are spoken. Of any other a short version by the model of the talk
   (`prompts/line-says.md`): in the first person, in the language they speak, what they asked first, then what it needs of them, as a question. Nothing that is not in the
   message. No path, no hash, no code; "eleven minutes". It is written as the message comes, so that a press is answered at once.
