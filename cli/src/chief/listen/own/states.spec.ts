@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OPENCLAW_STATES } from '../../../engines/openclaw/contract.js'
 import type { AgentRow } from '../../shared/words.js'
+import { observedAgentId } from '../../../cable/hosts/observed.js'
 import { LEAVE } from '../computer.js'
 import { FakeComputer, type FakeAgent } from '../testing/fakeHarness.js'
 import { openOwn, type Added, type Own, type OwnNews, type OwnStanding, type Stands } from './own.js'
@@ -1579,6 +1580,15 @@ describe('the words of an agent that nobody saw go', () => {
     remains!.clear()
     await pass(MINUTE / 2)
     expect(own.forgot).toEqual([])
+  })
+
+  it('stay of an agent outside Harness, which no list or file of the daemon\'s has', async () => {
+    computer.agent('shed')
+    const outside = observedAgentId('claude', 'made-up'), old = '5b1c2d3e-0000-4000-8000-000000000001'
+    own.kept = [outside, old]
+    await start()
+    await pass(3 * MINUTE)
+    expect(own.forgot).toEqual([old])
   })
 
   it('stay of a cloud agent, whose maker\'s service may only be off', async () => {
