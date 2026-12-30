@@ -675,6 +675,12 @@ describe('a line with an agent', () => {
     expect(pro.told[0]![1]).toBe('hold')
     expect(pro.told[0]![0] - at).toBeLessThan(1_000)
   })
+  it.each([[4, 2_500], [20, 2_990], [60, 3_950]])('%s words of theirs are over %s ms after the last', async (count, ms) => {
+    const { desk, lines, pro } = opened(), at = await stops(pro, `${Array.from({ length: count }, (_, i) => `word${i}`).join(' ')}.`)
+    desk.through(perhapsOf(lines)[0]!.id, { chance: 1 })
+    await pass(8_000)
+    expect(pro.told.filter(([, what]) => what === 'over').map(([when]) => Math.round(when - at))).toEqual([ms])
+  })
   it('two seconds between whole sentences are no end of a dictation', async () => {
     const { desk, lines, pro } = opened()
     let text = ''
@@ -2346,7 +2352,8 @@ describe('how long they are waited for as they stop', () => {
   const since = (pro: FakePro, at: number) => pro.told.map(([when, what]) => [Math.round(when - at), what])
   const over = (pro: FakePro, at: number) => since(pro, at).filter(([, what]) => what === 'over').map(([ms]) => ms)
 
-  it.each([[1, 1_950], [0.5, 1_950]])('through by %s, and Chief has what comes next: it is over after %s ms of silence', async (chance, ms) => {
+  // Eleven words, so five breaths longer than the least.
+  it.each([[1, 2_125], [0.5, 2_125]])('through by %s, and Chief has what comes next: it is over after %s ms of silence', async (chance, ms) => {
     const { desk, lines, pro } = recording(), at = await stops(pro, HALF)
     await pass(300)
     desk.through(perhaps(lines)[0]!.id, { chance })
@@ -2378,7 +2385,7 @@ describe('how long they are waited for as they stop', () => {
   })
 
   // Nothing is won by shutting it before he can answer, and they may go on (2026-12-30).
-  it.each([[1_000, 1_950], [2_400, 2_400], [2_900, 2_900], [undefined, 3_000]])('a whole sentence: Chief has what comes next after %s ms, and the microphone is open for %s', async (ready, ms) => {
+  it.each([[1_000, 1_985], [2_400, 2_400], [2_900, 2_900], [undefined, 3_000]])('a whole sentence: Chief has what comes next after %s ms, and the microphone is open for %s', async (ready, ms) => {
     const { desk, lines, pro } = recording(), at = await stops(pro, 'Did the shop put the photo up?')
     await pass(200)
     desk.through(perhaps(lines)[0]!.id, { chance: 1 })
@@ -2388,6 +2395,17 @@ describe('how long they are waited for as they stop', () => {
     }
     await pass(7_000)
     expect(over(pro, at)).toEqual([ms])
+  })
+
+  // Who has said much has more to say, and takes longer to find it (2026-12-31).
+  it.each([[4, 1_950, 3_000], [20, 2_440, 3_000], [35, 2_965, 3_000], [60, 3_400, 3_400]])('%s words: open for %s ms where Chief has what comes next, and for %s where not', async (count, ready, not) => {
+    const text = `${Array.from({ length: count }, (_, i) => `word${i}`).join(' ')}.`
+    for (const [isReady, ms] of [[true, ready], [false, not]] as const) {
+      const { desk, lines, pro } = recording(), at = await stops(pro, text)
+      desk.through(perhaps(lines)[0]!.id, { chance: 1, ...(isReady && { ready: true as const }) })
+      await pass(7_000)
+      expect(over(pro, at)).toEqual([ms])
+    }
   })
 
   it('a plain yes to a question of his is over a second after it, by this computer\'s word as all else is', async () => {
@@ -2459,7 +2477,7 @@ describe('how long they are waited for as they stop', () => {
     await pass(200)
     desk.through(whole.id, { chance: 1, ready: true })
     await pass(6_000)
-    expect(over(pro, at)).toEqual([1_950])
+    expect(over(pro, at)).toEqual([2_300])
   })
 
   it('a hum as they think is no word: they are waited for as long again from there, and nothing is read twice', async () => {
@@ -2701,7 +2719,7 @@ describe('others are heard farther off', () => {
     expect([all.text, all.id === first.id]).toEqual(['And tell her that it can wait.', false])
     desk.through(all.id, { chance: 1, ready: true })
     await pass(4_000)
-    expect(overAt(pro, at)).toEqual([450 + 1_000 - 500 + 1_950])
+    expect(overAt(pro, at)).toEqual([450 + 1_000 - 500 + 1_985])
     expect(pro.pro.theirs(true)(pro.words!.text)).toBe('And tell her that it can wait.')
   })
 

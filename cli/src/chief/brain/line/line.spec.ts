@@ -492,7 +492,7 @@ describe('whose words they are, on an open line', () => {
 it('whether they are through is read as they pause, with what the agent said last in the place of Chief\'s words', async () => {
   await line.close()
   const asked_: Paused[] = []
-  start({ through: async (one) => { asked_.push(one); return 0.2 } }); await take({ screen: 'live' })
+  start({ through: async (one) => { asked_.push(one); return { through: 0.2, telling: 0 } } }); await take({ screen: 'live' })
   await press(docs)
   await take({ perhaps: { id: 'v1', text: 'Paint the', to: docs.id } })
   expect([asked_, devices.read]).toEqual([[{ said: 'Paint the', silentMs: 500, isOnLine: true, talk: { past: [] } }], [['v1', 0.2]]])

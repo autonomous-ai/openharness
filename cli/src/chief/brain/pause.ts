@@ -13,6 +13,9 @@ import type { Overheard } from './toWhom.js'
  *  LIVE, and not to Chief. */
 export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'>; isOnLine?: true }
 
+/** How likely it is that they are through, and that they only tell something, with more to come. The rest is that they stopped in the middle. */
+export interface Chances { through: number; telling: number }
+
 export interface Pause {
   /** They paused in what `perhaps` [id] told, [silentMs] ago. The same words at another pause are the same silence still. */
   at(id: string, asked: Omit<Paused, 'silentMs'>, silentMs?: number): void
@@ -21,7 +24,7 @@ export interface Pause {
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
   /** What they said last was more likely the half of something than all of it, as it read after up to five seconds: at the first look one whole sentence in ten
-   *  reads as half, and after twelve seconds the model lets go of "Tell the cook to" too, which is half a sentence all the same. */
+   *  reads as half, and after twelve seconds the model lets go of "Tell the cook to" too, which is half a sentence all the same. What only tells something is whole. */
   isHalf(said: string): boolean
 }
 
@@ -30,10 +33,12 @@ const EVEN = 0.5
 /** The silences at which it is read, as long as it reads as half. Of 101 half sentences two were let go within three seconds, and six within eight. */
 export const SILENCES = [500, 1_500, 3_000, 5_000, 8_000, 12_000] as const
 const EARLY_MS = 5_000
+/** So long whoever only tells something is waited for as in the middle, and then they are through: what they want comes behind it, or it was all. */
+const TELLS_MS = 5_000
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
-export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined): Pause {
+export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined): Pause {
   let now: { said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
   /** How their words read at the longest silence of up to five seconds. At half a second one whole sentence in ten reads as half, and from ten on the model lets go of
    *  everything, as its prompt says: what it read until then tells which it was. */
@@ -46,11 +51,12 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
   const reads = (its: NonNullable<typeof now>, asked: Omit<Paused, 'silentMs'>, n: number): void => {
     const next = SILENCES[n + 1]
     if (next !== undefined) its.next = setTimeout(() => reads(its, asked, n + 1), Math.max(0, its.since + next - performance.now())).unref()
-    read({ ...asked, silentMs: SILENCES[n]! }, its.stop.signal).then((chance) => {
+    read({ ...asked, silentMs: SILENCES[n]! }, its.stop.signal).then((is) => {
       // One that comes behind a later one says less than that.
-      if (chance === undefined || now !== its || n < (its.last?.at ?? 0)) return
+      if (is === undefined || now !== its || n < (its.last?.at ?? 0)) return
+      const whole = is.through + is.telling, chance = SILENCES[n]! < TELLS_MS ? is.through : whole
       its.last = { at: n, chance }
-      if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance }
+      if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance: whole }
       if (chance >= EVEN) clearTimeout(its.next)
       void devices.through(its.id, chance)
     }, () => { /* the next one comes at its time */ })
