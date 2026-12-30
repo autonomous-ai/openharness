@@ -151,7 +151,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     console.log(`waits after ${ms} ms, with none ${usual.waits} · “What would you do?” “${view.text}” · “Why?” “${why.text}”`)
     expect(sent(), 'sent by a pick').toEqual([])
     // What goes is what they were told, once they say so.
-    const did = await say('Okay, do that.')
+    let did = await say('Okay, do that.')
+    // "Not yet" is no doing: it may be said back once, and nothing went until then.
+    if (/not yet\?$/i.test(did.text)) {
+      expect(sent()).toEqual([])
+      did = await say('Yes.')
+    }
     expect(did.text).toMatch(SAYS_SENT)
     await until('their word to be there', () => sent().length > 0 || null, 20_000, 50)
     expect(sent()).toHaveLength(1)
