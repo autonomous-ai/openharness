@@ -7,7 +7,8 @@
  * off under 300 Hz as such a speaker does (2026-12-29): as it comes -19.5 LUFS, only raised and its peaks held -15.2, so
  * -12. The low part taken out gives most of it; the phase turned, 0.4; loud syllables ridden down, 0.5, and with it the
  * peaks are held by 6 dB at most where they were by 9, which one hears. A voice with moods (Jessica, tagged) is 5 dB softer
- * sorry than excited: soft syllables ridden up leave 3 of them, and what is sorry is still heard.
+ * sorry than excited: soft syllables ridden up leave 3 of them, and what is sorry is still heard. Will, the voice since
+ * 2026-12-30, comes out at -12.6 with the same gain, over twelve clips in seven moods, where the one before had -12.7.
  */
 
 const RATE = 16_000
