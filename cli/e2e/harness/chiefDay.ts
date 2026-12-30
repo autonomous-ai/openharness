@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFailed } from 'vitest'
 import { StoryMind } from './chiefMind.js'
 import type { Heard } from './chiefPro.js'
-import { ChiefWorld } from './chiefWorld.js'
+import { ChiefWorld, type WorldOptions } from './chiefWorld.js'
 
 export const BETA = { kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', facts: ['All 31 checks pass'] }
 
@@ -15,9 +15,9 @@ export class ChiefDay {
   readonly story = new StoryMind()
 
   /** Made in a `describe`, whose stories it is for. [opened]: once the world is there, before the first of them. */
-  constructor(opened: (day: ChiefDay) => void) {
+  constructor(opened: (day: ChiefDay) => void, options: WorldOptions = {}) {
     beforeAll(async () => {
-      this.world = await ChiefWorld.start()
+      this.world = await ChiefWorld.start(options)
       this.world.relay.mind = this.story.mind
       this.site = await this.world.agent('site')
       await this.world.plug()
