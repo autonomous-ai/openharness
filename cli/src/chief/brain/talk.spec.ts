@@ -2504,7 +2504,10 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     await tap()
     mind = () => 'You said only for the US, Europe next week.'
-    expect((await say('only for the US, Europe next week')).text).toMatch(WENT)
+    // They have not said yes to it, so it is read back first.
+    expect((await say('only for the US, Europe next week')).text).toBe('Shall I tell Site: only for the US, Europe next week?')
+    expect(devices.sends).toEqual([])
+    expect((await say('yes')).text).toMatch(WENT)
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^only for the US, Europe next week\n/) }])
     expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said' })
     // Also those that a model should have a look at first, when it does nothing with them.
