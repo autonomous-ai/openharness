@@ -1021,10 +1021,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), ...(unsure && { unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
-          // Their yes is not lost where nothing more comes.
+          // Their yes, or an order for an agent, is not lost where nothing more comes.
           const { id, ms, loud } = line.heard
           // A Pro that hears them go on by then refuses it, and what they add belongs to what they had begun: that is kept.
-          if (talk.short && talk.onTable() && breaksOff(whole) !== undefined) halfSaid = setTimeout(() => {
+          if (talk.short && ((talk.onTable() && breaksOff(whole) !== undefined) || (isOrder(whole) && namesIn(whole).length > 0))) halfSaid = setTimeout(() => {
             if (!talk.closed && !talk.current && talk.short?.text === whole) go(run(turnOf(id, whole, { ms, unsure, loud, whole: all === whole ? undefined : all })))
           }, HALF_MS)
           return go(talk.listenOn(true, line.heard.id))

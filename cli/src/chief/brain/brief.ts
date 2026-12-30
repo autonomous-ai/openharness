@@ -95,7 +95,7 @@ export interface Stands {
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
+  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
@@ -103,10 +103,12 @@ export interface Stands {
   isAgain?: true
   /** The decision it offered to put off. */
   later?: string
+  /** What they said beside it: that is heard once this is over. */
+  besides?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string; isDoubted?: true }
+  which?: { agents: string[]; message: string; words: string; isDoubted?: true }
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */

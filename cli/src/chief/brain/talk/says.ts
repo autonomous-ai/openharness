@@ -14,8 +14,9 @@ import { isAllDoubted, isShaky, plain, saysNot, shares, tongueOf } from '../hear
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
+import { nextOf } from '../oneEach.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
-import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { asksThemAgain, behindSaid, bothSaid, crowdSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, tellSaid } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { type Answering, type Before, standsOf, STILL_MS, type Talking, type Words } from './talking.js'
@@ -216,6 +217,14 @@ export function openSays(talk: Talking): Says {
       busy ??= enoughUntil(turn.whole ?? turn.heard, talk.now())
       if (n) said_ = [said_, leftSaid(n, false, talk.tongue)].filter(Boolean).join(' ')
     }
+    // What they ordered of another in the same breath waits for the end of a question, and is asked for where nothing was done with it.
+    const next = turn.besides === undefined || said_.includes('?') ? undefined : nextOf(turn.besides, talk.reader.agents())
+    if (next) {
+      turn.code.push('they had ordered something else beside it: that comes now')
+      ends = undefined
+      said_ = [said_, next.agents.length === 1 ? tellSaid(talk.nameOf(next.agents[0]!), next.message, talk.tongue) : crowdSaid(next.agents.length, next.message, talk.tongue)].filter(Boolean).join(' ')
+      Object.assign(stands, next.agents.length === 1 ? { offer: { agent: next.agents[0]!, words: next.message } } : { crowd: { agents: next.agents, message: next.message, words: next.message } }, next.besides && { besides: next.besides })
+    } else if (turn.besides !== undefined && said_.includes('?')) stands.besides ??= turn.besides
     // They answered, and said something of their own in the same breath: what they picked goes on after that, or after their next word where it is too much for one clip.
     if (turn.goesOn && !goesOn && !ends && talk.queue.length && !said_.includes('?')) {
       const [next] = talk.openOf(talk.queue)
@@ -263,7 +272,7 @@ export function openSays(talk: Talking): Says {
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
     const offer = stands.offer ?? (stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !stands.which && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     // What comes of it is said behind the question, and what they answer is that question.
