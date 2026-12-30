@@ -2534,6 +2534,30 @@ static void *cable_task(void *arg) {
     return NULL;
 }
 
+// Where nothing moves on Live the Pro wakes once a second. While a voice comes in it looks after it at its usual pace, else one that comes slowly would begin a second late.
+static void a_slow_voice_on_a_still_live(void) {
+    setup();
+    to_live();
+    (void)pro_app_chief_ready(true);
+    pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
+    render();
+    CHECK(pro_app_next_wake_ms() == 1000);
+    static uint8_t pcm[4096];
+    pro_app_chief_say(1, false, "", true, "a1");
+    CHECK(pro_app_next_wake_ms() <= 66);
+    CHECK(pro_app_chief_audio(1, 0, 0, pcm, sizeof pcm) == 4096 && pro_app_chief_audio(1, 4096, 0, pcm, sizeof pcm) == 8192);
+    now += 60;
+    pro_app_tick();
+    render();
+    CHECK(!U.model.chief.speaking && pro_app_next_wake_ms() <= 66);
+    now += 50;
+    pro_app_tick();
+    bool ok;
+    const char *over;
+    (void)pro_app_chief_played(&ok, &over);
+    CHECK(U.model.chief.speaking && !strcmp(U.model.chief.line, "a1"));
+}
+
 static void small_cable_stack(void) {
     looked_a_while_at("a1");               // the feeds move a closer look
     size_t base = stack_used(idle_task);   // what the thread itself puts on it (TLS, start frames)
@@ -2546,6 +2570,7 @@ static void small_cable_stack(void) {
 
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
+        {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},

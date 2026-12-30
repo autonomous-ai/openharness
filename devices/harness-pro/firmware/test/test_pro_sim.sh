@@ -2380,6 +2380,19 @@ sim.cmd({"at": 13900})
 check(mic() and told_him()[-1] == ("talk", "w5") and count("voice.end") == 5, "nor is one while their words are still on their way: they say more")
 ends("two lines")
 
+# Live stands still, and so does the Pro: it wakes once a second. A voice that comes in slowly begins all the same as soon as there is enough of it, whenever that is.
+for at in (7110, 7440, 7770):
+    lines_on("a slow voice")
+    wait(1100, 7000)
+    check(light() == "rests" and not any(b["works"] or b["look"] == "green" for b in sim.screen()["keys"].values()), "nothing moves on Live")
+    sim.rx(at, [dict(t="chief.say", id=1, to="w1", answer=False, ends=True)])
+    check(add(at + 20, 1, 0, 256, last=False), "a quarter of a second of it is there, and no more comes")
+    sim.cmd({"at": at + 100})
+    check(light() == "rests", "it may be slow, or only just begun")
+    sim.cmd({"at": at + 240})
+    check(light() == "speaks" and talks_on("w1"), f"a tenth of a second after its last bytes it speaks, at {at}: it {light()}")
+    ends("a slow voice")
+
 lines_on("green tiles", dict(t="settings.set", muted=False))
 sim.rx(1200, [dict(t="chief.news", ids=["w3", "w5"])])
 sim.cmd({"at": 1300})

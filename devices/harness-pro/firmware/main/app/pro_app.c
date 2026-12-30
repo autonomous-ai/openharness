@@ -558,6 +558,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
         copy_cut(s_clip.to, sizeof s_clip.to, to);
         atomic_store(&s_clip_at, CLIP_COMING);
         if (c->thinking) c->thinks_from = ms();   // its bytes have a minute of their own
+        if (s_renderer) xTaskNotifyGive(s_renderer);   // whose ticks look after it (pro_app_next_wake_ms)
     } else if (c->thinking && answer && theirs) {   // no other answer comes
         pod_ui_turn_over(&s_pod, true, ms());
         settle();
@@ -1821,6 +1822,7 @@ uint32_t pro_app_next_wake_ms(void)
     uint32_t wake = 1000;
     pro_app_lock();
     if (!pro_app_asleep()) wake = pod_ui_wake_ms(&s_pod, ms());
+    if (wake > POD_PH_ANIM_MS && atomic_load(&s_clip_at) == CLIP_COMING) wake = POD_PH_ANIM_MS;   // a slow one begins on time also where nothing moves
     pro_app_unlock();
     return wake;
 }
@@ -1975,7 +1977,7 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
-// Live's keys and figures are worked out ahead, a slice between two pictures, from the first picture on: some three seconds in all, and not while somebody talks or has a finger
+// Live's keys and figures are worked out ahead, a slice between two pictures, from the first picture on: some five seconds in all, and not while somebody talks or has a finger
 // on the glass. Returns when it goes on.
 static uint32_t work_ahead(void)
 {
