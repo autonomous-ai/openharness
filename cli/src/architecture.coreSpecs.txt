@@ -72,6 +72,7 @@ cable/hosts/lastAnswer.spec.ts
 cable/hosts/museObserved.spec.ts
 cable/hosts/observed.spec.ts
 cable/hosts/orca.spec.ts
+cable/hosts/personsRun.spec.ts
 cable/hosts/rex.spec.ts
 cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts

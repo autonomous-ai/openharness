@@ -39,7 +39,7 @@ export interface OutsideAgent {
   path?: string
   store?: string
   folder?: string
-  /** Whether a terminal holds its process, and nothing there shows that no person started it (personsRun.ts). */
+  /** Whether a terminal holds its process and a person is at it (personsRun.ts). */
   hasTerminal: boolean
 }
 

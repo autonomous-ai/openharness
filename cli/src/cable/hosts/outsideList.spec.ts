@@ -284,6 +284,7 @@ describe('whether a person is at it, where only its process tells', () => {
     const hold = (): void => { world.ask = async (one) => { await new Promise<void>((done) => { release = done }); return { told: { folder: 'garden', ...(one.hasTerminal && { path: '/homes/talk.jsonl' }) } } } }
 
     it('its state alone until it is known whose that one is, and its words from that one\'s start', async () => {
+      listed[0].lastActivityAt = STARTED
       const list = await begun()
       hold()
       listed = [pi(1, { callerPid: 2, state: 'working' })]
@@ -345,6 +346,8 @@ describe('whether a person is at it, where only its process tells', () => {
       world.gone.add(1)
       list.changed()
       await soon()
+      // Its number is another program's by now.
+      world.gone.clear()
       listed = [pi(1, { callerPid: undefined, state: 'working' })]
       list.changed()
       await soon()
@@ -386,6 +389,15 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(shown()).toMatchObject(ALONE)
       expect(of(1)!.state).toBe('working')
     })
+  })
+
+  it('one that isn\'t alive has no terminal, whatever the last scan\'s list has', async () => {
+    const list = await begun()
+    world.gone.add(1)
+    listed[0].state = 'working'
+    list.changed()
+    await soon()
+    expect(of(1)!.hasTerminal).toBe(false)
   })
 
   it('a `ps` that fails: nothing is known of one not judged yet, and one that is a person\'s stays so', async () => {

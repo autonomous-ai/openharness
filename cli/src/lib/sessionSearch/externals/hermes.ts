@@ -60,12 +60,12 @@ const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const MAX_PROFILES = 64
 
 /** Subcommands that serve other clients (the desktop app, a browser, a chat platform, an editor). */
-const SERVERS = new Set(['serve', 'dashboard', 'desktop', 'gui', 'gateway', 'acp'])
+export const SERVERS = new Set(['serve', 'dashboard', 'desktop', 'gui', 'gateway', 'acp'])
 /** Hermes's top-level flags that take a value (`hermes_cli/main.py`). */
 const VALUE_FLAGS = new Set(['-z', '--oneshot', '-m', '--model', '--provider', '-t', '--toolsets', '-r', '--resume', '-s', '--skills', '-p', '--profile'])
 /** `-c [name]`: a value only when one follows. */
 const OPTIONAL_VALUE_FLAGS = new Set(['-c', '--continue'])
-const SUBCOMMAND_FLAGS = new Set([...VALUE_FLAGS, ...OPTIONAL_VALUE_FLAGS])
+export const SUBCOMMAND_FLAGS = new Set([...VALUE_FLAGS, ...OPTIONAL_VALUE_FLAGS])
 
 export interface HermesHome {
   home: string

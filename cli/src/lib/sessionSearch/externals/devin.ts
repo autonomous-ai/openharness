@@ -38,8 +38,8 @@ export interface DevinOptions {
 }
 
 /** An editor's agent server: never stopped from here. */
-const SERVERS = new Set(['acp'])
-const VALUE_FLAGS = new Set(['-p', '--prompt', '-r', '--resume', '-m', '--model'])
+export const SERVERS = new Set(['acp'])
+export const VALUE_FLAGS = new Set(['-p', '--prompt', '-r', '--resume', '-m', '--model'])
 
 /**
  * One statement: the newest conversations that are neither hidden nor empty (nothing but the system

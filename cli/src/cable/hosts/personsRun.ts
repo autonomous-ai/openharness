@@ -1,47 +1,87 @@
 /**
- * Whether a person started an agent's run at its screen, for the engines that mark a script's run in nothing they write
- * (conversation.ts `either`): `pi -p` from a script in a terminal window has that terminal too. Told by its command line and by who
- * started it, in a list of processes that is read already. In doubt it is no person's.
+ * Whether a person is at an agent's process, for the engines that mark a script's run in nothing they write, or not always
+ * (conversation.ts `either`). A program with a person at its screen reads each key itself: its terminal is raw, and it is in front
+ * there. A script's run leaves its terminal as it is, with its words by a pipe too. Its command line and who started it are looked at
+ * as well, in a list of processes that is read already: what stands beside it at the screen may be raw. In doubt it is no person's.
  */
+import { execFile } from 'node:child_process'
 import type { ProcessEngine } from '../../engines/types.js'
 import { PROCESS_ENGINES } from '../../engines/types.js'
-import { engineProcessMatch } from '../../lib/processTable.js'
+import { psEnv } from '../../lib/childLocale.js'
+import { patientExec } from '../../lib/patientExec.js'
+import { ambiguousAgentProcess, engineProcessMatch } from '../../lib/processTable.js'
+import { SERVER_FLAGS as COPILOT_SERVES } from '../../lib/sessionSearch/externals/copilot.js'
+import { SERVERS as DEVIN_SERVES, VALUE_FLAGS as DEVIN_VALUES } from '../../lib/sessionSearch/externals/devin.js'
+import { SERVERS as HERMES_SERVES, SUBCOMMAND_FLAGS as HERMES_VALUES } from '../../lib/sessionSearch/externals/hermes.js'
+import { argvSubcommand, SERVERS as OPENCODE_SERVES, VALUE_FLAGS as OPENCODE_VALUES } from '../../lib/sessionSearch/externals/opencode.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { NO_FILE_OWNERS } from './museOpen.js'
+import { atScreen, NO_FILE_OWNERS } from './museOpen.js'
 import { parentChain } from './scannedApp.js'
 
-/** The words of a command line that make it a run for a script or another program, by each engine's own help. Hermes' `-p` is a
- *  profile, and `chat -q` stays open for a person. OpenClaw has none that is known. */
-const SCRIPTS: Partial<Record<ProcessEngine, readonly string[]>> = {
-  pi: ['-p', '--print', '--mode'],
-  cursor: ['-p', '--print'],
-  muse: ['exec', 'serve', 'acp'],
-  copilot: ['-p', '--prompt', '--headless', '--server', '--stdio', '--acp'],
-  devin: ['-p', '--print', 'acp'],
-  opencode: ['run', 'serve', 'web', 'acp'],
-  openclaw: [],
-  hermes: ['-z', '--oneshot', '-Q', '--quiet', '--format', 'acp'],
-  agy: ['-p', '--print', '--prompt'],
+type IsScripts = (line: string) => boolean
+/** With one of these flags. `ps` quotes nothing, so a word of its prompt may look like one: then it is in doubt. */
+const flag = (...flags: string[]): IsScripts => (line) => line.split(/\s+/).slice(1).some((word) => flags.some((one) =>
+  // `-fp` is `-f -p`, and `--print=…` is `--print`.
+  one.length === 2 ? /^-\w/.test(word) && word.includes(one[1]) : word.split('=')[0] === one))
+/** Run as one of these commands. */
+const command = (commands: Iterable<string>, valued: ReadonlySet<string> = new Set()): IsScripts => {
+  const all = new Set(commands)
+  return (line) => all.has(argvSubcommand(line, valued))
 }
-/** These write a name of their own over their command line, on macOS and Linux: nothing it was started with is left there. */
-const RENAMED: readonly ProcessEngine[] = ['pi', 'openclaw']
+
+/** What makes a run a script's or another program's, by each engine's own help. Hermes' `-p` is a profile, and its `chat -q` stays
+ *  open for a person. OpenClaw has none that is known. */
+const OPENCODE = [command([...OPENCODE_SERVES, 'run'], OPENCODE_VALUES)]
+const SCRIPTS: Partial<Record<ProcessEngine, readonly IsScripts[]>> = {
+  pi: [flag('-p', '--print', '--mode')],
+  cursor: [flag('-p', '--print'), command(['acp'])],
+  muse: [(line) => !atScreen({ args: line })],
+  copilot: [flag('-p', '--prompt', ...COPILOT_SERVES)],
+  devin: [flag('-p', '--print'), command(DEVIN_SERVES, DEVIN_VALUES)],
+  opencode: OPENCODE,
+  kilo: OPENCODE,
+  openclaw: [],
+  hermes: [flag('-z', '--oneshot', '-Q', '--quiet', '--format'), command(HERMES_SERVES, HERMES_VALUES)],
+  agy: [flag('-p', '--print', '--prompt')],
+}
+
+/** Whether [engine] is one of these. */
+export const isToldByProcess = (engine: ProcessEngine): boolean => Object.hasOwn(SCRIPTS, engine)
 
 const isA = (engine: ProcessEngine, row: RunningProcess): boolean => engineProcessMatch(row, engine, NO_FILE_OWNERS).score > 0
+const isAgent = (row: RunningProcess): boolean => PROCESS_ENGINES.some((one) => isA(one, row)) || ambiguousAgentProcess(row, NO_FILE_OWNERS)
 
-/** Undefined while [table] doesn't have its process. */
-export function isPersonsRun(engine: ProcessEngine, pid: number, table: ReadonlyMap<number, RunningProcess>): boolean | undefined {
-  const scripts = SCRIPTS[engine]
-  if (!scripts) return true
+/** False: a script or another agent started it. True: its terminal is to tell. Undefined: not known, as while [table] has it as the
+ *  shell it was before, or not at all, and where not all that is above it can be seen. */
+export function mayBePersons(engine: ProcessEngine, pid: number, table: ReadonlyMap<number, RunningProcess>): boolean | undefined {
   const [row, ...parents] = parentChain(pid, table)
-  if (!row) return undefined
-  // `ps` quotes nothing, so a word of its prompt may look like one of these too: then it is in doubt.
-  const words = row.args.trim().split(/\s+/)
-  if (row.other || !row.args.trim() || !isA(engine, row) || (words.length === 1 && RENAMED.includes(engine))) return false
-  // `-fp` is `-f -p`, and `--print=…` is `--print`.
-  const isOf = (word: string) => (script: string): boolean =>
-    /^-\w$/.test(script) ? /^-\w/.test(word) && word.includes(script[1]) : word.split('=')[0] === script
-  if (words.slice(1).some((word) => scripts.some(isOf(word)))) return false
+  if (!row || row.other || !isA(engine, row)) return undefined
+  if (SCRIPTS[engine]?.some((isScripts) => isScripts(row.args.trim()))) return false
   // What is right above it and of its kind is its own launcher; past a shell it is an agent that ran it.
   const above = parents.findIndex((parent) => !isA(engine, parent))
-  return above < 0 || !parents.slice(above).some((parent) => PROCESS_ENGINES.some((one) => isA(one, parent)))
+  if (above >= 0 && parents.slice(above).some(isAgent)) return false
+  // Under the first process of all it may be anybody's whose own parent went.
+  return row.ppid > 1 && parents.length > 0 && parents[parents.length - 1].ppid <= 1 ? true : undefined
+}
+
+const ASK_MS = 2_000
+const ASKS_MOST = 4
+/** Empty where it fails, or doesn't answer in time. */
+const ask = (program: string, args: readonly string[]): Promise<string> => new Promise((resolve) => {
+  patientExec(execFile)(program, [...args], { timeout: ASK_MS, env: psEnv() }, (error, stdout) => resolve(error ? '' : stdout))
+})
+
+/** Which of [terminals], by process, are in front at theirs while it is raw. One that doesn't answer is not. */
+export async function atTheirScreen(terminals: ReadonlyMap<number, string>, exec = ask): Promise<Set<number>> {
+  const ttys = [...new Set(terminals.values())].filter((tty) => /^\/dev\/(tty\w+|pts\/\d+)$/.test(tty)), raw = new Set<string>()
+  for (let at = 0; at < ttys.length; at += ASKS_MOST) {
+    await Promise.all(ttys.slice(at, at + ASKS_MOST).map(async (tty) => {
+      if (/(^|\s)-icanon\b/.test(await exec('stty', [process.platform === 'darwin' ? '-f' : '-F', tty, '-a']))) raw.add(tty)
+    }))
+  }
+  const pids = [...terminals].filter(([, tty]) => raw.has(tty)).map(([pid]) => pid)
+  if (!pids.length) return new Set()
+  // After its terminal: one that ended in between is not here, while the shell it left would have made its terminal raw.
+  const lines = (await exec('ps', ['-o', 'pid=,tty=,stat=', '-p', pids.join(',')])).split('\n').map((line) => line.trim().split(/\s+/))
+  return new Set(lines.flatMap(([pid, tty, stat]) => stat?.includes('+') && terminals.get(Number(pid)) === `/dev/${tty}` ? [Number(pid)] : []))
 }

@@ -52,7 +52,7 @@ export const museRecords = (home: string): string => join(home, 'runtime', 'muse
 export const isMuse = (row: RunningProcess): boolean => engineProcessMatch(row, 'muse', NO_FILE_OWNERS).score > 0
 
 /** Whether [row] is a Muse at a screen: its command, past its options and their values, is not one of NO_SCREEN. */
-function atScreen(row: RunningProcess & { nativeArgv?: readonly string[] }): boolean {
+export function atScreen(row: Pick<RunningProcess, 'args'> & { nativeArgv?: readonly string[] }): boolean {
   let value = false
   for (const word of (row.nativeArgv ?? row.args.trim().split(/\s+/)).slice(1)) {
     if (NO_SCREEN.has(word)) return false

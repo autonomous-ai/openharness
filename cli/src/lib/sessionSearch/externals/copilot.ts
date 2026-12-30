@@ -46,7 +46,7 @@ const MOVES = new Set(['user.message', 'assistant.message', 'assistant.turn_end'
 /** Event types that open or close a turn: a tail with none of them cannot say whether one runs. */
 const TURN_MARKS = new Set(['user.message', 'assistant.turn_start', 'assistant.turn_end', 'abort', 'session.shutdown'])
 /** Flags that make a Copilot a server for other programs rather than a person's terminal. */
-const SERVER_FLAGS = new Set(['--headless', '--server', '--stdio', '--acp'])
+export const SERVER_FLAGS = new Set(['--headless', '--server', '--stdio', '--acp'])
 
 const skip = (reason: CopilotSkip): CopilotRead => ({ kind: 'skip', reason })
 

@@ -49,9 +49,12 @@ export interface OutsideRow {
   since: string
   /** What it waits for. Never its words: for leave to run a command they are the command. */
   question?: { id: string; kind: (typeof KINDS)[number] }
-  /** A terminal holds its process, and nothing there shows a script or another agent that started it (cable/hosts/personsRun.ts):
-   *  where nothing else tells a person's words from a script's, this does. */
+  /** A terminal holds its process, and where nothing else tells a person's words from a script's, a person is at it
+   *  (cable/hosts/personsRun.ts). */
   hasTerminal: boolean
+  /** Of one where nothing else tells, ISO: from when the process that has the conversation now had it. What was written before is
+   *  nobody's that is known. */
+  from?: string
   /** When the dial last sent it a Clarify, ISO: the prompt at that time is not the person's. */
   clarifiedAt?: string
 }
@@ -80,16 +83,16 @@ function questionIn(value: unknown): OutsideRow['question'] {
 
 /** [value] with what a row may hold and nothing else, as it is written and as it is read. Null where any of it is wrong. */
 function rowIn(value: unknown): OutsideRow | null {
-  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, clarifiedAt } = (value ?? {}) as Record<string, unknown>
-  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), clarified = timeIn(clarifiedAt)
+  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, clarifiedAt } = (value ?? {}) as Record<string, unknown>
+  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), clarified = timeIn(clarifiedAt)
   if (typeof id !== 'string' || !ID.test(id) || !ours || typeof conversation !== 'string' || !PLAIN.test(conversation)) return null
   if (typeof name !== 'string' || typeof folder !== 'string' || typeof app !== 'string' || !stands || !at || typeof hasTerminal !== 'boolean') return null
   if ((path !== undefined && !isPlace(path)) || (store !== undefined && !isPlace(store)) || (path !== undefined && store !== undefined)) return null
-  if ((question !== undefined && !asked) || (clarifiedAt !== undefined && !clarified)) return null
+  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (clarifiedAt !== undefined && !clarified)) return null
   return {
     id, engine: ours, conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }),
     name: nameIn(name), folder: nameIn(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? ''), app: nameIn(app),
-    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(clarified && { clarifiedAt: clarified }),
+    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(clarified && { clarifiedAt: clarified }),
   }
 }
 

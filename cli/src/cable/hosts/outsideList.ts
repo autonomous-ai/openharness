@@ -4,6 +4,7 @@
  *
  * Whose a conversation is (conversation.ts) is asked for one at a time, as one answer may read many megabytes: when it is new, as
  * a turn of it begins, as another process or terminal has it, and ever more seldom while not enough of it is written.
+ * Where its process alone tells whether a person is at it (personsRun.ts), what is so of one process is so of no other.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -15,7 +16,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { conversations, type ConversationsDeps, type Verdict } from './conversation.js'
 import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
-import { isPersonsRun } from './personsRun.js'
+import { atTheirScreen, isToldByProcess, mayBePersons } from './personsRun.js'
 import type { HostEntry } from './registry.js'
 import type { HostAgent } from './types.js'
 
@@ -33,6 +34,8 @@ const HANGS_MS = 10_000
 const HANGING_MOST = 2
 
 const STATES: Record<HostAgent['state'], OutsideRow['state']> = { working: 'working', idle: 'idle', done: 'idle', 'needs-you': 'asking', error: 'failed' }
+/** Who is told of first where there are too many. */
+const RANKS: Record<OutsideRow['state'], number> = { asking: 0, working: 1, idle: 2, failed: 2, stopped: 3 }
 
 export interface OutsideListDeps {
   folder: string
@@ -63,10 +66,18 @@ interface Held {
   path?: string
   folder?: string
   pid?: number
-  /** Whether a terminal holds that process, and whether a person started it: once a process, as its command line and its parents
-   *  change. Undefined until a scan saw it. */
-  hasTty: boolean
+  /** Of that process. Its terminal, null for none; and whether a person is at it, which once it is known stays so. Undefined: not
+   *  known. */
+  tty?: string | null
   isPersons?: boolean
+  /** By which another on the same number is told from it, and when it started, where a scan saw it. */
+  generation?: string
+  startedAt?: number
+  /** When it was first seen to have this conversation, and until when others had it. */
+  seenBy: number
+  after: number
+  /** How many processes had it: an answer that was asked for an earlier one is none for this. */
+  nth: number
   /** Whether the dial's list has it now, and how often it came on it: its prompts are counted anew each time. */
   isListed: boolean
   times: number
@@ -89,7 +100,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const whose = conversations(deps.conversations), held = new Map<string, Held>(), clarifies = new Map<string, string>()
   /** A question's id is of this run: after another start its prompts are counted from the first. */
   const run = randomUUID()
-  let looking: NodeJS.Timeout | undefined, asking: NodeJS.Timeout | undefined, homes = ''
+  let looking: NodeJS.Timeout | undefined, asking: NodeJS.Timeout | undefined, holding: NodeJS.Timeout | undefined, homes = ''
   let isScanned = false, isOver = false, isReadingTtys = false, hasFailed = false
   /** The one the others wait for, and how many have not answered. */
   let current: Held | undefined, hanging = 0
@@ -99,9 +110,9 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const seen = openOutsideFile({ folder: deps.folder, changed: () => {} }), before = seen.rows() ?? []
   seen.close()
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
-  for (const { path, store, clarifiedAt, ...row } of before) {
+  for (const { path, store, clarifiedAt, from, ...row } of before) {
     held.set(row.id, {
-      row, path, hasTty: false, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
+      row, path, seenBy: 0, after: from ? Date.parse(from) : 0, nth: 0, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
       verdict: { told: { folder: row.folder, path, store } }, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     })
     if (clarifiedAt) clarifies.set(row.id, clarifiedAt)
@@ -109,6 +120,14 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
 
   const drop = (id: string): void => { held.delete(id); clarifies.delete(id) }
   const due = (one: Held): void => { one.dueAt = Date.now(); one.wait = AGAIN_MS }
+  /** Another process has [one] now, and others had it until [after]: nothing that was known of those holds for it. */
+  function takeUp(one: Held, after: number): void {
+    const told = one.verdict?.told
+    if (told && isToldByProcess(one.row.engine)) one.verdict = { ...one.verdict, told: { folder: told.folder } }
+    one.row.hasTerminal = false
+    Object.assign(one, { tty: undefined, isPersons: undefined, generation: undefined, startedAt: undefined, seenBy: Date.now(), after: Math.max(one.after, after), nth: one.nth + 1 })
+    due(one)
+  }
 
   function see(agent: HostAgent, engine: ProcessEngine, conversation: string, now: number): void {
     const id = observedAgentId(engine, conversation), state = agent.ended ? 'stopped' : STATES[agent.state]
@@ -117,15 +136,19 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one && agent.ended) return
     one ??= {
       row: { id, engine, conversation, name: '', folder: '', app: '', state, since: iso(agent.lastActivityAt), hasTerminal: false },
-      hasTty: false, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
+      seenBy: now, after: 0, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
+    // A source may name no process for a while; one that is listed anew has none but the one it names.
+    const pid = agent.callerPid ?? (one.isListed ? one.pid : undefined), isSame = pid === one.pid
+    // Back after it was over, in the same process too: who had it meanwhile nobody saw.
+    const isBack = !one.isListed && one.row.state === 'stopped'
+    if (!one.times || !isSame || isBack) takeUp(one, !one.times ? 0 : isSame ? now : one.activeAt)
     if (!one.isListed) one.times++
-    const path = deps.observed.transcriptOf(id) ?? one.path, folder = agent.cwd ?? one.folder, pid = agent.callerPid ?? one.pid
-    if (!one.isListed || path !== one.path || folder !== one.folder || pid !== one.pid || (state === 'working' && one.row.state !== 'working')) due(one)
+    const path = deps.observed.transcriptOf(id) ?? one.path, folder = agent.cwd ?? one.folder
+    if (!one.isListed || path !== one.path || folder !== one.folder || (state === 'working' && one.row.state !== 'working')) due(one)
     const waits = state === 'asking' ? deps.observed.waitsFor(id) : undefined
     stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
-    if (pid !== one.pid) Object.assign(one, { hasTty: false, isPersons: undefined })
     Object.assign(one, { path, folder, pid, isListed: true, isResting: agent.resting === true, activeAt: agent.lastActivityAt })
     Object.assign(one.row, { name: agent.name, app: agent.app === UNKNOWN_APP ? agentPlaceName(agent) : hostDisplayName(agent.app) })
   }
@@ -148,7 +171,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     // That list holds fifty, and forgets the one that rested longest (observed.ts evict): this one is there while its process is.
     const rests = one.row.state === 'idle' || one.row.state === 'failed'
     if (rests && one.pid !== undefined && !pids.has(one.pid) && processAlive(one.pid)) return
-    stands(one, 'stopped', now)
+    // One of before our start may have ended long ago, and others had it since: it is over from when it was last known to stand so.
+    stands(one, 'stopped', now, undefined, one.times ? now : Date.parse(one.row.since))
   }
 
   function look(): void {
@@ -188,15 +212,15 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const { verdict, row } = one
     if (!verdict?.told || (verdict.again && now - one.seenAt < HEAD_WAIT_MS)) return null
     const { folder, path, store } = verdict.told, clarifiedAt = clarifies.get(row.id)
-    return { ...row, folder, ...(path && { path }), ...(store && { store }), hasTerminal: row.hasTerminal && row.state !== 'stopped', ...(clarifiedAt && { clarifiedAt }) }
+    return { ...row, folder, ...(path && { path }), ...(store && { store }), hasTerminal: row.hasTerminal && row.state !== 'stopped',
+      ...(isToldByProcess(row.engine) && { from: iso(Math.max(one.after, one.startedAt ?? one.seenBy)) }), ...(clarifiedAt && { clarifiedAt }) }
   }
 
   function tell(): void {
     const now = Date.now()
     let told = [...held.values()].flatMap((one) => { const row = rowOf(one, now); return row ? [{ one, row }] : [] })
     if (told.length > ROWS_MOST) {
-      const rank = ({ row }: { row: OutsideRow }): number => row.state === 'asking' ? 0 : row.state === 'working' ? 1 : 2
-      const kept = new Set([...told].sort((a, b) => rank(a) - rank(b) || b.one.activeAt - a.one.activeAt).slice(0, ROWS_MOST))
+      const kept = new Set([...told].sort((a, b) => RANKS[a.row.state] - RANKS[b.row.state] || b.one.activeAt - a.one.activeAt).slice(0, ROWS_MOST))
       // One that is over comes back by nothing but a hook, which tells of it anew.
       for (const { one, row } of told.filter((each) => !kept.has(each))) if (!one.isListed) drop(row.id)
       told = told.filter((each) => kept.has(each))
@@ -206,25 +230,39 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
 
   function askNext(): void {
     clearTimeout(asking)
-    if (isOver || current || hanging >= HANGING_MOST) return
+    if (isOver || current) return
+    if (hanging >= HANGING_MOST) { asking = passOver(); return }
     let next: Held | undefined
     for (const one of held.values()) if (!one.isAsked && one.dueAt < (next?.dueAt ?? Infinity)) next = one
     if (next) { const one = next; asking = setTimeout(() => void ask(one), Math.max(0, one.dueAt - Date.now())) }
   }
 
+  /** Those that are never asked for while two hang: told of by their state alone, each as long after it came as those two. */
+  function passOver(): NodeJS.Timeout | undefined {
+    const waiting = [...held.values()].filter(({ verdict }) => !verdict), first = Math.min(...waiting.map(({ seenAt }) => seenAt))
+    if (!waiting.length) return undefined
+    return setTimeout(() => {
+      for (const one of waiting) if (Date.now() - one.seenAt >= HANGS_MS) one.verdict ??= alone(one)
+      tell()
+      askNext()
+    }, Math.max(0, first + HANGS_MS - Date.now()))
+  }
+
+  const alone = ({ folder }: Held): Verdict => ({ told: { folder: folder ?? '' }, again: true })
+
   async function ask(one: Held): Promise<void> {
+    const { nth } = one
     current = one
     one.isAsked = true
     one.dueAt = Infinity
     hanging++
-    const others = setTimeout(() => {
-      one.verdict ??= { told: { folder: one.folder ?? '' }, again: true }
-      goOn(one)
-    }, HANGS_MS)
+    const others = setTimeout(() => { one.verdict ??= alone(one); goOn(one) }, HANGS_MS)
+    holding = others
     const verdict = await verdictOf(one)
     clearTimeout(others)
     hanging--
     one.isAsked = false
+    if (one.nth !== nth) { goOn(one); return }
     one.verdict = verdict
     const { row: { id, state }, seenAt, wait } = one, now = Date.now()
     // Unless something changed since it was asked for, and it is asked for again at once.
@@ -254,21 +292,39 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       return await whose({ engine, session: conversation, path, folder, hasTerminal: one.row.hasTerminal })
     } catch (error) {
       deps.log(`[device] outside list · whose · ${errorKind(error)}`)
-      return { told: { folder: folder ?? '' }, again: true }
+      return alone(one)
     }
   }
 
-  /** Whether a person is at each of [all], by its terminal, its command line and its parents. Returned are those where that changed. */
+  /** What the last scan's list of processes and their terminals say of each of [all] now. Returned are those of which it changed whether
+   *  they have a terminal, or one with a person at it where that is to tell. */
   async function lookAt(all: readonly Held[]): Promise<Held[]> {
-    const rows = await deps.processes()?.catch(() => null), ttys = await processTtys(all.map(({ pid }) => pid!))
-    const table = new Map(rows?.map((row) => [row.pid, row]))
-    return all.filter((one) => {
-      const { row, pid } = one, had = row.hasTerminal, tty = ttys.get(pid!)
-      // One that `ps` didn't tell of keeps what is known of it.
-      if (tty !== undefined) one.hasTty = tty !== null
-      one.isPersons ??= isPersonsRun(row.engine, pid!, table)
-      row.hasTerminal = one.hasTty && one.isPersons === true
-      return row.hasTerminal !== had
+    const rows = await deps.processes()?.catch(() => null), table = new Map(rows?.map((row) => [row.pid, row]))
+    const unread = all.filter(({ pid }) => table.get(pid!)?.tty === undefined).map(({ pid }) => pid!)
+    const ttys = unread.length ? await processTtys(unread) : new Map<number, string | null>()
+    const had = all.map(({ row }) => row.hasTerminal), nths = new Map<Held, number>(), toLookAt = new Map<number, string>()
+    for (const one of all) {
+      const pid = one.pid!, row = table.get(pid)
+      if (one.generation && row?.generation && row.generation !== one.generation) takeUp(one, one.activeAt)
+      one.generation = row?.generation ?? one.generation
+      // One that `ps` says nothing of keeps what is known of it.
+      const tty = row?.tty === undefined ? ttys.get(pid) : row.tty && `/dev/${row.tty}`
+      if (!processAlive(pid)) one.tty = null
+      else if (tty !== undefined) one.tty = tty
+      nths.set(one, one.nth)
+      if (!isToldByProcess(one.row.engine) || one.isPersons !== undefined) continue
+      const mayBe = mayBePersons(one.row.engine, pid, table)
+      if (mayBe !== undefined) one.startedAt = row?.started
+      if (mayBe === false) one.isPersons = false
+      if (mayBe && one.tty) toLookAt.set(pid, one.tty)
+    }
+    const there = toLookAt.size ? await atTheirScreen(toLookAt) : new Set<number>()
+    return all.filter((one, n) => {
+      // Another process has it since.
+      if (one.nth !== nths.get(one)) return false
+      if (there.has(one.pid!)) one.isPersons = true
+      one.row.hasTerminal = !!one.tty && (one.isPersons === true || !isToldByProcess(one.row.engine))
+      return one.row.hasTerminal !== had[n]
     })
   }
 
@@ -303,6 +359,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       isOver = true
       clearTimeout(looking)
       clearTimeout(asking)
+      clearTimeout(holding)
       await keeper.close()
     },
   }

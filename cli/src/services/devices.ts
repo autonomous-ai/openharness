@@ -6298,6 +6298,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
         if (event.event === 'turn-start' || event.event === 'turn-stop') part.call('orca', () => orcaTurned(observed, hooked))
         if (event.event === 'turn-start') {
+          if (source === 'clarify') part.call('outside', () => outsideList?.clarified(hooked))
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
           const byPerson = source === 'person' || source === 'dial'
