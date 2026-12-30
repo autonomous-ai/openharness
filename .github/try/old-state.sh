@@ -48,6 +48,9 @@ osascript -e 'tell application "System Events" to tell (first process whose bund
 resizer=$!; for _ in $(seq 10); do kill -0 "$resizer" 2>/dev/null || break; sleep 1; done
 if kill -0 "$resizer" 2>/dev/null; then kill "$resizer"; echo "note  resize did not answer"; elif wait "$resizer"; then echo "ok    resized"; else echo "note  resize refused"; fi
 sleep 3; picture "$version-resized"
+# Which graphics the app drew with: the Mac's display device and what the app's own process logged about its renderer.
+system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|Metal|Vendor' | sed 's/^ */gpu   /'
+log show --last 3m --style compact --predicate 'process == "Tim"' 2>/dev/null | grep -i -E 'impeller|metal|skia|gpu|paravirtual' | head -15 | sed 's/^/log   /'
 keys >"$out/../keys.after"; files >"$out/../files.after"
 gone="$(comm -23 <(cut -d' ' -f1 "$out/../keys.before") <(cut -d' ' -f1 "$out/../keys.after"))"; [ -z "$gone" ]; say $? "no saved value is gone $gone"
 echo "values written anew: $(comm -13 "$out/../keys.before" "$out/../keys.after" | cut -d' ' -f1 | tr '\n' ' ')"
