@@ -6,6 +6,8 @@
  *   1 then 0, and every `apps` frame carries the `seq` after the frame before it.
  * - A Pro that says `clock` is sent the computer's time after its welcome: its rest screen shows it.
  * - `app.pick` turns the ring to that app and brings it.
+ * - A Pro that says `appFilter: 'all'` holds every agent of every app by its library and filters them itself: a new one is
+ *   told of at once, and nothing it does turns the page of a round dial beside it or brings an app forward.
  * - With a window open, the Pro on an app's ring is still sent the window's `swarms`; a round dial beside it gets none.
  * - On tmux's page, two agents whose tmux clients are in two apps: the Pro's swipes, each an `agent.open`, stay on that
  *   page (docs/plans/2026-11-30-pro-app-swipe-design.md, §§ 1-3). The sessions are on the daemon's private tmux server,
@@ -208,6 +210,57 @@ describe('the Harness Pro\'s apps', () => {
     expect(Number.isInteger(clock.epochS)).toBe(true)
     expect(Math.abs((clock.epochS as number) - Date.now() / 1000)).toBeLessThanOrEqual(5)
     await until('the clock in the daemon\'s log', () => d.log().includes('cable: clock · session'), 30_000, 50)
+  })
+
+  it('a Pro that holds every app has each agent in its library with its app, a new one at once, and turns nobody\'s page', async () => {
+    const { d, desk } = await fresh()
+    const round = await plugged(desk, FILTER, 'E2E-R', 'e2:e0:00:00:00:0b'), pro = await plugged(desk, { ...PRO, appFilter: 'all' })
+    let request = 0
+    /** Its whole library, page by page, as it sweeps it: who is in which app, and how they stand. */
+    const library = async (): Promise<Record<string, unknown>> => {
+      const rows: DialMessage[] = []
+      for (let total = 1; rows.length < total;) {
+        const since = pro.messages.length, asked = ++request
+        pro.send({ t: 'player.library.get', offset: rows.length, request: asked })
+        const page = await pro.next((m) => m.t === 'player.library' && m.request === asked, 30_000, 'a page of the library', since)
+        total = page.total as number
+        rows.push(...page.rows as DialMessage[])
+        if (!total) break
+      }
+      return Object.fromEntries(rows.map((row) => [row.id, `${row.app ?? 'Tim'} ${row.status}`]))
+    }
+    const line = (want: string[]): Promise<unknown> => until(`the line ${want.join()}`, () => {
+      const apps = appsFrames(pro).at(-1)
+      return apps && same(apps.apps.map(({ name, count }) => `${name} ${count}`), want) ? apps : null
+    }, 45_000, 100)
+    expect(features(pro)).not.toContain('apps.switch')
+
+    const g1 = await startFirst(d, round, 'ghostty', 'a1', GHOSTTY)
+    // One app alone is no choice.
+    await until('its agent in the library', async () => same(await library(), { [g1.id]: 'ghostty idle' }), 45_000, 300)
+    await line([])
+    const v1 = await startOutside(d, 'a3', VSCODE)
+    await line(['Ghostty 1', 'VS Code 1'])
+    const g2 = await startOutside(d, 'a2', GHOSTTY)
+    await line(['Ghostty 2', 'VS Code 1'])
+    await until('all three in the library', async () => same(await library(), { [g1.id]: 'ghostty idle', [v1.id]: 'vscode idle', [g2.id]: 'ghostty idle' }), 45_000, 300)
+
+    // It works, as the Pro hears of everybody's work, whatever is on its glass.
+    const since = pro.messages.length, told = appsFrames(pro).length
+    v1.type('!until every-app')
+    await pro.next((m) => m.t === 'turn.started' && m.agentId === v1.id, 45_000, 'its turn', since)
+    await until('it at work in the library', async () => (await library())[v1.id] === 'vscode working', 45_000, 300)
+    writeFileSync(join(d.engineConfig.root, 'every-app.release'), '')
+    await pro.next((m) => m.t === 'turn.done' && m.agentId === v1.id, 45_000, 'its end', since)
+
+    // An older habit of a Pro. The round dial stays on Ghostty, and no app comes forward.
+    await shows(round, 'ghostty', [g1, g2])
+    const before = round.messages.length
+    pro.send({ t: 'app.pick', app: 'vscode' })
+    await settleWindowPassed(round, Date.now())
+    expect(appsFrames(round, before).filter(({ shown }) => shown !== 'ghostty')).toEqual([])
+    expect(d.opens()).toEqual([])
+    expect(appsFrames(pro).length, 'told of the line for a turn').toBe(told)
   })
 
   it('app.pick from a Pro turns its ring to VS Code and brings VS Code', async () => {

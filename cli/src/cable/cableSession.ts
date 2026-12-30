@@ -37,7 +37,7 @@ import { MAX_PACKS, type PetStore } from './pets/store.js'
 import type { PetDialState } from './pets/sync.js'
 import { SerialLink, findDialPort, serialPortName } from './serial.js'
 import { PortAccessError } from './portAccess.js'
-import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
+import { EVERY_APP_PAGE_SIZE, PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { CHIEF, isLetter, type ChiefDesk, type ChiefPro } from './chiefPro.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
@@ -610,8 +610,9 @@ export interface CableHost {
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
    *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862).
-   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). */
-  listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). `everyApp`: the
+   *  rows as for a dial without an app filter, and `apps` what a Pro filters by itself, Tim and all others. */
+  listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean; everyApp?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
    *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
   pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
@@ -631,7 +632,7 @@ export interface CableHost {
   /** `activityText` plus the timer and the assistant's latest paragraph. Preferred when present. */
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
   /** Every session the library can page through, in the order to show them. Absent: no library. */
-  playerLibrary?(): Promise<PlayerSession[]>
+  playerLibrary?(opts?: { everyApp?: boolean }): Promise<PlayerSession[]>
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
@@ -1111,6 +1112,9 @@ export class CableSession {
   /** `appFilter: 'v1'` (the round dial, spec 2026-11-14-dial-app-filter): with no window, or a window and the app in
    *  front, it holds one app's ring, is sent `apps` and picks with `app.pick`. Any other device gets the single ring. */
   private appFilter = false
+  /** `appFilter: 'all'` (the Harness Pro, live-talk.md): it holds every agent of every app, by its library, and filters
+   *  them itself. Nothing it does turns the app the other dials show. */
+  private everyApp = false
   /** `questionTier: 'v1'` (the round dial): it files a `question` sent with `tier: 'list'` as a silent row. A question it
    *  was told and no longer holds goes back on it that way, since a ring at every change of the window's list was a beep
    *  for nothing new (2026-11-18); a round dial that does not say it would beep, so it is sent nothing (giveQuestion). */
@@ -1242,7 +1246,7 @@ export class CableSession {
   }
 
   private resetCapabilities(): void {
-    this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
+    this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = this.everyApp = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
     this.endChief()
@@ -2138,6 +2142,7 @@ export class CableSession {
         this.statsTurn = str('stats') === 'turn-v1'
         this.playerCapable = str('player') === 'library-v1'
         this.appFilter = str('appFilter') === 'v1'
+        this.everyApp = str('appFilter') === 'all'
         this.questionTier = str('questionTier') === 'v1'
         this.questionLong = str('questionLong') === 'v1'
         this.appCards = str('appCards') === 'v1'
@@ -4326,17 +4331,17 @@ export class CableSession {
   async syncPlayerLibrary(force = false): Promise<void> {
     return this.listQueued('player.library', force, async (forced) => {
       if (!this.playerCapable || !this.host.playerLibrary) return
-      const offset = this.playerOffset, request = this.playerRequest
-      const sessions = (await this.host.playerLibrary()).map((row) => {
+      const offset = this.playerOffset, request = this.playerRequest, size = this.everyApp ? EVERY_APP_PAGE_SIZE : PLAYER_PAGE_SIZE
+      const sessions = (await this.host.playerLibrary(this.everyApp ? { everyApp: true } : undefined)).map((row) => {
         const live = this.liveTurns.get(row.id)
         return live ? { ...row, status: live } : row
       })
       // The device has asked for another page while this one was being read; its reply is the one that counts.
       if (request !== this.playerRequest || this.listsWait()) return
-      const page = playerPage(sessions, offset)
+      const page = playerPage(sessions, offset, undefined, size)
       const machines = new Set(sessions.map((row) => row.machineId)).size
       // The age advances on the device, so an unchanged page is refreshed at most every 10 s.
-      const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + PLAYER_PAGE_SIZE)])
+      const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + size)])
       if (!forced && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
         this.playerOffset = page.offset
@@ -4351,7 +4356,7 @@ export class CableSession {
    *  tab's apps (#5087): the Max's Apps page draws that row as its first card, the Harness card on the window's tab
    *  (`pod_apps_cards`); the Pro's Pets build their Harness card from the tabs and skip the row. */
   private async agentSnapshot() {
-    const opts = this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
+    const opts = this.everyApp ? { everyApp: true } : this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
     return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(opts) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
@@ -4399,7 +4404,7 @@ export class CableSession {
     // that says appCards is sent `working` and pushed on its change: any other dial's frames and their cadence stay byte
     // for byte as they were (PM 2026-11-20).
     const cards = this.appCards
-    const appsKey = apps ? `${apps.shown}|${apps.apps.map((a) => `${a.id}:${a.count}:${a.waiting}${cards ? `:${a.working}` : ''}`).join('|')}` : ''
+    const appsKey = apps ? `${apps.shown}|${apps.who ?? ''}|${apps.apps.map((a) => `${a.id}:${a.count}:${a.waiting}${cards ? `:${a.working}` : ''}`).join('|')}` : ''
     const sendRing = ring && (force || key !== this.lastAgentsKey)
     const sendApps = apps !== undefined && (force || appsKey !== this.lastAppsKey)
     if (!sendRing && !sendApps) return

@@ -40,6 +40,9 @@ Nine keys on a dark board, three by three, as on a switchboard; more agents are 
   and green again where it still has something.
 - A long name has two rows and ends with the key, without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
+- **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
+  keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
+  what runs in other apps elsewhere this computer does not know. An app without an agent is not there, and with one app alone there is All and nothing else.
 
 No picture of a key is in the firmware. Each is worked out from its shape, the light from above and the lamp behind it, once after a start, in slices between two pictures, and kept in
 5 MB of PSRAM with the figures (`main/pod/pod_key.c`). For those five seconds, and where there is no room for one, it is flat. LIVE is never half made.
