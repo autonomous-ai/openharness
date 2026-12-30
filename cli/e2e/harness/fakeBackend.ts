@@ -790,6 +790,12 @@ export class FakeBackend {
     /** In how many blocks of 10 ms each numbered word is, and in which stretch. */
     const heard: Array<{ word: number; blocks: number; part: number }> = []
     let rest = Buffer.alloc(0)
+    /** A block of [pcm] has the number of a word, where blocks begin as they do in `reads`. */
+    const hasWord = (pcm: Buffer): boolean => {
+      const all = Buffer.concat([rest, pcm])
+      for (let at = 0; at + 320 <= all.length; at += 320) for (let i = 0; i < 16; i++) if (all.readInt16LE(at + i * 2) & 1) return true
+      return false
+    }
     const reads = (pcm: Buffer): void => {
       if (this.numbered.length === 1) return
       rest = Buffer.concat([rest, pcm])
@@ -809,8 +815,9 @@ export class FakeBackend {
     ws.on('message', (raw, binary) => {
       if (binary) {
         const pcm = raw as Buffer, ms = pcm.length / 32
-        let isLoud = false
-        for (let i = 0; i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
+        // Of somebody whose words are numbered it is their words that it hears, and no hum: how loud that is says nothing.
+        let isLoud = this.numbered.length > 1 && hasWord(pcm)
+        for (let i = 0; this.numbered.length === 1 && i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
           if (!isSounding) { said[++part] = (this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true

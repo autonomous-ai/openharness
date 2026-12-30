@@ -102,6 +102,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     story.brings.push({ when: 'The page is ready', open: { kind: 'ship', topic: 'Page', question: 'The page: put it up?', options: ['Yes, put it up', 'No, wait'], spoken: 'The page is ready. Put it up?' } })
     await world.says(docs, 'The page is ready. Put it up?')
     await until('it to wait', () => world.decisions().some(({ topic, how }) => topic === 'Page' && !how) || null, 45_000, 50)
+    await until('its row to be on the Pro', () => pro.frames.findLast(({ m }) => m.t === 'chief.list')?.m.total === 1 || null, 10_000, 20)
+    await sleep(500)
     const had = world.allGiven(docs).length
     await begins()
     await until('Chief to have asked', () => pro.heard.some(({ text, ended }) => /Put it up/.test(text) && ended) || null, 20_000, 20)

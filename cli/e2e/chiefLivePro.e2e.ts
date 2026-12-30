@@ -58,7 +58,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   const hears = async (agent: string, n: number): Promise<Clip> => {
     await until('it to speak', () => pro.screen.light === 'speaks' || pro.heard.length > n || null, 40_000, 5)
     expect(pro.screen.line, 'said on the line of another').toBe(agent)
-    return await until('it to have said that', () => pro.heard[n] ?? null, 30_000, 5)
+    // What it tells while it works on it comes first, and its answer behind that.
+    return await until('it to have said that', () => pro.heard.slice(n).find(({ text }) => !/^considering: /.test(text)) ?? null, 30_000, 5)
   }
   const presses = async (agent: string): Promise<Clip> => {
     const n = pro.heard.length
@@ -203,7 +204,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   it('others talk beside the Pro once the line is open by itself: nobody gets that, nobody answers, and the line is over as if nothing had been said', async () => {
     failure()
     await picksUp(harbor)
-    const n = pro.heard.length
+    const n = pro.heard.length, answers = (): number => pro.heard.slice(n).filter(({ text }) => !/^considering: /.test(text)).length
     await says(harbor, 'Paint the boat white.')
     await hears(harbor, n)
     await until('its microphone to be open', () => isOn(harbor) || null, 3_000, 5)
@@ -216,7 +217,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     console.log(`with others beside it: over ${Date.now() - at} ms after its answer`)
     expect(Date.now() - at, 'the room gave it more time').toBeLessThan(LINE_MS + 5_000)
     await sleep(2_000)
-    expect([world.allGiven(harbor).length, pro.heard.length]).toEqual([had, n + 1])
+    expect([world.allGiven(harbor).length, answers()]).toEqual([had, 1])
   }, 120_000)
 
   it('a press on the one that speaks stops it, and they talk; and what the agent writes into their words is said behind them', async () => {

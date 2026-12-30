@@ -18,7 +18,7 @@ export const quoted = (batch: string): Quoted[] =>
   batch.split(/^=== /m).slice(1).flatMap((part) => messagesIn(part).map((message) => ({ agent: part.slice(0, part.indexOf(' · ')), ...message })))
 
 /** The fake engine answers what it is given with it, `answer 3: …`: no question of its own, whatever words are in it. */
-const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
+const isEcho = (text: string): boolean => /^(?:answer \d+|considering): /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; /** What it is about, written once it is open. */ about?: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
@@ -91,8 +91,8 @@ export class StoryMind {
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
-    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', kind = 'other' } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, kind, spoken, topic, facts })]
+    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', kind = 'other', isPrivate = false } = it.open as typeof it.open & { isPrivate?: boolean }
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, kind, spoken, topic, facts, isPrivate })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
