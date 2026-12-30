@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,8 +8,9 @@ import { Files, LOOK_MS, type FileNews, type FilesDeps } from './files.js'
 
 /** What is asked of a conversation's file from its opening to its closing, as it was done, with how much a read asked for. A
  *  test that steps between two of them has [then] act once the one numbered [at] is done, 0 for the opening and -1 for
- *  what comes before it. [looks]: how often its size was asked for by its name. */
-interface Asked { calls: string[]; longest: number; looks?: number; at?: number; then?: () => void }
+ *  what comes before it. [looks]: how often its size was asked for by its name;
+ *  [tries]: how often it was to be opened. */
+interface Asked { calls: string[]; longest: number; looks?: number; tries?: number; at?: number; then?: () => void }
 const asked = vi.hoisted(() => new Map<string, Asked>())
 vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
   const own = await original<typeof import('../../../engines/kit/transcriptOpen.js')>()
@@ -21,6 +22,7 @@ vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
   return { ...own, transcriptStat, openTranscript: async (path: string): Promise<FileHandle> => {
     const one = asked.get(path)
     if (!one) return own.openTranscript(path)
+    one.tries = (one.tries ?? 0) + 1
     const isAt = (at: number): void => {
       if (one.at !== at) return
       one.at = undefined
@@ -561,6 +563,49 @@ describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file th
   })
 })
 
+/** Only to be written to: its size is told, and no one opens it. Windows has no such mode, nor has root. */
+const canShut = process.platform !== 'win32' && process.getuid?.() !== 0
+
+describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file that is %s and cannot be opened', (_, how) => {
+  it.each(['untold', 'work', 'rest'] as const)('is tried once a look, a write and an ask, and told whole when it can be, its agent %s', async (stands) => {
+    files = open(how)
+    const other = join(folder, 'other'), one: Asked = { calls: [], longest: 0, tries: 0 }
+    writeFileSync(path, line('one'))
+    writeFileSync(other, '')
+    await follow()
+    await files.follow({ key: 'b', engine: 'claude', path: other })
+    files.standsAt(KEY, stands)
+    let marks = 0
+    /** Long enough for some more tries: lines of another file come and are told. */
+    const isTriedStill = async (count: number): Promise<void> => {
+      await until(() => expect(one.tries).toBe(count))
+      for (const end = marks + 6; marks < end;) {
+        appendFileSync(other, line(`mark ${++marks}`))
+        await until(() => expect(words().at(-1)).toBe(`mark ${marks}`))
+      }
+      expect(one.tries).toBe(count)
+    }
+    const isUnlooked = stands === 'rest' && 'isDeaf' in how
+    asked.set(path, one)
+    chmodSync(path, 0o200)
+    appendFileSync(path, line('two'))
+    if (isUnlooked) look()
+    await until(() => expect(one.tries).toBeGreaterThan(0))
+    // Heard of, it is tried by the follower; the look finds it as it is, and tries it once.
+    look()
+    await until(() => expect(one.tries).toBe(2))
+    await isTriedStill(2)
+    await files.readNow(KEY)
+    await isTriedStill(3)
+    appendFileSync(path, line('three'))
+    if (isUnlooked) look()
+    await isTriedStill(4)
+    chmodSync(path, 0o600)
+    look()
+    await until(() => expect(wordsOf(told.filter(({ key }) => key === KEY).map((news) => news.line))).toEqual(['one', 'two', 'three']))
+  }, 30_000)
+})
+
 it('gathers nothing for a file that could not be read yet: Cursor\'s, at work, as it is written anew', async () => {
   files = open()
   const steps = lines('step', 9), one: Asked = { calls: [], longest: 0 }
@@ -603,9 +648,8 @@ describe('files looked at by their size', () => {
     await until(() => expect(words().at(-1)).toBe('to the untold'))
     files.standsAt('rest', 'rest')
     files.standsAt('work', 'work')
-    // The one that was to come as it came to rest.
-    await until(() => expect(timer()).toBeDefined())
-    await until(() => expect(work.one.looks).toBeGreaterThanOrEqual(2))
+    // Past the look that was to come as it came to rest, a second after at most.
+    await until(() => expect(work.one.looks).toBeGreaterThanOrEqual(3))
     const before = [rest, work, untold, quiet].map(({ one }) => one.looks!)
     await until(() => expect(work.one.looks! - before[1]).toBeGreaterThanOrEqual(3))
     // Four times a second for one that was written to within 10 s and may be at work for all that is known.
@@ -624,14 +668,24 @@ describe('files looked at by their size', () => {
     expect(said()).toEqual([])
   })
 
+  it.skipIf(!canShut)('are looked at from the first on, also one that could not be opened then', async () => {
+    writeFileSync(path, line('one'))
+    chmodSync(path, 0o200)
+    await follow()
+    chmodSync(path, 0o600)
+    await untilTold(['one'])
+  })
+
   it('are looked at 64 at a time, each in its turn', async () => {
     const all: Array<{ one: Asked }> = []
-    for (let n = 0; n < 150; n++) all.push(await make(`many ${n}`))
-    const own = files as unknown as { tick(): void; lookAt(): Promise<void> }, looked = vi.spyOn(own, 'lookAt'), tick = own.tick.bind(files), each: number[] = []
-    own.tick = () => { const before = looked.mock.calls.length; tick(); each.push(looked.mock.calls.length - before) }
+    for (let n = 0; n < 300; n++) all.push(await make(`many ${n}`))
+    const own = files as unknown as { tick(): void; lookAt(): Promise<void> }, looked = vi.spyOn(own, 'lookAt'), tick = own.tick.bind(files), each: Array<{ at: number; looks: number }> = []
+    own.tick = () => { const at = performance.now(), before = looked.mock.calls.length; tick(); each.push({ at, looks: looked.mock.calls.length - before }) }
     const before = all.map(({ one }) => one.looks!)
     await until(() => { for (const [i, { one }] of all.entries()) expect(one.looks! - before[i]).toBeGreaterThanOrEqual(3) })
-    expect(Math.max(...each)).toBe(64)
+    expect(Math.max(...each.map(({ looks }) => looks))).toBe(64)
+    // More than one tick takes: the next comes no sooner than any other.
+    each.forEach(({ at, looks }, i) => { if (looks === 64 && i + 1 < each.length) expect(each[i + 1].at - at).toBeGreaterThan(245) })
   })
 })
 
