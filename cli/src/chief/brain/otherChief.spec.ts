@@ -88,7 +88,7 @@ describe('what another Chief says beside this one', () => {
     doesNothing()
   })
 
-  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
+  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. I\'m here if you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
     await puts()
     expect(await heard(words)).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
@@ -203,7 +203,7 @@ describe('what another Chief says beside this one', () => {
     const KINDS = ['new', 'who', 'this', 'how', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
     it.each([...new Set(all)])('is known too: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
     it('and with a word of it misheard as far as the rest goes', () => {
-      expect(withoutChiefs('Hold the light, and I stay quiet until you hold it again. Or say be quite and you have ten minutes.')).toBe('Or say be quite and you have ten minutes.')
+      expect(withoutChiefs('Ask me what needs you or how your agents are doing. To pause me tell me be quite now.')).toBe('To pause me tell me be quite now.')
     })
     it.each([['Shop'], ['My shop'], ['my-blog v1.2'], ['Web in shop'], ['The new page of the shop in town'], ['Codex on the Mac Studio'], ['Trang bán hàng'], ['Anna', 'Ben', 'Shop'], ['A', 'B', 'C', 'D', 'E']])('whoever took it, in both languages and each way it is said: %s', (...who) => {
       for (const tongue of ['en', 'vi'] as const) for (const way of [0, 1, 2]) for (const got of GOT[tongue]) {
@@ -214,7 +214,7 @@ describe('what another Chief says beside this one', () => {
     it.each(['Noted. Sent to Anna.', 'Noted. It is with my boss now.', 'My pleasure. Sent to the printer.'])('behind a word that anybody says it is a person\'s: "%s"', (words) => { expect(withoutChiefs(words)).toBeUndefined() })
     it.each(['Sent to Docs!', 'Done, it is with Docs.', 'Gửi cho Docs rồi nhé!'])('"%s" is a Chief\'s only where one was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
     it.each(['Shop có rồi.', 'Cái đó có rồi nhé.', 'Anh nhận được rồi.', 'Sent to the printer.', 'It is with the lawyers.', 'It is with my boss now.', 'Sent to me.', 'Sent to Docs, yes.'])('"%s" is a person\'s there too', (words) => { expect(withoutChiefs(words, true)).toBeUndefined() })
-    it.each(['Loud and clear.', 'Nghe rõ nhé.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
+    it.each(['Loud and clear.', 'Nghe rõ nhé.', 'I can hear you.'])('but "%s" is anybody\'s, until another Chief was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
   })
 
   // Chief asks people to do things as well, and tells them that things take a moment. Whatever they say to that is theirs.

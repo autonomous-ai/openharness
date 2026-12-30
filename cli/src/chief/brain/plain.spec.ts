@@ -339,7 +339,7 @@ describe('which agent an order is for, asked back about', () => {
 describe('leavesWhom', () => {
   const agents = [agent('Archive'), agent('Site'), agent('Docs'), agent('Ignore list'), agent('Mail')]
   it.each([
-    ['Which one should do that?', 'Archive.', false], ['Which one, Docs, Site, Mail or another?', 'Archive.', false], ['Which one should do that?', 'Ignore.', true], ['Which one should do that?', 'Cancel.', true],
+    ['Which one should do that?', 'Archive.', false], ['Do you mean Docs, Site, Mail, or another agent?', 'Archive.', false], ['Docs, Site, Mail hay agent khác?', 'Archive.', false], ['Which one should do that?', 'Ignore.', true], ['Which one should do that?', 'Cancel.', true],
     ['Where should they go?', 'Archive.', true],
   ])('to "%s" "%s": %s', (question, heard, isLeft) => { expect(leavesWhom(agents, [], question, heard)).toBe(isLeft) })
 })

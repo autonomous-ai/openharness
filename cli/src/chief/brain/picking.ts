@@ -465,15 +465,15 @@ export function stuckSaid(names: readonly string[], isAll: boolean, tongue: Tong
   return `${who} ${names.length === 1 ? 'waits' : 'wait'} for your word.${isAll ? ' Nobody else is stuck.' : ''}`
 }
 
-/** Of more they were asked a minute for so many, and those are done with. [left]: how many wait still. */
+/** Of more they were asked a minute for so many, and those are done with. [left]: how many wait still, and the next is offered. */
 export function thoseSaid(some: number, left: number, tongue: Tongue): string {
-  if (tongue === 'vi') return `Hết ${countSaid(some, 'vi')} việc rồi.${left ? ` Còn ${countSaid(left, 'vi')} việc ở màn hình DECISIONS, vuốt sang là thấy.` : ''}`
-  return `That's the ${countSaid(some, 'en')}.${left ? ` ${upper(countSaid(left, 'en'))} more ${left === 1 ? 'is' : 'are'} on your DECISIONS screen, one swipe away.` : ''}`
+  if (tongue === 'vi') return `Đã nói xong ${countSaid(some, 'vi')} việc đó.${left ? ` Còn ${countSaid(left, 'vi')} việc nữa. Nghe tiếp nhé?` : ''}`
+  return `That covers those ${countSaid(some, 'en')}.${left ? ` ${upper(countSaid(left, 'en'))} more ${left === 1 ? 'is' : 'are'} waiting. Want the next one?` : ''}`
 }
 /** What is left as it is, where they have had enough. [isIt]: the one that was before them, alone. */
 export function leftSaid(n: number, isIt: boolean, tongue: Tongue): string {
-  if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn ở trên màn hình.' : 'It waits on your screen.'
-  return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc trên màn hình.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'waits' : 'wait'} on your screen.`
+  if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn để ngỏ nhé.' : "I'll keep that one open."
+  return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc đang chờ.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'is' : 'are'} waiting.`
 }
 
 /** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put

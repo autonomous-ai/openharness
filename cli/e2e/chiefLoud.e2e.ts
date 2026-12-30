@@ -46,7 +46,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const says = async (words: string, isShut = false, gain = 1): Promise<string> => {
     await listens()
     const { pro } = world, since = pro.heard.length, ends = pro.ended
-    if (isShut) { world.backend.speech = words; pro.press(false, 1, words.length); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
+    if (isShut) { world.backend.speech = words; pro.press(false, 1, words.length); await sleep(1_200); pro.touch() } else world.tell(words, pro, gain)
     await until(`an end to “${words}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 12_000, 20).catch(() => {})
     await sleep(900)
     return pro.heard.slice(since).map(({ text }) => text).join(' | ')
@@ -110,7 +110,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     failure()
     await isLoud()
     expect(await says(UNCLEAR[0]!)).toBe('Which one do you mean?')
-    expect(await says(UNCLEAR[1]!)).toMatch(/loud here/i)
+    expect(await says(UNCLEAR[1]!)).toMatch(/too noisy/i)
     expect(world.pro.talk).toBeNull()
     world.pro.touch()
     expect(await says('Docs needs the new logo by Friday.')).toContain('tell docs')

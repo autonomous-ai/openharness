@@ -110,18 +110,18 @@ export const labelOf = (open: OpenQuestion, option: string): string | undefined 
  * otherwise all of it, in their words. A choice picked from "Yes, but not Europe yet" would drop the half that matters.
  */
 export function answerTo(open: OpenQuestion, text: string): QuestionAnswer | { reason: string } {
-  if (open.questions.length > 1) return { reason: 'It asks several things at once on its screen. That is answered at the keyboard.' }
+  if (open.questions.length > 1) return { reason: "It asks several things at once. That can't be answered by voice." }
   const asked = shaped(open.questions[0])
   if (!asked || asked.multi || !(asked.canText || open.queued || asked.options.at(-1) === CODEX_LAST)) {
-    return { reason: 'What it asks on its screen is answered at the keyboard.' }
+    return { reason: "What it asks can't be answered by voice." }
   }
   const { key, options, canText } = asked
   const given = { requestId: open.requestId, expectedQuestions: [asked], allowPermissions: false as const }
   const picked = options.find((label) => plain(label) === plain(text))
   if (picked !== undefined) return { ...given, answers: { [key]: picked }, selectedLabels: { [key]: [picked] } }
-  if (!canText) return { reason: `It takes only one of its own answers on its screen: ${options.join(', ')}.` }
+  if (!canText) return { reason: `It takes only one of its own answers: ${options.join(', ')}.` }
   // The core types no control character but a line's end.
   const typed = text.replace(/[\x00-\x09\x0b-\x1f\x7f]+/g, ' ').trim()
-  if (Buffer.byteLength(typed) > TYPED_MAX_BYTES) return { reason: 'That is too long for the answer on its screen. Say it in fewer words.' }
+  if (Buffer.byteLength(typed) > TYPED_MAX_BYTES) return { reason: 'That is too long for that answer. Say it in fewer words.' }
   return { ...given, answers: { [key]: typed }, selectedLabels: { [key]: [] }, freeTextKeys: [key] }
 }

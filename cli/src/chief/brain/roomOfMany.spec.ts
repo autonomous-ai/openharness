@@ -57,6 +57,37 @@ describe('people beside the Pro', () => {
     return row
   }
 
+  describe('"Can you hear me?" in the middle of a talk is answered without a verdict', () => {
+    it.each(['Can you hear me?', 'Hello, can you hear me?', 'Do you hear me?', 'Nghe không?', 'Nghe rõ không?', 'Can you still hear me?', 'Can you hear me okay?', 'Sorry, can you hear me?', 'Can you hear me? Hello?', 'Nghe được không?', 'Em nghe anh không?', 'Nghe không vậy?', 'Can you hear me? Can you hear me?', 'Can you hear me or not?', 'Nghe không đó?'] as const)('"%s", the judge: %s', async (words) => {
+      await others(...CHAT)
+      overheard = []; odds = undefined
+      expect(await say(words, -40)).toMatch(/^(?:I can hear you|Nghe rõ)\.$/)
+    })
+    it('and nothing goes by it: what waits is still open, and a yes after it sends nothing', async () => {
+      await others(...CHAT)
+      const row = await puts('label')
+      odds = undefined
+      expect(await say('Can you hear me?')).toContain('I can hear you')
+      expect(await say('yes', -40)).not.toMatch(/sent/i)
+      expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+    })
+    it('and what was asked before it is asked again: their order is not lost', async () => {
+      for (const place of ['garden', 'bakery']) reader.add('web', { id: `web-${place}`, folder: `/work/${place}` })
+      await others(...CHAT)
+      const which = await say('tell web to stop')
+      expect(which).toMatch(/^Which one, /)
+      odds = undefined
+      expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${which}`)
+      odds = 4
+      expect(await say('the bakery')).toMatch(/bakery.*stop/i)
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Can you hear me?', 'Nghe không?', 'Can you hear the music?'])('"%s" that the judge gives to the room is not', async (words) => {
+      await others(...CHAT); odds = -5
+      expect(await say(words, -21)).toBe('')
+    })
+  })
+
   it('the judge is told what others said in the last minute, the newest last, and four at most', async () => {
     await others('one was late', ...CHAT, 'who does the numbers', 'Peter does')
     await say('why is that')
@@ -82,8 +113,34 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down', 'Yes, tomorrow at ten.'])('"%s", and no verdict in time while others talk: silence', async (words) => {
+  it.each(['how was the soup', 'write it down', 'Yes, tomorrow at ten.'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
+    expect(await say(words, -26)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it.each([['forget it', 'Yes.'], ["That's done already.", 'Yes.'], ['forget it', 'Right.'], ['xong rồi', 'Ừ.']])('"%s", and a "%s" to what is asked then closes it, and is no yes to the idea', async (words, yes) => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    expect(await say(words, -21)).toMatch(/don't need that one any more\?|không cần nữa, đúng không\?/)
+    odds = 4
+    expect(await say(yes)).not.toMatch(/tap|print the poster|chạm/i)
+    expect([devices.sends, decisions.open()]).toEqual([[], []])
+  })
+  it('and a no to that keeps it: it is put to them again', async () => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    await say('forget it', -21); odds = 4
+    expect(await say('No.')).toMatch(/Print it\?/)
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+  })
+  it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
+    await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
+    await others('are you coming'); odds = undefined
+    expect(await say(words, -21)).not.toBe('')
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
+  })
+  it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
+    await others(...CHAT); later(10_000); odds = undefined
     expect(await say(words, -26)).toBe('')
     expect(devices.sends).toEqual([])
   })

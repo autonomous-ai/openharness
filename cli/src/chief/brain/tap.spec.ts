@@ -373,7 +373,7 @@ describe('what Chief says between the read-back and the tap', () => {
     talk.changed()
     for (let n = 0; n < 50 && devices.clips.length === from; n++) { clock += 100; await vi.advanceTimersByTimeAsync(100) }
     vi.useRealTimers()
-    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop /)])
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop\b/)])
     clock += 1_000; tap()
     for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
     expect(sent()).toEqual([])
@@ -424,11 +424,11 @@ describe('what cannot be taken back needs the tap and a yes there', () => {
     await people(); const d = await ask('Publish the offer?', { options: ['Yes, publish it and pay the 4,500 dollars', 'No'], yes: 0, no: 1 })
     talk.line({ pro: true, quiet: true })
     talk.line({ touch: 'next', decision: d.id }); await new Promise((done) => setTimeout(done, 20)); while (talk.turn()) await new Promise((done) => setImmediate(done))
-    expect(await say('Yes.')).toContain('Not out loud now.')
+    expect(await say('Yes.')).toContain('on screen')
     ends(1_500); tap()
     while (talk.turn()) await new Promise((done) => setImmediate(done))
-    // Their yes is to nothing they heard: the question comes again.
-    expect(await say('Yes.')).toBe('Publish the offer?')
+    // Their yes is to nothing they heard.
+    await say('Yes.')
     expect([sent(), open_()]).toEqual([[], [d.id]])
   })
   it('quiet between the tap and the yes cancels the read-back', async () => {
@@ -497,6 +497,61 @@ describe('what is no such place', () => {
   })
 })
 
+describe('"Can you hear me?" while what was read back waits for their tap', () => {
+  it('is answered, and it is read back again: one tap sends it', async () => {
+    await people()
+    tap()
+    expect(await say('Tell Docs to use the short title.')).toBe(PLAIN)
+    expect([await say('Can you hear me?', -21), sent()]).toEqual([`I can hear you. ${PLAIN}`, []])
+    await tapped()
+    expect(sent()).toEqual(['Use the short title.'])
+  })
+  it('and what cannot be taken back wants the tap and the yes as before', async () => {
+    await people()
+    tap()
+    expect(await say('Tell Docs to publish the guide.')).toMatch(/Tap me and say yes\.$/)
+    expect(await say('Can you hear me?', -21)).toMatch(/^I can hear you\. .*Tap me and say yes\.$/)
+    ends(1_500); tap()
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toEqual(['Publish the guide.'])
+  })
+  it('while it is quiet nothing is read back with it, and no tap sends what they did not hear', async () => {
+    await people()
+    talk.line({ pro: true, quiet: true })
+    tap()
+    await say('Tell Docs to raise the salary of Anna to 60000 euros.')
+    expect(await say('Can you hear me?', -21)).toBe('I can hear you.')
+    ends(1_500); tap()
+    for (let n = 0; n < 5; n++) await new Promise((done) => setImmediate(done))
+    expect(sent()).toEqual([])
+  })
+  it('and what comes of it is said again', async () => {
+    await people()
+    const d = await ask('Open the guide to all?', { comes: { option: 0, said: 'Anyone can read it then.' } } as Partial<Decision>)
+    const first = await say('Yes.')
+    expect(first).toContain('Anyone can read it then.')
+    expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${first}`)
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it('nor does a yes, with nobody else about', async () => {
+    talk.line({ pro: true, quiet: true })
+    tap()
+    await say('Tell Docs to publish the guide.')
+    expect(await say('Can you hear me?')).toBe('I can hear you.')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('and there too what comes of it is said again, and the yes sends it', async () => {
+    await ask('Open the guide to all?', { comes: { option: 0, said: 'Anyone can read it then.' } } as Partial<Decision>)
+    const first = await say('Yes.')
+    expect([first, sent()]).toEqual([expect.stringContaining('Anyone can read it then.'), []])
+    expect(await say('Can you hear me?')).toBe(`I can hear you. ${first}`)
+    await say('Yes.')
+    expect([sent().length, open_()]).toEqual([1, []])
+  })
+})
+
 describe('what is not for aloud, where it is quiet and others are about', () => {
   beforeEach(async () => { talk.line({ pro: true, quiet: true }); await people(); tap() })
   it.each([
@@ -516,8 +571,16 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
   })
   it('and what they did not say is not: it stays on the screen, and no tap sends it', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Yes.')).toBe('Not out loud now. Open Docs to read it.')
+    expect(await say('Yes.')).toContain('on screen')
     ends(1_500); tap(); await say('she is back on Thursday')
     expect(devices.sends).toEqual([])
+  })
+  it('and once they wanted it read out, it goes as anything does: read back, and then their tap and a yes', async () => {
+    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
+    expect(await say('Read it to me.')).toBe('Pay the 900 dollars to Anna?')
+    expect(await say('Yes.')).toMatch(/900 dollars to Anna.*Tap me and say yes/)
+    expect(devices.sends).toEqual([])
+    ends(1_500); tap(); await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
   })
 })

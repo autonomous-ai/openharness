@@ -15,7 +15,6 @@ import { isUrgent, rowsOf } from './list.js'
 import { openNotes, type Notes } from './notes.js'
 import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
-import { proAges } from './private.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
@@ -35,15 +34,12 @@ let mics: Set<(isHeld: boolean) => void>
 const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) told(is) }
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
-const pros = ['1234567890abcdef']
 const start = async (book = new Book(dir)): Promise<Talk> => {
-  // These talks take place at a familiar Pro. The first week is covered in private.spec.ts.
-  proAges(book.folder, () => Date.UTC(2025, 0, 1), () => {})(pros)
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
-  talk.line({ pro: true, quiet: false, pros })
+  talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
   return talk
 }
@@ -52,7 +48,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const waits = (topic: string, more: Partial<Decision> = {}): Decision => {
   const agent = agents[decisions.all().length % agents.length]
   return decisions.add({
-    kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, ...more,
+    kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, isPrivate: false, ...more,
   })
 }
 /** What Chief says next to [words], '' for nothing. */
@@ -322,7 +318,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'Q
     expect(Math.round((Date.parse(devices.clips.at(-1)!.quiet!) - Date.now()) / 60_000)).toBe(minutes)
     expect([asked.length - from, devices.sends.length]).toEqual([0, 0])
     // The devices set the Pro quiet until then, at every computer (cable/chiefPro.ts).
-    talk.line({ pro: true, quiet: true, pros }); talk.line({ over: 'end' })
+    talk.line({ pro: true, quiet: true }); talk.line({ over: 'end' })
     waits('Button edges'); talk.changed(); await pass((minutes - 1) * 60_000)
     expect(devices.clips).toHaveLength(clips + 1)
     expect(decisions.get(d!.id)!.how).toBeUndefined()
@@ -414,11 +410,11 @@ describe('with somebody there, nothing but what became of their word and the qui
     if (devices.sends.length === from && !devices.dropped.length) expect(said).toMatch(/isn't done yet|chưa làm/)
   })
   it('a question of money that they tap is on the screen, whatever its name', async () => {
-    const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna' })
-    talk.line({ pro: true, quiet: true, pros }); await pass(50)
+    const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna', isPrivate: true })
+    talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
-    expect(devices.felt.at(-1)).toContain('Not out loud now.')
+    expect(devices.felt.at(-1)).toContain('on screen')
   })
   it.each(['I have a client here.', "I'm with the client."])('"%s" chooses no way that is called so', async (words) => {
     const d = waits('First', { question: 'Which page goes first, for the client or the team?', options: ['The client page', 'The team page'], spoken: 'Which page goes first, for the client or the team?', yes: undefined, no: undefined })
@@ -430,10 +426,10 @@ describe('with somebody there, nothing but what became of their word and the qui
     ['Anna', 'Raise it to 4,500?', 'The salary of Anna is due. Raise it to 4,500?'], ['Miller', 'Send them 900 today?', 'The invoice of Miller is open. Send them 900 today?'],
     ['Letter', 'Send them the 4,500?', 'The letter is ready. Send them the 4,500?'], ['Phone prices', 'Put them at forty nine from today?', 'Put them at forty nine from today?'],
   ])('a sum in "%s" that they tap is on the screen alone', async (topic, question, spoken) => {
-    const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic })
-    talk.line({ pro: true, quiet: true, pros }); await pass(50)
+    const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic, isPrivate: true })
+    talk.line({ pro: true, quiet: true }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
-    expect(devices.felt.at(-1)).toContain('Not out loud now.')
+    expect(devices.felt.at(-1)).toContain('on screen')
     expect(devices.felt.join(' ')).not.toMatch(/4,500|900|forty nine/)
   })
   it.each(["Never mind, that's fine. I have a client here.", 'Never mind, thanks. I have a client here.', 'Đừng gửi nữa, cảm ơn. Có khách rồi.'])('"%s" leaves nothing undone', async (words) => {
@@ -511,11 +507,11 @@ describe('with somebody there, nothing but what became of their word and the qui
     talk.line({ touch: 'talk' }); await pass(50)
     void say('Tell Docs to stop the tests.'); await pass(15_000)
     if (end === 'the talk over') talk.line({ over: 'end' })
-    talk.line({ pro: true, quiet: true, pros })
+    talk.line({ pro: true, quiet: true })
     const held = devices.clips.length
     await pass(90_000); if (end !== 'the talk over') talk.line({ over: 'end' }); await pass(60_000)
     expect(devices.clips.slice(held)).toEqual([])
-    talk.line({ pro: true, quiet: false, pros }); talk.changed(); await pass(30_000)
+    talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
     expect(devices.clips.slice(held).map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
     expect(devices.sends).toHaveLength(1)
   })
@@ -523,7 +519,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return ok ? { ok } : { ok, why: 'its input is taken' } }
     talk.line({ touch: 'talk' }); await pass(50)
     void say('Tell Docs to stop the tests.'); await pass(5_000); talk.line({ over: 'end' })
-    if (isHeld) { talk.line({ pro: true, quiet: true, pros }); await pass(5_000); talk.line({ pro: true, quiet: false, pros }) }
+    if (isHeld) { talk.line({ pro: true, quiet: true }); await pass(5_000); talk.line({ pro: true, quiet: false }) }
     await pass(5 * 60_000)
     expect(devices.clips.map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
     expect(devices.sends).toHaveLength(1)
@@ -591,7 +587,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     it.each(["Tell Docs that Miller's salary is 4000 euros.", 'Tell Docs that Anna is leaving. I have a client here.'])('"%s" is not said aloud, also as nobody else is known to hear', async (words) => {
       await refused(words)
       reader.write(docs(), 'person', 'Look at the menu first.', { state: 'working' }); await pass(2 * 60_000)
-      talk.line({ pro: true, quiet: true, pros }); talk.line({ pro: true, quiet: false, pros }); talk.changed(); await pass(60_000)
+      talk.line({ pro: true, quiet: true }); talk.line({ pro: true, quiet: false }); talk.changed(); await pass(60_000)
       expect(asks()).toEqual([expect.stringContaining('Your earlier word to Docs never arrived. Still send it?')])
       expect(devices.clips.slice(1).map(({ text }) => text).join(' ')).not.toMatch(/Miller|4000|Anna/)
     })
@@ -610,7 +606,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     })
     it('where others may hear, their words are not said', async () => {
       await refused('Tell Docs to print the letter to Miller.'); reader.write(docs(), 'person', 'Look at the menu first.', { state: 'working' })
-      talk.line({ pro: true, quiet: false, pros: ['00000000000000fe'] }); talk.changed(); await pass(3 * 60_000)
+      new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true }); talk.shared(); talk.changed(); await pass(3 * 60_000)
       expect(asks()).toEqual([expect.stringContaining('Your earlier word to Docs never arrived. Still send it?')])
       expect(devices.clips.slice(1).map(({ text }) => text).join(' ')).not.toMatch(/Miller|letter/)
     })
@@ -654,7 +650,7 @@ describe('with somebody there, nothing but what became of their word and the qui
   })
   it('an order on a Pro that was quiet before is answered aloud, as they speak with it', async () => {
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
-    talk.line({ pro: true, quiet: true, pros }); talk.line({ touch: 'talk' }); await pass(50)
+    talk.line({ pro: true, quiet: true }); talk.line({ touch: 'talk' }); await pass(50)
     void say('Tell Docs to stop the tests.'); await pass(60_000)
     expect(last()).toContain('Sent to Docs')
   })
@@ -673,7 +669,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     const from = devices.felt.length
     void say('Yes. I have a client here.'); await pass(20_000)
-    talk.line({ pro: true, quiet: true, pros }); await pass(50); talk.line({ pro: true, quiet: false, pros }); await pass(40_000)
+    talk.line({ pro: true, quiet: true }); await pass(50); talk.line({ pro: true, quiet: false }); await pass(40_000)
     expect(devices.felt.slice(from).join(' ').match(/Quiet for an hour/g)).toHaveLength(1)
   })
   it('"Send it." while their yes is on its way is not called undone', async () => {
@@ -726,13 +722,13 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
   const begins = async (): Promise<number> => {
     // Asked at another computer while this one's Pro slept: the record comes, and the Pro wakes to it.
     if (words === 'at another computer') {
-      talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true, pros })
+      talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true })
       return devices.clips.length
     }
     talk.line({ touch: 'talk' })
     if (tongue === 'vi') await say('Mọi thứ sao rồi?')
     if (words !== 'a hold of the light') { await say(words); talk.line({ over: 'end' }) } else talk.line({ over: 'lost' })
-    talk.line({ pro: true, quiet: true, pros })
+    talk.line({ pro: true, quiet: true })
     return devices.clips.length
   }
   it('an agent that finishes, or asks, is not told of', async () => {
@@ -754,7 +750,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
   const over = async (how: string): Promise<void> => {
     if (how === 'by its time') await pass(61 * 60_000 - 20 * 60_000)
     if (how === 'at another computer') { talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }) }
-    talk.line({ pro: true, quiet: false, pros }); talk.changed(); await pass(30_000)
+    talk.line({ pro: true, quiet: false }); talk.changed(); await pass(30_000)
   }
   it.each((['by a hold', 'by its time', 'at another computer'] as const).flatMap((how) => (['in time', 'too late'] as const).map((when) => [how, when] as const)))('a warning held back is the first thing said as it ends %s, %s', async (how, when) => {
     const against = 'Wait for my word before any price goes up.', plan = 'I will put the phone prices up.', did = 'I put the phone prices up.'
@@ -789,6 +785,22 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toContain(said.split('. ').at(-1)!)
     expect(devices.sends).toHaveLength(sent)
   })
+  it.each([[4, 'Radio price'], [14, 'Radio price'], [4, 'Site price'], [14, 'Site price']] as const)('how many wait is no sum beside "price": they hear the list of %d, %s first', async (n, topic) => {
+    for (let i = 1; i < n; i++) waits(`Page ${String.fromCharCode(96 + i)}`, { isPrivate: false })
+    waits(topic, { due: new Date(Date.now() + 20 * 60 * 60_000).toISOString(), isPrivate: false })
+    await begins(); talk.line({ touch: 'talk' })
+    const said = await say(tongue === 'vi' ? 'Còn gì đang chờ?' : 'What is waiting?')
+    expect(said.toLowerCase()).toContain(topic.toLowerCase())
+    expect(said).toMatch(tongue === 'vi' ? (n === 4 ? /bốn việc/ : /mười bốn việc/) : n === 4 ? /four/i : /fourteen/i)
+  })
+  it.each([['a sum in its topic', 'Radio price 480', false], ['marked private', 'Radio price', true]] as const)('one with %s stays out of what is said', async (_, topic, isPrivate) => {
+    for (const one of ['Page order', 'Button edges', 'Menu words']) waits(one, { isPrivate: false })
+    waits(topic, { due: new Date(Date.now() + 20 * 60 * 60_000).toISOString(), isPrivate })
+    const clips = await begins(); talk.line({ touch: 'talk' })
+    await say(tongue === 'vi' ? 'Còn gì đang chờ?' : 'What is waiting?')
+    expect(devices.clips.slice(clips)).not.toHaveLength(0)
+    expect(devices.clips.slice(clips).map(({ text }) => text).join(' ')).not.toMatch(/480|radio/i)
+  })
   it('what they picked goes on by itself, and nothing they did not', async () => {
     for (const topic of ['Page order', 'Button edges', 'Menu words']) waits(topic)
     await begins(); talk.line({ touch: 'talk' })
@@ -812,11 +824,11 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     if (tongue === 'en') {
       decisions.close(waits('Salary of Anna').id, 'typed')
       mind = () => '<say>[calm] The salary of Anna is 4,500 a month.</say>'
-      expect(await say('What is the salary of Anna?')).toMatch(/^Not out loud now\./)
+      expect(await say('What is the salary of Anna?')).toMatch(/^I'll keep that private while I'm quiet\./)
       mind = () => '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>'
     }
     const said = await say(tongue === 'vi' ? 'Mail tìm được gì trong thư đó?' : 'What did Mail find in that letter?')
-    expect(said).toBe(tongue === 'vi' ? 'Lúc này không nói ra được. Mở Mail để xem.' : 'Not out loud now. Open Mail to read it.')
+    expect(said).toBe(tongue === 'vi' ? 'Trong lúc im lặng, Chief sẽ giữ kín chuyện đó.' : 'I\'ll keep that private while I\'m quiet.')
     expect(devices.felt.join(' ')).not.toMatch(/480|charged|trừ/)
     expect([...steps.values()].some((step) => step.code?.some((line) => line.includes('480')))).toBe(true)
   })
@@ -825,12 +837,12 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
 it('quiet said here, opened again at another computer while no Pro is awake here, is over here too', async () => {
   talk.line({ touch: 'talk' })
   await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true, pros })
+  talk.line({ pro: true, quiet: true })
   const phone = waits('Phone prices')
   talk.line({ pro: false, quiet: true }); await pass(10 * 60_000)
   expect(devices.clips).toHaveLength(1)
   talk.line({ pro: false, quiet: false })
-  talk.line({ pro: true, quiet: false, pros }); talk.changed()
+  talk.line({ pro: true, quiet: false }); talk.changed()
   await pass(2_000)
   expect(last()).toContain(phone.spoken)
 })
@@ -839,10 +851,10 @@ it('what Chief had asked as they wished for quiet is asked again as soon as it i
   talk.changed(); await pass(2 * 60_000)
   expect(last()).toMatch(/phone prices/i)
   await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true, pros }); await pass(10 * 60_000)
+  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
   const clips = devices.clips.length
   talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false })
-  talk.line({ pro: true, quiet: false, pros }); talk.changed()
+  talk.line({ pro: true, quiet: false }); talk.changed()
   await pass(2_000)
   expect(devices.clips.length).toBeGreaterThan(clips)
   expect(last()).toMatch(/phone prices/i)
@@ -857,9 +869,9 @@ it.each([
   await say(later); talk.line({ over: 'end' })
   await pass(5 * 60_000)
   talk.line({ touch: 'talk' }); await say(wish); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true, pros }); await pass(10 * 60_000)
+  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
   const clips = devices.clips.length
-  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }); talk.line({ pro: true, quiet: false, pros }); talk.changed()
+  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }); talk.line({ pro: true, quiet: false }); talk.changed()
   await pass(30 * 60_000)
   expect(devices.clips).toHaveLength(clips)
   const warning = waits('Shop prices', { due: new Date(Date.now() + 15 * 60_000).toISOString(), warning: { against: 'Wait for my word before any price goes up.' } } as never)
@@ -952,7 +964,7 @@ describe('Chief begins', () => {
     await pass(114_000)
     expect(devices.clips).toEqual([])
     await pass(2_000)
-    expect(last()).toBe("On your MacBook, review the commands Shop and Docs want to run. On your MacStudio, review Site's request to run a command.")
+    expect(last()).toBe("Shop and Docs each need permission to run a command on your MacBook. Site needs permission to run a command on your MacStudio. I can't approve those by voice.")
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     await pass(5 * 60 * 60_000)
     expect(devices.clips).toHaveLength(1)
@@ -998,7 +1010,7 @@ describe('Chief begins', () => {
   it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: it comes back after %i minutes', async (words, minutes) => {
     const phone = waits('Phone prices')
     await pass(20_100)
-    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả, xong thì chạm đèn nhé|I will ask you in 5 minutes)\.$/)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả nhé|I will ask you in 5 minutes)\.$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect(devices.sends).toEqual([])
     talk.line({ over: 'end' })
@@ -1171,8 +1183,8 @@ describe('Chief begins', () => {
       await pass((why === 'expired' ? 48 : 37) * 60_000)
       const at = new Date().toISOString()
       if (why === 'quiet') {
-        talk.line({ pro: true, quiet: true, pros })
-        talk.line({ pro: true, quiet: false, pros })
+        talk.line({ pro: true, quiet: true })
+        talk.line({ pro: true, quiet: false })
       } else reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 36 * 60_000).toISOString() })
       await pass(2_100)
       expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
@@ -1434,7 +1446,7 @@ describe('Chief begins', () => {
         decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
         await start()
       } else {
-        talk.line({ pro: true, quiet: false, pros })
+        talk.line({ pro: true, quiet: false })
       }
       await pass(61_000)
       return d
@@ -1584,11 +1596,11 @@ describe('Chief begins', () => {
   })
 
   it('as quiet ends: what still needs them in one sentence that asks the first, and a yes to it is sent there', async () => {
-    talk.line({ pro: true, quiet: true, pros })
+    talk.line({ pro: true, quiet: true })
     const phone = waits('Phone prices'), button = waits('Button edges')
     await pass(20 * 60_000)
     expect(devices.clips).toEqual([])
-    talk.line({ pro: true, quiet: false, pros })
+    talk.line({ pro: true, quiet: false })
     await pass(2_000)
     expect(last()).toBe(`Two things still need your attention. ${phone.spoken}`)
     expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -2644,8 +2656,8 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
   ])('a read-back of "%s" cannot take "%s" after quiet starts (%s)', async (question, yes, interruption) => {
     const { d, id } = await readBack(question, yes)
     talk.line({ said: { id, ok: true } })
-    talk.line({ pro: true, quiet: true, pros })
-    if (interruption === 'back') talk.line({ pro: true, quiet: false, pros })
+    talk.line({ pro: true, quiet: true })
+    if (interruption === 'back') talk.line({ pro: true, quiet: false })
     await pass(50)
     await say(yes)
     expect(devices.sends).toEqual([])
@@ -4344,7 +4356,7 @@ describe('they have had enough, in the middle of what waits', () => {
     asked = []
     return all
   }
-  it.each([...EN.map((words) => [words, 'Three more wait on your screen.']), ...VI.map((words) => [words, 'Còn ba việc trên màn hình.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
+  it.each([...EN.map((words) => [words, 'Three more are waiting.']), ...VI.map((words) => [words, 'Còn ba việc đang chờ.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
     const all = await first()
     expect(await say(words)).toBe(said)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
@@ -4367,34 +4379,34 @@ describe('they have had enough, in the middle of what waits', () => {
   })
   it('the one before them alone is on the screen as well, and with none they part', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
-    expect(await say('Enough for now.')).toBe('It waits on your screen.')
+    expect(await say('Enough for now.')).toBe('I\'ll keep that one open.')
     talk.line({ over: 'end' })
     decisions.close(d!.id, 'moved_on', {}, 'x')
     talk.line({ touch: 'talk' }); await say('how is Site')
-    expect(await say('Enough for now.')).toBe('Just tap the light when you need me.')
+    expect(await say('Enough for now.')).toBe('I\'m here if you need me.')
     expect(devices.sends).toEqual([])
   })
   it.each(['Stop.', 'no, stop', 'dừng lại'])('"%s", right after something went, may be to that', async (words) => {
     await first()
     await say('Yes.')
-    expect(await say(words)).not.toMatch(/on your screen|màn hình/)
-    expect(await say("Let's stop here.")).toMatch(/on your screen/)
+    expect(await say(words)).not.toMatch(/more (?:is|are) waiting|keep that one open|đang chờ/)
+    expect(await say("Let's stop here.")).toMatch(/more (?:is|are) waiting|keep that one open/)
   })
   it('nor is there silence where nothing was asked', async () => {
     await there('Beta'); talk.line({ touch: 'talk' }); await say('how is Site')
-    expect(await say("Yes, and that's enough for now.")).toBe('One more waits on your screen.')
+    expect(await say("Yes, and that's enough for now.")).toBe('One more is waiting.')
   })
   it('a question of Chief\'s own is dropped with it', async () => {
     await first()
     expect(await say('tell Mail and Shop and Cleaner to stop')).toMatch(/\?$/)
     const from = devices.sends.length
-    expect(await say('Enough for now.')).toBe('Nothing sent. Three more wait on your screen.')
+    expect(await say('Enough for now.')).toBe('Nothing sent. Three more are waiting.')
     await say('Yes.')
     expect(devices.sends).toHaveLength(from)
   })
   it.each([['Yes. Enough for now.', 0], ["No. That's enough for today.", 1], ['Yes, and that\'s enough for now.', 0], ['Yes, do it. I have to go.', 0], ['Có. Đủ rồi.', 0]])('"%s": the answer goes, and the next one does not come', async (words, call) => {
     const all = await first()
-    expect(await say(words)).toMatch(/(?:Two more wait on your screen|Còn hai việc trên màn hình)\.$/)
+    expect(await say(words)).toMatch(/(?:Two more are waiting|Còn hai việc đang chờ)\.$/)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
     expect(decisions.get(all[0]!.id)).toMatchObject({ call, how: 'said' })
     expect([devices.sends.length, asked]).toEqual([1, []])
@@ -4402,17 +4414,17 @@ describe('they have had enough, in the middle of what waits', () => {
   it.each(['two are enough', "that's enough tests, ship it", 'stop the old one', "it's not enough", 'stop it', 'go', 'is that enough?', 'I have to go through it first', 'leave the rest out', "that's enough of a gap"])('"%s" is not the end of it', async (words) => {
     await first()
     await say(words)
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
     expect(devices.clips.at(-1)?.ends).not.toBe(true)
   })
   it('nor where the question is just that', async () => {
     const d = waits('Lamps', { question: 'Is one lamp enough, or a second one?', options: ['One is enough', 'A second one'], spoken: 'The hall is bright. Is one lamp enough?', topic: 'Hall lamps' }), stop = waits('Pump', { question: 'Go on with the pump, or stop here?', options: ['Go on', 'Stop here'], spoken: 'The pump is loud. Go on, or stop here?', topic: 'Pump' })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     await say("That's enough.")
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
     talk.line({ touch: 'next', decision: stop.id }); await pass(50)
     await say('Stop here.')
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/more (?:is|are) waiting|keep that one open/)
   })
 })
 describe('what they were asked a minute for, one after the other', () => {
@@ -4454,7 +4466,7 @@ describe('an answer that comes while Chief still says the one before it', () => 
     const book = new Book(dir), said = '<say>[calm] Four came in this morning. Two are for tomorrow.</say>'
     const session: Session = { ask: async (_, { onText } = { timeoutMs: 1 }) => { onText?.('<say>[calm] Four came in this morning. Tw', false); await new Promise((go) => { setTimeout(go, 40) }); return { text: said, tokens: 1, run: { out: said, ms: 1 } } }, close: async () => {} }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, trace })
-    talk.line({ pro: true, quiet: false, pros }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
     devices.takes = (clip) => clip.answers === undefined
     await say('How many orders came in?'); await pass(1_000)
     expect(devices.clips.map(({ text }) => text)).toEqual(['Four came in this morning. Two are for tomorrow.'])

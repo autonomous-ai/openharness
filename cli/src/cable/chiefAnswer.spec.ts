@@ -399,7 +399,7 @@ describe('what became of a send', () => {
 describe('what is kept', () => {
   it('are digests, for a day and so many, for this account alone, and none of it in a log', async () => {
     vi.useFakeTimers()
-    const { file, gate, log } = setup({ words: async () => ({ ok: false, reason: 'It takes only one of its own answers on its screen: Kvass.' }) })
+    const { file, gate, log } = setup({ words: async () => ({ ok: false, reason: 'It takes only one of its own answers: Kvass.' }) })
     for (let i = 0; i < KEPT_MAX + 5; i++) await gate.take({ id: `k${i}`, agentId: `agent-${i}`, text: 'Kvass please', decision: 'd7-aaa' })
     const kept = readFileSync(file, 'utf8')
     expect(JSON.parse(kept).sends).toHaveLength(KEPT_MAX)

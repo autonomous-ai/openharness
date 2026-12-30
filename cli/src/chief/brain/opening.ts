@@ -442,12 +442,17 @@ export function introSaid(n: number, { agents, isReading, tongue, readsOutside }
   return `[happy] ${hello} ${restOfFirst(n, isReading, tongue)}`
 }
 
-/** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
+/** What they ask of Chief itself. `hearsMe`: whether it hears them now. `there`: whether it is on. `off`: how to have it quiet. `hears`: when its microphone is open.
  *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it.
  *  `new`: what this version of it brings, or is new on their Pro. `fast`: how soon it answers. `voice`: whose voice it has. `voices`: whether it has another. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice' | 'voices'
+export type OfItself = 'hearsMe' | 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice' | 'voices'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
-const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
+const TO_IT = '(?:hello|hi|hey|sorry|excuse me|um|uh|chief|alo|a lô|ê|này)'
+const HEARS_IT = `(?:${TO_IT} )*(?:can|could|do|did) you (?:still |even |actually |really )?hear (?:me|us)(?: (?:now|okay|ok|all right|alright|well|clearly|at all|from here|yet|there|from there|or not))*(?: ${TO_IT})*`
+  + `|(?:${TO_IT} )*(?:em |bạn )?(?:có |còn |vẫn )*nghe (?:(?:được|rõ|thấy|anh|chị|tôi|mình|em|gì|nói) )*(?:không|hông|hả)(?: (?:vậy|thế|đó|đấy|em|ạ|nhỉ|chief|alo|a lô))*`
+/** Said over, as who gets no answer says it. */
+const HEARS_ME = `(?:${HEARS_IT})(?: (?:${HEARS_IT}))*`
+const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?chưa'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
 const ANYBODY = '(?:any(?:one|body)|some(?:one|body)|other people|others|the others|people|(?:my|our|the) (?:boss|manager|colleagues?|team|coworkers?|neighbou?rs?|family|wife|husband|partner|kids?|office|others|people(?: (?:here|next door))?))(?: else)?'
 /** What they say here, and "this" for it. */
@@ -463,6 +468,7 @@ const YOU_CHANGED = ['what (?:did|have) you (?:change|changed|improve|improved|u
 /** And by itself: how everything goes, but right after "The new version is on." it is of that. */
 const IS_NEW = ['what(?: s| is) (?:new|different|better|changed|in it)', 'what(?: has)? changed', 'anything new', 'what does it (?:do|bring|change)', `(?:có )?(?:gì|cái gì) (?:mới|khác|thay đổi)${OR_SO}`, `(?:khác|đổi|thay đổi) (?:gì|cái gì|chỗ nào|sao)${OR_SO}`]
 const OF_ITSELF: Array<[OfItself, string[]]> = [
+  ['hearsMe', [HEARS_ME]],
   ['there', [THERE]],
   ['test', [A_TEST]],
   // With a question before them it is that they mean.
@@ -503,6 +509,8 @@ const WHATS_NEW: Record<Tongue, string> = {
 }
 const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   new: WHATS_NEW,
+  // With no "Yes," in front: another Chief in the room takes that for its own person's (withoutAnswer in speech.ts).
+  hearsMe: { en: '[cheerful] I can hear you.', vi: '[cheerful] Nghe rõ.' },
   there: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   test: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
@@ -512,8 +520,8 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   // VOICE in model.ts, and in the backend's chiefRelay.ts.
   voice: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs.' },
   voices: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs. I have no other.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs. Chief không có giọng khác.' },
-  how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
-  off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
+  how: { en: '[cheerful] Ask me what needs you or how your agents are doing. To pause me, say "be quiet."', vi: '[cheerful] Cứ hỏi việc nào đang chờ hoặc các agent đang làm gì. Muốn Chief im thì nói "im lặng".' },
+  off: { en: '[calm] Say "be quiet" and I\'ll stay quiet for ten minutes.', vi: '[calm] Nói "im lặng" thì Chief sẽ im trong mười phút.' },
   light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
   // Each part of these is so in the code, and nothing more is promised: not that the microphone is off (it runs, and only a recording is kept and sent), nor
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
@@ -521,7 +529,7 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
   // And where the model that answers is not on our own servers (model.ts).
   out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
-  hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
+  hears: { en: '[calm] I listen while the light is bright, including twenty seconds after I speak.', vi: '[calm] Chief nghe khi đèn sáng, kể cả hai mươi giây sau khi nói xong.' },
 }
 export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
 /** All of that, without its feelings. */

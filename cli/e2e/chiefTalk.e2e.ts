@@ -125,7 +125,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 
-  story('a Pro that came today: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
+  story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
     const pay = matter('Pay for Mina', 'Raise it this month?')
     mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
     const shop = await it.agent('shop')
@@ -138,7 +138,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(whose, 'what is private, where others may hear').not.toMatch(/Mina|pay|raise|month/i)
     expect(await goesOn(it, 'What about Pay for Mina?')).toContain('Raise it this month?')
     expect(it.allGiven(shop)).toEqual([])
-  }, { isNewPro: true })
+  }, { isOfMany: true })
 
   story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
     await it.agent('site')
@@ -219,6 +219,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(6_000)
     await it.says(shop, BUTTON.words)
     await it.pro.light(2)
+    // Beside Shop they would hear of Site alone.
+    await it.elsewhere()
     const heard = await it.pro.says(0, 60_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened).toBeLessThan(40_000)
@@ -852,6 +854,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
   })
 
+  /** So long they speak before they shut it: within a second of opening it they had wanted nothing. */
+  const SPOKEN_MS = 1_200
   // A tap shuts the microphone for good, in the noise of an office, where nothing else would: it only opens again where Chief asks.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
@@ -867,6 +871,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'How many orders came in?'
     const since = it.pro.heard.length
     it.pro.press(true)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await isDeaf(it)
@@ -904,6 +909,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'Tell it to use the short title.'
     const since = it.pro.heard.length
     it.pro.press(true)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     expect((await it.pro.says(since)).text).toMatch(/\?$/)
     await until('it to listen', () => it.pro.isListening || null, 10_000, 20)
@@ -920,6 +926,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'How many orders?'
     const since = it.pro.heard.length
     it.pro.press()
+    await sleep(SPOKEN_MS)
     it.pro.swipe('live')
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)

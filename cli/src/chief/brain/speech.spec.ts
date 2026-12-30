@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { BLOCKED } from '../blocked.js'
 import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
@@ -66,6 +67,10 @@ describe('what an agent took is said by code alone', () => {
       expect([said, saysWaits(said, 'Site'), waitsYet(said, ['Site', 'Docs'], tongue), /open|mở|closes|đóng/.test(waitsYet(said, [], tongue))]).toEqual([said, true, said, false])
     }
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
+    // What stands in the way is said, and nothing to do at its screen.
+    const held = (reason: keyof typeof BLOCKED, tongue: 'en' | 'vi'): string => outcomeSaid([{ who: 'Site', ok: false, reason: BLOCKED[reason].reason }], tongue).replace('[sorry] ', '')
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'en'))).toEqual(["Site needs permission to run a command. I can't approve it by voice.", "Site can't take a message right now. Nothing sent.", "Site can't take a message right now. Nothing sent.", 'Site already has an unsent draft. I left it alone.'])
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'vi'))).toEqual(['Site cần quyền chạy một lệnh. Không thể duyệt bằng giọng nói.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Site đang có lời nhắn viết dở. Chief vẫn để nguyên.'])
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
     expect(outcomeSaid([{ who: 'Site', ok: false, resting: true }], 'en')).toBe('[sorry] Site is not running, so nothing reached it.')
@@ -175,8 +180,10 @@ describe('a promise to tell an agent', () => {
 
 // An agent whose computer is no longer known is no reason to say "your another computer".
 it('says leave to run a command on a computer it no longer knows as on another one', () => {
-  expect(leaveSaid(['Shop'], undefined, 'en')).toBe("On another computer, review Shop's request to run a command.")
-  expect(leaveSaid(['Shop', 'Docs'], undefined, 'en')).toBe('On another computer, review the commands Shop and Docs want to run.')
+  expect(leaveSaid([{ who: ['Shop'], machine: 'MacBook' }], 'vi')).toBe('Shop cần quyền chạy một lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop', 'Docs'], machine: 'MacBook' }], 'vi')).toBe('Shop và Docs đều cần quyền chạy lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop'] }], 'en')).toBe("Shop needs permission to run a command. I can't approve it by voice.")
+  expect(leaveSaid([{ who: ['Shop', 'Docs'] }], 'en')).toBe("Shop and Docs each need permission to run a command. I can't approve those by voice.")
 })
 
 it('says of those alone that they wait which do by now', () => {

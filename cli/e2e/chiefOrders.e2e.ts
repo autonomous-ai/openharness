@@ -62,7 +62,9 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const before = given(), heard = await say(words)
     expect(await got(before), `sent; heard “${heard}”`).toEqual([])
     expect(heard).not.toMatch(SAYS_SENT)
-    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|tap the light|one tap|keep an eye/i)
+    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|here if you need me|talk to you later|keep an eye/i)
+    // That one is a wish for quiet too, and the next stories speak aloud.
+    if (words === 'Chief, stop.') { world.pro.setQuiet(false); world.pro.hangUp() }
   })
 
   // "It is with menu now." "Correct." And the old banner was gone (chiefWalk.e2e.ts, seed 2).

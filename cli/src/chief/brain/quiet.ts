@@ -148,11 +148,15 @@ const PRIVATE = new RegExp([
  * put back to them. */
 export function isPrivate(text: string, names: string[] = [], theirs = ''): boolean {
   let left = text
-  for (const name of names) if (name.trim() && !/\p{N}/u.test(name)) left = left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' … ')
+  // The longest first: without "Site", "Site price" is not found any more, and its "price" is left.
+  for (const name of names.toSorted((a, b) => b.length - a.length)) if (name.trim() && !/\p{N}/u.test(name)) left = left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' … ')
   const known = ` ${plain(theirs)} `
   return [...left.matchAll(PRIVATE)].some(([one]) => !plain(one) || !known.includes(` ${plain(one)} `))
 }
-/** A number in it, in figures or in words. */
-export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi|(?:hai|ba|bốn|năm|sáu|bảy|tám|chín) (?:mốt|hai|ba|bốn|tư|lăm|sáu|bảy|tám|chín))(?!\p{L})/iu.test(text)
-/** Said in its place: where it is read, in that agent's own window. */
-export const notAloud = (agent: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lúc này không nói ra được.${agent ? ` Mở ${agent} để xem.` : ''}` : `Not out loud now.${agent ? ` Open ${agent} to read it.` : ''}`
+/** Chief's own count of what waits, as its sentences begin: "Eighteen wait for you", "Three more:", "Còn ba việc" (picking.ts,
+ * speech.ts). A bare "Eighteen." may be what something costs. */
+const COUNT = /(?<=^|[.!?\]] )(?:(?:[\p{L}-]+|\p{N}{1,3}) (?:(?:things? )?(?:still )?waits?(?= so far| for you|[,.:])|more(?=[:.]| (?:is|are) waiting))|[\p{L}-]+(?=\. [^.!?]* matter most\.|: [^.!?]*\. Which one first\?)|(?:mới có|vẫn có|có|còn) (?:\p{L}+(?: \p{L}+){0,2}|\p{N}{1,3}) việc(?!\p{L}))/giu
+/** A number in it, in figures or in words, that may be a sum. */
+export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi|(?:hai|ba|bốn|năm|sáu|bảy|tám|chín) (?:mốt|hai|ba|bốn|tư|lăm|sáu|bảy|tám|chín))(?!\p{L})/iu.test(text.replace(COUNT, ''))
+/** Said in its place. */
+export const notAloud = (tongue: Tongue): string => tongue === 'vi' ? 'Trong lúc im lặng, Chief sẽ giữ kín chuyện đó.' : "I'll keep that private while I'm quiet."

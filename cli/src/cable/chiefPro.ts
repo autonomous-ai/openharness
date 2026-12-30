@@ -107,7 +107,7 @@ export interface ChiefPort {
 
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
-  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean; pros?: string[] }): void; tell(line: ChiefLine): boolean }
+  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
   /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
   volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
@@ -354,7 +354,7 @@ export class ChiefDesk {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
     // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still. It is the person's, so Chief
     // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(awake.length && { pros: awake.map(pro => pro.its) }) })
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet() })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
