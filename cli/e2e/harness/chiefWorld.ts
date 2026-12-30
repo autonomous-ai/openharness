@@ -221,11 +221,15 @@ export class ChiefWorld {
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk))(text)
   }
+  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. */
+  async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
+    await (await this.works(agentId, desk, '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'))(text)
+  }
   /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
-  async works(agentId: string, desk: Desk = this.desk): Promise<(text: string) => Promise<void>> {
+  async works(agentId: string, desk: Desk = this.desk, header = ''): Promise<(text: string) => Promise<void>> {
     const gate = `says-${++this.words}`
     const since = desk.window.frames.length
-    desk.window.send('message', { agentId, content: `!until ${gate} 240` })
+    desk.window.send('message', { agentId, content: `${header}!until ${gate} 240` })
     await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
     return async (text) => {
       // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
@@ -268,7 +272,7 @@ export class ChiefWorld {
   }
   /** Every message the agent was given, `says`'s own aside. */
   allGiven(agentId: string, desk: Desk = this.desk): string[] {
-    return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !text.startsWith('!until says-'))
+    return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !/^(?:\[from lead [^\]]*\]\s*)?!until says-/.test(text))
   }
 
   /** Every message in the agent's own conversation, also what it took while no window was there to see it: Harness started again. */
