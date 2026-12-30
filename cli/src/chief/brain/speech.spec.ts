@@ -46,6 +46,9 @@ describe('what an agent took is said by code alone', () => {
       expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], tongue)).not.toMatch(/\bsent|đã gửi/i)
     }
     expect(outcomeSaid([{ ...site, held: true }], 'en')).toBe('[reassuring] Site is busy, and gets it when it finishes.')
+    const waits = [{ ...site, held: true, asks: true as const }], both = [...waits, { ...waits[0]!, who: 'Docs' }]
+    expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "I'll pass your message to Site once the question on its screen closes.", "I'll pass your message to Site and Docs as each one's question closes."])
+    expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site khi câu hỏi trên màn hình được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site và Docs ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.'])
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')

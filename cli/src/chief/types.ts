@@ -263,8 +263,11 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; over?: Over; reason?: string }>
+   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
+   *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; id?: string; over?: Over; reason?: string }>
+  /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
+  drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. */
   take(id: string): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */

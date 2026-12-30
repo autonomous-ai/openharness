@@ -61,7 +61,7 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
   const deps = {
     here: () => 'm1', machineOf: () => 'm1', machine: () => ({ name: 'studio', off: false }),
     take: vi.fn<ChiefSendDeps['take']>(async () => SENT), ask: vi.fn<ChiefSendDeps['ask']>(async (_machine, chief) => 'ready' in chief ? READY : { became: SENT }),
-    follow: vi.fn<ChiefSendDeps['follow']>(), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
+    follow: vi.fn<ChiefSendDeps['follow']>(), wait: vi.fn<ChiefSendDeps['wait']>(() => true), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
   }
   return { deps: vi.mocked(deps as ChiefSendDeps), logged, send: createChiefSend(deps) }
 }
@@ -110,6 +110,40 @@ describe('what became of words Chief sends', () => {
     expect(deps.taken).not.toHaveBeenCalled()
     await setup().send(TO)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('is no order that waits for a question found after that: they were told that nobody knows', async () => {
+    vi.useFakeTimers()
+    const { deps, send } = setup({ take: () => new Promise((done) => { setTimeout(() => done({ ok: false, reason: REASONS.question }), SEND_MS + 1_000) }) })
+    const sent = send(TO)
+    await vi.advanceTimersByTimeAsync(SEND_MS + 2_000)
+    expect(await sent).toMatchObject({ ok: false, unknown: true })
+    expect(deps.wait).not.toHaveBeenCalled()
+  })
+})
+
+// "Tell Docs to stop" was typed into "Delete them?" on its screen (2026-12-30).
+describe('an order for an agent that asks something on its screen', () => {
+  const ASKS: Became = { ok: false, reason: REASONS.question }
+  it.each<[string, Partial<ChiefSendDeps>, { machine?: string; decision?: string }]>([
+    ['here', { take: async () => ASKS }, {}], ['of an idea of Chief\'s own', { take: async () => ASKS }, { decision: 'd1' }],
+    ['at another computer', { ask: async (_machine, chief) => ('ready' in chief ? READY : { became: ASKS }) }, { machine: 'm2' }],
+  ])('waits until that is over, %s', async (_name, over, more) => {
+    const { deps, logged, send } = setup(over)
+    expect(await send({ ...TO, ...more })).toEqual({ ok: true, held: true, asks: true, id: ID })
+    expect(deps.wait.mock.calls).toEqual([[{ ...TO, machine: 'm1', ...more, id: ID }]])
+    expect([deps.follow.mock.calls, deps.taken.mock.calls, logged]).toEqual([[], [], ['[chief] send · waits · ms']])
+  })
+  it('is refused where it takes a permission, or where too many wait, and an answer never waits', async () => {
+    const no = setup({ take: async () => ({ ok: false, reason: REASONS.permission }) }), answer = setup({ take: async () => ASKS })
+    expect([await no.send(TO), await answer.send({ ...TO, about: ABOUT })]).toEqual([{ ok: false, reason: REASONS.permission }, { ok: false, reason: REASONS.question }])
+    for (const { deps } of [no, answer]) expect(deps.wait).not.toHaveBeenCalled()
+    expect(await setup({ take: async () => ASKS, wait: () => false }).send(TO)).toEqual({ ok: false, reason: REASONS.full })
+  })
+  it('is sent anew each time it is tried, waits on under the one id they were told, and has its end under that alone', async () => {
+    const setups = ([ASKS, { ok: true, held: true, follow: 'held' }, { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }, SENT] as Became[]).map((became) => setup({ take: vi.fn(async () => became) }))
+    expect(await Promise.all(setups.map(({ send }) => send(TO, 'w0')))).toEqual([{ ok: true, held: true, asks: true, id: 'w0' }, { ok: true, held: true, id: 'w0' }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'w0' }, SENT])
+    for (const { deps } of setups) expect([deps.take.mock.calls, deps.wait.mock.calls, deps.follow.mock.calls]).toEqual([[[{ ...TO, id: ID }]], [], []])
   })
 })
 

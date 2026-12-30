@@ -35,6 +35,9 @@ export class OpenQuestions {
   private readonly open = new Map<string, OpenQuestion>()
   private readonly waiting = new Map<string, Set<(question: OpenQuestion) => void>>()
 
+  /** [over]: a question of that agent is over. */
+  constructor(private readonly over: (agentId: string) => void = () => {}) {}
+
   asked(agentId: string, question: OpenQuestion): void {
     this.open.delete(agentId)
     this.open.set(agentId, question)
@@ -65,7 +68,9 @@ export class OpenQuestions {
 
   /** The close of an older question leaves the newer one open. */
   closed(agentId: string, requestId: string): void {
-    if (this.open.get(agentId)?.requestId === requestId) this.open.delete(agentId)
+    if (this.open.get(agentId)?.requestId !== requestId) return
+    this.open.delete(agentId)
+    this.over(agentId)
   }
 
   of(agentId: string): OpenQuestion | undefined {

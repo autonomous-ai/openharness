@@ -9,7 +9,7 @@ import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
+export interface Told { who: string; ok: boolean; held?: boolean; asks?: true; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
 export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
@@ -217,12 +217,23 @@ const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
 }
+/** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. */
+export function waitsSaid(who: string[], tongue: Tongue, isBrought = false): string {
+  const all = tongue === 'vi' ? some(who, 'và', (n) => `${n} agent khác`) : some(who, 'and', (n) => `${n} others`)
+  if (tongue === 'vi') return who.length > 1 ? `Sẽ chuyển lời cho ${all} ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.` : `Sẽ chuyển lời cho ${all} khi câu hỏi ${isBrought ? 'này' : 'trên màn hình'} được trả lời hoặc đóng lại.`
+  return `I'll pass your message to ${all} ${who.length > 1 ? "as each one's question closes" : isBrought ? 'once this question closes' : 'once the question on its screen closes'}.`
+}
+/** They want it no more. [asking]: whose question still waits for them. */
+export function canceledSaid(asking: string[], tongue: Tongue): string {
+  if (tongue === 'vi') return ['Đã hủy lời nhắn.', asking.length ? `${some(asking, 'và', (n) => `${n} agent khác`)} vẫn đang chờ trả lời.` : ''].filter(Boolean).join(' ')
+  return ["I've canceled your message.", asking.length ? `${some(asking, 'and', (n) => `${n} others`)} still ${asking.length > 1 ? 'need' : 'needs'} an answer.` : ''].filter(Boolean).join(' ')
+}
 /** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else.
- *  [way]: which way to say it, another each time. */
-export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
+ *  [way]: which way to say it, another each time. [isBrought]: what an agent asks first comes right after this. */
+export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = false): string {
   const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
-  const held = names(told.filter((one) => one.ok && one.held))
+  const held = names(told.filter((one) => one.ok && one.held && !one.asks)), waits = names(told.filter((one) => one.ok && one.asks))
   const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
@@ -236,6 +247,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
     for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] Câu của ${who} đã được trả lời rồi.` : `[calm] Câu hỏi của ${who} ${what === 'changed' ? 'đã đổi' : 'đã đóng'}. Chưa gửi câu trả lời.`)
     if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận chưa.`)
+    if (waits.length) out.push(waitsSaid(waits, tongue, isBrought && waits.length === 1))
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
@@ -248,6 +260,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   }
   for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] You have already answered ${who}.` : `[calm] ${who}'s question ${what === 'changed' ? 'changed' : 'is closed'}. I didn't send your answer.`)
   if (lost.length) out.push(`[concerned] I can't tell if ${them(lost)} got ${isAnswer ? 'your answer' : 'it'}.`)
+  if (waits.length) out.push(waitsSaid(waits, tongue, isBrought && waits.length === 1))
   return out.join(' ')
 }
 
@@ -329,8 +342,10 @@ export const optionsSaid = (options: string[], tongue: Tongue): string => {
   return sayable(`${each.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${each.at(-1)}?`)
 }
 /** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */
-export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' } | undefined, tongue: Tongue): string {
+export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'asks' | 'not' | 'unknown' } | undefined, tongue: Tongue): string {
   if (!last) return tongue === 'vi' ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.'
+  if (last.how === 'asks') return waitsSaid(last.who, tongue)
+  if (last.how === 'unknown') return outcomeSaid(last.who.map((who) => ({ who, ok: false, unknown: true })), tongue)
   const who = some(last.who, tongue === 'vi' ? 'và' : 'and', (n) => tongue === 'vi' ? `${n} agent khác` : `${n} others`), one = last.who.length === 1
   if (tongue === 'vi') return last.how === 'has' ? `${who} nhận được rồi.` : last.how === 'held' ? `${who} đang bận, làm xong sẽ nhận được.` : `Chưa gửi được cho ${who}.`
   return last.how === 'has' ? `${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `It did not reach ${who}.`

@@ -15,8 +15,9 @@ import type { Send } from './chiefAnswer.js'
 import type { SaidOf } from './chiefHeld.js'
 import { OPTION_MAX } from './chiefQuestion.js'
 
-/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). */
-export type Sent = { ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
+/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
+ *  gone, as its agent asks something on its screen first. */
+export type Sent = { ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
 /** The same, from the computer the agent is on. [follow]: they went to it as a prompt, so its conversation shows whether they came, and what
  *  is told of them now. An answer to a question on its screen stands in none. */
 export type Became = Sent & { follow?: SaidOf }
@@ -47,6 +48,8 @@ export interface ChiefSendDeps {
   ask(machineId: string, chief: { ready: true } | { send: Send } | { became: string }, timeoutMs: number): Promise<Record<string, unknown>>
   /** Follows words sent [at] then to their end, which is told by [id]. [said]: what is told of them now. */
   follow(words: ChiefWords & { id: string; machine: string }, how: { at: number; said: SaidOf }): void
+  /** Keeps an order until what that agent asks on its screen is over, and sends it then, told of by the same id (chiefHeld.ts). False where too many wait. */
+  wait(words: ChiefWords & { id: string; machine: string }): boolean
   /** An agent took them. */
   taken(words: ChiefWords): void
   log(line: string): void
@@ -94,7 +97,8 @@ const isBecame = (value: unknown): value is Became => {
   return ok === true ? typeof held === 'boolean' : ok === false && typeof reason === 'string'
 }
 
-export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
+/** [waited]: the id of an order that waited until now. Its agent's computer knows that one as refused, so each try has its own. */
+export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited?: string) => Promise<Sent> {
   const pause = (ms: number): Promise<void> => new Promise((again) => { setTimeout(again, ms) })
   /** Why that computer can take nothing now. Asked before the words go: once they went to one that left without a word, nobody knows whether
    *  they arrived. */
@@ -132,18 +136,21 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
       if (answer?.pending !== true) await pause(AGAIN_MS)
     }
   }
-  return async ({ machine: known, ...words }) => {
+  return async ({ machine: known, ...words }, waited) => {
     const began = performance.now(), at = Date.now(), id = randomUUID(), machine = known ?? deps.machineOf(words.agentId)
     const { agentId, text, decision, about } = words, send: Send = { id, agentId, text, ...(decision !== undefined && { decision }), ...(about && { about }) }
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<Became>((resolve) => { timer = setTimeout(() => resolve(lateOf(send)), SEND_MS) })
-    const { follow, ...sent } = await Promise.race([machine === deps.here() ? deps.take(send) : far(machine, send, at + SEND_MS), late]).finally(() => clearTimeout(timer))
+    const { follow, ...became } = await Promise.race([machine === deps.here() ? deps.take(send) : far(machine, send, at + SEND_MS), late]).finally(() => clearTimeout(timer))
+    // "Tell Docs to stop" is no answer to "Delete them?": it waits until that is over. What they answer never does.
+    const isBehind = !became.ok && !about && became.reason === REASONS.question
+    const sent: Sent = !isBehind ? became : waited !== undefined || deps.wait({ ...words, id, machine }) ? { ok: true, held: true, asks: true, id: waited ?? id } : { ok: false, reason: REASONS.full }
     // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
-    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
+    deps.log(`[chief] send · ${sent.ok ? (sent.asks ? 'waits' : sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
     if (sent.ok && !sent.held) deps.taken(words)
     // The person is told that they get there, or that nobody knows: what comes of them is told when it is known.
-    if (follow) deps.follow({ ...words, id, machine }, { at, said: follow })
-    return { ...sent, ...(follow && !(sent.ok && !sent.held) && { id }) }
+    if (follow && waited === undefined) deps.follow({ ...words, id, machine }, { at, said: follow })
+    return { ...sent, ...(follow && !(sent.ok && !sent.held) && { id: waited ?? id }) }
   }
 }

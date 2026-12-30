@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChiefLine } from '../chief/types.js'
+import type { Sent } from './chiefSend.js'
 import { ChiefHeld, endOf, LOST, type ChiefHeldDeps, type Seen } from './chiefHeld.js'
 
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-29T10:20:30+07:00') }) })
@@ -18,7 +19,9 @@ function setup(over: Partial<ChiefHeldDeps> = {}) {
   const agent = { state: 'working' as Seen['state'], asked: [] as Prompt[] | undefined, isOff: false }
   const chief = { isThere: true }
   const told: ChiefLine[] = [], logged: string[] = []
+  const sent: string[] = [], send = vi.fn<ChiefHeldDeps['send']>(async ({ text }) => { sent.push(text); return { ok: true, held: false } })
   const deps: ChiefHeldDeps = {
+    send,
     file: join(mkdtempSync(join(tmpdir(), 'chief-held-')), 'chief-held.json'), here: () => 'm1',
     look: vi.fn(async (_machine: string, _agentId: string, since: number) => agent.isOff ? undefined
       : { state: agent.state, ...(agent.asked && { asked: agent.asked.filter(({ at }) => at === undefined || at >= since) }) }),
@@ -28,7 +31,7 @@ function setup(over: Partial<ChiefHeldDeps> = {}) {
   /** It is asked [ask] now, or [ago] ms before. */
   const asks = (ask: string, ago = 0) => { agent.asked!.push({ ask, at: Date.now() - ago }) }
   return {
-    get held() { return held }, agent, asks, chief, deps, told, logged,
+    get held() { return held }, agent, asks, chief, deps, told, logged, sent, send,
     /** The devices start again, Harness here with them: the file is all there is. */
     restart: () => { held.stop(); held = new ChiefHeld(deps) },
     follow: (more: Partial<Parameters<ChiefHeld['follow']>[0]> = {}) => {
@@ -295,5 +298,195 @@ describe('what is kept', () => {
     expect(endOf({ kind: 'sent', name: 'api' })).toEqual({ ok: true })
     expect([endOf({ kind: 'replaced' }), endOf({ kind: 'stayed_busy', name: 'api' }), endOf({ kind: 'no_answer', name: 'api' }), endOf({ kind: 'refused', app: 'orca' })].map((end) => end?.reason))
       .toEqual([LOST.replaced, LOST.busy, LOST.unknown, LOST.refused])
+  })
+})
+
+describe('an order for an agent that asks something on its screen', () => {
+  let made = 0
+  const waits = (held: ChiefHeld, words: { agentId: string; machine: string; text: string }): string | undefined => { const id = `w${++made}`; return held.wait({ id, ...words }) ? id : undefined }
+  const STOP = { agentId: 'a1', machine: 'm2', text: 'Stop.' }
+  it('waits, goes by itself once that is answered, and is told as taken', async () => {
+    const { agent, held, logged, sent, send, told } = setup()
+    agent.state = 'waits'
+    const id = waits(held, STOP)
+    await pass(10 * 60_000)
+    held.closed('a1')
+    await pass(0)
+    expect([sent, told]).toEqual([[], []])
+    agent.state = 'working'
+    held.closed('a2')
+    await pass(0)
+    expect(sent).toEqual([])
+    held.closed('a1')
+    await pass(0)
+    expect(send.mock.calls).toEqual([[STOP, id]])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: true } }])
+    await pass(600_000)
+    expect([sent, told.length, vi.getTimerCount()]).toEqual([['Stop.'], 1, 0])
+    expect(logged.join()).not.toContain('Stop')
+  })
+  it('goes too where nobody said that the question is gone', async () => {
+    const { agent, held, sent } = setup()
+    agent.state = 'waits'
+    waits(held, STOP)
+    await pass(10_000)
+    agent.state = 'rests'
+    await pass(5_000)
+    expect(sent).toEqual(['Stop.'])
+  })
+  it('waits on where it asks the next thing by then', async () => {
+    const { agent, held, sent, send, told } = setup()
+    agent.state = 'waits'
+    const id = waits(held, STOP)
+    agent.state = 'working'
+    send.mockResolvedValueOnce({ ok: true, held: true, asks: true, id })
+    held.closed('a1')
+    await pass(0)
+    expect([send.mock.calls.length, told]).toEqual([1, []])
+    held.closed('a1')
+    await pass(0)
+    expect([sent, told]).toEqual([['Stop.'], [{ sent: { id, agentId: 'a1', ok: true } }]])
+  })
+  it('goes nowhere once they dropped it', async () => {
+    const { agent, held, sent, told } = setup()
+    agent.state = 'waits'
+    const id = waits(held, STOP)!, other = waits(held, { ...STOP, text: 'Then the page.' })
+    // What it has not, another computer may have.
+    expect([await held.drop(id), await held.drop(id), await held.drop('nobody')]).toEqual([true, undefined, undefined])
+    agent.state = 'rests'
+    await pass(5_000)
+    expect([sent, told]).toEqual([['Then the page.'], [{ sent: { id: other, agentId: 'a1', ok: true } }]])
+  })
+  it('is dropped on its way as far as it did not get there', async () => {
+    const LATE = 2_000
+    for (const [sent, is, isAfter, end] of [
+      [{ ok: true, held: false }, false, undefined, { ok: true }], [{ ok: true, held: true }, undefined, undefined, undefined],
+      [{ ok: true, held: true, asks: true, id: 'x' }, true, true, undefined], [{ ok: false, reason: 'Words already wait in its prompt.' }, true, true, undefined],
+      [{ ok: false, reason: LOST.unknown, unknown: true }, undefined, undefined, undefined],
+    ] as const) {
+      for (const isLate of [false, true]) {
+        const { agent, held, send, told } = setup()
+        let land = (_: Sent): void => {}
+        send.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+        agent.state = 'working'
+        const id = waits(held, STOP)!
+        held.closed('a1')
+        await pass(0)
+        const dropped = held.drop(id)
+        if (isLate) await pass(LATE)
+        land(sent)
+        await pass(0)
+        expect([sent, isLate, await dropped]).toEqual([sent, isLate, isLate ? undefined : is])
+        // Told of later, so that Chief knows: that it never went, too.
+        expect(told).toEqual(end ? [{ sent: { id, agentId: 'a1', ...end } }] : isLate && isAfter ? [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.dropped } }] : [])
+        held.closed('a1')
+        await pass(5_000)
+        expect(send).toHaveBeenCalledTimes(1)
+        held.stop()
+      }
+    }
+  })
+  it('that waits for a busy agent by then may still get there, and nobody says that it is had', async () => {
+    const { held, follow } = setup()
+    expect(await held.drop(follow())).toBeUndefined()
+  })
+  it('is looked for in its conversation where Harness ended while it was on its way', async () => {
+    const all = setup()
+    all.send.mockImplementationOnce(() => new Promise(() => {}))
+    all.agent.state = 'working'
+    const id = waits(all.held, STOP)
+    all.held.closed('a1')
+    await pass(0)
+    all.restart()
+    all.asks('Stop.')
+    await pass(5_000)
+    expect(all.told).toEqual([{ sent: { id, agentId: 'a1', ok: true } }])
+  })
+  it('stays before what is only followed, where more wait than are kept', async () => {
+    const { agent, held, follow, sent } = setup()
+    agent.state = 'waits'
+    waits(held, STOP)
+    for (let i = 0; i < 60; i++) follow()
+    agent.state = 'rests'
+    held.closed('a1')
+    await pass(0)
+    expect(sent).toEqual(['Stop.'])
+  })
+  it('is refused where fifty wait, and none of those is lost, not one on its way either', async () => {
+    const { agent, held, follow, send, sent } = setup()
+    agent.state = 'waits'
+    const ids = Array.from({ length: 50 }, (_, n) => waits(held, { ...STOP, agentId: `a${n}`, text: `${n}` }))
+    expect([new Set(ids).size, ids.includes(undefined), waits(held, STOP)]).toEqual([50, false, undefined])
+    let land = (_: Sent): void => {}
+    send.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    agent.state = 'working'
+    held.closed('a0')
+    await pass(0)
+    for (let n = 0; n < 60; n++) follow()
+    land({ ok: true, held: true, asks: true, id: 'x' })
+    await pass(5_000)
+    expect([send.mock.calls.length, sent.length]).toEqual([51, 50])
+  })
+  it('several go in the order they were said', async () => {
+    const { agent, held, sent } = setup()
+    agent.state = 'waits'
+    for (const text of ['One.', 'Two.', 'Three.']) waits(held, { ...STOP, text })
+    agent.state = 'rests'
+    await pass(15_000)
+    expect(sent).toEqual(['One.', 'Two.', 'Three.'])
+  })
+  it('is followed on as any words where the agent is busy by then', async () => {
+    const { agent, asks, held, send, told } = setup()
+    agent.state = 'working'
+    send.mockResolvedValueOnce({ ok: true, held: true, id: 'x' })
+    const id = waits(held, STOP)
+    await pass(65_000)
+    expect([send.mock.calls.length, told]).toEqual([1, []])
+    asks('Stop.')
+    await pass(5_000)
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: true } }])
+  })
+  it.each<[string, (s: ReturnType<typeof setup>) => void, string]>([
+    ['its agent is stopped', ({ agent }) => { agent.state = 'stopped' }, LOST.stopped], ['its agent is closed', ({ agent }) => { agent.state = 'gone' }, LOST.gone],
+    ['it is refused', ({ agent, send }) => { agent.state = 'rests'; send.mockResolvedValueOnce({ ok: false, reason: 'Words already wait in its prompt.' }) }, 'Words already wait in its prompt.'],
+  ])('is told as lost where %s', async (_name, comes, reason) => {
+    const all = setup()
+    all.agent.state = 'waits'
+    const id = waits(all.held, STOP)
+    comes(all)
+    await pass(5_000)
+    expect([all.sent, all.told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason } }]])
+  })
+  it('is told as lost where Harness started again meanwhile: its words are on no disk', async () => {
+    const all = setup()
+    all.agent.state = 'waits'
+    all.chief.isThere = false
+    const id = waits(all.held, STOP)
+    expect(readFileSync(all.deps.file, 'utf8')).not.toContain('Stop')
+    all.restart()
+    all.agent.state = 'rests'
+    await pass(60_000)
+    all.chief.isThere = true
+    all.held.came()
+    expect([all.sent, all.told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart } }]])
+  })
+  it('is told as lost after a day, and one that cannot be asked keeps it until then', async () => {
+    const { agent, held, sent, told } = setup()
+    agent.isOff = true
+    const id = waits(held, STOP)
+    await pass(23 * 3_600_000)
+    expect(told).toEqual([])
+    await pass(2 * 3_600_000)
+    expect([sent, told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.late } }]])
+  })
+  it('is let go of with all that Chief keeps', async () => {
+    const { agent, held, sent, told } = setup()
+    agent.state = 'waits'
+    waits(held, STOP)
+    held.forget(Date.now())
+    agent.state = 'rests'
+    held.closed('a1')
+    await pass(60_000)
+    expect([sent, told]).toEqual([[], []])
   })
 })

@@ -1224,13 +1224,14 @@ export interface ChiefActs {
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
-  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
+  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** Its model is refused, or answers again. */
   model(out: boolean): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
   take(id: string): Promise<boolean>
+  drop(id: string): Promise<boolean | undefined>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
   /** `harness chief model set|clear`: [mind] to the person's own model, or back to ours with null (chief/shared/ownModel.ts). */
   own(mind: Mind, chosen: Chosen | null): Promise<void>
@@ -1254,7 +1255,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefList: {
@@ -1315,6 +1316,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     },
     chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
     chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
+    chiefDrop: { maxBytes: 128, perSecond, handle: ({ id }) => isAgentId(id, 64) ? chief.drop(id).then((ok) => (ok === undefined ? {} : { ok })) : REFUSED },
     chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
     // The key comes here and goes nowhere but the file: this line, like every other, logs no word of what it was given.
     chiefOwnModel: {

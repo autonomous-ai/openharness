@@ -52,10 +52,10 @@ export interface Exchange {
   heard: string
   said: string
   table?: string
-  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
   /** One of their words may have been heard wrong. */
   isDoubted?: true
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
+  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean; asks?: true; id?: string; text?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -83,6 +83,8 @@ export interface Exchange {
   lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
+  /** Orders that waited behind a question, by their ids, which they want no more, where it was not known here whether they went. */
+  unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }
