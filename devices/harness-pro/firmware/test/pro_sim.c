@@ -401,20 +401,55 @@ void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_v
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
 void config_store_tick(void) {}
 
-// No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
+// An image is counted and not written (fw_update.c has its own test): a Pro that has a version takes one, slice by slice, and two seconds after
+// the last its answer says which version to start it again with. One without refuses, with the error the receiver sends for what it cannot take.
+static const char *g_version = "0.0.0";
+static bool g_updated;   // this start is the first of a new image
+static struct { char version[24]; int size, written; bool active; int64_t restart_at; } g_image;
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)
 {
-    (void)version; (void)size; (void)sha256_hex; (void)busy;
-    fw_update_send_error("no update on the sim");
-    return false;
+    (void)sha256_hex;
+    if (g_image.active) return false;
+    if (!strcmp(g_version, "0.0.0") || !version || size <= 0 || busy) {
+        fw_update_send_error(busy ? "busy" : "no update on the sim");
+        return false;
+    }
+    g_image.active = true;
+    g_image.size = size;
+    g_image.written = 0;
+    snprintf(g_image.version, sizeof g_image.version, "%s", version);
+    fw_update_ui_begin(g_version, version);
+    fw_update_send_accept();
+    return true;
 }
-void fw_update_slice(const uint8_t *data, size_t len) { (void)data; (void)len; }
-bool fw_update_active(void) { return false; }
-void fw_update_abort(const char *why) { (void)why; }
+void fw_update_slice(const uint8_t *data, size_t len)
+{
+    if (!g_image.active || g_image.restart_at || len < 5) return;
+    const int at = (int)(data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24);
+    if (at != g_image.written) {
+        if (at > g_image.written) fw_update_send_resend(g_image.written);
+        return;
+    }
+    g_image.written += (int)(len - 4);
+    fw_update_send_progress(g_image.written);
+    fw_update_ui_pct((int)(100LL * g_image.written / g_image.size));
+    if (g_image.written < g_image.size) return;
+    fw_update_send_done();
+    fw_update_ui_restarting(g_image.version);
+    g_image.restart_at = g_now_ms + 2000;
+}
+bool fw_update_active(void) { return g_image.active; }
+void fw_update_abort(const char *why)
+{
+    (void)why;
+    if (!g_image.active || g_image.restart_at) return;
+    g_image.active = false;
+    fw_update_ui_failed();
+}
 void fw_update_tick(uint32_t now_ms) { (void)now_ms; }
 void fw_confirm_session_up(uint32_t uptime_ms) { (void)uptime_ms; }
 void fw_confirm_session_down(void) {}
-bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
+bool fw_was_updated(char *version, size_t cap) { if (g_updated) snprintf(version, cap, "%s", g_version); return g_updated; }
 bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
@@ -425,7 +460,12 @@ esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 static uint32_t g_random = 0x1000;
 uint32_t esp_random(void) { return g_random++; }   // a counter: the same run every time
-const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {.version = "0.0.0"}; return &d; }
+const esp_app_desc_t *esp_app_get_description(void)
+{
+    static esp_app_desc_t d;
+    snprintf(d.version, sizeof d.version, "%s", g_version);
+    return &d;
+}
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
@@ -644,6 +684,7 @@ static void answer(void)
         fputs(",\"screen\":", g_out);
         put_screen();
     }
+    if (g_image.restart_at && g_now_ms >= g_image.restart_at) fprintf(g_out, ",\"restart\":\"%s\"", g_image.version);
     fputs(",\"fault\":null}", g_out);
     answer_end();
     g_tx.n = 0;
@@ -921,9 +962,10 @@ static void command(const cJSON *c)
 
 void app_main(void);
 
-// pro_sim [dark] [greet=<base64>] [random=<n>]: dark: the side button is held from the start. greet: a computer is on the cable and
+// pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]: dark: the side button is held from the start. greet: a computer is on the cable and
 // answers the Pro's first hello with these bytes. random: where esp_random counts from, for a Pro that has started again: its
-// recordings are numbered by it, and a real one never gives a number twice.
+// recordings are numbered by it, and a real one never gives a number twice. version: what it runs, and so it takes images; updated: for the
+// first time. An answer with `restart` asks for the start of the image that it took.
 int main(int argc, char **argv)
 {
     __sanitizer_set_death_callback(on_sanitizer_death);
@@ -931,7 +973,9 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "dark")) g_boot_dark = true;
         else if (!strncmp(argv[i], "greet=", 6)) g_greeting = argv[i] + 6;
         else if (!strncmp(argv[i], "random=", 7)) g_random = (uint32_t)strtoul(argv[i] + 7, NULL, 0);
-        else fail("pro_sim [dark] [greet=<base64>] [random=<n>]");
+        else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
+        else if (!strcmp(argv[i], "updated")) g_updated = true;
+        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [version=<x.y.z> [updated]]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;
