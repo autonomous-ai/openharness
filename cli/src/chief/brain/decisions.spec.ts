@@ -441,6 +441,23 @@ describe('an answer through Chief', () => {
     expect(decisions.get(move.id)!.words ?? '').not.toBe('yes')
   })
 
+  // An agent that asks again on its screen has both before them (bring.ts): they answer that once where it is the same question.
+  it('ends both where its agent asked the same in the same words twice, and only its own where the words differ', async () => {
+    const lamp = ask(site, 'Paint the lamp blue?')
+    reader.write(site, 'agent', 'Meanwhile the help page is written.')
+    const again = ask(site, 'Paint the lamp blue?'), card = ask(docs, 'Print the poster before the card?'), poster = ask(docs, 'Print the card before the poster?')
+    for (const [agent, d] of [[site, again], [docs, poster]] as const) {
+      const over = decisions.answering(d.id)
+      decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: agent.id, ok: true }] })
+      over()
+      // Picked on its screen, its conversation has the choice alone.
+      reader.write(agent, 'person', 'Yes')
+    }
+    await settled()
+    expect([lamp, again, poster].map(({ id }) => decisions.get(id)!.how !== undefined)).toEqual([true, true, true])
+    expect(decisions.open().map(({ id }) => id)).toEqual([card.id])
+  })
+
   it('counts an order Chief passed on as no answer to the question', async () => {
     const beta = ask(site, 'Open the beta?')
     decisions.sending(site.id, 'Fix the footer first.')

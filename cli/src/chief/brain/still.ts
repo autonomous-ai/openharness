@@ -5,9 +5,8 @@
  */
 import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
-import { content, meant, plain } from './heard.js'
+import { content, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, dueToday } from './sound.js'
@@ -83,29 +82,31 @@ const TO = /^([^]*?)\n\nThat is my answer to "([^]*?)"(?: What I said aloud to C
 /** They say that it is for more than the question before them. "Both" and "everything" alone may be what that question asks of. */
 const FOR_MORE = /(?:^| )(?:(?:to|for) (?:both|all of them|all three)|both questions|same (?:for|to|goes for) (?:the|that) others?|cho cả hai|cả hai câu|cho cả mấy)(?= |$)/u
 const sidesOf = (d: Decision): Array<{ agent: string; message: number }> => [d, ...d.also ?? []]
-/** Of [words] each that is not "the", in order: "plan A" is not "plan B", nor "this before that" "that before this". */
-const inWords = (words: string): string => meant(words).filter((word) => !/^(?:the|an?)$/u.test(word)).join(' ')
+/** [one] and [other] ask the same, to the word and the sign: "plan A" is not "plan B" nor "a plan", "now" not "then", "-5" not "5". */
+const isSame = (one: string, other: string): boolean => { const [a, b] = [one, other].map((text) => asWords(text.trim().replace(/^(?:(?:so|and|ok|okay|vậy|thế),? )+/iu, '')).split(' ').filter((word) => word !== 'the').join(' ')); return a !== '' && a === b }
 /** The question that Chief gave an answer to with this message, where that is another than [d]. [all]: the questions that Chief knows. Two that were
- *  opened on one message are one question, whatever words each computer put it in. */
+ *  opened on one message are one question, whatever words each computer put it in. So is one asked of two agents, where [d] is what was left of it. */
 export function namesAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
   const to = TO.exec(text)?.[2]
-  if (to === undefined || [d.spoken, d.alone, d.question].some((own) => own && (plain(own) === plain(to) || (inWords(own) !== '' && inWords(own) === inWords(to))))) return undefined
-  const mine = sidesOf(d)
-  return all.some((one) => (one.spoken === to || one.alone === to) && sidesOf(one).some((its) => its.message > 0 && mine.some((own) => own.agent === its.agent && own.message === its.message))) ? undefined : to
+  if (to === undefined || [d.spoken, d.alone, d.question].some((own) => own && isSame(own, to))) return undefined
+  const mine = sidesOf(d), isIts = (one: Decision): boolean => sidesOf(one).some((its) => its.message > 0 && mine.some((own) => own.agent === its.agent && own.message === its.message))
+    || (one.alone !== undefined && one.alone === (d.alone ?? d.spoken) && one.sent?.some(({ agent }) => mine.some((own) => own.agent === agent)) === true)
+  return all.some((one) => (one.spoken === to || one.alone === to) && isIts(one)) ? undefined : to
 }
 /**
  * The same, where the answer is for that one alone: one yes was the end of both that an agent had asked, and nobody heard of the second again
- * (2026-12-30). Not where they said themselves that it is for more, or speak of what only [d] asks: that is for the model, as what they type is.
+ * (2026-12-30). Not where they said themselves that it is for more, or say what [d] asks: that is for the model, as what they type is. One word of
+ * it is chance ("keep it small", "Keep the draft?"), and with that it stays open and is asked again.
  */
 export function givenToAnother(d: Decision, text: string, all: readonly Decision[]): string | undefined {
   const to = namesAnother(d, text, all)
   if (to === undefined) return undefined
   const [, given = '', , aloud = given] = TO.exec(text)!
   const its = all.find((one) => one.spoken === to || one.alone === to), asked = [to, ...(its ? [its.question, ...its.options, ...its.facts] : [])].join(' '), known = new Set(content(asked))
-  // Of two colours "for both" may be the colours.
-  const isForMore = (FOR_MORE.test(plain(aloud)) && (!its || its.options.some((one) => /^(?:yes|no|có|không)(?= |$)/u.test(plain(one)))) && !/(?:^| )(?:both|all|cả hai|tất cả)(?= |$)/u.test(plain(asked)))
-    || content(aloud).some((word) => !known.has(word) && content([d.question, ...d.options].join(' ')).includes(word))
-  return isForMore ? undefined : to
+  // Of two colours "for both" may be the colours, and of "Anna and Ben" those two.
+  const isForMore = (FOR_MORE.test(plain(aloud)) && (!its || its.options.some((one) => /^(?:yes|no|có|không)(?= |$)/u.test(plain(one)))) && !/(?:^| )(?:both|all|and|cả hai|tất cả|và)(?= |$)|&/u.test(`${plain(asked)} ${asked}`))
+  const own = new Set(content(d.question)), told = new Set(content(aloud).filter((word) => own.has(word))), isOfThis = told.size >= Math.min(2, own.size) && [...told].some((word) => !known.has(word))
+  return isForMore || isOfThis ? undefined : to
 }
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
@@ -182,10 +183,11 @@ export function asks(text: string): boolean {
   return /\?(?=[\s"'”’)*_]|$)/.test(said) || REQUEST.test(said) || !!choice(said)
 }
 
-/** Whether all that a message asks is [question] once more, in much the same words. */
+/** Whether all that a message asks is [question] once more, to the word: a yes to "Print the card before the poster?" was the end of "Print the poster
+ *  before the card?" as well. What is only much like it is for the model. */
 export function asksSame(question: string, text: string): boolean {
   const all = (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim())
-  return all.length > 0 && all.every((one) => alike(question, one) >= 0.85)
+  return all.length > 0 && all.every((one) => isSame(question, one))
 }
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
