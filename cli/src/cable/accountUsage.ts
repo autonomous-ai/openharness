@@ -11,7 +11,7 @@ import {
 import {
   ACCOUNT_DIAL_BOARDS, ACCOUNT_TURNS_MAX, ACCOUNT_USAGE_ACCOUNTS_MAX, ACCOUNT_USAGE_DIALS_MAX, ACCOUNT_USAGE_FILE_VERSION,
   ACCOUNT_USAGE_PAIRS_MAX, DIAL_USAGE_AGENTS_MAX, type AccountDialBoard, type AccountDialCount, type AccountUsageDay,
-  type DialUsageEngine, type DialUsageHost,
+  type DialOtherApp, type DialUsageEngine, type DialUsageHost,
 } from '../lib/dialUsageContract.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
@@ -39,7 +39,8 @@ interface Drop { machineId: string; startDay: string; day: string; dial: string;
 /** A dial as the fleet's status names it (cableSession.ts DialStatus). */
 export interface SeenDial { id?: string; mac?: string; board?: string; fw?: string; attached: boolean; updating?: string }
 
-export interface ShownAgent { engine: DialUsageEngine; host: DialUsageHost }
+/** otherApp: what is behind the Other page, for an agent on it. */
+export interface ShownAgent { engine: DialUsageEngine; host: DialUsageHost; otherApp?: DialOtherApp }
 
 /** Who the dial's usage counts by (dialUsage.ts). A dial is named by the fleet's own id and the account signed in as it was asked
  *  for, which stay in memory: a ring or a voice that ends after another account signed in is counted for neither. */
@@ -230,13 +231,14 @@ export class AccountUsageFile implements AccountCounts {
     if (counted.has(agentId)) return
     const shown = describe()
     if (!shown) return
-    const { engine, host } = shown
+    const { engine, host, otherApp = 'unknown' } = shown
     const was = day.agents[engine]?.[host] ?? 0
     if (was >= DIAL_USAGE_AGENTS_MAX) return
     if (was === 0 && Object.values(day.agents).reduce((pairs, hosts) => pairs + Object.keys(hosts).length, 0) >= ACCOUNT_USAGE_PAIRS_MAX) return
     counted.add(agentId)
     this.agents.set(this.lookedFor, counted);
     (day.agents[engine] ??= {})[host] = was + 1
+    if (host === 'other') (day.others ??= {})[otherApp] = (day.others[otherApp] ?? 0) + 1
     this.changed()
   }
 

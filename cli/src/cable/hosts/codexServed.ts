@@ -59,8 +59,8 @@ export interface ServedAsk { pid: number; cwd?: string }
  *  is certain only while every one of them runs (observed.ts tick). A TUI in tmux or herdr gives the app holding the
  *  multiplexer's client, that multiplexer and the TUI's pane in it, and the TUI beside them; `nest` and `pane` come only
  *  with a client. With no app known, the TUIs found are beside no client: one of them is its client, which the dialog
- *  look never reads (#5624). */
-export interface Served { client?: Outer; clients?: readonly ServedClient[]; nest?: Nest; pane?: Pane }
+ *  look never reads (#5624). `unread`: whether it has a TUI could not be told (clientsIn). */
+export interface Served { client?: Outer; clients?: readonly ServedClient[]; nest?: Nest; pane?: Pane; unread?: true }
 
 /** A TUI that may be a session's client, with its start as the table read it (RunningProcess.generation), so a later
  *  process given its pid is never taken for it. */
@@ -122,12 +122,13 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
   const ownApps = owned.length ? await deps.apps(owned.map((server) => server.pid), names) : new Map<number, string>()
   const daemon = (server: RunningProcess | undefined): boolean => server !== undefined && !ownApps.has(server.pid)
   const clients = servers.some(daemon) ? await clientsIn(asks.filter((_, i) => daemon(servers[i])), rows, codex, deps)
-    : new Map<ServedAsk, Client[]>()
-  const clientApps = clients.size
-    ? await deps.apps([...new Set([...clients.values()].flatMap((found) => found.map(({ pid }) => pid)))], names)
+    : new Map<ServedAsk, Client[] | null>()
+  const told = [...clients.values()].filter((found) => found !== null)
+  const clientApps = told.length
+    ? await deps.apps([...new Set(told.flatMap((found) => found.map(({ pid }) => pid)))], names)
     : new Map<number, string>()
   // Only a lone TUI: of several, one in a multiplexer and its app would still be a guess at which is the client.
-  const lone = [...new Set([...clients.values()].flatMap((found) =>
+  const lone = [...new Set(told.flatMap((found) =>
     found.length === 1 && !clientApps.has(found[0]!.pid) ? [found[0]!.pid] : []))]
   const nestedAt = await nestedPlaces(lone, names, deps)
   const servedClient = (pid: number): ServedClient => {
@@ -137,6 +138,7 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
   return asks.map((ask, i) => {
     if (!daemon(servers[i])) return undefined
     const found = clients.get(ask) ?? []
+    if (clients.get(ask) === null) return { unread: true }
     const apps = new Set(found.map(({ pid }) => clientApps.get(pid)))
     const app = apps.size === 1 ? [...apps][0] : undefined
     if (!app) {
@@ -185,24 +187,30 @@ function daemonArgs(args: string): boolean {
 type Client = { pid: number; tty?: string }
 
 /** Each ask's Codex TUIs on a terminal in its folder, with that terminal as ps names it (none on Windows); an ask with
- *  none, or one whose terminal could not be read, is left out, and every ask when a TUI's folder could not be read. */
+ *  none is left out. Null for one with no folder or with a TUI whose terminal could not be read, and for every ask when a
+ *  TUI's folder could not be read or there are too many TUIs to look at. */
 async function clientsIn(
   asks: readonly ServedAsk[], rows: readonly RunningProcess[], codex: ReadonlySet<number>, deps: CodexServedDeps,
-): Promise<Map<ServedAsk, Client[]>> {
-  const found = new Map<ServedAsk, Client[]>()
+): Promise<Map<ServedAsk, Client[] | null>> {
+  const found = new Map<ServedAsk, Client[] | null>()
+  const untold = () => new Map(asks.map((ask) => [ask, null]))
   const tuis = new Set(rows.filter((row) => codex.has(row.pid) && !codexServer(row)).map((row) => row.pid))
   const candidates = rows.filter((row) => tuis.has(row.pid) && !tuis.has(row.ppid)).map((row) => row.pid)
-  if (!candidates.length || candidates.length > MAX_CLIENTS) return found
+  if (!candidates.length) return found
+  if (candidates.length > MAX_CLIENTS) return untold()
   const cwds = await deps.cwds(candidates)
   // A TUI whose folder could not be read (another user's, an elevated one on Windows) may be a second one in any
   // session's folder: no ask is told then.
-  if (candidates.some((pid) => !cwds.has(pid))) return found
+  if (candidates.some((pid) => !cwds.has(pid))) return untold()
   // Each TUI's terminal once, whatever the asks in its folder: the scan asks for each of its sessions at once.
   const ttys = new Map<number, Promise<{ pid: number; tty: string | undefined | null }>>()
   const ttyOf = (pid: number) =>
     ttys.get(pid) ?? ttys.set(pid, deps.tty(pid).then((tty) => ({ pid, tty }), () => ({ pid, tty: null }))).get(pid)!
   for (const ask of asks) {
-    if (ask.cwd === undefined) continue
+    if (ask.cwd === undefined) {
+      found.set(ask, null)
+      continue
+    }
     const folder = await deps.folder(ask.cwd)
     const inFolder = candidates.filter((pid) => cwds.get(pid) === folder)
     // Windows names no terminal, so nothing tells a TUI from a `codex exec` or Harness's `codex queue` there: every Codex
@@ -214,7 +222,10 @@ async function clientsIn(
     }
     const terminals = await Promise.all(inFolder.map(ttyOf))
     // A terminal that could not be read may be a second client's: nothing is told then.
-    if (terminals.some(({ tty }) => tty === null)) continue
+    if (terminals.some(({ tty }) => tty === null)) {
+      found.set(ask, null)
+      continue
+    }
     const onTerminal = terminals.filter((t): t is { pid: number; tty: string } => typeof t.tty === 'string')
     if (onTerminal.length) found.set(ask, onTerminal)
   }

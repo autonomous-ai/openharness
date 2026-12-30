@@ -1461,12 +1461,136 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.list()[0].app).toBe('terminal')
     expect(src.otherApp(id)).toBe('windsurf')
     src.ingest(ev('turn-start', { ...tab, callerPid: 200 }))
+    // Its parents may still name VS Code itself.
     expect(src.otherApp(id)).toBe('unknown')
     await src.placing(id)
-    expect(src.otherApp(id)).toBe('unknown')
+    expect(src.otherApp(id)).toBe('vscode_fork')
     // A hint that names one wins.
     src.ingest(ev('turn-start', { hostHints: { TERM_PROGRAM: 'zed' } }))
     expect(src.otherApp(id)).toBe('zed')
+  })
+
+  // The terminal of an agent nothing else names (#6463): read as a count asks where it is, once a process.
+  describe('otherApp of an agent nothing names', () => {
+    const bare = { hostHints: {} }
+    const none = async (): Promise<Map<number, string>> => new Map()
+
+    it.each([
+      ['background, on no terminal', undefined, 'background'],
+      ['terminal_unnamed, on one', 'ttys004', 'terminal_unnamed'],
+    ])('%s', async (_, tty, name) => {
+      const terminal = vi.fn(async () => tty)
+      const { src, ev } = setup({ apps: none, terminal })
+      src.ingest(ev('turn-start', bare))
+      const id = src.list()[0].id
+      await flushed()
+      // Nobody counts it yet: nothing is read for it.
+      expect([terminal.mock.calls, src.otherApp(id)]).toEqual([[], 'unknown'])
+      await src.placing(id)
+      expect(src.otherApp(id)).toBe(name)
+      src.ingest(ev('turn-start', bare))
+      expect(src.placing(id)).toBeUndefined()
+      expect(terminal.mock.calls).toEqual([[100]])
+      // Another process: read again, its old terminal said of it no more.
+      src.ingest(ev('turn-start', { ...bare, callerPid: 200 }))
+      expect(src.otherApp(id)).toBe('unknown')
+      await src.placing(id)
+      expect([src.otherApp(id), terminal.mock.calls]).toEqual([name, [[100], [200]]])
+    })
+
+    it('reads none for one a hint, a parent or its app names, nor one whose parents were not read', async () => {
+      const terminal = vi.fn(async () => undefined)
+      const { src, ev } = setup({ terminal, apps: async (pids, _rows, others) => {
+        if (pids[0] === 101) others?.set(101, 'windsurf')
+        if (pids[0] === 102) throw new Error('no')
+        return new Map(pids[0] === 103 ? [[103, 'vscode']] : [])
+      } })
+      const named = async (sessionId: string, callerPid: number, hostHints: Record<string, string> = {}) => {
+        src.ingest(ev('turn-start', { sessionId, callerPid, hostHints }))
+        const { id } = src.list().find((agent) => agent.sessionId === sessionId)!
+        await src.placing(id)
+        return src.otherApp(id)
+      }
+      expect(await named('a', 100, { SSH_CONNECTION: '1' })).toBe('ssh')
+      expect(await named('b', 101)).toBe('windsurf')
+      expect(await named('c', 102)).toBe('unknown')
+      expect(await named('d', 103)).toBeUndefined()
+      expect(await named('e', 102, { SSH_CONNECTION: '1' })).toBe('ssh')
+      // The editor may be VS Code itself, which its parents alone name.
+      expect(await named('f', 102, { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })).toBe('unknown')
+      expect(terminal).not.toHaveBeenCalled()
+    })
+
+    it('a read that fails leaves it unknown, says its kind alone, and is not made again', async () => {
+      const terminal = vi.fn(async () => { throw new TypeError('private 100') })
+      const { src, ev, logs } = setup({ apps: none, terminal })
+      src.ingest(ev('turn-start', bare))
+      const id = src.list()[0].id
+      await src.placing(id)
+      expect([src.otherApp(id), src.placing(id)]).toEqual(['unknown', undefined])
+      expect(terminal).toHaveBeenCalledTimes(1)
+      expect(logs.filter((line) => line.includes('terminal'))).toEqual(['[observed] terminal · not read · TypeError'])
+    })
+
+    it('a slow read holds neither the hook nor the list', async () => {
+      const { src, ev } = setup({ apps: none, terminal: () => new Promise(() => {}) })
+      src.ingest(ev('turn-start', bare))
+      const id = src.list()[0].id
+      await flushed()
+      expect(src.placing(id)).toBeDefined()
+      await flushed()
+      src.ingest(ev('needs-input', bare))
+      expect(src.list()).toMatchObject([{ id, app: 'terminal', state: 'needs-you' }])
+      expect(src.otherApp(id)).toBe('unknown')
+    })
+  })
+
+  // A shell Claude Code runs hands its own word on to what is started there.
+  it("Claude Code's word on how it was started names no other engine's agent", async () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }))
+    expect(src.otherApp(src.list()[0].id)).toBe('unknown')
+    src.ingest(ev('turn-start', { sessionId: 's2', hostHints: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }))
+    expect(src.otherApp(src.list().find((agent) => agent.sessionId === 's2')!.id)).toBe('program')
+  })
+
+  it('otherApp of a Codex its daemon runs is codex_no_client while no terminal of it is known', async () => {
+    let served: Served | undefined = {}
+    const terminal = vi.fn(async () => undefined)
+    let fails = false
+    const { src, ev } = setup({ served: async () => { if (fails) throw new Error('no'); return [served] }, terminal })
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    const id = src.list()[0].id
+    // Not known yet to be the daemon's.
+    expect(src.otherApp(id)).toBeUndefined()
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('codex_no_client')
+    // Its terminal's Codex is found, in an app with no page.
+    served = { clients: [{ pid: 300 }] }
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    // Not told: a read failed.
+    served = { unread: true }
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    served = {}
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('codex_no_client')
+    // Asked again, as it may have been resumed in a terminal: the last answer says nothing of it.
+    fails = true
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    expect(src.otherApp(id)).toBe('unknown')
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    fails = false
+    served = { client: { app: 'ghostty' } }
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect([src.list()[0].app, src.otherApp(id)]).toEqual(['ghostty', undefined])
+    expect(terminal).not.toHaveBeenCalled()
   })
 
   it('placing waits for the lookups of its place, one after another, and is none when none runs', async () => {

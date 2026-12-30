@@ -17,10 +17,11 @@ import { UNKNOWN_APP } from './hosts/hostDetect.js'
 import type { WordsFate } from './paneDelivery.js'
 import { NOTICES_PENDING_MAX, type NoticeCaller, type NoticeEnd } from './notices.js'
 
-/** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
-export interface DialAgent { engine: string; host: string; page: string; held: boolean }
+/** An agent as the dial sees it, by raw ids; held: every pane of it is held; otherApp: what is behind the Other page, for
+ *  one on it. */
+export interface DialAgent { engine: string; host: string; page: string; held: boolean; otherApp?: DialOtherApp }
 /** An agent the daemon knows from its hooks; listed: the dial's list has it. */
-export interface HookedAgent extends DialAgent { listed: boolean; otherApp?: DialOtherApp }
+export interface HookedAgent extends DialAgent { listed: boolean }
 
 /** A voice's end, as the cable session tells it. [card]: its words answered that agent's card (Diego, 2026-11-30), whose
  *  own wait its send ended already, on the dial (answeredOnDial). [seconds], [lang]: how long the recording was, and the
@@ -583,7 +584,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         account.agent(agentId, () => {
           if (deps.guest(agentId)) return undefined
           agent = deps.describe(agentId)
-          return agent && { engine: dialEngine(agent.engine), host: dialHost(agent.host) }
+          return agent && { engine: dialEngine(agent.engine), host: dialHost(agent.host), otherApp: agent.otherApp }
         })
         if (shownToday.has(agentId)) return
         agent ??= deps.describe(agentId)
