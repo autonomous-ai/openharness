@@ -528,6 +528,7 @@ export class ChiefPro {
 
   /** They hold its light: quiet, or no more, on every Pro of theirs. A talk is over with it, and nothing is said (firmware 0.1.6424). */
   holdLight(): void {
+    this.seen()
     this.quiet = !this.quiet
     this.ends('lost')
     this.heldUntil = Date.now() + WISH_MS
@@ -535,6 +536,7 @@ export class ChiefPro {
   }
   /** They make Chief quiet, or end that: a hold, for as many as it takes. It is the person's, on every Pro of theirs. */
   setQuiet(quiet: boolean): void {
+    this.seen()
     this.quiet = quiet
     if (quiet) this.ends('lost')
     this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
