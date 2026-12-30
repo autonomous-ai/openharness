@@ -3,7 +3,7 @@
  * open 3). A yes with another time than the question's is said back first; a bare yes, a yes at the question's time, and a yes and when to a
  * question with no time (sameWords.spec.ts) go as before.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Stated } from './borne.js'
@@ -25,9 +25,9 @@ let borne: (one: string) => boolean, judged: Stated[]
 
 const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Cut back desk plants', 'Pumps', 'Prices']
 
-/** It is noon there: after ten in the evening "tonight at ten" is another time. */
-const TO_NOON = new Date().setHours(12, 0, 0, 0) - Date.now()
 beforeEach(async () => {
+  // After ten in the evening "tonight at ten" is over, and is read back as another time.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 15, 0) })
   const book = new Book(folder())
   reader = new FakeReader()
   devices = new FakeDevices()
@@ -41,9 +41,9 @@ beforeEach(async () => {
   borne = () => false
   judged = []
   const session: Session = { ask: async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, now: () => Date.now() + TO_NOON, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
 })
-afterEach(async () => { await talk.close(); decisions.stop() })
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 
 let voices = 0
 /** What Chief says to [text]. */

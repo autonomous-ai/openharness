@@ -357,7 +357,7 @@ export function bothSaid(options: string[], tongue: Tongue): string | undefined 
 }
 /** [question] puts more than one thing to them. */
 export const asksEither = (question: string): boolean => /[^\p{L}](?:or|hay|hoặc)[^\p{L}]/iu.test(question)
-const OPEN = /^(?:(?:so|and|then|okay|ok|well|but|vậy|thế|rồi) )*(?:what|which|who|whom|whose|when|where|why|how)(?= |$)/u
+const OPEN = /^(?:(?:so|and|then|okay|ok|well|but|vậy|thế|rồi) )*(?:(?:until|till|by|since|from|for|at|in|on|to|with|of|about) )?(?:what|which|who|whom|whose|when|where|why|how)(?= |$)/u
 const OPEN_VI = /(?:^| )(?:gì|nào|sao|ai|đâu|mấy|bao giờ|bao nhiêu)(?= |$)/u
 const YES_NO_VI = /(?:^| )(?:không|chưa|chứ|nhé|nha|à|hả|đúng không|phải không)$/u
 /** A yes or a no answers [question]. One that asks what, which or how, or one thing or the other, is answered by neither. */

@@ -340,8 +340,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   })
 
   it('sends their own words when they want none of the options', async () => {
-    await delivery.decide(turn('only for the US, Europe next week', { table: beta.id }), { decision: beta.id, words: 'only for the US' })
-    expect(devices.sends[0].text).toBe('only for the US\n\nThat is my answer to "Open the beta to the testers tonight?" What I said aloud to Chief: "only for the US, Europe next week"')
+    await delivery.decide(turn('open it for the US, Europe next week', { table: beta.id }), { decision: beta.id, words: 'open it for the US' })
+    expect(devices.sends[0].text).toBe('open it for the US\n\nThat is my answer to "Open the beta to the testers tonight?" What I said aloud to Chief: "open it for the US, Europe next week"')
     expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said' })
   })
 

@@ -794,6 +794,18 @@ export function isOwnAnswer(words: string, about: string): boolean {
   if (readsAsAnswer(words, '') !== 'plain') return false
   return LIMITS.test(`${said.join(' ')} `) || (BEGINS.has(said[0]) && !isForChief(words) && !isOrder(words) && !/^(?:skip|play|send|give|say)$/.test(said[0]) && (LIMITED.test(said.join(' ')) || (saysNot(words) && shares(words, about))))
 }
+const ALONE = /^(?:(?:well|so|and|but|then|nhưng|mà|thì) )*(?:(?:until|till|unless|except|without|by|before|after|once|if|when|not(?= (?:in|on|for|at|before|until|till|after|to|with|by) )|as long as|đến|tới|cho đến|trừ|ngoại trừ|miễn(?: là)?|sau|trước|nếu|khi|không(?= (?:ở|cho|trong|trước|sau|vào) )|chỉ(?= (?:cho|ở|trong|từ|đến|tới|với|vào|trước|sau|mấy|một|hai|ba|những|các|cái|phần|bên|buổi|\d)))|(only|just)) (.+)$/u
+/** "By the way", "after all", "if you like", "once more": none is a limit. */
+const NONE_ALONE = /^(?:(?:well|so|and|but|then) )*(?:by (?:the way|all means|any chance)|after (?:all|you)|once (?:more|again)|without (?:a |any )?(?:doubt|question|problem)|(?:if|when|as long as) you(?= |$)|not (?:at all|to worry|for me)|(?:only|just) (?:a (?:moment|second|minute|sec)|now|yes|no)|khi nào|trước (?:mắt|hết)|nếu (?:được|cần))/u
+/** "Draft the letter", "archive them": what is to be done, in a verb that no list has. "For the kitchen" is none. */
+const DOES_IT = /^(?!(?:for|on|in|at|with|to|from|by|of|during|between|until|till|after|before|if|when|the|all|both|half) )\p{L}+ (?:the|a|an|my|our|your|it|them|this|that|these|those)(?= |$)/u
+/** Only a limit, with no yes to what it limits and nothing to do: "until six", "only for the shop", "not in Europe". "Only open it for the shop" and
+ *  "if it rains, close it" say what is to be done. */
+export function isLimitAlone(words: string): boolean {
+  const [, ...its] = ALONE.exec(plain(words)) ?? [], [only, rest] = its
+  if (rest === undefined || isQuestion(words) || isForChief(words) || words.split(/[,;.!]+\s*/u).some((one) => isYesOrNo(one)) || NONE_ALONE.test(plain(words)) || (only !== undefined && (DOES_WITH.has(rest.split(' ')[0]!) || DOES_IT.test(rest)))) return false
+  return !words.split(/[,;.!]+\s|(?<= )(?:then|thì) /u).slice(1).some((one) => DOES_WITH.has(plain(one).replace(/^(?:then|and|please|thì|và) /u, '').split(' ')[0]!))
+}
 /** "That one still waits": the verb of an option, of the thing itself. It tells how it stands, and chooses nothing. */
 export const saysHowItStands = (words: string, options: string[]): boolean => {
   const said = plain(words).split(' ')

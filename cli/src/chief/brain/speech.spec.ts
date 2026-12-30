@@ -202,3 +202,7 @@ describe('whether a question offers to pass on what they had said', () => {
   it.each(['Shall I tell Shop to pass that on?', 'Shall I pass that on to Shop and Docs?', 'Shall I tell Shop: the page is dark?', 'Shall I ask Shop about that?', 'Did you tell Shop that?', 'Shall I send the menu to Shop?', 'Is that what Shop said?', 'Shall I pass that on to Docs?', 'Should I delete that for Shop?', 'Is Shop done with that?', 'Shall I tell Shop that you are away?',
     'Shop báo chuyện đó rồi hả?', 'Em bảo Shop xoá chuyện đó nhé?', 'Em gửi thực đơn cho Shop nhé?', 'Shop biết chuyện đó chưa?'])('"%s" does not', (question) => expect(passesOn(question, 'Shop')).toBe(false))
 })
+describe('a question that has its question word behind a small one is as open', () => {
+  it.each(['Until when shall it stay open?', 'For how long do we keep them?', 'At what time do we open?', 'By when do you need it?', 'To whom does it go?'])('"%s" takes no yes', (question) => expect(takesYes(question)).toBe(false))
+  it.each(['Shall I wait until they know when?', 'For now, shall we keep them?', 'In the menu too?', 'At noon?'])('"%s" takes one', (question) => expect(takesYes(question)).toBe(true))
+})

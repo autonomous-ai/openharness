@@ -2999,6 +2999,16 @@ describe('the talk', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  describe('a limit alone, to a question that nobody has said yes to', () => {
+    const to = async (words: string): Promise<string> => { const [edges] = await there('Button edges'); talk.line({ touch: 'next', decision: edges.id }); await pass(50); return say(words) }
+    it.each([['until six', 'Shall I tell Site: until six?'], ['By Friday.', 'Shall I tell Site: by Friday?'], ['except the small ones', 'Shall I tell Site: except the small ones?'], ['only for the kitchen', 'Shall I tell Site: only for the kitchen?'], ['trừ mấy cái nhỏ', 'Nói Site: trừ mấy cái nhỏ nhé?']])('"%s" is read back, and goes with the next yes', async (words, back) => {
+      expect([await to(words), devices.sends]).toEqual([back, []])
+      await say('yes')
+      expect(devices.sends).toMatchObject([{ text: expect.stringMatching(new RegExp(`^${words}`, 'i')) }])
+    })
+    it('a no to that sends nothing', async () => { await to('until six'); await say('no'); expect(devices.sends).toEqual([]) })
+    it.each(['Yes, until six.', 'wait until Monday', 'hold it until Monday', 'Tell Docs to wait until six.'])('with a yes before it, a verb or a name it goes as ever: "%s"', async (words) => { await to(words); expect(devices.sends).toHaveLength(1) })
+  })
   // "Sure. Just", and "And just?" nine seconds later, which nobody could answer (the owner's first day, 2026-12-30).
   describe('of an answer that they broke off', () => {
     const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await breaksOff(words)).toBe('') }

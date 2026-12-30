@@ -99,6 +99,8 @@ export type Mode = (typeof MODES)[number]
 /** Two taps on it so soon after each other are one, and for so long after a tap no list that was on its way takes it back. */
 const MODE_TWICE_MS = 350, MODE_STANDS_MS = 3_000
 export type Over = 'silence' | 'tap' | 'end'
+/** Every Pro that a story has. `real` is the firmware's own, built for this computer (devices/harness-pro/firmware/test/pro_sim.c). */
+export const MACS = { first: 'e2:e0:00:00:00:0c', another: 'e2:e0:00:00:00:0d', updated: 'e2:e0:00:00:00:0e', real: '02:00:00:00:00:01' }
 /** A talk, from its first moment: who began it, and what ended it, when. [to]: it is the line of that agent. */
 export interface Talk { by: 'tap' | 'row' | 'chief' | 'agent'; to?: string; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
 
@@ -213,7 +215,7 @@ export class ChiefPro {
   /** `lines: null`: one from before a tile was a line, and `v2` from when the microphone was open there from press to press. */
   static async open(options: { backend: Mouth; mac?: string; chief?: string | null; lines?: null | 'v1' | 'v2'; fw?: string }): Promise<ChiefPro> {
     const { chief, lines, ...board } = PRO
-    const pro = new ChiefPro(options.mac ?? 'e2:e0:00:00:00:0c', {
+    const pro = new ChiefPro(options.mac ?? MACS.first, {
       ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief, ...(options.lines !== null && { lines: options.lines ?? lines }) }),
       ...(options.fw ? { fw: options.fw, hw: 'harness-pro', ota: 'v1' } : {}),
     }, options.backend)

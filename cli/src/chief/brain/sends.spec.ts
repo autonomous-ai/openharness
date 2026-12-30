@@ -8,7 +8,8 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery, type Delivery } from './deliver.js'
+import { plain } from './heard.js'
+import { isOnlyLimit, openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
@@ -263,7 +264,7 @@ it('answers a question with a fact and what they were asked, when the model did 
 
 describe('sends at once, with no question back', () => {
   it.each([
-    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
+    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only open it for the US', 'yes, only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
   ])('"%s", to "Open it to the testers tonight?"', async (words) => {
@@ -284,6 +285,25 @@ describe('sends at once, with no question back', () => {
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(agents)
     for (const { text } of devices.sends) expect(text).toContain(message)
   })
+})
+
+// "Until six" to a question that wants a yes or a no: whether that is a yes, nobody has said.
+it.each(['only for the US', 'until six', 'by Friday', 'not in Europe', 'except for Europe', 'if Docs agrees', 'chỉ cho Mỹ thôi', 'đến sáu giờ', 'trừ châu Âu'])('a limit alone is read back, whatever a model makes of it, and goes with their yes: "%s"', async (words) => {
+  const d = beta()
+  await tap()
+  tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
+  expect(plain(await say(words))).toContain(plain(words))
+  expect(devices.sends).toEqual([])
+  tries = async () => {}
+  await say('yes')
+  expect(devices.sends).toMatchObject([{ agentId: site.id, text: expect.stringMatching(new RegExp(`^${words}`, 'i')) }])
+})
+
+it('to "until when?" it is an answer, and what an option says itself is that option', () => {
+  const d = beta()
+  expect(isOnlyLimit(d, 'until six')).toBe(true)
+  expect(isOnlyLimit({ ...d, spoken: 'The beta is open. Until when shall it stay so?' }, 'until six')).toBe(false)
+  expect(isOnlyLimit({ ...d, options: ['Only for the testers', 'For everybody'] }, 'only for the testers')).toBe(false)
 })
 
 describe('an order for many', () => {
