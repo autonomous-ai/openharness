@@ -4,7 +4,7 @@
 import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
-import { bareOption, INSIDE, ORDERS, sentences, SAID } from './speech.js'
+import { bareOption, INSIDE, ORDERS, sentences, SAID, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
@@ -118,8 +118,30 @@ function beside(heard: string, known: string): string {
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|cái đó|cái này)(?=[ ,]|$)/iu
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
+/** A complete instruction with a boundary of its own replaces the proposed action. */
+function instruction(heard: string): string | undefined {
+  const [first, ...more] = sentences(heard)
+  if (!first || !/^(?:just|only|chỉ) \S+/u.test(plain(first)) || !more.some(saysNot)) return undefined
+  return first
+}
+
+/** "Yes, draft only" repeats the action in "Just draft the email. Don't send it." */
+export function repeatsLimit(heard: string, words: string): boolean {
+  const first = instruction(words)
+  const tail = afterYes(heard)
+  if (!first || !isYes(heard.slice(0, heard.length - tail.length)) || isQuestion(heard)) return false
+  const rest = plain(tail), action = rest.replace(/^(?:only|just|chỉ) | (?:only|thôi)$/gu, '')
+  const original = plain(first).replace(/^(?:just|only|chỉ) /u, '')
+  return action !== rest && action !== '' && (original === action || original.startsWith(action + ' '))
+}
+
 /** All that would be done, and by whom, as one question. */
-export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tongue): string {
+export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
+  const heard = partOf(all, who)
+  if (d && option === undefined && instruction(heard)) {
+    const order = inside(heard)
+    return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
+  }
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
   const answers = (words: string): string => (tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`)
@@ -136,7 +158,7 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
   if (d && act && !own && isNo(said) && isYesOrNo(said)) return answers([said, more].filter(Boolean).join(', '))
   const base = own ?? (isMoreIt ? more : act ?? (said || inside(heard)))
   const extra = [own || !said || !act || isIt || isYesOrNo(said) || /^(?:do it|go ahead|làm đi)$/iu.test(said) ? '' : said, more && more !== base ? more : ''].filter(Boolean)
-  const what = [d ? base : inside(heard), ...extra].reduce((all, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${all} ${one}` : `${all}, ${one}`))
+  const what = [d ? base : inside(heard), ...extra].reduce((before, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${before} ${one}` : `${before}, ${one}`))
   const asked = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} to ${what}?`
   if (!d || !(IT.test(base) || (own && act && (IT.test(act) || !act.includes(' '))))) return asked
   // "It" is what stands before the question.
@@ -146,8 +168,10 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
+/** They let go of an order that was read back. */
+export const letGoSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Sẽ không gửi câu đó cho ${who}.` : `I won't send that to ${who}.`)
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
-export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. ${SAID.instead.vi}` : `Nothing goes to ${who}. ${SAID.instead.en}`)
+export const insteadSaid = (who: string, tongue: Tongue): string => `${letGoSaid(who, tongue)} ${SAID.instead[tongue]}`
 // A yes sends only what the question itself said: "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes." had sent it
 // to all of them, and "So the price page waits until the baby's up?" "Yes." had put it up (2026-12-30).
 const FRAME = new Set('yes có ừ please tell ask have to with it that a the and bảo hỏi nói với cho và nhờ'.split(' '))
@@ -170,17 +194,22 @@ export function leavesOut(last: string, question: string, names: string[] = []):
     if (isWrongOne(last)) return true
     return limit !== undefined && LEADS_LIMIT.test(plain(limit)) && !hasAll(question, limit) && content(limit).some((word) => !has.has(word) && !MARKS.has(word))
   }
-  const all = content(last).filter((word) => !MARKS.has(word))
+  // "Đừng kèm ảnh" stands in "mà không kèm ảnh": both say not to, whichever word does.
+  const asks = plain(question).replace(/ (?:đúng|phải|được) không$/u, ''), isNotToo = SAYS_NOT.test(asks), counts = (word: string): boolean => !MARKS.has(word) && !(isNotToo && SAYS_NOT.test(word))
+  const all = content(last).filter(counts)
   if (all.length && all.every((word) => has.has(word))) return false
   return parts.some((one) => {
-    const its = content(one).filter((word) => !MARKS.has(word))
-    return HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)) && (its.length ? its.some((word) => !has.has(word)) : !HOLDS_BACK.test(plain(question)))
+    const its = content(one).filter(counts)
+    return HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)) && (its.length ? its.some((word) => !has.has(word)) : !HOLDS_BACK.test(asks) && !CALLS_OFF.test(asks))
   })
 }
 /** "Good idea, wrong one though": it is for somebody else, and nobody can tell for whom. */
 export const isWrongOne = (words: string): boolean => /(?:^| )(?:(?:the )?wrong (?:one|agent|person)|not the right (?:one|agent|person)|nhầm người|sai người)(?= |$)/u.test(plain(words))
 /** A limit stands somewhere in [words]. */
 export const holdsLimit = (words: string): boolean => /(?:^| )(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u.test(plain(words))
+const SAYS_NOT = /(?:^| )(?:not|no|never|without|don|doesn|don t|doesn t|không|đừng|khỏi)(?= |$)/u
+/** "Shall I tell Docs to cancel it and keep it in drafts?" is what their "No." was for. */
+const CALLS_OFF = /(?:^| )(?:cancel|call (?:it )?off|stop|keep|drop|hủy|huỷ|giữ|dừng|bỏ)(?= |$)/u
 const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
 const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
 const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả'))

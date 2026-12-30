@@ -16,6 +16,7 @@ import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
+import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
@@ -159,6 +160,8 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       for (const desk of desks) knowsChief(desk, options)
+      // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
+      for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.

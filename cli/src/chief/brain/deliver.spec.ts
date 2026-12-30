@@ -26,6 +26,20 @@ beforeEach(async () => {
   beta = open(site, 'Open the beta to the testers tonight?')
 })
 
+describe('what an agent reads is what they said, as a person writes it', () => {
+  const goes = async (heard: string, d: Decision, option?: string): Promise<string | undefined> => {
+    await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, ...(option !== undefined && { option }), words: heard, clear: true })
+    return devices.sends.at(-1)?.text.split('\n')[0]
+  }
+  it.each([
+    ["Just our town. I still want the beta off until I've read it.", 'Open the beta wider, or just our town?', ['Wider', 'Just our town']], ['No. Keep the build private today.', 'Send the build out today?', ['Yes, send it', 'No, keep it back']],
+    ['Không. Giữ kín bản thử hôm nay.', 'Mở bản thử ra ngoài hôm nay?', ['Có, mở', 'Không, giữ kín']], ['Chỉ trong nước. Anh vẫn muốn giữ kín bản thử tới khi đọc xong.', 'Mở bản thử ra ngoài, hay chỉ trong nước?', ['Ra ngoài', 'Chỉ trong nước']],
+  ])('a full stop of theirs gets no comma behind it: "%s"', async (words, question, options) => { expect(await goes(words, open(site, question, options))).toBe(words) })
+  const which = (): Decision => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Which title: Fresh bread, or Warm rolls?').n, question: 'Go with "Fresh bread"?', options: ['Yes, "Fresh bread"', 'No, "Warm rolls"'], facts: [], spoken: 'Fresh bread, or Warm rolls. Go with "Fresh bread"?', pick: 0, why: '', yes: 0, no: 1 })
+  it('one of two that they name goes without the "No," of the question', async () => { expect(await goes('Warm rolls.', which(), 'No, "Warm rolls"')).toBe('"Warm rolls"') })
+  it('and with it where they said no', async () => { expect(await goes('No.', which(), 'No, "Warm rolls"')).toBe('No, "Warm rolls"') })
+})
+
 describe('an answer says what it is to, and its agent\'s computer holds it to that', () => {
   const says = (heard: string, d: Decision) => delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Yes', words: heard })
 

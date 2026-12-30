@@ -123,10 +123,16 @@ export function outweighs(b: Decision, a: Decision): boolean {
 /** No key or token is stored, whoever wrote the words it is in. [its]: the agent, where they have more computers than the one it runs on. */
 const clean = (d: Decision, its?: ChiefAgent): Decision => {
   const told = (text: string): string => redact(its ? atItsComputer(text, its) : text)
+  const source = (text: string) => told(text).slice(0, WORDS_CHARS)
   return {
     ...d,
     question: told(d.question), ...(d.order !== undefined && { order: told(d.order) }), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }), ...(d.comes !== undefined && { comes: { ...d.comes, said: told(d.comes.said) } }),
-    ...(d.warning && { warning: { against: told(d.warning.against).slice(0, WORDS_CHARS), ...(d.warning.did && { did: told(d.warning.did).slice(0, WORDS_CHARS) }) } }),
+    ...(d.warning && { warning: {
+      against: source(d.warning.against), ...(d.warning.did && { did: source(d.warning.did) }),
+      ...(d.warning.plan && { plan: source(d.warning.plan) }),
+      ...(d.warning.action && { action: source(d.warning.action) }),
+      ...(d.warning.instruction && { instruction: source(d.warning.instruction) }),
+    } }),
     ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
     ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
     ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
@@ -280,7 +286,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (stopped || !isMine) return
     const off = [...decisions.values()].filter((d) => d.how === 'later')
     // They want to be asked it again, whatever a look makes of it by then.
-    for (const { how: _, until, called: __, ...d } of off) if (Date.parse(until ?? '') <= now() || !until) save({ ...d, brought: 'them' })
+    // The row returns, but the promised time is still needed when they ask what was due.
+    for (const { how: _, called: __, ...d } of off) if (Date.parse(d.until ?? '') <= now() || !d.until) save({ ...d, brought: 'them' })
     const next = Math.min(...[...decisions.values()].filter((d) => d.how === 'later').map((d) => Date.parse(d.until!)))
     // A clock that jumps, or a computer that slept: looked at again within the hour.
     if (Number.isFinite(next)) back = setTimeout(bringBack, Math.min(Math.max(next - now(), 1_000), 60 * 60_000))

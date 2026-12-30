@@ -285,9 +285,12 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. [rests]: only while that agent rests and nobody
-   *  types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; over?: Over; reason?: string }>
+   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
+   *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone.
+   *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; id?: string; over?: Over; reason?: string }>
+  /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
+  drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the
    *  mode Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
   take(id: string, forThem?: true): Promise<boolean>
@@ -381,7 +384,7 @@ export interface Decision {
   /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
   comes?: { option: number; said: string }
   /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
-  warning?: { against: string; did?: string }
+  warning?: { against: string; did?: string; plan?: string; action?: string; instruction?: string }
   /** When the agent says it will act, ISO. A warning can come even while the agent works on. */
   due?: string
   /** Which of [options] the agent itself proposes, -1 where it proposes none of them (decide/proposes.ts). Left out where nobody asked that. */

@@ -10,6 +10,7 @@ import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
@@ -110,6 +111,31 @@ describe('tells nobody what says nothing to do, whatever a model tries', () => {
 })
 
 describe('one order beside words for somebody else', () => {
+  it.each([
+    ['Nhắn Site giữ riêng tư.', 'Để anh xem đã.'],
+    ['Nhắn Site giữ bản nháp.', 'Nếu chị duyệt thì mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Khi em xem xong mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Chờ anh xem xong.'],
+    ['Nhắn Site giữ bản nháp.', 'Cho chị xem trước.'],
+    ['Nhắn Site giữ bản nháp.', 'Mai em sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Rồi anh sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Chút em xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Tối chị xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Lát anh xem.'],
+    ['Tell Site to hold the draft.', 'When you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'If you change it, let me know.'],
+    ['Tell Site to hold the draft.', 'Once you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'Then you can review it.'],
+    ['Tell Site to hold the draft.', 'Before you send it, check it again.'],
+    ['Tell Site to hold the draft.', 'Unless you hear from me, wait.'],
+  ])('does not cut off a clause after "%s" in "%s"', async (order, clause) => {
+    const words = `${order} ${clause}`
+    expect(orderBeside(words, reader.agents())).toBeUndefined()
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: words, words }) }
+    const said = await say(words)
+    if (said.endsWith('?')) await say('Yes')
+    for (const sent of devices.sends) expect(sent.text.toLowerCase()).toContain(clause.toLowerCase())
+  })
   it.each([
     ['Chief tell Site to close the window and Nina could you put that cup here', 'Site', 'close the window', 'Nina'],
     ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'Docs', 'take the posters down', 'Ben'],
@@ -634,7 +660,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe('Noted. Remove the old photos, or keep them for now?')
+    expect(await say('no')).toBe("I won't send that to Docs. Remove the old photos, or keep them for now?")
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -708,7 +734,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
+    expect(await say('no')).toBe("I won't send that to Docs. Open it to the testers tonight?")
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
@@ -844,7 +870,7 @@ describe('a yes with a limit behind it', () => {
   it('behind an option that is not its yes it is asked for, as behind a yes', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
     await tap()
-    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe("to an idea of Chief's own", () => {
     const has = async (order = 'Sort the old drafts.'): Promise<void> => {
@@ -875,7 +901,7 @@ describe('a yes with a limit behind it', () => {
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
-    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {

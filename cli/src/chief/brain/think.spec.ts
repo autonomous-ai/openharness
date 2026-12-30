@@ -1667,6 +1667,15 @@ describe('by itself', () => {
       expect(made).toEqual([])
     })
 
+    it('keeps both sentences with the agent’s own plan and the instruction that held', async () => {
+      const action = 'shop will turn on gift cards automatically at 11:45.'
+      const instruction = 'You said to keep them off until you’ve seen them.'
+      const answer = { ...warning, action, instruction }
+      const { turn, made } = open(working(plan), { looks: () => [answer, answer, no] }, start)
+      await turn(-181)
+      expect(made[0].warning).toMatchObject({ action, instruction, against: word, plan: expect.stringContaining('11:45') })
+    })
+
     it('does not turn a promise or a tool call into a confirmed breach', async () => {
       const { turn, made } = open(working(plan), {
         looks: () => [{ ...warning, did: 'I switched the gift cards on.' }, { ...warning, did: 'I switched the gift cards on.' }, no],

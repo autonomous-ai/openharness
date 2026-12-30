@@ -34,8 +34,9 @@ export function wantsTime(words: string, d: Pick<Decision, 'options' | 'spoken' 
   // "Keep it open", where that is one of the options, is that one. "Keep it for me" is more than "Keep it".
   const options = d.options.map((option) => new Set(plain(option).split(' ')))
   if (!isOffered && all.some((one) => wants(one) && options.some((option) => plain(one).replace(HEAD, '').split(' ').every((word) => option.has(word))))) return false
-  // "Yeah. Tell it to check the camera." is no yes to keeping it, but what they want (2026-12-30).
-  return all.every((one) => { const choice = understood(d, one); return wants(one) || ((typeof choice !== 'object' || !choice.sure) && !(isOffered && isOrder(plain(one).replace(HEAD, '')))) })
+  // "Yeah. Tell it to check the camera." is no yes to keeping it, but what they want, and "Tell Photos to keep them private. I'll check them myself." is an order: the agent had
+  // heard nothing of it, and its question was put off (2026-12-30).
+  return all.every((one) => { const choice = understood(d, one); return wants(one) || ((typeof choice !== 'object' || !choice.sure) && !isOrder(plain(one).replace(HEAD, ''))) })
 }
 
 const HOUR = 60 * 60_000, MINUTE = 60_000

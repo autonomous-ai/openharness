@@ -3,9 +3,11 @@
  * (reads.ts) says what they are to just that question, before the model that talks is asked: that one made a new order of them, or spoke as if it
  * were done. Nothing goes to an agent from here. A yes has the same question put once more, unchanged, and their plain yes to that sends it.
  */
+import { isIdea } from '../check.js'
+import { afterYes, isNo, isOrder, isYes, leavesAsIs, optionOf } from '../heard.js'
 import { isSame, mostly, type Way } from '../reads.js'
-import { isMore } from '../second.js'
-import { questionsIn, SAID } from '../speech.js'
+import { hasAll, isMore } from '../second.js'
+import { asksHalf, halfHeard, questionsIn, SAID } from '../speech.js'
 import type { Answering, Talking } from './talking.js'
 
 export interface Standing {
@@ -21,6 +23,10 @@ export const isAsking = (heard: string): boolean => /\?\s*$/u.test(heard)
 /** "Send it, but leave the last line out.": the question as it stood has nothing of that, and a yes to it would forget it. */
 const ADDS = /(?:^|[,.;–—] ?)(?:but|and|only|except|unless|nhưng|mà|với lại|trừ|chỉ|miễn)(?= )/iu
 
+/** They broke off: "So the one from last…". What is written without those dots waits for its rest (stopsShort). */
+const TRAILS = /(?:…|\.{3})\s*$/u
+const breaksOff = (heard: string): boolean => TRAILS.test(heard) && afterYes(heard) === heard && !isYes(heard) && !isNo(heard) && !isOrder(heard)
+
 export function openStanding(talk: Talking): Standing {
   const yesNo = (): string[] => (talk.tongue === 'vi' ? ['Có', 'Không'] : ['Yes', 'No'])
   const saysYesTo = async (turn: Answering): Promise<boolean> => {
@@ -30,6 +36,29 @@ export function openStanding(talk: Talking): Standing {
   }
   const toStanding = async (turn: Answering): Promise<boolean> => {
     const { stands, heard, before } = turn, { offer, crowd } = stands, question = questionsIn(before)
+    const d = turn.asked
+    // "Yes, ask Numbers.", to "Shall I ask Numbers?": a yes that says it over is a yes.
+    const rest = afterYes(heard).replace(/[\s,]*(?:please|đi|nha|nhé)?[.!…\s]*$/iu, '')
+    if ((offer || crowd) && rest !== '' && rest !== heard && afterYes(heard) !== heard && isYes(heard.slice(0, heard.length - afterYes(heard).length)) && hasAll(question, rest)) {
+      const yes = talk.tongue === 'vi' ? 'ừ' : 'yes'
+      turn.whole ??= heard
+      turn.code.push('their yes says over what Chief had asked, and nothing more')
+      Object.assign(turn, { heard: yes }, talk.looksLike(yes, d, undefined))
+      return await talk.byCode(turn)
+    }
+    // To an agent's own question "wait for the euros" is what it is told.
+    if (leavesAsIs(turn.whole ?? heard, !question || (d !== undefined && !offer && !crowd), question) && !turn.forRoom && !turn.isWhose && !(d && optionOf(d.options, heard) !== undefined)) {
+      turn.code.push('they want all left as it is: nothing goes, and it is not asked again')
+      await talk.finish(turn, SAID.okay[talk.tongue], { ...(d && { left: d.id }) })
+      return true
+    }
+    // Nobody can tell what they were about to say, and what stood before it is no longer what their next yes is to.
+    if (breaksOff(heard) && (offer || crowd || stands.second || d || asksHalf(before)) && !turn.forRoom && !turn.isWhose) {
+      const isAsked = asksHalf(before)
+      turn.code.push(isAsked ? 'they broke off once more: it is let be, and nothing goes' : 'they broke off: they are asked for all of it, and no yes sends anything')
+      await talk.finish(turn, isAsked ? '' : halfHeard(heard.replace(TRAILS, ''), talk.tongue), { ...(d && !isIdea(d) && { asks: d.id }) })
+      return true
+    }
     // Once: to the same words again it would be the same question for ever.
     if (!(offer || crowd) || stands.isAgain || !question || !talk.reads || turn.forRoom || turn.isWhose || isAsking(heard)) return false
     const options = yesNo()

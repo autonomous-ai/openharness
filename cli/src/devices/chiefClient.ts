@@ -206,6 +206,10 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
+    async drop(id) {
+      const answer = await ask(dataDir, { type: 'chiefDrop', id })
+      return object(answer) && typeof answer.ok === 'boolean' ? answer.ok : undefined
+    },
     async send({ agentId, text, machine, decision, about, rests }) {
       // A choice that is cut is none: then all they said goes.
       const { option, ...its } = about ?? {}, of = about && { ...its, ...(option !== undefined && option.length <= CHOICE_MAX && { option }) }
@@ -213,7 +217,7 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
-      if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }
+      if (answer.ok === true) return { ok: true, held: answer.held === true, ...(answer.asks === true && { asks: true }), ...followed }
       return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...(isOver(answer.over) && { over: answer.over }), ...followed }
     },
   }

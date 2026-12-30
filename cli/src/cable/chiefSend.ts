@@ -15,11 +15,12 @@ import type { Send } from './chiefAnswer.js'
 import type { SaidOf } from './chiefHeld.js'
 import { OPTION_MAX } from './chiefQuestion.js'
 
-/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). */
-export type Sent = { ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
+/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
+ *  gone, as its agent asks something on its screen first. `isTyped`: one that waited stands in its running turn by now. */
+export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
 /** The same, from the computer the agent is on. [follow]: they went to it as a prompt, so its conversation shows whether they came, and what
  *  is told of them now. An answer to a question on its screen stands in none. */
-export type Became = Sent & { follow?: SaidOf }
+export type Became = Sent & { follow?: SaidOf; /** Its computer cannot be reached just now, and nothing left this one. */ isAway?: true }
 
 /** The longest Chief waits for an answer. The Pro's light thinks for a minute at most from the person's last word
  *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
@@ -48,6 +49,10 @@ export interface ChiefSendDeps {
   ask(machineId: string, chief: { ready: true } | { send: Send } | { became: string }, timeoutMs: number): Promise<Record<string, unknown>>
   /** Follows words sent [at] then to their end, which is told by [id]. [said]: what is told of them now. */
   follow(words: ChiefWords & { id: string; machine: string }, how: { at: number; said: SaidOf }): void
+  /** Keeps an order until what that agent asks on its screen is over, and sends it then, told of by the same id (chiefHeld.ts). False where too many wait. */
+  wait(words: ChiefWords & { id: string; machine: string }): boolean
+  /** Whether an order for that agent waits so already. */
+  waits(agentId: string): boolean
   /** An agent took them. */
   taken(words: ChiefWords): void
   log(line: string): void
@@ -97,13 +102,14 @@ const isBecame = (value: unknown): value is Became => {
   return ok === true ? typeof held === 'boolean' : ok === false && typeof reason === 'string'
 }
 
-export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
+/** [waited]: the id of an order that waited until now. Its agent's computer knows that one as refused, so each try has its own. */
+export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited?: string) => Promise<Sent> {
   const pause = (ms: number): Promise<void> => new Promise((again) => { setTimeout(again, ms) })
   /** Why that computer can take nothing now. Asked before the words go: once they went to one that left without a word, nobody knows whether
    *  they arrived. */
-  const awayOf = async (machineId: string): Promise<string | undefined> => {
+  const awayOf = async (machineId: string): Promise<Became | undefined> => {
     const { name, off } = deps.machine(machineId), until = Date.now() + READY_MS
-    if (off) return `${name} is off.`
+    if (off) return { ...no(`${name} is off.`), isAway: true }
     for (;;) {
       let code: unknown
       try {
@@ -114,19 +120,19 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
         // A refusal of that computer comes as one, its code the message (devicesNotices.ts `laneAsks`).
         code = (error as Error).message
       }
-      if (code === NOT_LINKED) return `${name} is not linked to this computer.`
+      if (code === NOT_LINKED) return no(`${name} is not linked to this computer.`)
       // It has no way to take a send: one from before.
-      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return `Harness on ${name} needs an update first.`
-      if (code === 'NOT_ALLOWED') return REASONS.refused
+      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return no(`Harness on ${name} needs an update first.`)
+      if (code === 'NOT_ALLOWED') return no(REASONS.refused)
       // It starts.
-      if (code !== 'NOT_READY' || until - Date.now() <= AGAIN_MS) return `${name} cannot be reached now.`
+      if (code !== 'NOT_READY' || until - Date.now() <= AGAIN_MS) return { ...no(`${name} cannot be reached now.`), isAway: true }
       await pause(AGAIN_MS)
     }
   }
   /** To an agent of another computer. They go once: an answer that is lost is asked for, by the send's id, until the time is up. */
   const far = async (machineId: string, send: Send, until: number): Promise<Became> => {
     const away = await awayOf(machineId)
-    if (away) return no(away)
+    if (away) return away
     for (let hasGone = false; ; hasGone = true) {
       // A lane asks once more on a new session (services/fleet.ts `laneAsk`), so none of its refusals says that nothing went.
       const answer = await deps.ask(machineId, !hasGone ? { send } : { became: send.id }, Math.min(ASK_MS, until - Date.now())).catch(() => undefined)
@@ -135,18 +141,29 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
       if (answer?.pending !== true) await pause(AGAIN_MS)
     }
   }
-  return async ({ machine: known, ...words }) => {
+  return async ({ machine: known, ...words }, waited) => {
     const began = performance.now(), at = Date.now(), id = randomUUID(), machine = known ?? deps.machineOf(words.agentId)
     const { agentId, text, decision, about, rests } = words, send: Send = { id, agentId, text, ...(decision !== undefined && { decision }), ...(about && { about }), ...(rests && { rests }) }
+    const waits = (sent: Sent): Sent => (waited !== undefined || deps.wait({ ...words, id, machine }) ? { ok: true, held: true, asks: true, id: waited ?? id } : sent)
+    const told = (sent: Sent): Sent => {
+      // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
+      const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
+      deps.log(`[chief] send · ${sent.ok ? (sent.asks ? 'waits' : sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
+      return sent
+    }
+    // Behind those that they said before it.
+    if (!about && waited === undefined && deps.waits(agentId)) return told(waits(no(REASONS.full)))
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<Became>((resolve) => { timer = setTimeout(() => resolve(lateOf(send)), SEND_MS) })
-    const { follow, ...sent } = await Promise.race([machine === deps.here() ? deps.take(send) : far(machine, send, at + SEND_MS), late]).finally(() => clearTimeout(timer))
-    // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
-    const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
-    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
+    const { follow, isAway, ...became } = await Promise.race([machine === deps.here() ? deps.take(send) : far(machine, send, at + SEND_MS), late]).finally(() => clearTimeout(timer))
+    // "Tell Docs to stop" is no answer to "Delete them?": it waits until that is over. What they answer never does.
+    const isBehind = !became.ok && !about && (became.reason === REASONS.question || (isAway && waited !== undefined))
+    const sent = told(isBehind ? waits(no(REASONS.full)) : became)
     if (sent.ok && !sent.held) deps.taken(words)
     // The person is told that they get there, or that nobody knows: what comes of them is told when it is known.
-    if (follow) deps.follow({ ...words, id, machine }, { at, said: follow })
-    return { ...sent, ...(follow && !(sent.ok && !sent.held) && { id }) }
+    // One that waited is followed on by who sends it: typed into a turn that ends, it was never read.
+    if (waited !== undefined && follow === 'taken') return { ok: true, held: true, isTyped: true, id: waited }
+    if (follow && waited === undefined) deps.follow({ ...words, id, machine }, { at, said: follow })
+    return { ...sent, ...(follow && !(sent.ok && !sent.held) && { id: waited ?? id }) }
   }
 }

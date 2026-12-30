@@ -103,7 +103,10 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
   for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
     const name = match[2]!
     if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
-    const rest = plain(said.slice(match.index + match[0].length))
+    const after = said.slice(match.index + match[0].length), rest = plain(after)
+    // Sentence case is no evidence of a name. At a new clause require an address
+    // of its own ("Peter, …", "Lan ơi") or a join to a second speaker.
+    if (!match[1] && /[,.!?;]/u.test(match[0]) && !after.startsWith(',') && !/^ơi(?= |$)/u.test(rest)) continue
     const called = /^(?:you|(?:can|could|would|will) you|ơi|anh|chị|em|bạn)(?: |$)/u.test(rest)
     if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
     if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
@@ -114,7 +117,7 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
 }
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
-const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'.split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {

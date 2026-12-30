@@ -286,7 +286,7 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 }
 
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
-const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
+const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn nhắc với của hỏi kêu nhờ cho và hoặc'.split(' '))
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
@@ -309,7 +309,7 @@ const DETERMINERS = new Set('the my our that this'.split(' ')), OURS = new Set([
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
 /** Right after these somebody is meant, whatever they are called, and before these somebody was. */
-const TOLD_TO = new Set('tell ask remind message notify bảo nhắn hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
+const TOLD_TO = new Set('tell ask remind message notify bảo nhắn nhắc hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
 
 export interface Mention {
   agent: ChiefAgent
