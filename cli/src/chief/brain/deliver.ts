@@ -849,8 +849,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         // A yes lets go whoever waits for one, so it is theirs, and to this: "They did a great job." had gone as "Yes, go ahead." (chiefWalk.e2e.ts, seed 2041), and what they
         // said yes to a moment before was another's.
-        if (((isBare(message) && isYes(message)) || (afterYes(message) !== message && !beginsNo(message))) && !LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) {
-          return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
+        if ((isBare(message) && isYes(message)) || (afterYes(message) !== message && !beginsNo(message))) {
+          if (!LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
+          if (saysWhom.length && !saysNot(heard) && !ids.every((id) => saysWhom.includes(id))) return no(`"${message}" lets that agent go on, and they named ${saysWhom.map((id) => names.get(id) ?? id).join(' and ')}: "${heard}". Nothing was sent to it.`)
         }
         if (!isAgreed && !given && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
           return no(`"${message}" turns round what they said: "${words}". Nothing was sent. Write it the way they said it, and copy into words only the part that is this order.`)

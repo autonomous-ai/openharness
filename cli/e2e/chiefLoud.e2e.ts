@@ -16,6 +16,8 @@ const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.
 const WANTED: Array<[string, string]> = [
   ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
 ]
+/** The owner, 2026-12-30: "the rule is NEVER use UI. always use voice like talking to a person, not using a device." */
+const DEVICE = /\b(?:tap|press|swipe|touch|hold|button|screen|key)\b/i
 const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
 describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
@@ -32,6 +34,10 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; 
       // It says what it would pass on: a yes to "shall I tell docs about that" sends nothing, as nobody has heard what.
       if (to) { offered = { to, words }; return [`Shall I tell ${to}: ${words.replace(/\.$/, '')}?`] }
+      const [, agent, first, rest] = /^Tell (docs|site) to (.)(.*)$/.exec(words) ?? []
+      if (agent) return [{ use: 'tell', input: { agents: [agent], message: `${first!.toUpperCase()}${rest}`, words } }, 'All right.']
+      if (/^Tell the one /.test(words)) return ['Docs, or site?']
+      if (words === 'Docs.') return [{ use: 'tell', input: { agents: ['docs'], message: 'Wait until Friday.', words } }, 'All right.']
       // Their yes to what it has just offered.
       if (offered && /^yes/i.test(words)) { const { to: agent, words: message } = offered; offered = undefined; return [{ use: 'tell', input: { agents: [agent], message, words } }, 'All right.'] }
       offered = undefined
@@ -57,7 +63,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true); /* A hold ends a talk, and nobody taps in that very moment. */ await sleep(1_000) }
   beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
 
-  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office, and goes at a tap, not at a word: %s', async (_, isShut) => {
+  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office, and goes with their yes: %s', async (_, isShut) => {
     failure()
     const lost: string[] = []
     for (const [words, to] of WANTED) {
@@ -76,6 +82,23 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     }
     expect(lost).toEqual([])
   }, 300_000)
+
+  it.each(['Tell docs to use the blue logo.', 'Tell site to show the new price.'])('with others about an order goes at once, by voice alone: %s', async (words) => {
+    failure()
+    await isLoud()
+    const before = given(), heard = await says(words)
+    expect([given() - before, SAYS_SENT.test(heard)], `heard “${heard}”`).toEqual([1, true])
+    expect(heard).not.toMatch(DEVICE)
+  }, 60_000)
+  it.each([['Tell the one with the logo to wait until Friday.', 'Docs.'], ['Docs needs the new logo by Friday.', 'Yes.']])('and where Chief had to ask, one answer that is said sends it: %s %s', async (words, answer) => {
+    failure()
+    await isLoud()
+    const before = given(), asked = await says(words)
+    expect([given() - before, asked], 'asked first').toEqual([0, expect.stringMatching(/\?$/)])
+    const heard = await says(answer)
+    expect([given() - before, SAYS_SENT.test(heard)], `“${asked}” “${answer}” “${heard}”`).toEqual([1, true])
+    expect(`${asked} ${heard}`).not.toMatch(DEVICE)
+  }, 60_000)
 
   it('and right after something that nothing could be made of', async () => {
     failure()

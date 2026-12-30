@@ -48,7 +48,7 @@ export const SHORT = {
   wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
   underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
   settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },
-  sure: { en: "[calm] I'm here when you're ready.", vi: '[calm] Cứ thong thả, xong thì chạm đèn nhé.' },
+  sure: { en: "[calm] I'm here when you're ready.", vi: '[calm] Cứ thong thả, khi nào xong thì nói nhé.' },
   busy: { en: "[calm] I won't disturb you now.", vi: '[calm] Sẽ không làm phiền lúc này.' },
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
@@ -67,7 +67,7 @@ export const MOMENTS: Record<'en' | 'vi', { asked: string[]; told: string[] }> =
   vi: { asked: ['[calm] Để xem giúp cho.', '[calm] Đang tìm giúp đây.', '[calm] Đang kiểm tra giúp đây.'], told: ['[calm] Đang lo giúp đây.', '[calm] Sắp xong giúp rồi đây.'] },
 }
 /** The ways to say goodbye: another each time. */
-export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Just tap the light when you need me.', "[happy] One tap, and I'm there.", "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Cần thì chạm vào đèn nhé.', '[happy] Chạm đèn một cái là có ngay.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
+export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here when you need me.", '[happy] Talk to you later.', "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Khi nào cần, Chief ở đây nhé.', '[happy] Hẹn lát nữa nhé.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
 
 /** All of them, each as the devices get it: with the feeling it is said in. */
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }

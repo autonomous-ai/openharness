@@ -357,7 +357,7 @@ describe('and at once', () => {
     await pass(2_100)
     expect(texts()).toHaveLength(2)
   })
-  it.each([['who are you?', /^I'm Chief\. I read along/], ['how does this work?', /^Tap the light/], ['Can you hear me?', /^Loud and clear/], ['how is Site', /^It is fine/]])('"%s" in between is answered, and the rest waits until that talk is over', async (words, answer) => {
+  it.each([['who are you?', /^I'm Chief\. I read along/], ['how does this work?', /^Just talk to me/], ['Can you hear me?', /^Loud and clear/], ['how is Site', /^It is fine/]])('"%s" in between is answered, and the rest waits until that talk is over', async (words, answer) => {
     await met()
     waits('Phone prices')
     expect(await say(words)).toMatch(answer)
@@ -514,13 +514,13 @@ describe('of many the first three, each as they want it', () => {
     const all = await begun()
     expect(await say('Later.')).toBe("I'll remind you. The button edges are ready. Take them?")
     expect(await say('no')).toMatch(/ The shop colours are ready\. Take them\?$/)
-    expect(await say('Later.')).toBe("I'll remind you. That's the three. Four more are on your DECISIONS screen, one swipe away.")
+    expect(await say('Later.')).toBe("I'll remind you. That's the three. Four more wait for you.")
     expect(all.slice(0, 4).map(({ id }) => decisions.get(id)!.how)).toEqual(['later', 'said', 'later', undefined])
     expect(await say('what else?')).toMatch(/four/i)
   })
   it('"Enough for now." in the middle ends it, and that is not said', async () => {
     await begun()
-    expect(await say('Enough for now.')).toBe('Seven more wait on your screen.')
+    expect(await say('Enough for now.')).toBe('Seven more wait for you.')
     talk.line({ over: 'end' })
     await pass(61 * 60_000)
     for (const { text } of devices.clips) expect(text).not.toMatch(/That's the three/)
@@ -536,7 +536,7 @@ describe('of many the first three, each as they want it', () => {
     TOPICS.slice(0, 6).map((topic, n) => waits(topic, n))
     await pass(2_100)
     await say('ba việc đầu'); await say('để sau'); await say('để sau')
-    expect(await say('để sau')).toMatch(/Hết ba việc rồi\. Còn ba việc ở màn hình DECISIONS, vuốt sang là thấy\.$/)
+    expect(await say('để sau')).toMatch(/Hết ba việc rồi\. Còn ba việc đang chờ\.$/)
   })
 })
 
@@ -594,21 +594,21 @@ it.each(['em làm được gì?', 'Chief là ai vậy?', 'em giúp được gì?
   await say('Site sao rồi')
   expect(await say(words)).toBe('Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.')
 })
-const HOW = 'Tap the light and just talk. I answer when you stop, or tap again and it goes at once. Swipe for what waits on you, or for your agents.'
-const OFF = 'Tap the light, and I stop. Hold it, and I stay quiet until you hold it again.'
-const SEND = 'Just stop talking, and I answer. Or tap the light, and it goes at once.'
-const HEARS = 'Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.'
+const HOW = 'Just talk to me, as you would to a person. Ask how your agents are, tell me what to pass on, or answer what they ask you.'
+const OFF = 'Just say "be quiet", and you have ten minutes.'
+const SEND = 'Just stop talking, and I answer.'
+const HEARS = 'Only while we talk, and for twenty seconds after I speak. When the light is dim, I hear nothing.'
 const LIGHT = "I can't change my light. It's bright while one of us talks, and dim while I rest."
 it.each([
   ['Can you hear me?', 'Loud and clear.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ nhé.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
   // "i'm also confuse about the tap" (the owner, 2026-12-30).
-  ['What does a tap do?', HOW], ['what happens when I tap the light?', HOW], ['how do I stop you?', OFF], ['How do I interrupt you?', OFF], ['làm sao cho em dừng?', 'Chạm vào đèn là Chief dừng. Giữ đèn là im hẳn, giữ lần nữa thì nói lại.'],
-  ['How do I send?', SEND], ['how do I send what I said?', SEND], ['Do I have to tap again?', SEND], ['do I need to tap the light to send it?', SEND], ['How do you know I am done?', SEND], ['when do you answer?', SEND], ['nói xong có cần chạm nữa không?', 'Cứ ngừng nói là Chief trả lời. Hoặc chạm vào đèn để gửi ngay.'], ['làm sao gửi?', 'Cứ ngừng nói là Chief trả lời. Hoặc chạm vào đèn để gửi ngay.'],
+  ['What does a tap do?', HOW], ['what happens when I tap the light?', HOW], ['how do I stop you?', OFF], ['How do I interrupt you?', OFF], ['làm sao cho em dừng?', 'Cứ nói "im lặng" là yên mười phút.'],
+  ['How do I send?', SEND], ['how do I send what I said?', SEND], ['Do I have to tap again?', SEND], ['do I need to tap the light to send it?', SEND], ['How do you know I am done?', SEND], ['when do you answer?', SEND], ['nói xong có cần chạm nữa không?', 'Cứ ngừng nói là Chief trả lời.'], ['làm sao gửi?', 'Cứ ngừng nói là Chief trả lời.'],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
   ['Make your light blue, please.', LIGHT], ['can you change your color?', LIGHT], ['Turn your light off', LIGHT], ['could you make your light a bit brighter', LIGHT], ['đổi màu đèn của em đi', 'Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.'],
   ['Are you always listening?', HEARS], ['do you listen to me all the time?', HEARS], ['are you recording me?', HEARS], ['do you hear everything?', HEARS], ['when do you listen?', HEARS],
-  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Ngừng là Chief trả lời, hoặc chạm lần nữa để gửi ngay. Vuốt sang để xem việc đang chờ, hoặc các agent.'], ['làm sao tắt em?', 'Chạm vào đèn là Chief dừng. Giữ đèn là im hẳn, giữ lần nữa thì nói lại.'], ['em có nghe suốt không?', 'Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.'],
+  ['cái này dùng sao?', 'Cứ nói như nói với một người thôi. Hỏi các agent sao rồi, nhờ chuyển lời, hay trả lời khi có agent hỏi.'], ['làm sao tắt em?', 'Cứ nói "im lặng" là yên mười phút.'], ['em có nghe suốt không?', 'Chỉ lúc đang nói chuyện, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.'],
 ])('"%s"', async (words, text) => {
   talk.line({ touch: 'talk' })
   await say(/[ăâđêôơưàảãáạèẻẽéẹìỉĩíịòỏõóọùủũúụỳỷỹýỵắặấầậềếệốồộớờợứừự]/u.test(words) ? 'Site sao rồi' : 'how is Site')

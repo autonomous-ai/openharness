@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -15,9 +15,9 @@ import type { Overheard } from './toWhom.js'
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 describe('people beside the Pro', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, clock: number, voices: number, at: string, said: string
-  let odds: number | undefined, overheard: Overheard[]
+  let odds: number | undefined, overheard: Overheard[], delivery: Delivery, acts: (() => Promise<unknown>) | undefined
   beforeEach(async () => {
-    clock = Date.now(); voices = 0; odds = 4; overheard = []; said = '[calm] I see.'
+    clock = Date.now(); voices = 0; odds = 4; overheard = []; said = '[calm] I see.'; acts = undefined
     at = folder()
     reader = new FakeReader(now); devices = new FakeDevices(); site = reader.add('Site')
     decisions = await openDecisions({ book: new Book(at, now), reader, model: 'm', log: () => {}, now })
@@ -29,8 +29,9 @@ describe('people beside the Pro', () => {
   const now = (): number => clock
   const opens = async (): Promise<void> => {
     const book = new Book(at, now)
-    const session: Session = { ask: async () => ({ text: said && `<say>${said}</say>`, tokens: 1 }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, now, whom: async (what) => { overheard.push(what); return odds } })
+    const session: Session = { ask: async () => { await acts?.(); return { text: said && `<say>${said}</say>`, tokens: 1 } }, close: async () => {} }
+    delivery = openDelivery({ reader, decisions, devices })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now, whom: async (what) => { overheard.push(what); return odds } })
   }
   /** Chief ends, and starts so much later. */
   const again = async (ms: number): Promise<void> => { await talk.close(); clock += ms; await opens(); talk.line({ touch: 'talk' }); await say('how is Site'); overheard = [] }
@@ -113,6 +114,18 @@ describe('people beside the Pro', () => {
     await others(...CHAT); await puts('poster'); await say('Yes.')
     await say(words)
     expect(devices.sends).toEqual([])
+  })
+  // "Docs, or site?" "Docs." was asked a second time in a loud office: "Shall I tell docs: wait until Friday?" (chiefLoud.e2e.ts, 2026-12-30).
+  it.each([['', true], [', but not once somebody else has spoken in between', false]])('their answer to whom an order of theirs is for sends it: that was asked already%s', async (_, goes) => {
+    const docs = reader.add('Docs')
+    await others(...CHAT)
+    said = '[curious] Docs, or Site?'
+    expect(await say('Tell the one with the logo to wait until Friday.')).toBe('Docs, or Site?')
+    if (!goes) await others('who does the numbers')
+    said = ''
+    acts = async () => await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until Friday.', words: 'Docs.' })
+    await say('Docs.')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual(goes ? [docs.id] : [])
   })
   it('nor is a yes that comes after somebody else has spoken in between', async () => {
     await others(...CHAT); await puts('poster'); await say('Yes.'); await others('did you find it')

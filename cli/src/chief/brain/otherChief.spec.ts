@@ -88,7 +88,7 @@ describe('what another Chief says beside this one', () => {
     doesNothing()
   })
 
-  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
+  it.each(["I'm passing that on. Sent to Docs!", "I'm passing that on. It is with my-blog v1.2 now.", 'Để chuyển lời ngay. Gửi cho Docs và web in shop rồi nhé!', "They'll have it in a second. Sent to Site, Docs and 3 others!", 'Đang chuyển lời đây. Docs nhận được rồi.', "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. I\'m here when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
     await puts()
     expect(await heard(words)).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
@@ -213,7 +213,7 @@ describe('what another Chief says beside this one', () => {
     const KINDS = ['new', 'who', 'this', 'how', 'send', 'off', 'light', 'near', 'kept', 'hears', 'fast', 'voice'] as const, all = KINDS.flatMap((what) => (['en', 'vi'] as const).map((tongue) => bare(ofItselfSaid(what, tongue))))
     it.each([...new Set(all)])('is known too: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
     it('and with a word of it misheard as far as the rest goes', () => {
-      expect(withoutChiefs('Tap the light, and I stop. Hold it and I say quiet until you hold it again.')).toBe('Hold it and I say quiet until you hold it again.')
+      expect(withoutChiefs('Just talk to me, as you would to a person. Ask how your agents are, tell me what to pass on, or answer what they task you.')).toBe('Ask how your agents are, tell me what to pass on, or answer what they task you.')
     })
     it.each([['Shop'], ['My shop'], ['my-blog v1.2'], ['Web in shop'], ['The new page of the shop in town'], ['Codex on the Mac Studio'], ['Trang bán hàng'], ['Anna', 'Ben', 'Shop'], ['A', 'B', 'C', 'D', 'E']])('whoever took it, in both languages and each way it is said: %s', (...who) => {
       for (const tongue of ['en', 'vi'] as const) for (const way of [0, 1, 2]) for (const got of GOT[tongue]) {
