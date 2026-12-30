@@ -69,3 +69,15 @@ it('runs so many at once, and of those that wait the highest first', async () =>
   await expect(slots.run(1, async () => { throw new TypeError('no') })).rejects.toThrow('no')
   await expect(slots.run(1, async () => 'after')).resolves.toBe('after')
 })
+
+it('says which agents a guest may control, by Share\'s own invitations file, read as it is asked', () => {
+  write([])
+  roster = watchRoster(dataDir, () => {})
+  const shares = join(dataDir, 'harness-shares.json')
+  const grant = (agentId: string, more: Record<string, unknown>) => ({ agentId, permission: 'write', tab: null, revoked: false, ...more })
+  expect(roster.controlled('a')).toBe(false)
+  writeFileSync(shares, JSON.stringify([grant('a', {}), grant('b', { revoked: true }), grant('c', { permission: 'read' }), grant('d', { tab: 't1' }), grant('e', { permission: undefined })]))
+  expect(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => roster!.controlled(id))).toEqual([true, true, false, false, false, false])
+  writeFileSync(shares, '{not json')
+  expect(roster.controlled('a')).toBe(null)
+})

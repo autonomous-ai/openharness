@@ -102,7 +102,7 @@ python3 devices/harness-pro/firmware/test/test_tree_isolation.py
 python3 devices/harness-pro/firmware/test/test_fonts.py
 ```
 
-`run.sh` also runs the app, hello and voice-gate tests, and three on the whole firmware built for the host:
+`run.sh` runs every part and names each red at the end. It also runs the app, hello and voice-gate tests, and three on the whole firmware built for the host:
 
 - `test/test_pro_sim.sh` walks through every rule of [chief.md](docs/chief.md) by touch, sound and the computer's frames.
 - `test/soak_pro_sim.py [minutes] [seed]` plays a person and a computer at random, by the same rules: ten minutes in `run.sh`,
@@ -118,6 +118,7 @@ It can also check the render time (`test/test_ph_perf.sh`: each screen within 85
 Golden screens: `firmware/test/golden.sh --check` renders every screen at five instants and compares hashes with
 `test/golden.txt` (or `golden-liberation.txt` when `PRO_FONT` is Liberation). Run it after any change to drawing or
 assets; it must match. Rewrite the baseline (`golden.sh` without `--check`) only for an intended visual change.
+It takes the Pillow CI has (12.1.1) and no other: another version bakes the letters into other bytes.
 
 PR CI runs these host tests, the golden check (Liberation baseline) and a real ESP-IDF v5.5.4 build that fails
 when `harness_pro.bin` outgrows the `ota_0` partition, for any change under `devices/harness-pro/`.

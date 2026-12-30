@@ -37,9 +37,11 @@ All of these, else it is brought as in Advice. Code holds them, right before the
 2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
    is made): from there up it had nine in ten right of decisions it had never seen.
 3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
-4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a word in the question or in any
-   option: what reaches others, costs, binds, lets in, runs for real or is gone. No list holds all of that ("Say yes to the landlord?"), so the model
-   says one word on top, and only a sure "free" goes. No question on an agent's screen either, which may be a permission prompt.
+4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a plain word for deleting, paying,
+   sending, publishing or letting in, in the question or in any option. And the model says one word on top, "free" or "ask": it holds back what no list of words
+   knows ("Say yes to the landlord?") and what only the person can answer or do ("Clap once now?"). No question on an agent's screen either, which may be a
+   permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`). Of 1,007 past calls of one person Auto takes 15 in
+   100, right in 84 of 100 of them; with a long list of words in the model's place it was 12, and with both 5.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the

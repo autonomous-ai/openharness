@@ -16,7 +16,9 @@ describe('a message that may ask the person', () => {
 })
 
 describe('whether a question still waits', () => {
-  const since = [said(5, 'person', 'What is the volume set to?'), said(6, 'agent', 'It is 60.'), said(7, 'tool', 'Bash: ls'), said(8, 'person', 'Yes, change it like that.'), said(9, 'other', 'lead: go with yes')]
+  const since = [said(5, 'person', 'What is the volume set to?'), said(6, 'agent', 'It is 60.'), said(7, 'tool', 'Bash: ls'), said(8, 'person', 'Yes, change it like that.'), said(9, 'other', 'lead: go with yes'),
+    // A guest's, or words nobody can tell were the person's (listen/computer.ts `settleGuests`): they answer nothing.
+    { ...said(10, 'other', 'Yes, change it.'), program: true as const }]
   const options = ['Yes, change it', 'No, leave it']
 
   it('is asked with the question, where it came from, and all that was said since', () => {
@@ -33,6 +35,7 @@ describe('whether a question still waits', () => {
     ['{"is": "answered", "message": 6}', { still: { is: 'open' }, why: '' }],
     ['{"is": "moot", "message": 8}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 4}', { still: { is: 'open' }, why: '' }],
+    ['{"is": "answered", "message": 10, "option": 0}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 8, "option": 7}', { still: { is: 'answered', by: since[3] }, why: '' }],
     ['{"is": "answered", "message": 8, "option": "yes, change it"}', { still: { is: 'answered', by: since[3], option: 0 }, why: '' }],
     ['They answered it.', undefined], ['{"is": 1}', undefined],

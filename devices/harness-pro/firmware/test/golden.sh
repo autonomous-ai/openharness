@@ -2,6 +2,7 @@
 # Golden hashes of every screen pod_render draws (dev tool for refactors that must not change a pixel).
 #   test/golden.sh           writes the baseline: test/golden.txt, or test/golden-liberation.txt when PRO_FONT is Liberation
 #   test/golden.sh --check   compares a fresh render with that baseline: exit 0 match, 1 differs, 2 no baseline
+# Exit 2 as well with another Pillow than CI's, the pin in scripts/upload-firmware.sh: 13 bakes the letters into other bytes.
 # Builds test/pod_render.c the way pod_render.py does, into test/out/golden/.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,12 @@ if [[ -n "$check" && ! -f "$base" ]]; then
     echo "golden: no baseline $base (run test/golden.sh first)" >&2
     exit 2
 fi
+pin="$(sed -n 's/^PILLOW=//p' "$fw/scripts/upload-firmware.sh")"
+pillow="$(python3 -c 'import PIL; print(PIL.__version__)' 2>/dev/null)" || pillow="none"
+if [[ "$pillow" != "$pin" ]]; then
+    echo "golden: needs Pillow $pin (CI's pin), and python3 has $pillow" >&2
+    exit 2
+fi
 
 mkdir -p "$out"
 font_args=()
@@ -27,7 +34,7 @@ if [[ -n "${PRO_FONT:-}" ]]; then
 fi
 python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c"
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -I"$disp" -I"$fw/main" \
-   -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
+   -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c" -lm
 
 screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late chief:listen:late:talks chief:think chief:speak chief:speak:low chief:quiet chief:sent off off:no waiting
  decisions decisions:none decisions:1 decisions:3 decisions:6 decisions:49 decisions:long decisions:viet decisions:lit decisions:green decisions:drag decisions:down decisions:end

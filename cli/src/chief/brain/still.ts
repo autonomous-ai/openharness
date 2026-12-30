@@ -80,7 +80,7 @@ export function readStill(text: string, since: ChiefMessage[], options: string[]
   const why = typeof said.why === 'string' ? said.why.trim() : ''
   const by = since.find((m) => m.n === Number(String(said.message ?? '').replace('#', '')))
   const is = said.is.trim().toLowerCase()
-  if (is === 'answered' && by && (by.from === 'person' || by.from === 'other')) {
+  if (is === 'answered' && by && (by.from === 'person' || by.from === 'other') && !by.program) {
     // By its number, or as a small model does, in its words.
     const named = options.findIndex((o) => o.trim().toLowerCase() === String(said.option ?? '').trim().toLowerCase())
     const option = named >= 0 ? named : /^\d+$/.test(String(said.option ?? '').trim()) ? Number(said.option) : -1

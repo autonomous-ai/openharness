@@ -2,13 +2,35 @@
 # Host tests for the Harness Pro firmware's pure C (main/pod and the compositor in main/display).
 # Needs no arguments and no board. Fonts are generated into a temp directory: set PRO_FONT=/path/to/font.ttf
 # to override the generator's default (macOS Helvetica when present, else the bundled Liberation Sans).
-set -euo pipefail
+# Every part runs, whatever went before it: a command that fails is a red, and the end names them all and exits 1.
+set -Euo pipefail
+reds=()
+out=""
+red() {   # red <line> <what>, with the loops' names filled in
+    local what="${2%%$'\n'*}" v
+    for v in name build variant src; do what="${what//\$$v/${!v:-}}"; done
+    reds+=("line $1: $what")
+}
+finish() {
+    local rc=$?
+    trap - ERR
+    [[ -z "$out" ]] || rm -rf "$out"
+    [[ ${#reds[@]} -eq 0 ]] || { printf 'run.sh: red: %s\n' "${reds[@]}" >&2; exit 1; }
+    exit "$rc"
+}
+trap finish EXIT
+trap 'red "$LINENO" "$BASH_COMMAND"' ERR
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
-out="$(mktemp -d)"
-trap 'rm -rf "$out"' EXIT
+out="$(mktemp -d)" || exit 1
 disp="$fw/main/display"
 pod="$fw/main/pod"
+IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}"
+cjson="$IDF_PATH/components/json/cJSON"
+if [[ ! -f "$cjson/cJSON.c" ]]; then
+    echo "run.sh: cJSON not found at $cjson (set IDF_PATH to an ESP-IDF checkout that has components/json)" >&2
+    exit 1
+fi
 
 # Plain python3 with Pillow, not the ESP-IDF virtualenv (it has none): the generator needs PIL.
 font_args=()
@@ -16,7 +38,9 @@ if [[ -n "${PRO_FONT:-}" ]]; then
     case "$PRO_FONT" in /*) ;; *) PRO_FONT="$fw/$PRO_FONT" ;; esac
     font_args=(--font "$PRO_FONT")
 fi
-python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c"
+python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c" ||
+    { red "$LINENO" "scripts/gen_fonts.py: no letters, and nothing draws without them"; exit 1; }
+python3 "$here/test_checks.py"   # this script and golden.sh themselves
 python3 "$fw/scripts/gen_pro_codex.py" --check
 python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 python3 "$here/test_pro_codex.py"
@@ -83,8 +107,8 @@ cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"
 "$out/pod_render" chief "$out/light.ppm" >/dev/null
 px="$(dd if="$out/light.ppm" bs=1 skip=$(( 15 + (690 * 720 + 10) * 3 )) count=3 2>/dev/null | od -An -tx1 | tr -d ' \n')"
 # #03060B through RGB565 and back to the PPM's 8 bits is 000408.
-[[ "$px" == "000408" ]] || { echo "run.sh: the light's pixel (10,690) is $px, want 000408 (#03060B in RGB565)" >&2; exit 1; }
-echo "the light: pixel (10,690) = #03060B"
+if [[ "$px" == "000408" ]]; then echo "the light: pixel (10,690) = #03060B"
+else red "$LINENO" "the light's pixel (10,690) is $px, want 000408 (#03060B in RGB565)"; fi
 
 # Pets render time: every screen within 85% of its pre-change host time (test_ph_perf.sh; opt-in: runs only with PH_PERF=1, since absolute host microseconds are flaky on CI machines).
 bash "$here/test_ph_perf.sh"
@@ -111,12 +135,6 @@ cc "${cflags[@]}" "${eye[@]}" -o "$out/test_pro_frame_eye" "$fw/test/test_pro_fr
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
 # $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
 # cable objects' ESP_LOGI lines to the test, which reads its `session up <N> ms after host` measure.
-IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}"
-cjson="$IDF_PATH/components/json/cJSON"
-if [[ ! -f "$cjson/cJSON.c" ]]; then
-    echo "run.sh: cJSON not found at $cjson (set IDF_PATH to an ESP-IDF checkout that has components/json)" >&2
-    exit 1
-fi
 cable="$fw/main/cable"
 cc_flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
           -fno-sanitize-recover=all -I"$fw/main" -I"$cable" -I"$here/host_esp" -I"$cjson")
@@ -165,8 +183,7 @@ cc "${cc_flags[@]}" -I"$fw/components/esp_driver_usb_serial_jtag/src" -o "$out/t
 "$out/test_usj_fifo"
 # A driver copied again from IDF brings back the functions that read EP1 before each byte sent.
 if grep -nE 'usb_serial_jtag_ll_(write_txfifo|read_rxfifo)' "$fw/components/esp_driver_usb_serial_jtag/src/"*.c; then
-    echo "the USB driver uses IDF's FIFO functions again: call usj_fifo_write and usj_fifo_read (usj_fifo.h, #5191)" >&2
-    exit 1
+    red "$LINENO" "the USB driver uses IDF's FIFO functions again: call usj_fifo_write and usj_fifo_read (usj_fifo.h, #5191)"
 fi
 python3 "$here/test_usj_flood.py"   # the bench flood's lost-byte count and rate
 # The RAM line and its field measures: each saturates and the longest line fits the cable's log line bound (#5478).

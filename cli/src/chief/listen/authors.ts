@@ -3,7 +3,8 @@
  * into the same box as the person, and Claude Code submits its own. The person's words are what Chief learns from and
  * what closes a decision, so anything Harness or an engine marks as another's is never theirs. A prompt with no mark is
  * the person's, but for those that only its agent's own history tells: a schedule's (computer.ts `isScheduled`), one that
- * comes again and again (again.ts) and a program's `harness reply` (computer.ts `settleAuthors`).
+ * comes again and again (again.ts), a program's `harness reply` (computer.ts `settleAuthors`), and a guest's who held control of
+ * the agent (computer.ts `settleGuests`).
  */
 import { asSaid } from '../../agentClient/model.js'
 import { personAsk } from '../../lib/sessionSearch/turns.js'

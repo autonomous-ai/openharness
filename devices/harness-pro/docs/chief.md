@@ -56,7 +56,10 @@ holds it open until it has its turn.
    too many is better than one message nobody meant.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
-4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds.
+4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds. What a
+   guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
+   it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
+   open. A teammate's message (`harness send`) is an agent's word.
 5. Keys and tokens are taken out of every text before it is stored or sent to the model.
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
@@ -337,6 +340,15 @@ Chief to devices:
   earlier ones with them, and each one that begins so after that; shorter ones, from 40 letters on, where they come by the
   clock. Whether they are there and when they last wrote to an agent is put right with it. What Chief hands over for them
   ("That is my answer to …") is theirs however often it comes.
+- **A guest's words** (`listen/computer.ts` `settleGuests`). A guest invited with Can control types into the person's agent as
+  they do, and nothing in the conversation tells the two apart. Who held control, and when, Share keeps (`sharing/controlHistory.ts`)
+  and tells any client of the computer (`harness_share_list`). It is asked only where it matters: a decision waits on that agent,
+  or Chief looks back to learn, and on this computer only for an agent Share's own invitations file gives a Can control invitation,
+  read as it is asked. On another computer it is asked over that computer's line, which starts Share there if it is off: a few
+  times a day. A computer with no Share (a daemon from before it, or Share off there) gave nobody control: what was typed
+  there is theirs. What was typed while a guest held control, within 2 s of control changing hands, or where Share is there
+  and does not answer in 20 s, its history cannot be read or the time is unknown, is marked as words that answer nothing
+  (`program`): that agent's news, never an answer, an order or something learnt.
 - **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
   agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
   is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
@@ -889,8 +901,15 @@ server has it until a release.
 - **Renewed with no restart.** Claude Code runs its `apiKeyHelper`, `harness __chief-key`, every 20 minutes and whenever the
   key is refused, and goes on in the same conversation. Chief's own process holds one in memory (`ModelAccess.key`). A key
   file goes the same two ways.
-- **The relay is asked for words alone.** Only the format's own fields go on, words and the caller's own tools in them. A field
-  or a picture that names an address would be an order to the relay: a server to call, a thing to fetch.
+- **The relay is asked for words alone.** A question is made anew, to its last part, from the fields that are named in
+  `backend/src/lib/chiefRelay.ts`, each of its own kind: words, the caller's own tools, and how to answer. A field or a picture that names
+  an address would be an order to the relay: a server to call, a thing to fetch. So a field that is not named stays with the server. A
+  part or a tool of another kind is refused, and so is what is nested more than 100 deep. A tool's form may point into itself alone. Of
+  the format's trials the three go on that Claude Code names in Chief's sessions. What a newer Claude Code adds has to be named there first.
+- **An answer's failure is told in the server's own words**, for a relay's can quote what it was sent. That holds within a 200 too: an
+  answer is made anew as a question is, a stream event by event, and one that is no stream once it has come whole. An error in it, or an
+  event with other than the format has there, ends a stream with a fixed error; an event of an unknown kind is left out; and one that ends without its end is broken off, for its caller to ask again.
+  Where nothing had gone on yet, it is refused as any failure is. They are counted as `failed` and `cut`.
 - **One word** (`cli/src/chief/brain/reason.ts` `chancesOf`) says for whom something was said, what a second reader takes an answer
   for, and whether the page bears a sentence out. Only the messages are the caller's. One token, no thought before it and the twelve
   likeliest beside it are the server's: what a caller says of the template goes into one that the relay runs. It has its place, its
@@ -926,8 +945,13 @@ the relay's ElevenLabs account has zero retention, which ElevenLabs gives enterp
 computer asks the relay itself, with the same setting.
 
 **Limits a person:** 32 questions and 4 clips at once; 2 billion tokens and 100,000 letters a UTC day; 4 MB a question; 90 s
-without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. A question has come whole within 30 s. A server
-holds 256 MB of them, 16 MB of one person's, by what has come of each and not by what it says is coming.
+without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. Until the relay says what a question used, it is
+taken for a token for four bytes, which holds for words in any script and is too few for a row of digits, and the longest answer it asks
+for. So it stands where the caller leaves before that, for an answer of another kind than was asked for, and where the relay's time ran
+out, as it may have been at work on it. What a refusal took, or a relay that was not reached, is given back. A question has come whole
+within 30 s, and is no longer as it goes on than it may be as it comes. A server holds 256 MB of them, 16 MB of one person's, by what has
+come of each, or by what goes on of it where that is more, and not by what it says is coming. In memory that is twice as much, whatever a
+question is made of (16 of 1 MB: 31 MB, local, 2026-12-30): what it was read as is let go of before the relay is asked.
 
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 

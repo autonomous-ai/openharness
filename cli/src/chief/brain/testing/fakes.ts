@@ -55,6 +55,7 @@ export class FakeReader implements Reader {
   followPresence(told: Parameters<Reader['followPresence']>[0]): () => void { this.watchers.add(told); return () => { this.watchers.delete(told) } }
   goes(is: ReturnType<Reader['presence']>): void { this.is = is; for (const told of this.watchers) told(is) }
   line(): void {}
+  waitsOn(): void {}
   used: ChiefAccount[] = []
   accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }
