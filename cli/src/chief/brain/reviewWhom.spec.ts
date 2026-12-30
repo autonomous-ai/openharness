@@ -267,6 +267,19 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say(words, -20)).toMatch(/\?$/); expect(whose()).toEqual([])
     expect(await say('yes', -20)).toMatch(/Sent|Done|have your/); expect(whose()).toHaveLength(1)
   })
+  // "Are you coming for lunch?" "Yes, I am coming.": more than a yes, and nothing of it is what Chief had asked. Whose it is the model tells.
+  it.each([['Yes, I am coming.', -5], ['No, not hungry yet.', -5], ['Yeah, give me five minutes.', -5], ['Ừ, tao xuống liền.', -5]] as const)('Q1b "%s" right after somebody else has asked something is to them where the model says so', async (words, says) => {
+    await known(false); await puts(); odds = -5
+    expect(await say('Do you want some lunch?', -24)).toBe('')
+    odds = says
+    expect(await say(words, -20)).toBe(''); expect(whose()).toEqual([])
+  })
+  it('Q1c and has an answer where the model thinks that it is for Chief', async () => {
+    await known(false); await puts(); odds = -5
+    expect(await say('Do you want some lunch?', -24)).toBe('')
+    odds = 4
+    expect(await say('Yes, I like it.', -20)).not.toBe('')
+  })
   it.each([['who had asked nothing', 'the soup was too hot', 'yes'], ['who had, where theirs says what it is to', 'Do you want some lunch?', 'Yes, open it.']])('Q2 but goes at once after somebody %s', async (_who, words, theirs) => {
     await known(false); await puts(); odds = -5
     expect(await say(words, -24)).toBe('')

@@ -1736,6 +1736,25 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  // A Pro on an image before 0.1.6429 accepts at once, and only then draws the whole of its update screen: the first 16 KB came in the middle of that, its
+  // port went, and it started again (usj.reset, #4851; 2026-12-30).
+  it.each([['sends the first of an image 300 ms after it was accepted', false], ['and none of one that is over by then', true]] as const)('%s', async (_what, isOver) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const { session, port } = await connect(makeHost({ firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(2_048, 9), sha256: 'x'.repeat(64) }) }))
+    const slices = () => port.frames.length - port.sent.length
+    port.say({ t: 'hello', product: 'harness', fw: '0.0.1', proto: 2, mac: 'aa:bb', hw: 'harness-pro', board: 'pro', ota: 'v1' })
+    await vi.advanceTimersByTimeAsync(5)
+    const before = slices()
+    port.say({ t: 'fw.accept' })
+    await vi.advanceTimersByTimeAsync(290)
+    expect(slices()).toBe(before)
+    if (isOver) port.say({ t: 'fw.error', message: 'no' })
+    await vi.advanceTimersByTimeAsync(20)
+    expect(slices() > before).toBe(!isOver)
+    await session.stop()
+  })
+
   it('a pro ota v1 session rewinds on fw.progress with resend and prefixes offsets', async () => {
     const image = Buffer.alloc(100_000, 9)
     const { session, port } = await connect(makeHost({ firmwareFor: async () => ({ version: '9.9.9', image, sha256: 'x'.repeat(64) }) }))
@@ -1796,8 +1815,10 @@ describe('cable session', () => {
     const { session, port } = await connect(makeHost({ firmwareFor: async () => ({ version: '9.9.9', image, sha256: 'x'.repeat(64) }) }))
     port.say({ t: 'hello', product: 'harness', fw: '0.0.1', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max', ota: 'v1' })
     await settle()
+    const offered = port.frames.length
     port.say({ t: 'fw.accept' })
-    await settle()
+    // Once it has drawn its update screen.
+    await vi.waitFor(() => expect(port.frames.length).toBeGreaterThan(offered + 1))
     const xfer = (session as unknown as { transfer: { onResend: (n: number) => Promise<void> } }).transfer
     const spy = vi.spyOn(xfer, 'onResend')
     const before = port.frames.length
