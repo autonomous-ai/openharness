@@ -1322,6 +1322,9 @@ has it until a release.
   known at a pause and the final transcript, including a second recognizer's answer. The rejected words never reach
   the talk. Chief asks “Say it once more?” unless someone else was heard lately. A yes to that cannot answer the old
   question. An ordinary silence stays silent.
+  Speech here is the most there may be: all that is loud beside the loudest, however loud the room is (`mayHaveSpoken`).
+  Counted over the room, a true sentence was rejected in 9, 60 and 99 of 100 at 10, 6 and 3 dB over a fan, and in 2 where it
+  began at the tap with no quiet around it; now in none (233 made-up sentences, 48 rooms).
 - **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or
   this computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was
   told, their next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken

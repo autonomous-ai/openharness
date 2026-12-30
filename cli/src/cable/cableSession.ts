@@ -3913,7 +3913,7 @@ export class CableSession {
     this.voice = null
     /** [words] are not all of it, by how long they spoke. */
     const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
-    const isMadeUp = (words: string | undefined) => !!words && !!segments && isTooMany(words, segments.spokenFrom(0))
+    const isMadeUp = (words: string | undefined) => !!words && !!segments && isTooMany(words, segments.mayHaveSpoken())
     /** They spoke on in the pause for which it was ended. */
     const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
     // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
