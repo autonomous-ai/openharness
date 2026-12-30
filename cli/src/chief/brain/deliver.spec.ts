@@ -360,7 +360,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     ['Tell Docs it may start.', 'Go ahead.', ''], ['Give Docs the green light.', 'Yes, go ahead.', ''], ['Docs can go on with it.', 'Go ahead.', ''], ['Let Docs do it.', 'Do it.', ''], ['Tell Docs that I agree.', 'Yes.', ''], ['And tell Docs the same.', 'Yes, go ahead.', 'Yes, go ahead. Sent to Site!'],
     ['bảo Docs cứ làm đi', 'Ừ, làm đi.', ''], ['Docs được làm rồi', 'Làm đi.', ''],
   ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string) => {
-    expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard, beside: ['Docs', 'Site'] })).toMatchObject({ ok: true })
     expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${heard}"`])
   })
   it('"the same" is what they had said to another, and stands beneath', async () => {
