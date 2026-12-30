@@ -106,7 +106,8 @@ export interface Stands {
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
-    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true; /** An agent wrote much the same, or another question stood beside it: code reads it back before it goes. */ isUnsure?: true }
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true; /** An agent wrote much the same, or another question stood beside it: code reads it back before it goes. */ isUnsure?: true;
+    /** The question said no word of what goes ("Shall I pass that on to Shop?"): their own words are read back first. */ isLoose?: true }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
   /** It asked the decision's options back. */

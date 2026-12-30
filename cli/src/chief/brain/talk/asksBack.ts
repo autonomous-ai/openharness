@@ -13,13 +13,14 @@ import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import { saidFor } from '../plain.js'
+import { bareWords } from '../lead.js'
 import { CHANGE_MS } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { whoseIs, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, MOST_WHOLE, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, sentences, tellSaid, tellAsked } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, MOST_WHOLE, needlessSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, tellSaid, tellAsked } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -88,6 +89,15 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
   /** The agent that what Chief says ends in offering to ask. */
+  /** What they had said themselves that "that" may mean: [heard], or the newest before it that says anything, and that went to nobody. */
+  const ownWords = (heard: string): string | undefined => {
+    for (const { heard: said, sent, t } of [{ heard, sent: undefined, t: talk.iso(talk.now()) }, ...talk.past.toReversed()]) {
+      if (sent?.length || talk.now() - Date.parse(t) > CHANGE_MS) return undefined
+      const one = bareWords(said)
+      if (content(one).length >= 2 && !isYesOrNo(one) && afterYes(one) === one) return forbidden(one) || doubts(one) || stopsShort(one) || breaksOff(one) !== undefined ? undefined : one
+    }
+    return undefined
+  }
   const offerIn = (question: string, words: string, asked?: Decision): Stands['offer'] => {
     const agents = talk.reader.agents(), told = tellAsked(question, agents.map(({ id }) => talk.nameOf(id)))
     // "Do you want Docs to print it?", of what Docs asks itself, is that question again.
@@ -101,6 +111,8 @@ export function openAsksBack(talk: Talking): AsksBack {
       const last = talk.past.findLast((one) => one.sent?.some((its) => its.ok))
       return last && talk.now() - Date.parse(last.t) < CHANGE_MS && last.sent!.some((one) => one.ok && one.agent === to) ? { agent: to, words: `${told.words}.`, isSaid: true } : undefined
     }
+    const whom = agents.filter(({ id }) => passesOn(question, talk.nameOf(id))), own = whom.length === 1 ? ownWords(words) : undefined
+    if (own !== undefined) return { agent: whom[0]!.id, words: own, isLoose: true }
     if (!offersToAsk(question) || hasThemDo(question)) return undefined
     const { one, either } = named(agents, question)
     return one.length === 1 && !either.length ? { agent: one[0].agent.id, words } : undefined
@@ -108,7 +120,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   const offerOf = async (text: string, words: string, asked?: Decision): Promise<Pick<Stands, 'offer' | 'quote'>> => {
     const all = sentences(text).filter((one) => one.endsWith('?')), question = all.at(-1)
     if (question === undefined) return {}
-    const offer = offerIn(question, words, asked), says = offer && offer.words !== words ? offer.words : offer ? question.replaceAll(talk.nameOf(offer.agent), '') : question
+    const offer = offerIn(question, words, asked), says = offer && !offer.isLoose && offer.words !== words ? offer.words : offer ? question.replaceAll(talk.nameOf(offer.agent), '') : question
     // "Shall I tell Shop to remove that one?" names whom, though it says too little to go.
     const agents = talk.reader.agents(), to = offer?.agent ?? agents.find(({ id }) => talk.nameOf(id) === tellAsked(question, agents.map((one) => talk.nameOf(one.id)))?.name)?.id
     const is = await whoseIs(text, question, says, to, talk.reader, talk.nameOf)

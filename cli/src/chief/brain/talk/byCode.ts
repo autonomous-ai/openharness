@@ -31,7 +31,7 @@ import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { nextOf, orderAndNext } from '../oneEach.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { besideYes } from '../room.js'
-import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid } from '../speech.js'
+import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, saidIt, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -1189,7 +1189,8 @@ export function openByCode(talk: Talking): ByCode {
       if (!talk.reader.agent(quote.agent)) return did('the agent that asked it is no longer there: nothing is sent', () => aside(SAID.closed[talk.tongue]))
       return did('their yes is to what that agent asked: it is read back as the answer to it, and nothing is sent', () => talk.askSecond(turn, { key: keyOf([quote.agent], words), agents: [quote.agent], words }))
     } else if (quote && !offer && isNo(heard)) return did('a no to what an agent asked, which nobody waits for: it is told to nobody', () => aside(SAID.okay[talk.tongue]))
-    if (offer?.isUnsure && takesIt && !turn.second) return did('an agent wrote much the same, or it was one question of two: code reads it back before it goes', () => talk.finish(turn, tellSaid(talk.nameOf(offer.agent), offer.words, talk.tongue), { offer: { ...offer, isUnsure: undefined, isSaid: true } }))
+    if (offer?.isLoose && takesIt) return did('Chief had asked whether it passes that on, and not said what: their own words are read back, and nothing is sent', () => talk.askSecond(turn, { key: keyOf([offer.agent], offer.words), agents: [offer.agent], words: offer.words }))
+    if (offer?.isUnsure && takesIt && !turn.second) return did('an agent wrote much the same, or it was one question of two: code reads it back before it goes', () => talk.finish(turn, tellSaid(talk.nameOf(offer.agent), offer.words, talk.tongue, !saidIt(offer.words, turn.theirs ?? '')), { offer: { ...offer, isUnsure: undefined, isSaid: true } }))
     // What was doubted goes to nobody before it was said back: a clear yes, or a clear name, says nothing of the words that may be missing in it.
     if (offer?.isDoubted && !turn.second && takesIt && !offer.isSaid && !plain(turn.before).includes(plain(offer.words).slice(0, SAID_OF_IT))) {
       return did('what they had said may have been heard wrong: it is said back before it goes', () => talk.finish(turn, tellSaid(offer.decision ? talk.whoHas(offer.decision) : talk.nameOf(offer.agent), offer.words, talk.tongue), { offer: { ...offer, isSaid: true } }))

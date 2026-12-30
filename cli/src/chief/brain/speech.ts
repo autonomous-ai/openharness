@@ -502,6 +502,15 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(POINTS.test(words.replace(EMPTY_IT, '').replace(PLACED, '')) && { isPointing: true as const }) }
 }
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
+const WHAT = "(?:that|this|it|those|these|them)(?: (?:one|all))?", WOULD = '(?:(?:shall|should|can|could|may) i|(?:do you )?want me to|(?:would|do) you (?:like|want) me to)'
+const LOOSELY = [
+  `${WOULD} (?:just )?(?:pass|send|hand|forward|give|take|relay|mention|say|bring) ${WHAT}(?: (?:on|along|over|up))? to @`, `${WOULD} (?:just )?(?:pass|hand|forward) (?:on|along|over) ${WHAT} to @`,
+  `${WOULD} (?:just )?(?:tell|let|give) @(?: know)?(?: (?:that|this|it|so|(?:about|of) ${WHAT}))?`, `(?:is|was) ${WHAT} (?:something |one |meant |a job |a thing )?for @(?: to (?:know|do|see|hear))?`,
+  '(?:(?:em|tôi|mình|để em) )?(?:có (?:muốn|cần|nên) )?(?:(?:em|tôi|mình) )?(?:chuyển|nhắn|gửi|báo|nói|kể)(?: lại)?(?: (?:chuyện|điều|việc|ý|cái|lời|câu|câu hỏi))?(?: (?:đó|này|ấy|kia))?(?: lại)? (?:cho|với|tới|đến) @(?: (?:biết|hay|nghe))?(?: (?:chuyện|điều|việc|về chuyện) (?:đó|này|ấy))?',
+  '(?:(?:em|tôi|mình|để em) )?(?:có (?:muốn|cần|nên) )?(?:(?:em|tôi|mình) )?(?:nhắn|báo|bảo)(?: cho)? @(?: (?:biết|hay|nghe))?(?: (?:(?:về )?(?:chuyện|điều|việc) )?(?:đó|này|ấy))?', '(?:chuyện|điều|việc|cái) (?:đó|này|ấy) (?:là )?(?:cho|dành cho|của) @',
+].map((one) => new RegExp(`^(?:(?:so|and|okay|then|well|vậy|thế|rồi) )?${one}(?: (?:then|now|please|for you|luôn|nhé|nha|không|chứ|hả|à|phải không|đúng không|được không))*$`, 'u'))
+/** [question] offers to tell [name] what they had said, and does not say what: "Shall I pass that on to Shop?", "Is that something for Shop?" */
+export const passesOn = (question: string, name: string): boolean => LOOSELY.some((one) => one.test(` ${plain(question)} `.replace(` ${plain(name)} `, ' @ ').trim()))
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
