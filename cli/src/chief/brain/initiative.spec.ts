@@ -201,6 +201,21 @@ describe('Chief brings it itself', () => {
   })
 })
 
+describe('what the model is told of it', () => {
+  it("that it is its own idea, whom nobody asked for and nobody waits for, and that no agent is stuck on it", async () => {
+    const d = idea(); await put(d)
+    await say('how long does the kettle take')
+    const text = asked.at(-1)!
+    expect(text).toContain(`${d.id} · your own idea: nobody asked for it, and nobody waits for it: Shall Timer make the reminders faster?`)
+    expect(text).toContain(`On a yes Timer, or whomever they name for it, is asked: "${ORDER}" On a no nobody is told anything.`)
+    expect(text).toContain('That is your own idea: nobody asked for it, and nobody waits for it.')
+    expect(text).not.toMatch(/Wait for the person: [^\n]*Timer/)
+    await put(d); await say('No, we have that already.')
+    await say('how many cups are left')
+    expect(asked.at(-1)).toContain('They want none of it: "No, we have that already." Do not bring it up again.')
+  })
+})
+
 describe('they ask for one', () => {
   it.each(['Any ideas?', 'What would you suggest?', 'What should we do next?', 'Có ý gì hay không?'])('"%s": the open one is put', async (words) => {
     const d = idea()

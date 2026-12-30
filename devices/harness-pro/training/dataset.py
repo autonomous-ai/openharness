@@ -23,7 +23,7 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported")
+            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported", "order")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -136,6 +136,9 @@ def understood(text):
             aside[how.replace("_", " ")] += 1
         elif how is None and call is None:
             aside["waiting"] += 1
+        elif first.get("kind") == "idea":
+            # Chief thought of it, and its pick is always that: what they say to it is no call between two ways.
+            aside["an idea of Chief's"] += 1
         elif id in again:
             aside["given to another one"] += 1
         elif call is None:
