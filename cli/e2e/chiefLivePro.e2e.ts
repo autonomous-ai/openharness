@@ -52,7 +52,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   /** The next that is heard. [agent] has the line as it is said. */
   const hears = async (agent: string, n: number): Promise<Clip> => {
     await until('it to speak, with its tile lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 30_000, 5)
-    return await until('it to be done', () => pro.heard[n] ?? null, 30_000, 10)
+    // What it says on the way to its answer is a sentence of its own.
+    return await until('its answer', () => pro.heard.slice(n).find(({ text }) => !/^considering: /.test(text)) ?? null, 30_000, 10)
   }
   /** Nothing is on, and nothing opens by itself. */
   const rests = async (seconds = 2.5): Promise<void> => {
