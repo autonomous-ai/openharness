@@ -14,7 +14,7 @@ import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, takenIn } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { MOST_LETTERS } from './speech.js'
 import { warningSaid } from './talk/warning.js'
@@ -34,7 +34,7 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), through: readsHalf(halves), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -54,6 +54,14 @@ const say = async (text: string): Promise<string> => {
   talk.line({ heard: { id: `v${++voices}`, text } })
   await pass(50)
   return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
+}
+/** They break off, and that is over: it read as half a sentence at the pause. */
+const halves = new Set<string>()
+const breaksOff = async (text: string): Promise<string> => {
+  halves.add(text)
+  talk.line({ perhaps: { id: `v${voices + 1}`, text } })
+  await pass(5)
+  return await say(text)
 }
 const last = (): string => devices.clips.at(-1)?.text ?? ''
 
@@ -2166,7 +2174,7 @@ describe('the talk', () => {
   it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[happy] Three to one, by its last word.</say>'
-    const hears = async (...parts: string[]): Promise<string> => { let said = ''; for (const part of parts) said = await say(part); return said }
+    const hears = async (...parts: string[]): Promise<string> => { for (const part of parts.slice(0, -1)) expect(await breaksOff(part)).toBe(''); return await say(parts.at(-1)!) }
     expect(await hears('What is the state of', 'the print shop')).toBe('Three to one, by its last word.')
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('They said: "What is the state of the print shop"')
@@ -2177,12 +2185,13 @@ describe('the talk', () => {
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait until tomorrow\./) }])
     // An order that stops at the name is half of one too, with the transcriber's full stop as well.
     expect(await hears('Tell Docs.', 'to stop at noon')).toMatch(/Docs: stop at noon\?$/)
-    expect(await hears('no', 'bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
+    await say('no')
+    expect(await hears('bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
     await say('thôi')
     devices.sends.length = 1
     // Nothing is done on the half of it, and with nothing after it nothing is said; the first of them begins their time anew, and no other does.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
-    for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
+    for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await breaksOff(words), words).toBe(''); await pass(13_000) }
     expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 4, 0])
     expect(devices.sends).toHaveLength(1)
     // What takes it back is that, and not its end.
@@ -2192,7 +2201,7 @@ describe('the talk', () => {
 
   // "Sure. Just", and "And just?" nine seconds later, which nobody could answer (the owner's first day, 2026-12-30).
   describe('of an answer that they broke off', () => {
-    const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await say(words)).toBe('') }
+    const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await breaksOff(words)).toBe('') }
     const later = async (ms: number): Promise<string> => { const from = devices.clips.length; await pass(ms); return devices.clips.slice(from).map(({ text }) => text).join(' ') }
     it.each(['sure. Just', 'yes, but', 'okay, and', 'yes, but only', 'yeah, maybe', 'no, because', 'yes, I', 'okay, so', 'ừ, mà', 'được, chỉ'])('"%s": with nothing behind it that is not lost, and is said back after some seconds', async (words) => {
       await begins(words)
@@ -2512,24 +2521,24 @@ describe('half a sentence, and what they say after it', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
   beforeEach(() => { talk.line({ touch: 'talk' }) })
   it.each(['tell Shop to stop until tomorrow', 'ask Shop to stop until tomorrow'])('an order of its own is no rest of it: "tell Docs to" ... "%s"', async (next) => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     await say(next)
     expect(sent()).toEqual([expect.stringMatching(/^Shop: stop until tomorrow/i)])
   })
   it.each(['hello yes this is Robert', 'how is Site', 'who took my coffee'])('nor is a question, or the room: "tell Docs to" ... "%s"', async (next) => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     await say(next)
     expect(sent()).toEqual([])
   })
   it('its rest goes with their yes, as it was put together from two recordings', async () => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     expect(await say('stop until tomorrow')).toMatch(/Docs.*\?$/)
     expect(sent()).toEqual([])
     await say('yes')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: stop until tomorrow/i)])
   })
   it('and it is forgotten with the next thing they say, also where Chief had thought about that at a pause', async () => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     talk.line({ perhaps: { id: 'p', text: 'how is Site' } })
     await pass(50)
     talk.line({ heard: { id: 'p', text: 'how is Site' } })
