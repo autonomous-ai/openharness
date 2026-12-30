@@ -999,14 +999,17 @@ has it until a release.
   (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was
   sure of, and the whole recording is asked of the fallback transcriber, which hears both; nor are its words sure at a pause. Where that
   one gives nothing in 2.5 s, or too few as well, or no more letters than were known, every word is doubted and Chief asks back,
-  whatever the words are: "do it" and "never mind" too. Of 435 made-up answers and orders in seven
+  whatever the words are, and whatever they are said to: "do it" to an offer of its own too, and the very same said twice
+  (`isAllDoubted` in `cli/src/chief/brain/heard.ts`). After the third time in a row it asks no more, and what waits stays on the screen. Of 435 made-up answers and orders in seven
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
   hardly over the room: under a third of the loudest, or three times the room, is no speech here.
 - **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or this
   computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was told, their
-  next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. With no wait for anybody: of 189
-  made-up plain answers none is, in a quiet room or an office, and of 567 cut off each is. A tap that ends it in no pause is not looked at.
+  next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken up to
+  the end of the last word that was made out is no speech in it: that word may still sound as the pause is told. With no wait for anybody: of 189 made-up plain answers none
+  is, in a quiet room or with others 14 dB under the voice, and of 567 cut off each is. Somebody who talks on beside them within
+  10 dB of their voice counts as they do, and a plain "Yes." is asked back. A tap that ends it in no pause is not looked at.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
 without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.

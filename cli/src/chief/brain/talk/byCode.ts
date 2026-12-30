@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
-import { afterYes, answersIt, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
+import { afterYes, answersIt, isAllDoubted, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
@@ -77,6 +77,8 @@ export interface ByCode {
 const TAKES_NOTE = /^(?:(?:oh|ah|well|that s|very|sounds|yes|yeah|ok|okay|à|ồ) )*(?:ok|okay|yes|yeah|yep|yup|sure|right|alright|all right|good|great|fine|cool|nice|perfect|lovely|excellent|awesome|got it|i see|understood|noted|makes sense|i know|i understand|i get it|i heard(?: you| that| it)?|(?:nghe|hiểu|biết|rõ) rồi|m+ ?h+m+|u+h+ ?h+u+h+|ừ+m*|vâng|dạ|được(?: rồi)?|rồi|tốt|hay)(?: (?:then|thanks|chief|good|great|rồi|nhé|lắm|quá))*$/u
 /** So soon after Chief's words "okay" is to them. */
 const BEHIND_MS = 4_000
+/** So often in a row something of what they said is missing, and they are asked no more. */
+const GARBLED_TIMES = 3
 /** To which of them, or to all of them. */
 const NONE = /^(?:none|neither|nobody|no one|không cái nào|không ai)(?: |$)/u
 /** And of these, what is a yes all the same. */
@@ -277,6 +279,12 @@ export function openByCode(talk: Talking): ByCode {
       talk.tongue = turn.tongueWas ?? talk.tongue
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
+    // Something of what they said is missing. Where that happens a third time the same question had come back for ever: it stays on the screen.
+    const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn
+    if (talk.garbled.in !== turn.id) talk.garbled = { in: turn.id, times: isGarbled ? talk.garbled.times + 1 : 0 }
+    if (talk.garbled.times >= GARBLED_TIMES && (asked || stands.offer || stands.crowd || stands.which || stands.again || stands.leaves || stands.later)) {
+      return did('a third time some of their words are missing: what waits stays on the screen, and they lead from now on', () => talk.finish(turn, SAID.loud[talk.tongue], { ends: true }))
+    }
     /** A second reader said something else than code: they are being asked, and that is the answer. */
     const asks = async (): Promise<true> => {
       talk.trace({ id: turn.step, code: [...turn.code, 'no model was asked for an answer'] })
@@ -285,7 +293,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
-    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose) {
+    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose && !isGarbled) {
       turn.saidTwice = true
       turn.stands = { ...turn.stands, later: undefined }
     }
@@ -623,6 +631,9 @@ export function openByCode(talk: Talking): ByCode {
     if (!isOption && asked && letsItBe(heard)) return talk.leaveIt(turn, did)
     if (!isOption && !isItsTime && await talk.byList(turn, did)) return true
     const { later, crowd, offer } = turn.stands, isInstead = (rest: string): boolean => INSTEAD.test(plain(rest)) || mentioned(talk.reader.agents(), rest).some((one) => one.agent.id !== offer?.agent)
+    const { which } = turn.stands, theOne = which && whichOf(talk.reader.agents(), which.agents, heard)
+    const takesIt = offer !== undefined && (wantsAsked(heard) || agrees_(heard) || isGladYes(heard) || turn.saidTwice === true || agreesTo(heard, offer.words))
+    if (isGarbled && ((crowd && agrees_(heard)) || theOne || takesIt) && questionsIn(turn.before)) return did('some words of that yes may be missing: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     if (later && isYes(heard)) {
       talk.decisions.close(later, 'later', {}, 'they said yes to that')
       return did('they want it put off, as Chief had offered', () => talk.finish(turn, SAID.later[talk.tongue], { goesOn: true }))
@@ -634,7 +645,6 @@ export function openByCode(talk: Talking): ByCode {
       turn.earlier = words
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))
-    const { which } = turn.stands, theOne = which && whichOf(talk.reader.agents(), which.agents, heard)
     if (which && theOne) {
       turn.earlier = which.words
       turn.isOffered = true
@@ -642,7 +652,7 @@ export function openByCode(talk: Talking): ByCode {
       if (given.ok) return sentThen(turn, 'they say which of those they mean: it goes to that one, in their own words', which.besides, did)
     } else if (which && (isNo(heard) || NONE.test(plain(heard)) || beginsNo(heard))) return did('they want it told to none of them', () => aside(SAID.okay[talk.tongue]))
     if (offer && isBusyNow(heard)) return did('not now: it is told to nobody', () => aside(SAID.okay[talk.tongue]))
-    if (offer && (wantsAsked(heard) || agrees_(heard) || isGladYes(heard) || turn.saidTwice || agreesTo(heard, offer.words))) {
+    if (offer && takesIt) {
       turn.earlier = offer.words
       turn.isOffered = true
       const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [talk.nameOf(offer.agent)], message: offer.words, words: heard })

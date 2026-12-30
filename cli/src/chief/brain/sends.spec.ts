@@ -575,6 +575,37 @@ describe('a word that the recognizer itself doubts', () => {
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
   })
 
+  it.each(['Yes.', 'Right.', 'Tell them.', 'Perfect.', 'Đúng rồi.'])('nor on what they say to an offer of Chief\'s, nor by saying it twice: "%s"', async (words) => {
+    const asked = await say('I want Docs to wait until tomorrow')
+    expect(asked).toMatch(/^Shall I tell Docs/)
+    expect(await doubt(words, ...words.split(' '))).toBe(asked)
+    expect(devices.sends).toEqual([])
+    await say('yes')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id }])
+  })
+  it('nor by saying the very same twice: "tell Docs to wait until tomorrow"', async () => {
+    const words = 'tell Docs to wait until tomorrow'
+    expect(await doubt(words, ...words.split(' '))).toBe('Shall I tell Docs: wait until tomorrow?')
+    expect(await doubt(words, ...words.split(' '))).toMatch(/^That is not sent yet\. Say it once more/)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes.', 'Right.', 'Do it.'])('nor on a yes to a question of Chief\'s own that a model would send: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    claims = 'Thursday is free. Should Site open it to everyone?'
+    await say('when would that be')
+    tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, option: d.options[0], words }) }
+    await doubt(words, ...words.split(' '))
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and asks no more after a third time: it waits on the screen', async () => {
+    const d = beta()
+    await tap()
+    const asked = [await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.')]
+    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's loud here. Tap me when you want to talk."])
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+
   it('and changes nothing where it carries nothing', async () => {
     const d = beta()
     await tap()

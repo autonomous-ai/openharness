@@ -138,6 +138,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     reminded: new Set<string>(),
     finished: [],
     byes: 0,
+    garbled: { in: '', times: 0 },
     closed: false,
     moments: 0,
     greeted: 0,

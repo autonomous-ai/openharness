@@ -280,6 +280,8 @@ export interface State {
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
   byes: number
+  /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
+  garbled: { in: string; times: number }
   closed: boolean
   /** From their first word on, looks give way. */
   speaking?: { release: () => void; late: NodeJS.Timeout }
