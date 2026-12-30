@@ -202,7 +202,8 @@ describe('chief models', () => {
     type('talk', 'key', KEY)
     await click('talk', 'Test')
     await click('talk', 'Save')
-    expect(said('talk')).toBe("Couldn't save. Try again.")
+    // The key typed is gone with it, and Save waits for a test: that is what to do again.
+    expect(said('talk')).toBe("Couldn't save. Enter your API key and test again.")
     expect(input('talk', 'key').value).toBe('')
     expect(button('talk', 'Save')?.disabled).toBe(true)
     // Save re-tests: one that fails now says why.
@@ -272,6 +273,14 @@ describe('chief models', () => {
     ])
     await vi.waitFor(() => expect(row('ideas').querySelector<HTMLInputElement>('input[value="harness"]')?.checked).toBe(true))
     expect(input('ideas', 'key').value).toBe('')
+  })
+
+  it('a Save of a saved key\'s address that did not save asks for a test again alone', async () => {
+    await open({ ...ALL_HARNESS, talk: SAVED }, { test: 'passed' }, { test: 'passed', saved: false })
+    await click('talk', 'Test')
+    await click('talk', 'Save')
+    expect(said('talk')).toBe("Couldn't save. Test again.")
+    expect(input('talk', 'key').placeholder).toBe('Key saved')
   })
 
   it('Harness chosen over a saved own model asks for Use Harness alone', async () => {
