@@ -631,8 +631,20 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     return [...where].map(([machine, who]) => leaveSaid(who, machine, talk.tongue)).join(' ')
   }
+  /** Part 13a: the agent that asks it does nothing until it is answered: its turn is over and nothing of it runs beside. Not known:
+   *  it stands still. Of one that works on Chief begins nothing by itself. */
+  const isStill = async (id: string): Promise<boolean> => {
+    const d = talk.decisions.get(id)
+    if (!d || isIdea(d)) return true
+    for (const side of [d, ...d.also ?? []]) {
+      if (talk.reader.agent(side.agent)?.state === 'working') continue
+      if ((await talk.reader.runs(side.agent).catch(() => null) ?? 0) > 0) continue
+      return true
+    }
+    return false
+  }
   talk.opening = openOpening({
-    waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())], now: talk.now, isIdea: isAnIdea, toldOf: talk.toldOf, isNews: (id) => isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())], now: talk.now, isIdea: isAnIdea, isStill, toldOf: talk.toldOf, isNews: (id) => isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
       // "Give me a minute." was said: what comes after that is waited for.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
@@ -688,7 +700,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
   }
   // A prompt they send to an agent is a pause in what they do: what waits for one is looked at again.
-  const unfollowPrompts = talk.reader.follow(({ messages, older }) => { if (!older && messages.some((one) => one.from === 'person')) talk.opening.poke() })
+  // An agent whose turn is over may stand still now on what it asked.
+  const unfollowPrompts = talk.reader.follow(({ agent, messages, ended, older }) => {
+    if (older) return
+    if (messages.some((one) => one.from === 'person')) talk.opening.poke()
+    else if (ended && talk.decisions.open().some((d) => [d, ...d.also ?? []].some((side) => side.agent === agent.id))) talk.opening.changed()
+  })
   const unfollowPresence = talk.reader.followPresence(({ there, wentAt }) => {
     if (!there) return
     if (!wentAt) return talk.opening.poke()

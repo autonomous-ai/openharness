@@ -35,6 +35,8 @@ const MOST_MS = 24 * 60 * 60_000
 /** The Pro did not take it, for a reason of its own, as a finger that is on it: asked again after this, then after twice as long each time, up
  *  to a minute. */
 const SOON_MS = 3_000, AGAIN_MS = 60_000
+/** One that works on is looked at again after this, where nothing tells that it stopped (something that ran beside it ended). */
+const LOOK_MS = 60_000
 /** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
  *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
@@ -97,7 +99,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -105,6 +107,9 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
   isNews?: (id: string) => boolean
   /** It is leave to run a command that a screen asks: news, told once [LEAVE_MS] after it came, with those due near it. */
   isLeave?: (id: string) => boolean
+  /** The agent that asks it does nothing until it is answered: its turn is over and nothing of it runs on. Where it is not known,
+   *  it does. Of one that works on Chief begins nothing by itself: it is a row on the list, said as they come back (part 13a). */
+  isStill?: (id: string) => boolean | Promise<boolean>
   /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
   isIdea?: (id: string) => boolean
   /** What became of a piece of news, or an idea, that was told already. */
@@ -126,6 +131,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
   let returned: { finished: number } | undefined
   let timer: NodeJS.Timeout | undefined
   let isBeginning = false, isClosed = false, refused = 0
+  /** Asked of an agent that works on: let be until something changes, or until this time, when it is looked at again. */
+  let working = new Map<string, number>()
 
   /** What waits, in the order of the list: the first of them is the one that is named. */
   const open = (): string[] => {
@@ -140,7 +147,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
     return was && was.at >= came.get(id)! ? was : undefined
   }
   /** From when on Chief may begin with it. */
-  const dueAt = (id: string): number => {
+  const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
+  const due = (id: string): number => {
     if (isNews(id)) {
       const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
@@ -198,6 +206,17 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
     const isAgain = (id: string): boolean => !isNews(id) && raised(id) !== undefined && !raised(id)!.isTheirs
     const again = all.some((id) => isAgain(id) && dueAt(id) <= at)
     const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at || (again && isAgain(id) && dueAt(id) <= at + AGAIN_WITH_MS))
+    // What its agent works on is let be: it is on the list.
+    isBeginning = true
+    const still = await Promise.all(ids.map(async (id) => returned || isNews(id) || isUrgent(id) || await Promise.resolve(isStill(id)).catch(() => true)))
+    isBeginning = false
+    if (isClosed) return
+    const moving = ids.filter((_, i) => !still[i])
+    if (moving.length) {
+      for (const id of moving) { working.set(id, at + LOOK_MS); held(id, 'its agent works on: it waits on the list') }
+      ids.splice(0, ids.length, ...ids.filter((_, i) => still[i]))
+      if (!ids.some((id) => dueAt(id) <= at)) return rest()
+    }
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)
@@ -223,7 +242,7 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
   if (came.size) wait(BACK_MS)
 
   return {
-    changed() { void attempt() },
+    changed() { working = new Map(); void attempt() },
     back(finished) {
       returned = { finished }
       wait(BACK_MS)

@@ -410,6 +410,22 @@ describe('Chief begins', () => {
     expect(await say('yes')).toBe(phone.spoken)
   })
 
+  // Part 13a: only an agent that stands still is spoken of by itself.
+  it('begins nothing of an agent that works on, or runs something beside, and begins as it stands still', async () => {
+    reader.change(agents[0]!, { state: 'working' })
+    waits('Phone prices')
+    await pass(5 * 60_000)
+    expect(devices.clips).toHaveLength(0)
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['its agent works on: it waits on the list'] })
+    reader.still.set(agents[0]!.id, 2)
+    reader.change(agents[0]!, { state: 'idle' })
+    await pass(5 * 60_000)
+    expect(devices.clips).toHaveLength(0)
+    reader.still.set(agents[0]!.id, 0)
+    await pass(61_000)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
   // Part 13a: not while they work, and at the next prompt they send.
   it('waits while they work, and begins as they send a prompt to an agent', async () => {
     reader.is = { there: true, since: new Date().toISOString(), lastWord: new Date().toISOString() }

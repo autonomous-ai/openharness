@@ -4,11 +4,11 @@ import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
-let urgent: Set<string>, news: Set<string>, leaves: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), around: () => around, begun: () => begun,
+  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: async (id) => !moving.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -31,6 +31,7 @@ beforeEach(() => {
   urgent = new Set()
   news = new Set()
   leaves = new Set()
+  moving = new Set()
   said = []
   held = []
   isTaken = true
@@ -380,6 +381,45 @@ describe('Chief begins a talk', () => {
       opens('l')
       await pass(2 * MINUTE + 100)
       expect(said).toEqual([{ ids: ['l'] }])
+    })
+  })
+
+  // Part 6's table, by 13a: only an agent that stands still is spoken of by itself. One that asks and works on, or has something
+  // running beside, is a row on the list, said as they come back.
+  describe('of an agent that works on', () => {
+    it('not: it waits on the list, and comes once the agent stands still', async () => {
+      moving.add('a')
+      opens('a')
+      await pass(5 * MINUTE)
+      expect(said).toEqual([])
+      expect(held).toContain('a: its agent works on: it waits on the list')
+      moving.delete('a')
+      opening.changed()
+      await pass(1_100)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('not with the others: they go without it', async () => {
+      moving.add('a')
+      opens('a')
+      opens('b')
+      await pass(20_100)
+      expect(said).toEqual([{ ids: ['b'] }])
+    })
+    it('as they come back, with the rest', async () => {
+      moving.add('a')
+      opens('a')
+      await pass(5 * MINUTE)
+      opening.back(0)
+      await pass(2_100)
+      expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
+    })
+    it('looked at again within a minute, where nothing tells that it stopped', async () => {
+      moving.add('a')
+      opens('a')
+      await pass(30_000)
+      moving.delete('a')
+      await pass(61_000)
+      expect(said).toEqual([{ ids: ['a'] }])
     })
   })
 
