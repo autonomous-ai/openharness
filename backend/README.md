@@ -203,7 +203,7 @@ that opens this model and nothing else. `CHIEF_RELAY_URL` is the relay's root (t
 `/elevenlabs`) and `CHIEF_RELAY_KEY` its key; without both, the routes answer that Chief is not set up. Neither is written in this
 repository: they are set where the server runs, as every other key of it.
 
-Before both are set: the ingress passes `/api/chief/` unbuffered, takes 4 MB, and waits 90 s for a byte; the relay and its GPUs are
+Before both are set: the ingress passes `/api/chief/v1/` and `/api/chief/speech` unbuffered, takes 4 MB, and waits 90 s for a byte; the relay and its GPUs are
 confirmed to log no request; and one call to the voice with `enable_logging=false` answers sound, as ElevenLabs gives zero retention
 to enterprise accounts alone. `chief_answers_total{outcome!~"ok|gone"}` is the measure to alert on (`gone`: the caller left, as Chief
 does when the person interrupts it).
@@ -226,7 +226,8 @@ A person's model is on one of them, the one with the most room as their first de
 - **No room, or none there:** `chief_decide_room` tells for how many more people each has room. With none left, somebody new is
   answered with 503 and an error is logged; everybody else goes on.
 
-What goes through is somebody's own words, packed by their Chief, 8 MB at most. It is not unpacked, stored, logged or measured here:
+What goes through is somebody's own words, packed by their Chief, 8 MB at most. The live ingress takes that as it is
+(measured on 2026-12-30: a body of 8,000,000 bytes came whole). It is not unpacked, stored, logged or measured here:
 Redis passes it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Four people's
 decisions at once are on their way through one pod, and no more; a body that has not come within 30 s ends its connection. One
 account may ask for 300 picks an hour, two at once.
