@@ -19,6 +19,16 @@ const LETTERS = 26
 /** For each order asked how likely it holds A to Z, as logs, and from how sure on it had nine in ten right: null where there is no such bar (training/serve.py). */
 interface Said { letters?: number[][]; alone?: number | null }
 
+/** The one after the other: one card answers everybody, and with several of one person's at once its server refuses them. */
+export function openOwn(decide: DecideAccess): (d: Parameters<typeof put>[0], signal: AbortSignal) => Promise<OwnPick | undefined> {
+  let last: Promise<unknown> = Promise.resolve()
+  return (d, signal) => {
+    const pick = last.then(() => signal.aborted ? undefined : ownPick(d, decide, { signal }))
+    last = pick
+    return pick
+  }
+}
+
 export async function ownPick(d: Parameters<typeof put>[0], decide: DecideAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length
   if (count < 2 || count > LETTERS) return undefined

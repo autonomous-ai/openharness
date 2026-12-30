@@ -25,7 +25,7 @@ import { openTrainer, type Trainer } from '../decide/trainer.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
-import { ownPick } from '../decide/own.js'
+import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
 import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
@@ -142,7 +142,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: model.decide && ((d, signal) => ownPick(d, model.decide!, { signal })),
+          own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),

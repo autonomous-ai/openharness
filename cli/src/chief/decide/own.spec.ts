@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DecideAccess, Decision } from '../types.js'
-import { ownPick } from './own.js'
+import { openOwn, ownPick } from './own.js'
 import { prompt } from '../brain/prompts.js'
 import { orders, put } from './recall.js'
 
@@ -59,6 +59,19 @@ describe('what it picks', () => {
 it.each([[0.79, true], [0.81, undefined], [null, undefined], [undefined, undefined]])('Chief may take it alone, as far as it goes, where nine in ten were right from %j on: %s', async (from, enough) => {
   alone = from
   expect((await ownPick(FENCE, own))!.enough).toBe(enough)
+})
+it('is asked one after the other, however many decisions come at once', async () => {
+  let now = 0, most = 0
+  const ask = openOwn(async (...rest) => {
+    most = Math.max(most, ++now)
+    await new Promise((done) => setTimeout(done, 5))
+    now--
+    return own(...rest)
+  })
+  const none = new AbortController(), stopped = new AbortController(); stopped.abort()
+  const all = await Promise.all([ask(FENCE, none.signal), ask(FENCE, stopped.signal), ask({ ...FENCE, options: ['Red'] }, none.signal), ask(FENCE, none.signal), ask(FENCE, none.signal)])
+  expect(all.map((one) => one?.pick)).toEqual([1, undefined, undefined, 1, 1])
+  expect([most, asked.length]).toEqual([1, 3])
 })
 describe('there is none', () => {
   const some = Array.from({ length: 26 }, () => -1)

@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Book } from '../shared/book.js'
@@ -24,8 +24,8 @@ import { known } from './recall.js'
 /** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more: of one person's 1,007 it had 789 right
  *  having learned from 150, which is what their past calls beside the question give, 793 from 300, 805 from 600 and 807 from all 2,439. */
 const LEAST = 100, FIRST = 300
-/** While Chief looks back it learns again by day, with so many times what it had learned from: three times on the way to a thousand. */
-const MORE = 1.5
+/** Until it learned from so many it learns again by day, with so many times what it had: from more it is no better, and those have the night. */
+const ENOUGH = 600, MORE = 1.5
 /** So many new ones are worth a night. */
 const NEW = 20
 /** Their night begins then, and what comes after counts for the next one. */
@@ -54,22 +54,23 @@ function lastNight(now: number, its: number): number {
   return at.getTime() + its
 }
 /** How long after [NIGHT] the Chief of [folder] has it: at another moment of that hour than others, as a server learns from one person after the other. */
-export const momentOf = (folder: string): number => createHash('sha256').update(folder).digest().readUInt32BE() / 2 ** 32 * HOUR_MS
+export const momentOf = (folder: string): number => createHash('sha256').update(basename(folder)).digest().readUInt32BE() / 2 ** 32 * HOUR_MS
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
 /** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
 export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number, its = 0): boolean {
-  const { at, calls: before = 0, newest } = state
-  const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
+  const { at, calls: before = 0, newest } = state, isFew = before < ENOUGH
+  // Chief may have read older ones since. Beyond that only what is newer counts: of somebody's 9,000 it learns from the newest, and is never told of all.
+  const fresh = Math.max(isFew ? calls.length - before : 0, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
-  return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
+  return (isFew && calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
 }
 
-/** Whether something there is from before [forgot], when they had everything forgotten: by the calls' own times, or for what is learned now by when it came. Where
+/** Whether all that is there is from after [forgot], when they had everything forgotten: by the calls' own times, or for what is learned now by when it came. Where
  *  the clocks leave that open it goes as well, as what they decided since then is only sent again. */
-const isOfBefore = ({ newest, learning, since }: State, forgot: string): boolean =>
-  (!!newest && time(newest) <= time(forgot)) || (learning && time(since) < time(forgot) + CLOCKS_MS)
+const isSince = ({ newest, learning, since }: State, forgot: string): boolean =>
+  (!newest || time(newest) > time(forgot)) && (learning ? time(since) >= time(forgot) + CLOCKS_MS : !!newest)
 
 /** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */
 export function linesOf(file: string, calls: readonly Decision[]): object[] {
@@ -109,7 +110,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
 }): Trainer {
   const stop = new AbortController(), its = momentOf(book.folder)
   /** Where it stood when it was last asked. */
-  let is: State | undefined, waits = againMs, said: string | undefined, working: Promise<void> | undefined
+  let is: State | undefined, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
@@ -122,8 +123,10 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   const turn = async (): Promise<void> => {
     const before = is
     is = await ask('state')
-    if (book.forgot && isOfBefore(is, book.forgot.w)) {
+    if (book.forgot && !isForgotten && !isSince(is, book.forgot.w)) {
+      // Also where nothing is known of them: another server may still have them, and is told as soon as it is back.
       is = await ask('forget')
+      isForgotten = true
       log('[chief] their own model: forgotten, as the person said')
     }
     if (before?.learning && !is.learning) learned(is)

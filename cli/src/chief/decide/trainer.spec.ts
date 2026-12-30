@@ -35,6 +35,10 @@ describe('when it learns', () => {
     ['where it had learned from more, with what they decided since then', [...many(500, 500), ...many(20, 2_500)], last(9, 2_439), true, true],
     ['and not without that', many(500, 500), last(9, 2_439), true, false],
     ['never within an hour of the last time, whatever came of that', many(600), last(0.5, 0), false, false],
+    ['by day no more once it learned from as many as make it better', many(3_000), last(2, 675), false, false],
+    // Its server counts the newest 4,000, or fewer where theirs are long: it would learn every hour from then on.
+    ['nor where they have more than it can learn from', many(9_000), { ...last(2, 4_000), newest: at(8_979) }, true, false],
+    ['and there too by night only what is new counts', many(9_000), { ...last(9, 4_000), newest: at(8_999) }, true, false],
   ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
 
   // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from.
@@ -157,7 +161,8 @@ describe('at work', () => {
     ['it learns from what came before that', { ready: false, learning: true, since: at(400) }, true],
     ['it learns from what came in the same minutes, and its clock may be another', { ready: false, learning: true, since: new Date(Date.parse(at(401)) + 5 * 60_000).toISOString() }, true],
     ['it learns from what came long after that', { ready: true, learning: true, since: at(402), at: at(500), calls: 300, newest: at(402) }, false],
-    ['it knows nothing of them', { ready: false, learning: false }, false],
+    // One that was away may have them still, and nobody else would ever tell it.
+    ['it knows nothing of them', { ready: false, learning: false }, true],
   ])('has it forgotten what they had Chief forget, where %s', async (_, stands, isTold) => {
     forgot = at(401)
     state = stands
@@ -166,6 +171,17 @@ describe('at work', () => {
     await new Promise((done) => setTimeout(done, 20))
     expect(asked.map(({ what }) => what)).toEqual(['state', ...(isTold ? ['forget'] : [])])
     expect(logs).toEqual(isTold ? ['[chief] their own model: forgotten, as the person said'] : [])
+  })
+  it('has it forgotten once, however far this computer\'s clock is ahead', async () => {
+    forgot = at(401 + 48)
+    has(many(300, 500))
+    open(5)
+    await until(() => sent().length === 1)
+    // It learns, by its own clock, from what came two days before they had it forget.
+    state = { ready: false, learning: true, since: at(401) }
+    const before = asked.length
+    await until(() => asked.length > before + 5)
+    expect(asked.map(({ what }) => what).filter((what) => what !== 'state')).toEqual(['forget', 'calls'])
   })
   it('goes on asking until that is done, and sends nothing of theirs before', async () => {
     forgot = at(401)
