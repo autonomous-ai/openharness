@@ -51,7 +51,7 @@ def benchmark_info(source):
 def native_host_code(window_code, connected, tool):
     """The copied MainFlutterWindow.swift with the benchmark host installed and appended."""
     marker = '    super.awakeFromNib()'
-    engine = '    let flutterViewController = FlutterViewController()'
+    engine = '    let flutterViewController = HarnessFlutterViewController()'
     if window_code.count(marker) != 1 or window_code.count(engine) != 1:
         raise RuntimeError('Native benchmark insertion point changed')
     host = 'ConnectedResourceHost' if connected else 'NativeBenchmark'

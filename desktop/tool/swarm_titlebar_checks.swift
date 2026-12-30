@@ -2527,7 +2527,7 @@ private extension SwarmTitlebar {
         timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
         charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
     }
-    // Exercise the actual native responder walk, not just the keymap lookup.
+    // The route the app's window asks before the page sees a key, not just the keymap lookup.
     // No navigation, windows shown, app state, or external services are involved.
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
     let webInput = TitlebarCheckInputView(frame: web.bounds)
@@ -2535,10 +2535,13 @@ private extension SwarmTitlebar {
     window.contentViewController!.view.addSubview(web)
     defer { web.removeFromSuperview(); window.makeFirstResponder(window.contentInput) }
     try checkTitlebar(window.makeFirstResponder(webInput), "A native viewer descendant can own test focus")
+    func pageKey(_ event: NSEvent) -> Bool {
+      HarnessKeymapMenu.page(holding: window.firstResponder).map { main.takesPageKey(event, page: $0, ahead: true) } ?? false
+    }
     flutterKeyContext = "workspace"
     setKeymap(viewerMap)
     let beforeViewer = messenger.calls.count
-    try checkTitlebar(main.performKeyEquivalent(with: event("y", 16, .command)),
+    try checkTitlebar(pageKey(event("y", 16, .command)),
       "The custom Orchestrator shortcut is consumed by the focused native viewer bridge")
     try checkTitlebar(messenger.calls.count == beforeViewer + 1 && messenger.calls.last?.method == "keymapCommand" &&
       (messenger.calls.last?.arguments as? [String: String])?["command"] == "project.orchestrate",
@@ -2546,12 +2549,12 @@ private extension SwarmTitlebar {
     let repeated = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
       timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "y",
       charactersIgnoringModifiers: "y", isARepeat: true, keyCode: 16)!
-    try checkTitlebar(main.performKeyEquivalent(with: repeated) && messenger.calls.count == beforeViewer + 1,
+    try checkTitlebar(pageKey(repeated) && messenger.calls.count == beforeViewer + 1,
       "Holding the shortcut never launches repeated projects")
-    _ = main.performKeyEquivalent(with: event("b", 11, .command))
+    _ = pageKey(event("b", 11, .command))
     try checkTitlebar(messenger.calls.count == beforeViewer + 1, "The viewer bridge does not hijack Command-B")
     actionsEnabled = false
-    _ = main.performKeyEquivalent(with: event("y", 16, .command))
+    _ = pageKey(event("y", 16, .command))
     try checkTitlebar(messenger.calls.count == beforeViewer + 1, "Modal state blocks native viewer launch dispatch")
     actionsEnabled = true
     let remapped = HarnessNativeKeymap(["version": 1, "contexts": [
@@ -2559,12 +2562,12 @@ private extension SwarmTitlebar {
       "terminal": [], "picker": [], "project": [],
     ]])!
     setKeymap(remapped)
-    _ = main.performKeyEquivalent(with: event("y", 16, .command))
+    _ = pageKey(event("y", 16, .command))
     try checkTitlebar(messenger.calls.count == beforeViewer + 1, "The old viewer shortcut stays unbound after remapping")
-    try checkTitlebar(main.performKeyEquivalent(with: event("x", 7, .command)) && messenger.calls.count == beforeViewer + 2,
+    try checkTitlebar(pageKey(event("x", 7, .command)) && messenger.calls.count == beforeViewer + 2,
       "The viewer bridge follows the actual remapped two-key shortcut")
     setKeymap(HarnessNativeKeymap(["version": 1, "contexts": ["workspace": [], "terminal": [], "picker": [], "project": []]])!)
-    _ = main.performKeyEquivalent(with: event("x", 7, .command))
+    _ = pageKey(event("x", 7, .command))
     try checkTitlebar(messenger.calls.count == beforeViewer + 2, "Unbinding disables viewer launch dispatch")
     setKeymap(defaults)
   }

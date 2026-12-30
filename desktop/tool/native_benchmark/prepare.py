@@ -62,7 +62,7 @@ if args.interactive or args.flutter_dispatch or args.primary_workflows or args.c
         'HARNESS_BENCH_REVISION': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=source, text=True).strip(),
         'HARNESS_BENCH_OUTPUT': str(root / 'interactive.json'),
     }.items())
-    engine = '    let flutterViewController = FlutterViewController()'
+    engine = '    let flutterViewController = HarnessFlutterViewController()'
     if code.count(engine) != 1:
         raise RuntimeError('Native fixture startup insertion point changed')
     code = code.replace(engine, setup + '\n' + engine)

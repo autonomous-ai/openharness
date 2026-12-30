@@ -58,13 +58,12 @@ class AgentAccountLine extends ChangeNotifier {
   final AccountsController _accounts;
   final String _machineId, _agentId;
   final AccountEngine engine;
-  String? _id;
+  AgentOn? _on;
   bool _closed = false;
 
   String? line(DateTime now) {
     final accounts = _accountsOf();
-    if (_id == null) return null;
-    final account = accounts.where((each) => each.id == _id).firstOrNull;
+    final account = accounts.where(isOn).firstOrNull;
     if (account == null) return null;
     // What is used now, never when it resets: the row is one line on a narrow phone (#5852). While Limited, that and
     // no figure: a low week beside a stopped account reads as room to run (#6267).
@@ -86,24 +85,30 @@ class AgentAccountLine extends ChangeNotifier {
   bool get hasChoice => _accountsOf().length >= 2;
 
   /// Whether it runs on [account].
-  bool isOn(EngineAccount account) => _id != null && account.id == _id;
+  bool isOn(EngineAccount account) => account.id == _on?.id;
+
+  /// Whether it runs on none of them, and can go on with any all the same (#6416).
+  bool get leaves => _on?.leaves ?? false;
+
+  /// Whether its computer said that it runs on none of them, and it stays there.
+  bool get isUnknown => _on == (id: null, leaves: false);
 
   /// Whether it can go on with [account] by hand: what its computer would refuse whatever the agent does is not offered
   /// (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), as in the Desktop's Models picker
-  /// (`swarm_search.dart` `accountPick`). None while its own isn't known: its computer takes no switch then.
+  /// (`swarm_search.dart` `accountPick`). While its own isn't known, only where it [leaves] that.
   bool takes(EngineAccount account, DateTime now) {
     final own = _accountsOf().where(isOn).firstOrNull;
-    if (own == null ||
-        account.id == own.id ||
+    if (own == null && !leaves ||
+        account.id == own?.id ||
         !_accounts.switchesAgents(_machineId, engine) ||
         !account.hasLogin ||
         account.state == AccountState.apiKey ||
         stoppedThere(account, now) ||
-        own.state == AccountState.apiKey) {
+        own?.state == AccountState.apiKey) {
       return false;
     }
     // The same sign-in in a second folder is another account, which it can go to and so leave its own (#5907).
-    return own.key != null || own.state == AccountState.unknown;
+    return own == null || own.key != null || own.state == AccountState.unknown;
   }
 
   List<EngineAccount> _accountsOf() =>
@@ -119,7 +124,7 @@ class AgentAccountLine extends ChangeNotifier {
     if (_closed || _accountsOf().isEmpty) return;
     final said = await _accounts.accountOf(_machineId, _agentId);
     if (_closed || said == null) return;
-    _id = said.id;
+    _on = said;
     notifyListeners();
   }
 

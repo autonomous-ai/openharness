@@ -14,6 +14,7 @@ import '../shared/theme/workspace_bar_style.dart';
 import '../shared/widgets/app_icon_button.dart';
 import '../shared/widgets/command_row.dart';
 import '../state/app_state.dart';
+import '../state/terminal_pane.dart';
 import '../theme/app_theme.dart' show AppColors;
 import '../widgets/agent_drag.dart'
     show PaneCarry, PaneDragHandle, PaneHeaderButton;
@@ -251,10 +252,14 @@ class BrowserPanel extends StatefulWidget {
     this.visible = true,
     this.compactHeader = false,
     this.paneDrag,
+    this.pane,
     @visibleForTesting this.newView,
   });
 
   final AppNotifier app;
+
+  /// The tile it is drawn in: its page holds the tile's focus. Null outside the panes (the gallery).
+  final TerminalPane? pane;
   final String machineId, agentId;
 
   /// The agent runs on this computer: setup can be started only here.
@@ -830,6 +835,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
                   children: [
                     NativeWebViewHost(
                       visible: widget.visible,
+                      pane: widget.pane,
                       child: view.build(context),
                     ),
                     if (!_open) _progressLine('Starting browser…'),

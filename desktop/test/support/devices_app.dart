@@ -116,7 +116,7 @@ class FakeDevicesApp extends AppNotifier {
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
     final error = removeErrors[pub] ?? removeError;
-    if (error == AppNotifier.removalUnconfirmed) {
+    if (AppNotifier.removalStands(error)) {
       removalsAsked.add(pub);
       if (machineId.isNotEmpty) computersAsked[machineId] = pub;
     }
@@ -132,6 +132,9 @@ class FakeDevicesApp extends AppNotifier {
     notifyListeners();
     return error;
   }
+
+  @override
+  void removalsStillAsked(Iterable<String> pubs) => removalsAsked.addAll(pubs);
 
   @override
   bool removalAsked(String pub, AccountDevices? list) =>
