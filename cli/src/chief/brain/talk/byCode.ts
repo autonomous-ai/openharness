@@ -1626,7 +1626,7 @@ export function openByCode(talk: Talking): ByCode {
     // What was read back waits for their tap, and that question had dropped it: it is read back with the answer, and a tap sends it.
     if (last && await talk.askForTapAgain(turn, hears)) return void (talk.hearsAt = talk.now())
     turn.spoken = true
-    const text = sayable([hears, questionsIn(last?.text ?? '')].filter(Boolean).join(' '))
+    const text = sayable([hears, talk.isQuiet() ? '' : questionsIn(last?.text ?? '')].filter(Boolean).join(' '))
     talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
     if (await talk.speak({ text, answers: turn.id, ...(last && { keeps: last }), from: [turn.step], decision: turn.asked?.id }) !== undefined) talk.hearsAt = talk.now()
   }

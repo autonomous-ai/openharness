@@ -496,4 +496,24 @@ describe('"Can you hear me?" from the next desk, while what was read back waits 
     await say('Yes.')
     expect(sent()).toEqual(['Publish the guide.'])
   })
+  it('while it is quiet nothing is read back with it, and no tap sends what they did not hear', async () => {
+    await people()
+    talk.line({ pro: true, quiet: true })
+    tap()
+    await say('Tell Docs to raise the salary of Anna to 60000 euros.')
+    odds = undefined
+    expect(await say('Can you hear me?', -21)).toBe('I can hear you.')
+    ends(1_500); tap()
+    for (let n = 0; n < 5; n++) await new Promise((done) => setImmediate(done))
+    expect(sent()).toEqual([])
+  })
+  it('and what comes of it is said again', async () => {
+    await people()
+    const d = await ask('Open the guide to all?', { comes: { option: 0, said: 'Anyone can read it then.' } } as Partial<Decision>)
+    const first = await say('Yes.')
+    expect(first).toContain('Anyone can read it then.')
+    odds = undefined
+    expect(await say('Can you hear me?', -21)).toBe(`I can hear you. ${first}`)
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
 })

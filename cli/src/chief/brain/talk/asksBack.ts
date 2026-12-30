@@ -235,9 +235,10 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** What was read back last is read back once more, behind [first], where it still waits for their tap. */
   const askForTapAgain = async (turn: Answering, first: string): Promise<boolean> => {
     const tap = talk.tap, d = tap?.table === undefined ? undefined : talk.decisions.get(tap.table), last = talk.recent()
-    if (!tap || !last || last.text !== tap.before.text || (tap.from !== undefined && talk.now() - tap.from > TAP_MS) || (tap.was !== undefined && !(d && isOpen(d) && asItStood(d) === tap.was))) return false
+    // While it is quiet that may not be said aloud, and a tap would send what nobody heard.
+    if (!tap || !last || talk.isQuiet() || last.text !== tap.before.text || (tap.from !== undefined && talk.now() - tap.from > TAP_MS) || (tap.was !== undefined && !(d && isOpen(d) && asItStood(d) === tap.was))) return false
     const { text } = tap.before
-    await forTap(turn, text, standsOf(tap.before), `${first} ${toTap(text, tap.andYes)}`, { agents: tap.agents, ...(tap.was !== undefined && { d }), andYes: tap.andYes })
+    await forTap(turn, text, standsOf(tap.before), `${first} ${toTap([text, tap.before.second?.comes].filter(Boolean).join(' '), tap.andYes)}`, { agents: tap.agents, ...(tap.was !== undefined && { d }), andYes: tap.andYes })
     return true
   }
   /** A bare yes to what Chief had asked last, with nothing else waiting: that was heard seconds ago, and is not said once more. */
