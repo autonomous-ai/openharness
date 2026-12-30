@@ -60,14 +60,14 @@ const got = (at = -1): string => devices.sends.at(at)?.text ?? ''
 
 describe('what they hear', () => {
   it('is the question, and behind it what Chief would do; with the question alone nothing else', async () => {
-    expect((await tap(open(site, BETA, 1))).text).toBe("The beta is ready. Open it to everyone tonight? I'd keep it closed.")
+    expect((await tap(open(site, BETA, 1))).text).toBe("Open it to everyone tonight? I'd keep it closed.")
     await talk.close()
     start('ask')
-    expect((await tap(open(docs, DAYS, 1))).text).toBe('Site is ready. Open it now, or on Monday?')
+    expect((await tap(open(docs, DAYS, 1))).text).toBe('Open it now, or on Monday?')
   })
   it('goes without where nobody has a pick yet, and has it a little later from the look', async () => {
     const early = decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Now?').n, facts: [], pick: 1, why: '', ...DAYS })
-    expect((await tap(early)).text).toBe('Site is ready. Open it now, or on Monday?')
+    expect((await tap(early)).text).toBe('Open it now, or on Monday?')
     // A yes to that is to neither, as it always was.
     expect((await say('Yes.')).text).toMatch(/now, or .*Monday\?$/i)
     expect(devices.sends).toEqual([])
@@ -81,7 +81,7 @@ describe('what they hear', () => {
   })
   it('is said again with the question, and when they could not hear it', async () => {
     await tap(open(site, BETA, 1))
-    expect((await say('Say that again?')).text).toBe("The beta is ready. Open it to everyone tonight? I'd keep it closed.")
+    expect((await say('Say that again?')).text).toBe("Open it to everyone tonight? I'd keep it closed.")
     await say('Yes.')
     expect(got()).toMatch(/^No, keep it closed\n/)
   })
@@ -240,12 +240,12 @@ describe('they cut in', () => {
     try { Date.now = () => at + seconds * 1_000; talk.line({ said: { id: clip.id, ok: false } }) } finally { Date.now = now }
   }
   it('before it was said: a yes is to the question alone', async () => {
-    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with all the pages you asked for. Do you want to open it to everyone in the shop tonight?' }, 1), 5.6)
+    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with all the pages you asked for. Do you want to open it to everyone in the shop tonight?' }, 1), 2)
     await say('Yes.')
     expect(got()).toMatch(/^Yes, open it\n/)
   })
   it('while it was: a yes is said back, as they may not have heard it', async () => {
-    await cutsIn(open(site, BETA, 1), 3.2)
+    await cutsIn(open(site, BETA, 1), 2.4)
     expect((await say('Yes.')).text).toMatch(/keep it closed.*\?$/i)
     expect(devices.sends).toEqual([])
   })
@@ -307,12 +307,12 @@ describe('what Chief took for them by itself', () => {
   beforeEach(() => { shop = reader.add('Shop') })
   it('comes first in the next talk, in one breath, before what waits', async () => {
     took(docs, PAGE, 0); took(shop, LAMP, 1)
-    expect((await tap(open(site, BETA, 1))).text).toBe("I took two for you: Shop hangs it on Monday, and Docs goes with topics. The beta is ready. Open it to everyone tonight? I'd keep it closed.")
+    expect((await tap(open(site, BETA, 1))).text).toBe("I took two for you: Shop hangs it on Monday, and Docs goes with topics. Open it to everyone tonight? I'd keep it closed.")
     // Their yes is to what was asked, and the news is told once.
     expect((await say('Yes.')).text).toBe('Keeping it closed.')
     expect(devices.sends.map((one) => one.agentId)).toEqual([site.id])
     await talk.close(); start('advice')
-    expect((await tap(open(site, DAYS, 1))).text).toBe("Site is ready. Open it now, or on Monday? I'd open it on Monday.")
+    expect((await tap(open(site, DAYS, 1))).text).toBe("Open it now, or on Monday? I'd open it on Monday.")
   })
   it('with nothing that waits it is all they hear', async () => {
     took(docs, PAGE, 0)
@@ -332,7 +332,7 @@ describe('what Chief took for them by itself', () => {
   })
   it('as a number, where there are more or no room', async () => {
     for (const n of [1, 2, 3, 4, 5]) { const one = reader.add(`Agent ${n}`); took(one, PAGE, 0) }
-    expect((await tap(open(site, DAYS, 1))).text).toBe("I took five for you, all as your agents proposed. Site is ready. Open it now, or on Monday? I'd open it on Monday.")
+    expect((await tap(open(site, DAYS, 1))).text).toBe("I took five for you, all as your agents proposed. Open it now, or on Monday? I'd open it on Monday.")
   })
   it('is told again where they cut in before they heard a name', async () => {
     took(docs, PAGE, 0)

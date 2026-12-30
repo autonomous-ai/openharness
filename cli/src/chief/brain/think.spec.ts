@@ -1068,12 +1068,75 @@ describe('what the session is told', () => {
     expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read.film).toBe(95)
   })
 
+  const longTurn = (): Said[] => [
+    [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+    ...Array.from({ length: 30 }, (_, i): Said => [0, 'agent', `Scene ${i}. ${'y'.repeat(1200)}`]),
+    [0, 'agent', 'z'.repeat(12_000)],
+  ]
+
+  it('reads two gaps of a quiet agent in order, each within ten minutes, then stops', async () => {
+    vi.useFakeTimers({ now: START })
+    const { go, asked } = open(kept({ film: longTurn() }), { ...live, folder })
+    go(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).not.toContain('Friday, not Wednesday')
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toContain('Friday, not Wednesday')
+    expect(asked[1]).not.toContain('Scene 21.')
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked[2]).toContain('Scene 21.')
+    expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read.film).toBe(32)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(asked).toHaveLength(3)
+  })
+
+  it('brings a gap forward with the next news of another agent', async () => {
+    vi.useFakeTimers({ now: START })
+    const { go, asked } = open(kept({ film: longTurn(), shop: [[1, 'agent', 'Open.']] }), live)
+    go(0)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    go(1)
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect(asked[1]).toContain('Open.')
+    expect(asked[1]).toContain('Friday, not Wednesday')
+  })
+
+  it.each(['stopped', 'gone'] as const)('reads what was left out once when an agent is %s', async (state) => {
+    let tell: (change: ChiefChange) => void = () => {}
+    const at = clock(kept({ film: longTurn().slice(-14) }), START)
+    const agent = at.reader.agent('film')!
+    let closed = false
+    const reader = {
+      ...at.reader,
+      follow: (changed: (change: ChiefChange) => void) => { tell = changed; return () => {} },
+      agents: () => closed && state === 'gone' ? [] : [{ ...agent, state: closed ? state : agent.state }],
+      agent: () => reader.agents()[0],
+      read: async (id: string, options?: Parameters<typeof at.reader.read>[1]) => closed && state === 'gone' ? [] : at.reader.read(id, options),
+    }
+    const { asked } = open(kept({}), { reader, now: () => START })
+    tell({ agent, messages: await reader.read('film'), ended: true })
+    await think!.turn()
+    expect(asked[0]).not.toContain('Scene 17.')
+    closed = true
+    tell({ agent: { ...agent, state }, messages: [], ended: false })
+    await think!.turn()
+    expect(asked[1]).toContain('Scene 17.')
+    await think!.turn()
+    expect(asked).toHaveLength(2)
+  })
+
   it('stays under its size: the rest is told next, and none is lost', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `agent${i}`)
     const { turn, asked } = open(kept(Object.fromEntries(names.map((name, i): [string, Said[]] => [name, [[-50, 'person', 'Do it'], ...Array.from({ length: 30 }, (_, j): Said => [-40 + j, 'agent', 'words '.repeat(400)]), [-i / 60, 'agent', `Done ${name}. ${'More words. '.repeat(1500)}`]]]))))
     await turn(0)
-    for (const batch of asked) expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
-    expect(asked.flatMap(agents)).toEqual(names)
+    for (const batch of asked) {
+      expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
+      expect(new Set(agents(batch)).size).toBe(agents(batch).length)
+    }
+    // A gap can use spare room after the new agents, once per round.
+    expect([...new Set(asked.flatMap(agents))]).toEqual(names)
     expect(asked.length).toBeGreaterThan(2)
   })
 

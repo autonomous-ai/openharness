@@ -313,7 +313,8 @@ describe('they begin', () => {
     const [, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
-    expect(devices.clips.at(-1)).toMatchObject({ text: button.spoken, about: button.id })
+    // A tap says the question alone, with what it is about where the question names nothing (chief-brain.md, open 2).
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'Button edges: Shall we take them?', about: button.id })
     await say('yes')
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
@@ -828,6 +829,8 @@ describe('what waits', () => {
     const beta = waits('Beta', { spoken: 'The beta is ready. Open it tonight?', about: 'It is the first version of your site that others can use.', facts: ['Prices in euros were not tested.', 'It can be closed again within a minute.'] })
     talk.line({ touch: 'next', decision: beta.id })
     await pass(50)
+    // The tap said the question alone: what stood before it comes first (chief-brain.md, open 2).
+    expect(await say('tell me more')).toBe('The beta is ready. Open it tonight?')
     expect(await say('tell me more')).toBe('It is the first version of your site that others can use. Open it tonight?')
     expect(asked).toEqual([])
     mind = () => '<say>[calm] Prices in euros were not tested. It can be closed again within a minute.</say>'
@@ -1349,7 +1352,7 @@ describe('the talk', () => {
     await pass(60_000)
     second.line({ touch: 'next', decision: phone.id })
     await pass(50)
-    expect(laptop.clips.at(-1)?.text).toBe(phone.spoken)
+    expect(laptop.clips.at(-1)?.text).toBe('Phone prices: Shall we take them?')
     second.line({ over: 'elsewhere' })
     give(other, here)
     talk.shared()
@@ -1951,7 +1954,7 @@ describe('what Chief asked last is what they turn down, and the question before 
     expect(decisions.get(d.id)).toMatchObject({ call: yes === 'No.' ? 1 : 0, how: 'said' })
   })
   // "Louder now." "Yes.": they were glad, and the question was answered. It is said again at that loudness, and then a yes is to it.
-  it.each([['louder', 'Louder now. Shall we take them?'], ["you're too loud", 'Quieter now. Shall we take them?']])('"%s" has the question said again as loud as they want it', async (words, said) => {
+  it.each([['louder', 'Louder now. Doors: Shall we take them?'], ["you're too loud", 'Quieter now. Doors: Shall we take them?']])('"%s" has the question said again as loud as they want it', async (words, said) => {
     const d = await asks()
     expect(await say(words)).toBe(said)
     await say('Yes.')

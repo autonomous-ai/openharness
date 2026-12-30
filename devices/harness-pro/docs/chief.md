@@ -214,7 +214,9 @@ terminal to see.
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
-  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
+  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one's question, as
+  its row has just been read, with the topic before it where the question names nothing ("The new price page: Put it up tonight?");
+  the rest of it comes on "tell me more", and an idea is said whole. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
   Behind the agent stands what they would choose, and at the top right what Chief does with that ([decision-model.md](decision-model.md)).
 - LIVE is the agents, and a desk phone to them: each tile is a line, a press picks it up, they talk with that agent turn by turn, in its own voice, and
@@ -450,8 +452,10 @@ Chief to devices:
   agree. The page says first how that stands which the person asked for themselves: beside an agent's news is what they asked it
   in the last day, twelve things at most. Without it the page told of test counts, and lost the one thing they had waited for
   within the hour. For each conversation the page marks how far Think read. A message left out for lack of room keeps that
-  mark behind it, even if later words fit. With the next news or after a restart, Think starts at the first such gap. A correction
-  like “Friday, not Wednesday” can still reach it after “thanks”. A message counts as read even when Think rightly adds nothing.
+  mark behind it, even if later words fit. Think starts at the first such gap in the next round, including after a restart.
+  If nothing else happens, it starts a round within ten minutes of the one that left the gap. When an agent closes, Think
+  reads what remains in its last window before letting it go. A correction like “Friday, not Wednesday” can still reach it
+  after “thanks”. A message counts as read even when Think rightly adds nothing.
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same

@@ -26,7 +26,7 @@ import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
-import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
+import { anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -590,6 +590,11 @@ export function openByCode(talk: Talking): ByCode {
     if (asked && !turn.question && !turn.stands.offer && saysThere(heard)) return did('they hear Chief, and have not answered: it is put to them again', () => talk.askWhether(turn, asked, true))
     if (asked && isIdea(asked) && (asksWhose(heard) || asksWhichOne(heard))) return did("they ask whose that is: nobody's, as it is an idea of Chief's own", () => talk.finish(turn, `${IDEA_SAID.nobodys[talk.tongue]} ${asksWhichOne(heard) ? asked.spoken : questionsIn(asked.spoken)}`.trim(), { asks: asked.id }))
     if (asked && asksWhichOne(heard)) return did('they ask which one that is: whose it is, and the question', () => talk.finish(turn, thatOneSaid(talk.nameOf(asked.agent), asked.spoken, talk.tongue), { asks: asked.id }))
+    // A tap said the question alone (sound.ts, tappedSaid): asked for more, they hear the agent's words whole, before anything else of it.
+    const unheard = asked && sentences(asked.spoken).filter((one) => one !== questionOf(asked.spoken))
+    if (asked && unheard?.length && asksMore(heard) && !asksElse(heard) && !unheard.some((one) => talk.past.some(({ said }) => plain(said).includes(plain(one))))) {
+      return did('they want more of what a tap said: the words it left out', () => talk.finish(turn, asked.tone ? `[${asked.tone}] ${asked.spoken}` : asked.spoken, { asks: asked.id }))
+    }
     // What it is about was written down as it opened (about.ts). Asked for it once more, they did not get that: the model says it in other words,
     // or what else is known where they want more.
     if (asked?.about && (asksWhatFor(heard) || (asksMore(heard) && !asksElse(heard))) && !wrongTongue(asked.about, talk.tongue) && !talk.past.some(({ said }) => plain(said).includes(plain(asked.about!)))) {

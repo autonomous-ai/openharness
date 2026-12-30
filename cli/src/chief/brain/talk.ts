@@ -550,7 +550,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const d = talk.decisions.get(id)
     talkBegins('person', 'they tapped one on the list')
     const from = talk.trace({ kind: 'touch', title: d ? `Tapped on the list: ${d.topic ?? d.question}` : 'Tapped one on the list that is not there any more', ...(d && { decision: d.id }) })
-    await talk.bring(d && isOpen(d) ? [d] : [], SAID.settled[talk.tongue], { from })
+    await talk.bring(d && isOpen(d) ? [d] : [], SAID.settled[talk.tongue], { from, isTapped: true })
   }
   /** They tapped, and said nothing: what waits first is brought, if anything does. [turn]: somebody else spoke meanwhile, and the light thinks
    *  about that. */
