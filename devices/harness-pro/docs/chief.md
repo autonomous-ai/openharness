@@ -204,7 +204,7 @@ terminal to see.
   opens after them. A talk that is on ends with the hold. Quiet, Chief begins nothing, and whoever taps is answered as ever.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
-- Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that tile is lit. Who swipes
+- Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that key is the light's alone. Who swipes
   away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
