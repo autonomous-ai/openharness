@@ -93,13 +93,13 @@ describe('to a question that waits', () => {
   })
   it.each(['ừ, để mai', 'yes, tonight we are open', 'yes, tomorrow is Friday', 'yes, in five minutes?', 'yes, see you tomorrow'])('"%s" is no yes with a time', async (words) => { await say(words); expect(sends()).toEqual([]) })
   // "Yes, but only" was sent as it stands (2026-12-30). With the mark of its end nothing more is waited for (oneTalk.spec.ts).
-  it.each([['sure. Just...', 'Yes, open it'], ['okay, and.', 'Yes, open it'], ['open it, just', 'Yes, open it'], ['no. Just.', 'No, keep it closed'], ['ừ, mà.', 'Yes, open it'], ['không, tại.', 'No, keep it closed']])('"%s" breaks off behind an answer: that is said back in one go, and goes with their yes', async (words, option) => {
+  it.each([['sure. Just...', 'Yes, open it'], ['open it, just', 'Yes, open it'], ['no. Just.', 'No, keep it closed'], ['ừ, mà.', 'Yes, open it'], ['không, tại.', 'No, keep it closed']])('"%s" breaks off behind an answer: that is said back in one go, and goes with their yes', async (words, option) => {
     expect(await say(words)).toMatch(option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/)
     expect(sends()).toEqual([])
     await say('yes')
     expect(sends()).toEqual([option])
   })
-  it.each([['yeah, only.', 'Only what?'], ['yes, but only.', 'But what?'], ['yes, but not.', 'But what?'], ['được, chỉ.', 'Chỉ sao?']])('"%s" breaks off where a limit was to come: they are asked for it, and a yes to that sends nothing', async (words, asks) => {
+  it.each([['yeah, only.', 'Only what?'], ['okay, and.', 'And what?'], ['ừ, và.', 'Và gì nữa?'], ['yes, but only.', 'But what?'], ['yes, but not.', 'But what?'], ['được, chỉ.', 'Chỉ sao?']])('"%s" breaks off where a limit was to come: they are asked for it, and a yes to that sends nothing', async (words, asks) => {
     expect((await say(words)).startsWith(asks)).toBe(true)
     await say('yes')
     expect(sends()).toEqual([])
