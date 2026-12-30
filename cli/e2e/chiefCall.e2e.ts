@@ -83,7 +83,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
     world.backend.speechStream = { wordMs: 150, finalMs: 300 }
     world.relay.throughs = (words) => (/[.?!]$/.test(words.trim()) ? 0.97 : 0.03)
     world.relay.throughMs = 350
-    world.relay.whom = (heard) => (isTheirs(heard) ? 0.97 : 0.02)
+    // A word that others say too is the person's where they are just saying it.
+    world.relay.whom = (heard) => (isTheirs(heard) || (wordsOf(heard).length > 0 && wordsOf(heard).every((word) => wordsOf(world.backend.speech ?? '').includes(word))) ? 0.97 : 0.02)
     world.relay.whomMs = 350
     world.relay.pace = { firstMs: 1_600, lettersMs: 15 }
     world.relay.voice = { delayMs: 350, status: 200 }
@@ -156,14 +157,16 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
       pro.sounds(ROOMS[room])
       await opens(screen)
       // How loud they are is learned from a turn before.
+      const first = reached(screen).length
       await pro.says('Is the harbor map there?')
+      await until('that to be heard', () => reached(screen).length > first || null, 25_000, 20)
       await settled(screen)
       await opens(screen)
       const had = reached(screen).length
       await pro.says(words, undefined, { last, to })
       await until('it to be heard', () => reached(screen).length > had || null, 25_000, 20)
       await settled(screen)
-      const got = reached(screen).slice(had).join(' '), { lost } = compared(wordsOf(words), wordsOf(got)), others = wordsOf(got).length - wordsOf(withoutOthers(got)).length
+      const got = reached(screen).slice(had).join(' '), { lost, twice } = compared(wordsOf(words), wordsOf(got)), others = twice.length
       return { row: { lost: lost.length, others }, ...((lost.length > 0 || others > 0) && { amiss: `lost “${lost.join(' ')}”, ${others} of the room's, as “${got}”` }) }
     })
     expect(wrong.splice(0)).toEqual([])

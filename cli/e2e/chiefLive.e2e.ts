@@ -17,7 +17,7 @@ const LAMP = 'Sorry. I couldn\'t answer that. Could you ask me again?', ROOM = /
 /** As one reads it: a mark at its end, and nothing that hangs in the air. */
 const reads = (words: string): number => (/[.!?]$/.test(words.trim()) && !/\b(?:and|or|to|the|that|then|uhm)[.,]?$/i.test(words.trim()) ? 1 : 0.03)
 /** They wait so long behind what is whole, behind what is not, and where the model tells nothing; and the line is over so long after the last word. */
-const WHOLE_MS = 2_500, HALF_MS = 6_000, UNKNOWN_MS = 4_000, LINE_MS = 20_000
+const WHOLE_MS = 2_500, HALF_MS = 14_000, UNKNOWN_MS = 4_000, LINE_MS = 20_000
 
 /** What the stand-in engine writes while it is at work on something, as Claude Code tells what it does between two calls. */
 const THINKS = /^considering: /
@@ -200,7 +200,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(live.given(harbor).slice(had)).toEqual([all.replaceAll(' … ', ' ')])
   }, 60_000)
 
-  it('how long it waits behind their last word: 2.5 s where that was whole, 6 s where it was not, 4 s where the model tells nothing or is slow; a press sends it at once', async () => {
+  it('how long it waits behind their last word: 2.5 s where that was whole, 14 s where nothing says that they are through, 4 s where the model tells nothing or is slow; a press sends it at once', async () => {
     failure()
     const took: Record<string, number> = {}
     const turn = async (what: string, words: string, then?: () => void): Promise<void> => {
@@ -766,10 +766,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       await sleep(3_000)
       if (i) expect(pro.news, 'what they cut off is green still').not.toContain(three[i - 1])
     }
-    // The last by its own tile: they talk then.
+    // The last by its own tile: that hangs up.
     pro.tile(mill)
-    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, true, mill])
-    pro.strokeUp()
+    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, false, null])
     await sleep(4_000)
     expect(pro.news.filter((one) => three.includes(one))).toEqual([])
     expect(pro.isSpeaking, 'said again by itself').toBe(false)
