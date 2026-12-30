@@ -30,7 +30,7 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
     await world.plug()
     world.pro.setQuiet(true)
   }, 200_000)
-  beforeEach(async () => { model = undefined; world.relay.isWilful = false; world.relay.whom = undefined; world.relay.whomMs = 0; world.relay.pace = { firstMs: 0, lettersMs: 0 }; world.pro.hangUp(); await sleep(600) })
+  beforeEach(async () => { model = undefined; world.relay.isWilful = false; world.relay.whom = () => 0.95; world.relay.whomMs = 0; world.relay.pace = { firstMs: 0, lettersMs: 0 }; world.pro.hangUp(); await sleep(600) })
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-5).map(({ text }) => text).join('\n')}\n---- given\n${given().slice(-5).join('\n')}\n---- why\n${world.why(9)}`) })
   const given = (): string[] => AGENTS.flatMap((name) => world.allGiven(ids.get(name)!).map((text) => `${name}: ${text.split('\n')[0]}`))
