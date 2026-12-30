@@ -91,6 +91,14 @@ void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
     light(s,360,356-(int)(560*t*t),0,PH_GREEN,now,PH_LIGHT_IDLE,0,0);
 }
 
+// Then it is there again, out of the dark: in one picture it would jump out.
+void ph_light_back(ht_scene_t *s, uint32_t since)
+{
+    if (since>=CHIEF_BACK_MS || !s->count) return;
+    const float t=since/(float)CHIEF_BACK_MS;
+    s->runs[s->count-1].radius=(uint8_t)(1+253*t*t*(3-2*t));   // as ht_pro_image_faded
+}
+
 // A touch on a light that is off is answered as a head says no: two small turns that die away, in px.
 int ph_no(uint32_t age)
 {

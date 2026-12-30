@@ -121,4 +121,5 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     }
     const ph_motion_t mode = c->talk && c->line[0] ? PH_LIGHT_IDLE : motion(c);   // a line's last words are on their way: his light rests
     ph_light(s, now, rest(c), mode, energy(f, mode), open(c, now));
+    if (c->sent_at && mode == PH_LIGHT_IDLE) ph_light_back(s, now - c->sent_at - CHIEF_SENT_MS);
 }
