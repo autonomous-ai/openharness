@@ -393,14 +393,23 @@ function doneSaid(names: string[], tongue: Tongue): string {
   if (tongue === 'vi') return n > 2 ? `Xong ${count(n, tongue)} việc rồi.` : `${named(names, tongue)}${n > 1 ? ' đều' : ''} làm xong rồi.`
   return n > 2 ? `${upper(count(n, tongue))} tasks are done.` : `${named(names, tongue)} ${n > 1 ? 'are' : 'is'} done.`
 }
+/** Its turn is over, and nobody could say that what they asked for is done. */
+function stoppedSaid(names: string[], tongue: Tongue): string {
+  const n = names.length
+  if (!n) return ''
+  const who = n > 2 ? `${upper(count(n, tongue))} agent${tongue === 'vi' ? '' : 's'}` : named(names, tongue)
+  return tongue === 'vi' ? `${who} đã dừng.` : `${who} ${n > 1 ? 'have' : 'has'} stopped.`
+}
 function brokenSaid(names: string[], tongue: Tongue): string {
   const n = names.length
   if (!n) return ''
   const who = n > 2 ? `${upper(count(n, tongue))} agent${tongue === 'vi' ? '' : 's'}` : named(names, tongue)
   return tongue === 'vi' ? `${who} gặp lỗi nên đã dừng.` : `${who} stopped because of an error.`
 }
+/** Whose work was done while they were away, whose turn was over with nobody able to say that it is, and whose stopped on an error. */
+export interface Meanwhile { done?: string[]; stopped?: string[]; broken?: string[] }
 /** What became of their work while they were away. */
-export const meanwhileSaid = (done: string[], broken: string[], tongue: Tongue): string => [doneSaid(done, tongue), brokenSaid(broken, tongue)].filter(Boolean).join(' ')
+export const meanwhileSaid = ({ done = [], stopped = [], broken = [] }: Meanwhile, tongue: Tongue): string => [doneSaid(done, tongue), stoppedSaid(stopped, tongue), brokenSaid(broken, tongue)].filter(Boolean).join(' ')
 /** Who asks, and about what: the first of [all], and how many more wait. What has no topic of its own is a question alone. */
 function asksOf(all: Waits[], broken: string[], tongue: Tongue): string {
   const [{ agent, topic }] = all as [Waits], n = all.length - 1, isBare = !topic || topic === agent || /'s question$|^câu hỏi của /u.test(topic), about = inWords(topic, tongue)
@@ -415,8 +424,8 @@ const STILL: Ways = {
   vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { done = [], broken = [], isBack, isAgain, times, tongue, by, now = Date.now() }: { /** Whose work was done while they were away, and whose stopped on an error. */ done?: string[]; broken?: string[]; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
-  const news = meanwhileSaid(done, broken, tongue), greeting = isBack ? BACK[tongue][times % BACK[tongue].length] : ''
+export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, isAgain, times, tongue, by, now = Date.now() }: Meanwhile & { isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
+  const news = meanwhileSaid({ done, stopped, broken }, tongue), greeting = isBack ? BACK[tongue][times % BACK[tongue].length] : ''
   if (news && by !== undefined && all.length) return [greeting, news, openingSaid(all, { times, tongue, by, now })].filter(Boolean).join(' ')
   if (by !== undefined && all.length) {
     const topic = inWords(all[0].topic, tongue), n = count(all.length, tongue)

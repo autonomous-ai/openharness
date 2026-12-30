@@ -18,7 +18,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 const DONE: Behind = { agents: 0, starting: false }, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (more: Partial<Parameters<typeof openTalk>[0]> = {}): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: '<say>[calm] It is fine.</say>', tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, behind: () => behind, ...more })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, behind: () => behind, isDone: async () => true, ...more })
   decisions.follow(() => talk.changed())
   talk.meets()
   talk.line({ pro: true, quiet: false })

@@ -348,8 +348,10 @@ terminal to see.
   and then what waits: "Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?" / "Về rồi à! Docs làm
   xong rồi. Shop hỏi về giá điện thoại. Nghe luôn không?" Two are named, from three on it is "Three tasks are done.", and "which
   ones?" gets the names. The yes is for the question alone; "What did Docs say?" gets the agent's own words. With no question it is
-  "Welcome back. Docs is done." and no more. Done is a turn that is over with nothing open to them: who asks them something is not
-  done, and one that failed "stopped because of an error" (not at a limit of the account). Where others may hear, a private question is
+  "Welcome back. Docs is done." and no more. Code knows only that a turn is over, so whether it is done one word of the model tells, by the
+  agent's last message (`brain/done.ts`), asked as they come back and waited for a second at most. Where it is not clearly done, or no
+  word came, it is "Docs has stopped." / "Docs đã dừng." Who asks them something is not done, and one that failed "stopped because of
+  an error" (not at a limit of the account). Where others may hear, a private question is
   "Shop has a question for you." with no topic. Where Chief says who it is first, that comes after it. Who talked with Chief since they came back has been met: no "Welcome back" then.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
@@ -1483,7 +1485,7 @@ that they said in that breath. What is not for the agent, by that one word, is l
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
 `think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
-`think-still`, `think-say`, `think-about`, `think-comes`, `think-unlike`, `think-passing`, `think-borne` and `whom` (one word each), `think-nears`,
+`think-still`, `think-say`, `think-about`, `think-comes`, `think-unlike`, `think-passing`, `think-borne`, `done` and `whom` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`, `reads`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)). On a model of others
 where Harness chose it: `talk` and `ideas`, as above, `through`, `lasting`, `guard`, `orders`, `claims` and `needed` (one word each), `line-whom` (one word: whether what an open line of [LIVE](live-talk.md) heard was for its agent) and `line-says`, which says an agent's message there. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the

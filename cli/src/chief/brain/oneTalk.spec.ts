@@ -26,6 +26,8 @@ const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
 let voices: number, thinksMs: number, whom: ((its?: { heard: string }) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
+/** What was asked of whether it is done (done.ts), and how long that takes. */
+let judged: Array<{ asked: string; said: string }>, judgesMs: number
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
 /** What each watch of it that is on is told: one while a talk is on, none else. */
@@ -40,7 +42,7 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -73,6 +75,7 @@ const last = (): string => devices.clips.at(-1)?.text ?? ''
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
+  judged = []; judgesMs = 0
   dir = folder()
   reader = new FakeReader()
   devices = new FakeDevices()
@@ -1811,6 +1814,28 @@ describe('Chief begins', () => {
       expect(last()).toBe('Welcome back. Docs is done.')
       expect(await say('oh nice')).toBe('')
     })
+    it.each([[2_900, 'Welcome back. Docs is done.'], [3_100, 'Welcome back. Docs has stopped.']])('is not held up by who tells whether it is done: after %s ms "%s"', async (ms, words) => {
+      const wentAt = gone()
+      judgesMs = ms
+      finished(agents[1]!)
+      await back(wentAt)
+      await pass(1_900)
+      expect(devices.clips).toEqual([])
+      await pass(1_200)
+      expect(last()).toBe(words)
+      await pass(10_000)
+      expect(devices.clips).toHaveLength(1)
+    })
+    it('nor speaks over who speaks up meanwhile', async () => {
+      const wentAt = gone()
+      judgesMs = 2_800
+      finished(agents[1]!)
+      await back(wentAt)
+      await pass(2_100)
+      talk.line({ touch: 'talk' })
+      await pass(2_000)
+      expect(devices.clips).toEqual([])
+    })
     it('who asks them something is not done', async () => {
       const wentAt = gone()
       finished(agents[0]!)
@@ -2161,7 +2186,8 @@ describe('Chief reports back', () => {
     ends(site, 'I did not touch the launch photo.')
     await pass(20 * 60_000)
     await back()
-    expect(last()).toBe('Welcome back. Site is done.')
+    expect(last()).toBe('Welcome back. Site has stopped.')
+    expect(judged).toEqual([{ asked: 'Use the photo from the launch.', said: 'I did not touch the launch photo.' }])
     expect(await say('What did it say?')).toBe('Site says: I did not touch the launch photo.')
     talk.line({ over: 'silence' })
     // Nothing in it that can be said aloud: then what it is about.
@@ -2207,7 +2233,7 @@ describe('Chief reports back', () => {
     talk.line({ over: 'silence' })
     const heard = devices.clips.length
     await pass(3 * 60_000)
-    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Site and Docs are done.'])
+    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Docs is done. Site has stopped.'])
   })
 
   it('and "tell it to publish it" is then for the agent it told of', async () => {
