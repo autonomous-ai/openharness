@@ -80,6 +80,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
       await until('Chief to be there', () => pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
       await sleep(1_500)
       pro.setQuiet(true)
+      // A hold ends a talk, and nobody taps a row in that very moment.
+      await sleep(1_000)
       for (const [at, words] of sentences.entries()) {
         const before = [world.allGiven(timer).length, world.allGiven(docs).length]
         let since = pro.heard.length

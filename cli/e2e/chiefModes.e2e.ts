@@ -66,6 +66,8 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     await world.says(shop, spoken)
     await until(`the ${name} to wait`, () => row(topic) ?? null, 45_000, 20)
     if (pick !== undefined && world.pro.mode !== 'ask') await until(`what Chief would do with the ${name}`, () => row(topic)?.pick ?? null, 15_000, 20)
+    // In Ask no row shows it, and it comes a moment after the row.
+    else if (pick !== undefined) await sleep(1_500)
     // A tap says the question alone.
     return { topic, asks: thing.asks }
   }
