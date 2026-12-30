@@ -7,6 +7,7 @@ import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { codeLine } from './offerMark.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
 import { prompt } from './prompts.js'
@@ -15,6 +16,9 @@ import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, takenIn, written } from './testing/fakes.js'
+
+/** The last line of a request, whatever the code: behind [before], and nothing after it. */
+const endsWithCode = (before: RegExp): RegExp => new RegExp(`${before.source}\\n${codeLine('~').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('~', '\\w+')}$`)
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -917,7 +921,7 @@ describe('a decision', () => {
     expect(await say('let us open it then')).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(asked[0]).toContain(`They were just asked ${beta.id}: "${beta.spoken}"`)
     expect(asked[0]).toContain('What is known about it: 31 of 31 checks pass.')
-    expect(asked[0]).toMatch(/They said: "let us open it then"\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
+    expect(asked[0]).toMatch(endsWithCode(/They said: "let us open it then"\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\./))
   })
 
   it('never says "sent" when it was not, whatever the model says', async () => {
@@ -1504,11 +1508,11 @@ describe('the questions a chief of staff is asked', () => {
   it('are answered in the language of what was just said, every turn', async () => {
     mind = () => 'Site xong trang giá rồi.'
     expect((await say('Site tới đâu rồi')).text).toBe('Site xong trang giá rồi.')
-    expect(asked[0]).toMatch(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
+    expect(asked[0]).toMatch(endsWithCode(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, as <say>\[feeling\] …<\/say>\./))
     const said = ['Site đã xong trang giá từ sáng nay.', 'Site finished the price page this morning.']
     mind = () => said.shift()!
     expect((await say('where is Site now')).text).toBe('Site finished the price page this morning.')
-    expect(asked[1]).toMatch(/\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\.\nThe code of an offer in this talk: \w+$/)
+    expect(asked[1]).toMatch(endsWithCode(/\nAnswer in English, in one short sentence, as <say>\[feeling\] …<\/say>\./))
   })
 })
 
@@ -2910,8 +2914,8 @@ describe('for whoever watches', () => {
     await say('tell them to go on')
     await settle()
     const step = [...steps.values()].find((one) => one.kind === 'talk')!
-    expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0]!.replace(/\nThe code of an offer in this talk: \w+$/, ''), from: ['s2'] })
-    expect(JSON.stringify([...steps.values()])).not.toContain(/an offer in this talk: (\w+)/.exec(asked[0]!)![1])
+    expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0]!.replace(endsWithCode(/(?:)/), ''), from: ['s2'] })
+    expect(JSON.stringify([...steps.values()])).not.toContain(/its code is (\w+)/.exec(asked[0]!)![1])
     expect(step.runs!.map((run) => run.out)).toEqual(["<say>I've told Site to go on. </say>", '<say>Which one, Site or Docs?</say>'])
     expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
   })
