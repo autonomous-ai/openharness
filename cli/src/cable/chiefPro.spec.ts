@@ -2765,7 +2765,7 @@ describe('a recording in which nobody comes near', () => {
     says('And the oars.', 900, -33)
     expect([pro.told, perhaps()!.text]).toEqual([[], 'And the oars.'])
     await pass(750)
-    expect(pro.told[0]![1]).toBe('hold')
+    expect(pro.told[0]![1]).toBe('word')
   })
   it('and as they speak up themselves it is as ever', async () => {
     const { pro, says } = await behind()
