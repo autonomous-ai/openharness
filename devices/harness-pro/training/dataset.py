@@ -125,6 +125,12 @@ def understood(text):
             aside["not a decision"] += 1
 
     questions = []
+    # A copy may omit the mark. Leave the whole decision out before finding
+    # duplicates, so it cannot affect the split, a prompt or a score.
+    for id, history in list(histories.items()):
+        if any(line.get("afterView") is True for line in history):
+            aside["after Chief's pick"] += 1
+            del histories[id]
     for history in histories.values():
         history.sort(key=written)
     again = given_again(histories)
