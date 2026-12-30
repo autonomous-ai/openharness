@@ -78,7 +78,7 @@ describe('a yes', () => {
     // Where code leaves it to the model, the model calls the tool with their words.
     const turned = say(words); await turned
     if (!devices.sends.length) return void expect(last()).toMatch(/\?$|once more|nhé/)
-    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\nThat is Chief's idea, and I said yes to it: "[^"]*" I agreed to that, and to nothing beside it\. What I said aloud to Chief: "/)])
+    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\n(?:And this from me counts with it: [^\n]+\n\n)?That is Chief's idea, and I said yes to it: "[^"]*" I agreed to that(?:, with what I added)?, and to nothing beside it\. What I said aloud to Chief: "/)])
     expect(sent()[0]).toContain(words)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })

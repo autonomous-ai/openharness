@@ -866,13 +866,13 @@ describe('a yes with a limit behind it', () => {
       expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Should I ask Site to sort the old drafts, (?:but )?only the ones from May\?$/), []])
       await say('Yes.')
       expect(firsts()).toEqual(['Sort the old drafts.'])
-      expect(devices.sends[0]!.text).toContain('\n\nWith this limit of mine: only the ones from May.\n\n')
+      expect(devices.sends[0]!.text).toContain('\n\nAnd this from me counts with it: only the ones from May.\n\n')
     })
     it.each([['Được, nhưng dưới năm giây là ổn rồi', 'dưới năm giây là ổn rồi'], ['Ừ, miễn đừng để nó nhắc hai lần', 'miễn đừng để nó nhắc hai lần'], ['Sure, as long as it is quiet at night', 'as long as it is quiet at night']])('is in what is asked back, and in what goes: "%s"', async (words, limit) => {
       await has()
       expect([await say(words), devices.sends]).toEqual([expect.stringContaining(limit), []])
       await say('Yes.')
-      expect(devices.sends.map(({ text }) => text.includes(`With this limit of mine: ${limit}.`))).toEqual([true])
+      expect(devices.sends.map(({ text }) => text.includes(`And this from me counts with it: ${limit}.`))).toEqual([true])
     })
     it('that nobody heard sends nothing', async () => {
       await has(); await say('Yes. But Yes.')
@@ -880,7 +880,7 @@ describe('a yes with a limit behind it', () => {
     })
     it.each(['Yes.', 'Yes. Thanks.', 'Do it.'])('and "%s" goes at once, with none', async (words) => {
       await has(); await say(words)
-      expect(devices.sends.map(({ text }) => /limit/.test(text))).toEqual([false])
+      expect(devices.sends.map(({ text }) => /counts with it/.test(text))).toEqual([false])
     })
   })
   it('behind the option itself is one as behind a yes', async () => {

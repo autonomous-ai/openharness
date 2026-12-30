@@ -161,7 +161,7 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
   const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitOf(heard)?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
-  return `${d.order}${limit ? `\n\nWith this limit of mine: ${limit}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${limit ? ', with that limit' : ''}, and to nothing beside it.${more}`
+  return `${d.order}${limit ? `\n\nAnd this from me counts with it: ${limit}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${limit ? ', with what I added' : ''}, and to nothing beside it.${more}`
 }
 
 const OPENS: Record<Tongue, Array<(topic: string) => string>> = {
