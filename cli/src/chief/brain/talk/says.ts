@@ -36,7 +36,7 @@ export interface Says {
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. */
   speak(words: Words, on?: Clip): Promise<number | undefined>
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
-  finish(turn: Answering, said_: string, more?: { heardBySession?: boolean; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
+  finish(turn: Answering, said_: string, more?: { heardBySession?: boolean; /** The model wrote it: whether it offers something is looked at as it is asked (ownOffer.ts). Code says itself what it offers. */ isModels?: boolean; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
   /** [first]: said before it. [heard]: their words that it answers, where nothing else writes them down. [began]: what of its own Chief says with it. */
   bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string; heard?: string; began?: string[]; told?: string[]; isAsked?: true; isTapped?: true }): Promise<void>
@@ -259,7 +259,7 @@ export function openSays(talk: Talking): Says {
   const ofWhat = (text: string, d?: Decision): string => (d && hasNumber(text) ? `${text} ${d.topic ?? ''} ${d.spoken}` : text)
   const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd, which }: Stands): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...openly(text)], turn && (second ?? offer ?? crowd ?? which) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard}` : '')
   const withoutQuestions = (text: string): string => { const asks = questionsIn(text), left = asks && text.endsWith(asks) ? text.slice(0, -asks.length).trim() : text; return left || text }
-  const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
+  const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, ...stands }: { heardBySession?: boolean; isModels?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.which, stands.second, stands.again].some((one) => one !== undefined))
     const isQuiet = talk.isQuiet()
@@ -334,7 +334,7 @@ export function openSays(talk: Talking): Says {
       // Nor does the model offer anything behind it.
       const only = heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard)) && stands.asks === undefined && stands.second === undefined && !(turn.asked && talk.isItsQuestion(turn.asked, questionsIn(text))) ? withoutQuestions(text) : text
       if (only !== text) { text = only; stands = {} }
-      if (tellsPrivate(ofWhat(became ? text.replace(became, '') : text, up), turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined) })) {
+      if (tellsPrivate(ofWhat(became ? text.replace(became, '') : text, up), turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(questionsIn(text), turn.heard) : undefined) })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
         text = notAloud(whereItIs(turn, text), talk.tongue)
         stands = {}
@@ -355,8 +355,11 @@ export function openSays(talk: Talking): Says {
     const mends = talk.table?.broke && asks === talk.table.id && text.endsWith('?') ? talk.table : undefined
     if (mends) talk.table = { ...mends, broke: undefined }
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
-    const offer = stands.offer ?? (stands.second === undefined ? talk.offerIn(text, turn.heard, turn.asked) : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !stands.which && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const kept = isModels && !brought && !stands.offer && !stands.quote && stands.second === undefined ? await talk.offerOf(text, turn.heard, turn.asked) : {}
+    if (turn.signal.aborted) return
+    if (kept.quote) turn.code.push(`that is what ${talk.nameOf(kept.quote.agent)} asked, and no offer of Chief's: a yes is read back as the answer to it`)
+    const offer = stands.offer ?? kept.offer, quote = stands.quote ?? (asks === undefined && !put ? kept.quote : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !quote && !stands.which && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(quote && { quote }), ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     // What comes of it is said behind the question, and what they answer is that question.
