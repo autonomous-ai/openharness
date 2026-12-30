@@ -21,14 +21,14 @@ import { byLabel, labelOf } from './labels.js'
 import { isName } from './shared.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
 import { HOLD_MS, inTime, type createSwitcher } from './switcher.js'
-import type { Account, AccountEngine, Identity, SwitchWhy } from './types.js'
+import type { Account, AccountEngine, AccountState, Identity, SwitchWhy } from './types.js'
 
 export interface AskByLabelDeps extends DefaultsDeps {
   store: Pick<AccountStore, 'look' | 'list'>
   switcher: Pick<ReturnType<typeof createSwitcher>, 'meets' | 'hurry' | 'heldUntil' | 'check' | 'takesNew' | 'ask' | 'state'>
   door: Pick<CoreDoor, 'look'>
-  /** How many background commands the agent of [row] runs now: those a Now stops, as the one who asked for it was told. */
-  commands(row: AgentView): Promise<number>
+  /** How many background commands the agent of [row] runs now: those a Now stops, as the one who asked for it was told. Null: they can't be counted. */
+  commands(row: AgentView): Promise<number | null>
   rows(): Promise<readonly AgentView[]>
   /** Who was signed in when last read. Asks nobody. */
   identity(id: string): Identity
@@ -44,7 +44,12 @@ const HELD_MS = 25_000
 const MINUTE_MS = 60_000
 
 type Answer = Record<string, unknown>
-interface Asked { agentId: string; label: string; by: 'agent' | 'tap'; self: boolean; now: boolean }
+/** `stopsWork`: a person's Now, at a place that says that all it runs stops (#6398). */
+interface Asked { agentId: string; label: string; by: 'agent' | 'tap'; self: boolean; now: boolean; stopsWork?: true }
+/** What a Now couldn't keep, or end (`AccountState`). */
+type Left = Partial<Pick<AccountState, 'survivors' | 'messageLost' | 'commandNotRun'>>
+const leftOf = ({ survivors, messageLost, commandNotRun }: Left): Left =>
+  ({ ...(survivors ? { survivors } : {}), ...(messageLost ? { messageLost } : {}), ...(commandNotRun ? { commandNotRun } : {}) })
 interface Way { to: Account; from: Account | undefined }
 /** A switch of the agent of [row] that is under way, for this ask or one before it. */
 interface Going extends Way { row: AgentView }
@@ -86,7 +91,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
   }
 
   /** Refuses it, or has it [going]. It isn't asked for any more once [signal] is over. */
-  async function ask({ agentId, label, by, self, now: hurried }: Asked, going: (its: Going) => void, signal: AbortSignal): Promise<Answer | null> {
+  async function ask({ agentId, label, by, self, now: hurried, stopsWork }: Asked, going: (its: Going) => void, signal: AbortSignal): Promise<Answer | null> {
     // One that is being restarted just then doesn't run.
     const row = (await rows()).find((each) => each.agentId === agentId && (each.active || switcher.state(agentId)?.show === 'moving'))
     if (!row) return { error: 'NOT_FOUND' }
@@ -97,14 +102,16 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     if ('error' in to) return to
     const accounts = store.list(engine)
     // `--now` is the consent to stop the commands that run as it is asked: one that starts later stops nothing.
-    const mayEnd = hurried ? await commands(row) : 0
-    const want = { to, by, self, named: true, mayEnd, ...(hurried ? { now: true } : {}) }, met = switcher.meets(agentId, want)
+    const count = hurried ? await commands(row) : 0, mayEnd = count ?? 0
+    const want = { to, by, self, named: true, mayEnd, ...(hurried ? { now: true } : {}), ...(stopsWork ? { stopsWork } : {}) }, met = switcher.meets(agentId, want)
     // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
     const left = met && switcher.state(agentId)?.from
     const from = accounts.find(({ id }) => id === left) ?? await accountOf(row, accounts, defaults).catch(() => null) ?? undefined
     const its = { to, from, row }, both = labelled(its)
+    // No agent ends another's commands, nor any it can't count: only the person can (#6398).
+    if (hurried && by === 'agent' && count !== 0) return refusal(its, 'commands', { commands: count ?? undefined })
     if (met === 'same') {
-      if (hurried) await switcher.hurry(agentId, mayEnd)
+      if (hurried) await switcher.hurry(agentId, mayEnd, stopsWork)
       going(its)
       return null
     }
@@ -118,7 +125,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       const left = until - now()
       return { error: 'TOO_SOON', ...both, minutes: Math.ceil(left / MINUTE_MS), ago: Math.floor((HOLD_MS - left) / MINUTE_MS) }
     }
-    const no = await switcher.check(row, to, mayEnd, by)
+    const no = await switcher.check(row, to, mayEnd, by, stopsWork)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
     const doing = self ? 'working' : (await door.look(row)).state, waits = doing === 'working' || doing === 'asks'
@@ -129,10 +136,11 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     return waits && !hurried ? { state: 'waiting', ...both, ...(doing === 'asks' ? { asks: true } : {}) } : null
   }
 
-  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands, back }: { resetsAt?: number; commands?: number; back?: true }): Answer {
+  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands, back, ...left }: Left & { resetsAt?: number; commands?: number; back?: true }): Answer {
     return {
       error: why.toUpperCase(), ...labelled(its),
       ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}), ...(back ? { back } : {}),
+      ...leftOf(left),
     }
   }
 
@@ -146,8 +154,8 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     if (state.show === 'refused') return refusal(its, state.why!, state)
     if (state.show === 'moving') return null
     if (state.show === 'waiting') return { state: 'waiting', ...both }
-    const { stoppedTurn, commands: stopped, survivors } = state
-    return { state: 'done', ...both, ...(stoppedTurn ? { stoppedTurn } : {}), ...(stopped ? { commands: stopped } : {}), ...(survivors ? { survivors } : {}) }
+    const { stoppedTurn, commands: stopped } = state
+    return { state: 'done', ...both, ...(stoppedTurn ? { stoppedTurn } : {}), ...(stopped ? { commands: stopped } : {}), ...leftOf(state) }
   }
 
   /** The first that the agent's row says of that switch but that it is on its way. Null: not before the end of [signal]. */
@@ -176,7 +184,8 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
   }
 
   return {
-    async answer({ agentId, label, by, self = false, now: hurried = false, to, stop, action, mayEnd }, closed) {
+    async answer({ agentId, label, by, self = false, now: hurried = false, stopsWork, to, stop, action, mayEnd }, closed) {
+      if (stopsWork !== undefined && (stopsWork !== true || hurried !== true)) return INVALID
       if (typeof agentId !== 'string' || !agentId || typeof label !== 'string' || typeof self !== 'boolean' || typeof hurried !== 'boolean') return INVALID
       // Only an agent asks for itself. The others are of a person's tap, by an account's id.
       if (by !== 'agent' && (by !== 'tap' || self) || [to, stop, action, mayEnd].some((each) => each !== undefined)) return INVALID
@@ -188,7 +197,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       // What its row said, for when the time is over as its agent is still looked at.
       let told = null as Answer | null
       const answer = await inTime(HELD_MS, async (signal) =>
-        await inTurn(agentId, () => ask({ agentId, label, by, self, now: hurried }, (going) => { its = going }, signal))
+        await inTurn(agentId, () => ask({ agentId, label, by, self, now: hurried, ...(stopsWork && by === 'tap' ? { stopsWork: true as const } : {}) }, (going) => { its = going }, signal))
           ?? (its && !signal.aborted ? asking(told = await heard(agentId, its, signal), its) : null), closed)
       return answer ?? told ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },

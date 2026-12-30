@@ -38,6 +38,8 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       for (const boundary of boundaries) recoveryBoundary(transcriptPath!, boundary)
     }
     const aboutHistory = (): boolean => row.hold(session) === TRANSCRIPT_REPLACED
+    /** Whether the next reading has more to resolve than an interrupted turn, which it ends by its mark as it is installed. */
+    const owes = (): boolean => back || !!failure || !!boundaries.length || !!stopRevision || cancelledAt !== -Infinity || storeCancelled
     /** An Interrupt that names the turn it closed is matched to it, and leaves no Stop to match. */
     const stop = (interrupted?: number): void => {
       if (aboutHistory()) back = true
@@ -92,8 +94,13 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       },
     }
     const replacement = {
-      binding, handle, stop,
-      ends(next: LiveState): void { if (next.turnOpen && (next.snapshot().openedAt ?? Infinity) <= interruptedAt) next.closeTurn('hook') },
+      binding, handle, stop, owes,
+      ends(next: LiveState): void {
+        if (next.turnOpen && (next.snapshot().openedAt ?? Infinity) <= interruptedAt) { next.closeTurn('hook'); return }
+        // As in [commit]: the reading went past it.
+        interruptedAt = -Infinity
+        if (!owes() && pending.get(id) === replacement) pending.delete(id)
+      },
       returned(): void { back = true },
       storeCancel(newer: boolean): boolean { if (newer) storeCancelled = false; return storeCancelled },
       /** A turn open when its transcript was replaced, and not cancelled since: if it ended meanwhile, nobody was told. */
@@ -142,7 +149,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         // The reading went past the interrupted turn: its own record ended it, or a newer turn is its last. One it closed as
         // abandoned has no record of its end, and the next reading with no hold would open it again.
         else if (!abandoned || (next?.snapshot().openedAt ?? -Infinity) > interruptedAt) interruptedAt = -Infinity
-        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity && interruptedAt === -Infinity && !storeCancelled) pending.delete(id)
+        if (!owes() && interruptedAt === -Infinity) pending.delete(id)
         if (next) normalizers.liveParsers.set(id, next)
         else normalizers.liveParsers.delete(id)
         return true
@@ -170,7 +177,13 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
   }
   return { stage,
     retains: (session: RegisteredSession) => pending.get(session.sessionId)?.binding === JSON.stringify([session.agentId, session.sessionId, session.engine]),
-    /** A reading installed with no hold: an Interrupt that came while it read closed the parser it replaces. */
+    /** Whether a reading has to be held for what it retains. For an interrupted turn alone it is not: a Stop that comes under a
+     *  hold fits no turn, and holds the row until a Cancel (#6398). */
+    owes: (session: RegisteredSession) => {
+      const record = pending.get(session.sessionId)
+      return record?.binding === JSON.stringify([session.agentId, session.sessionId, session.engine]) && record.owes()
+    },
+    /** A reading installed with no hold ends the turn an Interrupt closed, before it or while it read. */
     settle: (session: RegisteredSession, next: LiveState) => {
       const record = pending.get(session.sessionId)
       if (record?.binding === JSON.stringify([session.agentId, session.sessionId, session.engine])) record.ends(next)

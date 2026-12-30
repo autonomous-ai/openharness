@@ -40,9 +40,10 @@ function rig(engine: RegisteredSession['engine'], over: Partial<SessionInputDeps
   const inject = vi.fn(async (_target: string, _text: string): Promise<boolean | TerminalActionResult> => true)
   const sendKey = vi.fn(async (_target: string, _key: string, _allowed?: () => boolean): Promise<boolean | TerminalActionResult> => true)
   const onError = vi.fn()
-  const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-    getSession: () => session(engine), validateRuntime: async () => true, inject, sendKey,
-    capture: async () => claudeBox(''), onError, ...over })
+  // Its engine says it took each paste a moment after, as Claude Code's prompt hook does (core/main.ts `onPromptHook`).
+  const controller: SessionInputController = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    getSession: () => session(engine), validateRuntime: async () => true, sendKey, capture: async () => claudeBox(''), onError, ...over,
+    inject: async (target, text) => { const typed = await (over.inject ?? inject)(target, text); setTimeout(() => controller.promptTaken('h1')); return typed } })
   const send = (text: string): void => {
     const receipt: MessageReceipt = Object.assign((outcome: string) => { said.push(outcome) },
       { became: (state: string) => { said.push(`became ${state}`) } })

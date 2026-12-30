@@ -44,9 +44,10 @@ export interface LocalDelivery {
    * A typed attempt the core was handed, under its own delivery id. `queuedAt`: when the core said it holds it;
    * `parked`: held behind a running turn, so given back to the hook and no longer writable.
    * `typed`: in the agent's box with its Enter waiting, so the core's to finish and never the hook's as well.
+   * `entered`: its Enter went in, and its engine has yet to say it took it: never the hook's either.
    * `hash`: of the text it types (`typedHash`), kept on the entry once it went in (`typedInto`).
    */
-  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number; typed?: boolean; hash?: string }
+  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number; typed?: boolean; entered?: boolean; hash?: string }
   tries: number
   nextTryAt: number
   at: number

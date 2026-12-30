@@ -6,6 +6,8 @@ export const QUIET_MS = 300_000
 interface Entry {
   idleSince: number | null
   lastInput: number | null
+  /** When the last write into its pane was in, whoever's: a restart waits for that (agents/swap.ts), a move to another host not. */
+  landed?: number
 }
 
 /**
@@ -28,6 +30,14 @@ export class QuietClock {
 
   noteInput(agentId: string): void {
     this.entry(agentId).lastInput = this.deps.now()
+  }
+
+  noteLanded(agentId: string): void {
+    this.entry(agentId).landed = this.deps.now()
+  }
+
+  sinceLanded(agentId: string): number {
+    return this.deps.now() - (this.entries.get(agentId)?.landed ?? -Infinity)
   }
 
   noteActivity(agentId: string, state: ActivityState): void {

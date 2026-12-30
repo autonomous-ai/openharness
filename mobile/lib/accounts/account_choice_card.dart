@@ -15,6 +15,7 @@ import '../phone/tty_controls.dart';
 import '../state/app_state.dart';
 import 'account_lines.dart';
 import 'accounts_models.dart';
+import 'now_line.dart';
 
 class AccountChoiceCard extends StatefulWidget {
   const AccountChoiceCard({
@@ -30,12 +31,6 @@ class AccountChoiceCard extends StatefulWidget {
 
   /// Moves the conversation to Codex: the page's own Change agent.
   final void Function(Agent agent) onUseCodex;
-
-  /// How tall it is with two lines of words, which the terminal's last lines stay clear of.
-  static double height(BuildContext context) =>
-      14 +
-      _buttonHeight +
-      MediaQuery.textScalerOf(context).scale(TtySize.meta) * 1.2 * 2;
 
   static const _buttonHeight = 44.0;
 
@@ -78,6 +73,27 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
     final actions = choice == null
         ? const <_Action>[]
         : _actions(choice, agent!, menu);
+    final buttons = actions.isEmpty
+        ? null
+        : Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              for (final action in actions)
+                _Button(
+                  // By what it says and at which limit: a press is never finished by another that took its place
+                  // meanwhile. The two that leave the limit are one, which does what it said at the press.
+                  key: ValueKey((
+                    action.label == kWait ? kNotNow : action.label,
+                    choice!.state.stop,
+                  )),
+                  label: action.label,
+                  isMain: action.isMain,
+                  onTap: choice.busy ? null : action.act,
+                ),
+            ],
+          );
+    final offersNow = actions.any((each) => each.label == kNow);
     return Listener(
       onPointerDown: (_) => _pressed = choice == null
           ? null
@@ -93,46 +109,61 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.35,
           ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(Tty.origin, 8, Tty.origin, 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    line,
-                    textAlign: TextAlign.center,
-                    style: tty.style(
-                      size: TtySize.meta,
-                      color: choice?.state.asks ?? false
-                          ? tty.yellow
-                          : tty.text,
-                    ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    Tty.origin,
+                    8,
+                    Tty.origin,
+                    offersNow ? 0 : 6,
                   ),
-                ),
-                if (actions.isNotEmpty)
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final action in actions)
-                        _Button(
-                          // By what it says and at which limit: a press is never finished by another that took its place
-                          // meanwhile. The two that leave the limit are one, which does what it said at the press.
-                          key: ValueKey((
-                            action.label == kWait ? kNotNow : action.label,
-                            choice!.state.stop,
-                          )),
-                          label: action.label,
-                          isMain: action.isMain,
-                          onTap: choice.busy ? null : action.act,
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          line,
+                          textAlign: TextAlign.center,
+                          style: tty.style(
+                            size: TtySize.meta,
+                            color: choice?.state.asks ?? false
+                                ? tty.yellow
+                                : tty.text,
+                          ),
                         ),
+                      ),
+                      if (!offersNow) ?buttons,
                     ],
                   ),
-              ],
-            ),
+                ),
+              ),
+              // Wherever Now can be pressed: it says what the press costs. Neither scrolls, so the one is never there
+              // without the other (#6398).
+              if (offersNow)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Tty.origin,
+                    0,
+                    Tty.origin,
+                    6,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ?buttons,
+                      NowLine(
+                        alignment: WrapAlignment.center,
+                        style: tty.style(size: TtySize.meta, color: tty.faint),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -207,11 +238,10 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.switchesAgents)
-          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+        if (choice.switchesAgents) tap(kNow, SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
-      // A command that didn't stop: it is only to be read.
+      // What a Now left behind: it is only to be read.
       AgentAccountShow.moved when state.why == null => [
         tap('Dismiss', SwitchTap.dismissLeft),
       ],

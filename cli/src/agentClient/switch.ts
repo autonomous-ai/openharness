@@ -12,7 +12,7 @@ import { hour24, localOffsetMin } from '../cable/dialClock.js'
 import { resetWhen } from '../cable/quotaStop.js'
 import { shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
-import { addressOf, EXIT, machineOf, machineOption, opened, ORPHAN, REFUSED_CODES, run, shellWord, step, target, UsageError, wantsJson, words, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
+import { addressOf, EXIT, machineOf, machineOption, opened, ORPHAN, REFUSED_CODES, run, shellWord, step, target, UsageError, VIA_MCP_ENV, wantsJson, words, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
 import { AgentClientError } from './daemon.js'
 import { shownName, type Frame } from './model.js'
 import type { NextStep } from './next.js'
@@ -21,7 +21,7 @@ export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [-
 
 Moves a Claude Code or Codex agent to another of the person's accounts on its machine: same pane, same conversation.
 With no name, you: it happens when this turn ends. Labels: harness accounts.
---now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
+--now switches another agent at once. Stops everything it runs. Unsent text is lost.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
@@ -39,6 +39,8 @@ interface Said {
   next?: NextStep[]
   /** One that waits does so for the person's answer in its terminal. */
   asks?: true
+  /** What `--now` couldn't keep, or end. */
+  left?: Left
   /** What `--now` stopped: the turn, the background commands, and those of them that ran on. */
   stopped?: { stoppedTurn: true; commands?: number; survivors?: number }
 }
@@ -160,7 +162,9 @@ export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): P
       const self = !!own && t.machineId === own.machineId && t.frame.id === own.frame.id
       // Its own turn is the one that asks: it would stop the very command that asked.
       if (self && now) return say(s, json, { agent: nameOf(t), result: 'refused', code: 'NOW_ON_SELF', line: NOW_ON_SELF })
-      const want = { label, by: o.caller ? 'agent' as const : 'tap' as const, ...(self ? { self } : {}), ...(now ? { now } : {}) }
+      // Only a person at their terminal, whom `--help` told what it stops: a script is as an agent (#6398).
+      const person = !o.caller && s.terminal && s.env[VIA_MCP_ENV] !== '1'
+      const want = { label, by: o.caller || now && !person ? 'agent' as const : 'tap' as const, ...(self ? { self } : {}), ...(now ? { now } : {}), ...(now && person ? { stopsWork: true as const } : {}) }
       return say(s, json, await asked(s, t, want, commandsFor(s, t, names[0], away)))
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -208,13 +212,22 @@ function stoppedIn({ stoppedTurn, commands, survivors }: Record<string, unknown>
   return { stoppedTurn, ...(stopped ? { commands: stopped } : {}), ...(left ? { survivors: left } : {}) }
 }
 
-async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true; now?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
+/** What a person's Now couldn't keep, or end: a command that ran on, and what waited in the agent's queue. */
+type Left = { survivors?: number; messageLost?: true; commandNotRun?: true }
+const leftIn = ({ survivors, messageLost, commandNotRun }: Record<string, unknown>): Left =>
+  ({ ...(positive(survivors) ? { survivors: positive(survivors)! } : {}), ...(messageLost === true ? { messageLost } : {}), ...(commandNotRun === true ? { commandNotRun } : {}) })
+const leftLines = ({ survivors, messageLost, commandNotRun }: Left): string[] => [
+  ...survivors ? [`${counted(survivors, 'command')} didn't stop.`] : [], ...messageLost ? ['A waiting message was lost.'] : [],
+  ...commandNotRun ? ['A waiting command was not run.'] : [],
+]
+
+async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true; now?: true; stopsWork?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
   // Its name in what is said to it as it is, on one line (`shownName`); --json and the steps keep the name as sent.
   const name = nameOf(t), called = shownName(name, t.frame.id)
   // Its machine has no agent of that id to be asked about.
   const answer: Record<string, unknown> = t.frame.location === 'cloud' ? { error: 'NO_ACCOUNTS' }
     : await t.daemon.request('accounts_switch', { agentId: t.frame.id, ...want }, ANSWER_MS)
-  const { error, state } = answer, account = labelIn(answer.account), from = labelIn(answer.from)
+  const left = leftIn(answer), { error, state } = answer, account = labelIn(answer.account), from = labelIn(answer.from)
   if (error === 'SERVICE_UNAVAILABLE') throw new AgentClientError(error, 'Harness did not answer accounts_switch in time. Try again.')
   if (error === 'INTERNAL' || error === 'SERVICE_FAILED') throw new AgentClientError(error, `Could not switch ${name}.`)
   if (error === undefined && account) {
@@ -231,7 +244,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
       case 'moving': return { ...its, result: 'switching', next, line: `${called} is still switching to ${account}. ${hear}` }
       case 'done': {
         const stopped = stoppedIn(answer)
-        if (!stopped) return { ...its, result: 'switched', line: `${called} is on ${account} now, same conversation.` }
+        if (!stopped) return { ...its, result: 'switched', left, line: [`${called} is on ${account} now, same conversation.`, ...leftLines(left)].join('\n  ') }
         const { commands, survivors } = stopped
         return { ...its, result: 'switched', stopped, line: [
           `${called}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
@@ -246,9 +259,11 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
     name, engine: engineName(t.frame.engine ?? ''), machine: t.machine, to: account, from, answer, now: s.now(), env: s.env,
     back: command('switch', accountOption(from)),
   }
-  const code = SAID_AS.get(String(error)) ?? String(error), line = isRefusal(code) ? REFUSALS[code](facts) : null
+  const code = SAID_AS.get(String(error)) ?? String(error), plain = isRefusal(code) ? REFUSALS[code](facts) : null
+  const said = plain && code === 'COMMANDS' && want.now ? `${plain} Or the person can press Now.` : plain
+  const line = said && [said, ...leftLines(left)].join(' ')
   // A Harness from before labels knows no such request, or refuses its shape and moves nothing.
-  return line ? { agent: name, result: code === 'WENT_BACK' ? 'went_back' : 'refused', from, account, code, line }
+  return line ? { agent: name, result: code === 'WENT_BACK' ? 'went_back' : 'refused', from, account, code, line, left }
     : { agent: name, result: 'refused', code: 'UNSUPPORTED', line: REFUSALS.UNSUPPORTED(facts)! }
 }
 
@@ -257,8 +272,8 @@ const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn
 /** Another machine's word is taken for a label only where it can be one. */
 export const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
 
-function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, asks, stopped }: Said): number {
-  if (json) s.out(JSON.stringify({ agent, result, from, account, asks, ...stopped, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
+function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, asks, stopped, left }: Said): number {
+  if (json) s.out(JSON.stringify({ agent, result, from, account, asks, ...stopped, ...left, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
   // A refusal's line names the harness as sent (`detail`): in text, on one line as it is.
   else if (code) s.err(shownOneLine(line))
   else s.out(line)

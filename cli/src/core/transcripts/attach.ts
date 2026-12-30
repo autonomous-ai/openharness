@@ -58,7 +58,7 @@ export interface AttachDeps {
   }
   captureTerminal: (target: string, historyLines?: number) => Promise<string | null>
   /** On to the turn hooks' pass (core/turns/turnHooks.ts), and from it to the funnel. */
-  emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true; replay?: true }) => void
+  emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true; replay?: true; at?: number }) => void
   /** Tell the usage service when an attach has folded a transcript. */
   tokenUsage: { changed(session: RegisteredSession): void }
   questionWatcher: Pick<QuestionWatcher, 'linger'>
@@ -76,6 +76,11 @@ export interface AttachDeps {
   settled?: (sessionId: string) => void
   /** When the funnel opened the turn open in the session (its `turnStartedAt`), or undefined while none is. */
   turnStarted?: (sessionId: string) => number | undefined
+  /** What the hooks still hold of that turn, from no later than [until], goes: its end that waits for a Stop, its subagents
+   *  (core/turns/turnHooks.ts). */
+  turnOver?: (sessionId: string, until: number) => void
+  /** Whether work of that turn goes on after the end that was read of it (core/turns/turnHooks.ts). */
+  turnGoesOn?: (sessionId: string) => boolean
   /** A read in this process was refused, or a turn control's boundary; the engine worker's link tells its own. Whether
    *  the row is held now is the core's (core/transcripts/ingest.ts): while it is not, a recovery is tried again at its
    *  usual second. */
@@ -85,7 +90,7 @@ export interface AttachDeps {
 export function createAttach({
   liveFor, resolve, remoteLive, terminalGone, normalizers, others, watcher, cursorDiscovery, device, runtimeProfiles, captureTerminal, emit,
   tokenUsage, questionWatcher, terminalLabel, storeOf, concurrency, relaunchMarks,
-  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnStarted, setInterpretationHold, announceSession, refused,
+  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnStarted, turnOver, turnGoesOn, setInterpretationHold, announceSession, refused,
 }: AttachDeps) {
   const { liveParsers } = normalizers
   const sideRead = createSideReads()
@@ -279,13 +284,14 @@ export function createAttach({
     const relaunch = relaunchMarks?.read(session.sessionId)
     const relaunchedAt = relaunch?.offset
     // Harness started a new engine under a turn the core follows: a restart, a retarget or a move (agents/swap.ts).
-    // Only the other engines: Claude Code and Codex end that turn at the next prompt's record. A resume follows a stop
-    // and a restore a new core, so neither follows a running turn. The old engine was gone before the mark was taken,
-    // so a transcript grown past it holds the new engine's records, and those decide the turn: one stat, before the read.
+    // A resume follows a stop and a restore a new core, so neither follows a running turn. The old engine was gone before the
+    // mark was taken, so a transcript grown past it holds the new engine's records, and those decide the turn: one stat, before
+    // the read. Not of Claude Code or Codex, whose new engine writes as it starts, and goes on in no old turn (#6398).
     // The turn is the one open now, by its start: the end below closes it, never one the new engine opened since.
-    const followed = other && relaunch?.engineStarted ? turnStarted?.(session.sessionId) : undefined
-    const replaced = followed !== undefined
-    const wroteOn = replaced && !!session.transcriptPath && (transcriptSize(session.transcriptPath) ?? 0) > relaunch!.offset
+    const followed = relaunch?.engineStarted ? turnStarted?.(session.sessionId) : undefined
+    const replaced = followed !== undefined, begun = liveParsers.get(session.sessionId)?.snapshot().openedAt
+    const goesOn = !other && replaced && !!turnGoesOn?.(session.sessionId)
+    const wroteOn = other && replaced && !!session.transcriptPath && (transcriptSize(session.transcriptPath) ?? 0) > relaunch!.offset
     const abandons = !!relaunch?.engineStarted && !wroteOn
     const remote = remoteLive?.handles(session.engine) ? remoteLive : undefined
     if (!relaunch && !reset && normalizers.hasState(session.sessionId) && (!remote || remote.current(session))) {
@@ -421,8 +427,8 @@ export function createAttach({
     }
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery
-    // position; a newly started engine's history ends at the launch boundary instead.
-    const historyEnd = () => closes ? undefined : relaunch?.engineStarted ? relaunch.offset : handover.hold?.offset ?? unreadFrom ?? relaunchedAt
+    // position; a newly started engine's history ends at the launch boundary instead, or where that tail has told more already (#6398).
+    const historyEnd = () => closes ? undefined : relaunch?.engineStarted ? Math.max(relaunch.offset, handover.hold?.offset ?? 0) : handover.hold?.offset ?? unreadFrom ?? relaunchedAt
     if (remote) {
       if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       const live = replayLive && handover.hold === null
@@ -626,9 +632,15 @@ export function createAttach({
     // new turn written after resume. Closing afterward would abandon that new turn instead.
     // The other engines' worker closed it as it folded, before it started their tail (or the pane's check did, above).
     const abandonedHistory = opened ? opened.abandoned || abandonedByCore : !closes && !historySuperseded && historyTurnOpen && relaunch?.engineStarted
+      && !((prepared?.state.handle ?? parser)!.snapshot().openedAt! > relaunch.at)
     if (abandonedHistory) {
       console.log(`[agent] ${sid(session.agentId)} left the turn open at attach as history · ${closedByCancel ? 'a Cancel ended it' : 'it began before its engine was started again'}`)
-      if (!opened) (prepared?.state.handle ?? parser)!.closeTurn('abandoned')
+      if (!opened) {
+        const left = (prepared?.state.handle ?? parser)!, { openedAt } = left.snapshot()
+        // Marked as an Interrupt marks its turn: read again as the new engine starts, with the relaunch's mark spent, it stays closed (#6398).
+        if (openedAt !== undefined) turnReplacements.stop(session, openedAt)
+        left.closeTurn('abandoned')
+      }
     }
     if (session.transcriptPath) {
       neverFoldedHistory.delete(session.sessionId)
@@ -711,11 +723,19 @@ export function createAttach({
     // in the new engine meanwhile is not that one. A recovery's ends are its replacement's. A record the new engine wrote
     // that reached agy's stream while its pane was read decides as well.
     let told = false
-    if (!session.interpretationHold && replaced) {
+    // One whose end was read may still have its subagents on the way. One of after the restart is the new engine's.
+    const reads = liveParsers.get(session.sessionId)?.snapshot(), isNew = !other && !!relaunch && begun !== undefined && begun > relaunch.at
+    if (!other && relaunch?.engineStarted && !isNew && turnStarted?.(session.sessionId) === followed) turnOver?.(session.sessionId, relaunch.at)
+    if ((!session.interpretationHold || !other && recoveryReady) && replaced) {
       if (wroteOn) console.log(`[agent] ${sid(session.agentId)} kept the turn open at attach · its new engine wrote after the restart`)
-      else if (!historySuperseded && turnStarted!(session.sessionId) === followed) {
-        console.log(`[agent] ${sid(session.agentId)} ended the turn its engine was replaced in · abandoned`)
-        emit(session.sessionId, [{ type: 'turn_ended', payload: { aborted: true } }])
+      else if (!historySuperseded && !isNew && turnStarted!(session.sessionId) === followed) {
+        // Claude Code or Codex can have ended that same turn since the core last read, just before it was stopped. Where its
+        // subagents still ran, or its lead went on after one, work was cut all the same.
+        const finished = !other && !goesOn && !historyTurnOpen && begun !== undefined && reads?.openedAt === begun && !reads.aborted
+        console.log(`[agent] ${sid(session.agentId)} ended the turn its engine was replaced in · ${finished ? 'finished' : 'abandoned'}`)
+        if (finished) emit(session.sessionId, [{ type: 'turn_ended', payload: {} }], { over: true })
+        // By the restart's time: what the new engine began since is not of that turn.
+        else emit(session.sessionId, [{ type: 'turn_ended', payload: { aborted: true } }], { at: relaunch!.at })
         told = true
       }
     }
@@ -787,7 +807,7 @@ export function createAttach({
   ): Promise<boolean> => {
     // Compaction and ordinary SessionStart also reconstruct parsers. A prior explicit closure still
     // belongs to this conversation and must survive those resets, not only native-evidence recovery.
-    if (reset && turnReplacements.retains(session) && !session.identityHold && !session.interpretationHold
+    if (reset && turnReplacements.owes(session) && !session.identityHold && !session.interpretationHold
       && paneReadIdentity(resolve(session.agentId)) === paneReadIdentity(session)) {
       if (setInterpretationHold(session.agentId, session.evidenceRevision, 'Reapplying retained turn control.', true)) {
         session = { ...resolve(session.agentId)! }

@@ -62,6 +62,8 @@ export interface InputDeps {
   byAgent: (agentId: string) => RegisteredSession | undefined
   /** Whether a terminal's keys, paste or upload are still on their way into [agentId]'s pane. */
   writesUnderWay?: (agentId: string) => boolean
+  /** Whether a message may begin in the agent's pane: none does while its engine is about to be stopped (agents/swap.ts `door`). */
+  begins?: (agentId: string) => boolean
   terminal: Pick<TerminalControl, 'captureTerminal' | 'captureSized' | 'validateTerminal' | 'terminalGone' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
   /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
   deliveries: {
@@ -139,7 +141,7 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * message may end it at any step, and is told each. `replace`: a prompt a Stop put back, which the message takes the place of
  * on an engine that can clear its box ([clearBack]).
  */
-export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
+export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped, begins }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission' | 'begins'>, left?: LeftInBox) {
   const clearBack = backClearer({ readScreen, submission, captureTerminal, keyTerminalAction })
   return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null | Promise<string | null>, going = left?.going(id), typing?: Typing, replace?: Replace): Promise<TerminalActionResult> => {
     const session = resolve(id)
@@ -156,8 +158,10 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     // a held event loop timed out, a restart still recording its new engine (TerminalBackendCoordinator
     // validateRuntime). Read before that wait, the screen was judged as it was then, and a permission
     // prompt opened meanwhile, or a new engine's first screen, took the paste and its Enter. An engine
-    // not there is refused as a lease is, which the caller asks again.
-    if (!await validateTerminal(session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    // not there is refused as a lease is, which the caller asks again; so is one about to be stopped.
+    if (!await validateTerminal(session) || begins?.(session.agentId) === false) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    // One with pictures goes in by several writes, and the pane is another engine's once a restart has named it: it waits for that.
+    if (typing?.pictures && session.awaitsEngine && !session.processIdentity) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     // Nor do words a Stop just put back in the box go for a message it stops.
     if (stopped()) return terminalActionNotStarted(STOPPED_FIRST)
     // Words an earlier message left in the box go first. Its Enter just pressed, this one is asked for again, so that the box
