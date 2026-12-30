@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea,  } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { NAME_MS, nameCue } from '../byName.js'
+import { nameCue } from '../byName.js'
 import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, wishesForWork, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
@@ -205,11 +205,13 @@ export function openAsksBack(talk: Talking): AsksBack {
     })()
   }
 
-  /** They were asked for the name a moment ago: whoever says yes again without it hears nothing more. */
-  const isAskedForIt = (turn: Answering): boolean => turn.needsName === true && turn.stands.byName !== undefined && turn.from! - (talk.before?.over ?? turn.from!) <= NAME_MS
+  /** The question whose cue was said, as it was put to them then: asked anew it has its cue again. */
+  let cued: { id: string; at: number } | undefined
+  /** They were asked for the name to this already: whoever says yes again without it hears nothing more, however late. */
+  const isAskedForIt = (turn: Answering): boolean => turn.needsName === true && !turn.isNamedLate && (turn.stands.byName !== undefined || (turn.stands.offer === undefined && cued !== undefined && turn.asked?.id === cued.id && talk.table?.at === cued.at))
   const waitsForName = (turn: Answering): Promise<void> => {
     turn.spoken = true
-    turn.code.push('the name was asked for just now: it waits, and nothing is said')
+    turn.code.push('the name was asked for already: it waits, and nothing is said')
     return talk.listenOn(true)
   }
   /** [text] stays before them, and only the cue is said behind it: it is what their yes is to. */
@@ -217,6 +219,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const was = talk.before
     await talk.finish(turn, said, { ...stands, heardBySession: true })
     if (talk.before && talk.before !== was) talk.before = { ...talk.before, ...stands, text }
+    if (talk.table && talk.table.id === stands.asks) cued = { id: talk.table.id, at: talk.table.at }
   }
   const askName = (turn: Answering, agents: string[], reads?: string[]): Promise<void> => {
     const word = isNo(yesOrNoIn(turn.heard) ?? '') ? 'no' as const : 'yes' as const

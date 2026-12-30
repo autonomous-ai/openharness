@@ -111,9 +111,9 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
+  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: silence, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
-    expect(await say(words, -26)).not.toBe('')
+    expect(await say(words, -26)).toBe('')
     expect(devices.sends).toEqual([])
   })
   it.each([['forget it', 'Yes.'], ["That's done already.", 'Yes.'], ['forget it', 'Right.'], ['xong rồi', 'Ừ.']])('"%s", and a "%s" to what is asked then closes it, and is no yes to the idea', async (words, yes) => {
@@ -134,7 +134,7 @@ describe('people beside the Pro', () => {
   it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
     await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
     await others('are you coming'); odds = undefined
-    expect(await say(words, -21)).not.toBe('')
+    await say(words, -21)
     expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
   })
   // With the agent's name it goes (byName.ts).

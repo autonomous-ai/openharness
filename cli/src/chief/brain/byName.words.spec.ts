@@ -37,7 +37,11 @@ it("Chief's own cue, heard back, is no yes, whatever of it the microphone caught
   expect(takeByName('To confirm, say yes, Shop.', 1_100, cue(1_000), reader.agents()) ?? {}).not.toHaveProperty('heard')
 })
 it.each([[600, { heard: 'Yes.' }], [8_500, { heard: 'Yes.' }], [9_500, { heard: 'Yes.', needsName: true, isLate: true }]])('the name counts for that question alone: %i ms after it', (after, taken) => {
-  expect(takeByName('Yes, Shop.', 1_000 + after, cue(1_000), reader.agents())).toEqual(taken)
+  expect(takeByName('Yes, Shop.', 1_000 + after, { ...cue(1_000), hasCue: false }, reader.agents())).toEqual(taken)
+})
+it('once it was asked for it counts however late, but for what is private', () => {
+  expect(takeByName('Yes, Shop.', 30_000, cue(1_000), reader.agents())).toEqual({ heard: 'Yes.' })
+  expect(takeByName('Yes, Shop.', 30_000, { ...cue(1_000), isToRead: true }, reader.agents())).toMatchObject({ needsName: true })
 })
 it('and behind a question with no cue in it, also where they come in early', () => {
   expect(takeByName('Yes, Shop.', 1_000, { ...cue(), hasCue: false }, reader.agents())).toEqual({ heard: 'Yes.' })

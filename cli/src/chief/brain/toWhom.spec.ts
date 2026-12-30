@@ -173,7 +173,7 @@ describe('in a talk', () => {
     for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) expect(await say(words), words).toBe('')
     odds = -1.5
     expect(await say('they sat there for a day')).toBe('')
-    odds = 3
+    odds = 5
     expect(await say('we sat there for an hour')).toBe('I see.')
   })
   it('hears a question in the other language they speak, though nothing in it says that it is for Chief', async () => {

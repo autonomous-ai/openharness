@@ -113,6 +113,10 @@ export interface Answering extends Turn {
   isNamed?: boolean
   /** Others are about: a yes or a no counts with the agent's name (byName.ts). */
   isAmong?: true
+  /** Others are about, and these words call neither Chief nor an agent, nor answer what it asked. */
+  isUncalled?: boolean
+  /** Others are about, nobody was named, and the judge is not sure that this is to Chief: nothing is asked back, nor is it said that nothing went. */
+  isVague?: boolean
   /** They said it with the name. */
   isByName?: true
   /** They did, and too long after the question: they are asked for it again, and never met with silence. */

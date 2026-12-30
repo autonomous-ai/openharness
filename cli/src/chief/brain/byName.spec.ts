@@ -134,10 +134,9 @@ describe('where others are about', () => {
     await say('Yes, Shop.', 1_500)
     expect(sent()).toEqual(['Print it now'])
   })
-  it('after 8 s of nothing the name is asked for again', async () => {
+  it('once it was asked for, the name goes at once, however late', async () => {
     await ask('The poster is ready. Print it?'); await say('Yes.')
-    expect([await say('Yes, Shop.', 12_000), sent()]).toEqual([CUE, []])
-    await say('Yes, Shop.')
+    await say('Yes, Shop.', 12_000)
     expect(sent()).toEqual(['Print it now'])
   })
   it.each([['Not yet.', 'No, Shop.'], ['Nope.', 'Tell Shop no.']])('"%s" goes as the no that it is, with the name', async (bare, named) => {
