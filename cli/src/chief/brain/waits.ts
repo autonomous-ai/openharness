@@ -5,7 +5,7 @@
  */
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
-import { isOpen } from './check.js'
+import { isIdea, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import { isBare, isYesOrNo, optionOf } from './heard.js'
@@ -166,6 +166,8 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     async stillWaits(id, ms) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return false
+      // Nobody waits for an idea of Chief's own: what was written to its agent, or by it, answers nothing.
+      if (isIdea(d)) return true
       const sides = [d.agent, ...(d.also ?? []).map((a) => a.agent)]
       let timer: NodeJS.Timeout | undefined
       const late = new Promise<void>((done) => { timer = setTimeout(done, ms) })

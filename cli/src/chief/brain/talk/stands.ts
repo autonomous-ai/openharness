@@ -5,7 +5,7 @@ import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
 import { usualTongue } from '../heard.js'
-import { BUSY_MS } from '../opening.js'
+import { BUSY_MS, type Raised } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { isUntold } from '../speech.js'
 import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
@@ -33,6 +33,8 @@ export interface StandsOn {
   ideaRows(): Waits[]
   /** The idea that may come by itself now: once nothing else waits, one in a talk, and none that they were told of already. */
   nextIdea(): Decision | undefined
+  /** When they were told of a piece of news or an idea; not where they put an idea off since, and it has come back. */
+  toldOf(id: string): Raised | undefined
   recent(): Before | undefined
 }
 
@@ -128,10 +130,12 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return undefined
   }
+  /** When they were told of it; not where they put an idea off since, and it has come back. */
+  const toldOf = (id: string): Raised | undefined => { const was = talk.begun.raised.get(id), d = talk.decisions.get(id); return was && d && isIdea(d) && d.brought === 'them' && was.at < Date.parse(d.w ?? '') ? undefined : was }
   /** The idea that may come by itself now: once nothing else waits, one in a talk, and none that they were told of already. */
-  const nextIdea = (): Decision | undefined => (talk.talking?.hadIdea || talk.waits().length || talk.begun.until > talk.now() ? undefined : talk.decisions.open().find((d) => isIdea(d) && !talk.begun.raised.has(d.id)))
+  const nextIdea = (): Decision | undefined => (talk.talking?.hadIdea || talk.waits().length || talk.begun.until > talk.now() ? undefined : talk.decisions.open().find((d) => isIdea(d) && !toldOf(d.id)))
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, recent }
+  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, toldOf, recent }
 }

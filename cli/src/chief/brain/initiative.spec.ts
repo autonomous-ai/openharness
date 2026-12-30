@@ -5,9 +5,11 @@ import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { asksForIdea, givesTo, saysOfIdea } from './initiative.js'
+import type { Asking } from './look.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
+import { openWaits } from './waits.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>
@@ -179,6 +181,38 @@ describe('Chief brings it itself', () => {
     expect(devices.clips).toHaveLength(n + 1)
     expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
   })
+  it('where they put it off it comes back by itself, as others do', async () => {
+    const d = idea(); await pass(2 * MINUTE)
+    await say('Yes?'); await put(d)
+    await say('Later.'); talk.line({ over: 'silence' })
+    const n = devices.clips.length
+    await pass(HOUR)
+    expect(devices.clips).toHaveLength(n)
+    await pass(2 * HOUR)
+    expect(devices.clips).toHaveLength(n + 1)
+    expect(last()).toMatch(/idea|came to me/)
+  })
+  it('"not now" to being asked for a minute has it once more, an hour later, and not between', async () => {
+    idea(); await pass(2 * MINUTE)
+    expect(await say('Not now.')).not.toBe('')
+    talk.line({ over: 'silence' })
+    const n = devices.clips.length
+    await pass(40 * MINUTE)
+    expect(devices.clips).toHaveLength(n)
+    await pass(30 * MINUTE)
+    expect(last()).toMatch(/idea|came to me/)
+    talk.line({ over: 'silence' })
+    await pass(8 * HOUR)
+    expect(devices.clips).toHaveLength(n + 1)
+  })
+  it('never while something waits that nobody has answered, however long that rests', async () => {
+    asks('Docs', 'Page order', 'Topics on the page?'); idea()
+    await pass(2 * MINUTE)
+    expect(last()).toMatch(/page order/i)
+    talk.line({ over: 'silence' })
+    await pass(50 * MINUTE)
+    expect(devices.clips.map(({ text }) => text).join()).not.toMatch(/idea|came to me|reminders/i)
+  })
   it('after what an agent waits for, which is counted without it, and at most one in a talk', async () => {
     const other = asks('Docs', 'Page order', 'Topics or dates on the page? Topics?')
     idea(); idea({ topic: 'Night light', agent: of('Shop').id, spoken: 'The night light burns all day. Shall I have Shop turn it off at seven?' })
@@ -220,6 +254,20 @@ describe('what the model is told of it', () => {
     await say('how many cups are left')
     expect(asked.at(-1)).toContain('They want none of it: "No, we have that already." Do not bring it up again.')
   })
+})
+
+it('is never held against what was said to its agent since, as a question is before it is put', async () => {
+  const weighed: string[] = [], over = new AbortController()
+  const waits = openWaits({ reader, decisions, ask: new Proxy({ by: 'none' } as Asking, { get: (_, name) => (name === 'by' ? 'none' : async (text: string) => { weighed.push(text); throw new Error('no model here') }) }), nameOf: (agent) => agent.name, isLooking: () => false, trace, log: () => {}, now: Date.now, timed: false, signal: over.signal })
+  const d = idea(), other = asks('Timer', 'Lamp colour', 'Make the lamp red?')
+  reader.write(of('Timer'), 'person', 'the blue one is nicer, I think'); await pass(50)
+  expect(await waits.stillWaits(d.id, 1_000)).toBe(true)
+  expect(weighed).toEqual([])
+  const still = waits.stillWaits(other.id, 1_000); await pass(1_100); await still
+  expect(weighed).toHaveLength(1)
+  decisions.close(d.id, 'moved_on')
+  expect(await waits.stillWaits(d.id, 1_000)).toBe(false)
+  over.abort(); await waits.close()
 })
 
 describe('they ask for one', () => {

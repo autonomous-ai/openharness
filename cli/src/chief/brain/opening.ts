@@ -83,12 +83,16 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
   /** It is no decision, but what came of an order of theirs. */
   isNews?: (id: string) => boolean
+  /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
+  isIdea?: (id: string) => boolean
+  /** What became of a piece of news, or an idea, that was told already. */
+  toldOf?: (id: string) => Raised | undefined
   /** It is what somebody new hears first of all: others are not waited for. */
   isFirst?: (id: string) => boolean
   around: () => Around
@@ -120,7 +124,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isFirst = (
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => {
     if (isNews(id)) {
-      const told = begun().raised.get(id)
+      const told = toldOf(id)
+      if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + GATHER_MS
     }
