@@ -191,7 +191,7 @@ export interface Words extends Stands { text: string; answers?: string; /** It a
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, which, things, again, leaves }: Stands = {}): boolean => [offer, crowd, which, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -375,6 +375,9 @@ export interface Turns {
   isHushed(turn: Answering): boolean
   /** Others work here too, also where none of them speaks now: no word sends anything, and a tap is the yes (tap.spec.ts). */
   isPlace(): boolean
+  /** A new Pro or a place where others may hear. The tap rule itself is unchanged. */
+  mayBeHeard(): boolean
+  covered(d: Decision): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>

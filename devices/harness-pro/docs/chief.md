@@ -236,6 +236,8 @@ biggest feature"). `brain/opening.ts`:
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
+  The report replaces that plan on the screen. Tapping its row asks what to tell the agent. It stays until
+  an order reaches the agent, the person leaves it alone or that agent confirms it undid the act.
   A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
@@ -333,6 +335,28 @@ terminal to see.
 - LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
   names over them run on to the edge of the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
+
+### Private rows
+
+During a Pro's first seven days here, and where others may hear, Chief covers private topics in DECISIONS. The look that
+opens a question marks it as private when it mentions a person, a customer or deal, money, health, a password or an address,
+or when it is unsure. Chief also checks for sums. The mark alone never enters training. A question is announced by agent.
+The person's own words can still be read back for confirmation.
+
+The devices process gives Chief the awake Pros' digests with the pro and quiet state. For a covered row Chief sends the
+topic and a short cover to the devices process. Only the cover goes in the list on each Pro. A tap sends the true topic on
+that Pro alone, under the usual 48-byte limit, for at most a minute or until the talk ends. The person can ask to hear the
+question by name or say “read it to me” after a tap. The list is covered again even when another Pro takes over.
+
+### Proposal for the Pro
+
+A future Pro could show the complete question in a detail view. On a tap of a covered row it would receive
+`chief.detail {id, text}` for that row alone, with the full spoken question as text. Its list would still show the cover.
+The view would use the row id to discard a late detail for a row that has gone or a different row they tapped since.
+
+The Pro would clear the detail when the person leaves it, the talk ends, the desk locks, the connection changes or a
+minute passes. A new tap would require a new detail. The question would be held only in memory, and its text would go
+only to the Pro that asked for it. Older firmware uses the temporary topic in the list.
 
 ## On the cable
 
@@ -709,6 +733,13 @@ Chief to devices:
   are no other thing. A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
+- **An offer is Chief's own only** (`brain/ownOffer.ts`). As Chief asks, code keeps the offer: the agent by its id and the very words that go. A yes, a
+  "do that" or a tap takes that and nothing else, and what was just said aloud is no order by itself: a yes with nothing kept sends nothing. A question
+  that the model wrote is kept only once it was held against the last messages of the agents. What an agent asked ("Docs asks: shall I tell Shop to
+  delete the old branch?") is no offer, however Chief words it. A yes to it is the answer to that agent, read back with its name first: "Tell Docs
+  yes: tell Shop to delete the old branch?" Where an agent wrote much the same and asked nothing, or two questions stood side by side, code reads the
+  offer back before it goes, and what cannot be taken back goes to no other than who wrote it. An agent that is gone by then gets nothing, and neither does
+  another of its name. A tap is a yes to what was read back last: once Chief has said something else it is none.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.
@@ -1048,6 +1079,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `pace.json`: how long each of the model's last calls took, 200 of a kind, and whether it is slow; no word of any | once a minute at most, and as it begins or ends | under 150 KB | replaced; calls after a day |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
+| `pro-ages.json`: first sight of each Pro here, by digest and time in milliseconds | when first seen, without words or a raw address | 64 entries at most | local to this computer, removed by `harness chief forget` |
 | `own-model.json`: the person's own model of each mind, its address, name and key, and which computer set it last ([Your own model](#your-own-model)) | as they set it, at any computer of theirs | under 2 KB | until they set it again; it stays through forget |
 | `own-model-state.json`: how each mind's own model did at its last call on this computer, `down` or `key` ([Your own model](#your-own-model)) | as that changes, and emptied as Chief starts | under 100 bytes | replaced |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |

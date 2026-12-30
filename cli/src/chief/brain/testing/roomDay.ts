@@ -210,7 +210,7 @@ async function day(seed: number, tongue: Tongue, of: keyof typeof TALKS, isAlone
     if (roll() < 0.5) {
       // Half of what is asked can be taken back.
       const n = ++things, its_ = WAITS[tongue][of === 'fifth' ? 1 : 0][n % 2 === 1 ? 0 : 1], named = (one_: string): string => one_.replace('{n}', String(n)), spoken = named(its_.says)
-      const row = decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', spoken).n, question: spoken, options: [...its_.options], facts: [], spoken, pick: 0, why: 'It is ready.', yes: 0, no: 1, topic: named(its_.topic) })
+      const row = decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', spoken).n, question: spoken, options: [...its_.options], facts: [], spoken, pick: 0, why: 'It is ready.', yes: 0, no: 1, isPrivate: false, topic: named(its_.topic) })
       begin({ touch: 'next', decision: row.id })
       await settled()
     } else {

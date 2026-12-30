@@ -40,7 +40,7 @@ const CHAT = ['they moved the desk over there', 'she is back on Thursday']
 const over = (ms = 0, how: 'silence' | 'end' = 'end'): void => { talk.line({ over: how }); clock += ms }
 const tap = (): void => talk.line({ touch: 'talk' })
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -291,7 +291,7 @@ describe('what Chief says between the read-back and the tap', () => {
     talk.changed()
     for (let n = 0; n < 50 && devices.clips.length === from; n++) { clock += 100; await vi.advanceTimersByTimeAsync(100) }
     vi.useRealTimers()
-    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop's question needs you/)])
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringMatching(/^Shop /)])
     clock += 1_000; tap()
     for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
     expect(sent()).toEqual([])
