@@ -246,8 +246,8 @@ describe('"That is not sent yet" is said of what they wanted sent, and of nothin
   })
   it('what is for an agent, or an answer to its question, is still told as not sent', async () => {
     mind = () => '<say>[calm] The painters come at nine.</say>'
-    expect(await say('tell Shelf to paint it white')).toMatch(/Shelf|not sent yet/)
-    expect(devices.sends.length === 1 || devices.clips.at(-1)!.text.includes('not sent yet')).toBe(true)
+    expect(await say('tell Shelf to paint it white')).toMatch(/Shelf|didn't send/)
+    expect(devices.sends.length === 1 || devices.clips.at(-1)!.text.includes("didn't send")).toBe(true)
   })
   it('an answer that was heard already is whole: a promise after it is left out, and nothing is said of sending', async () => {
     talk.line({ over: 'silence' })
@@ -256,6 +256,6 @@ describe('"That is not sent yet" is said of what they wanted sent, and of nothin
     mind = () => '<say>[calm] The gate is stuck, and the painters come at nine. I have told Van.</say>'
     const said = await say('how is it going with the gate')
     expect(said).toContain('painters')
-    expect(said).not.toMatch(/not sent yet|once more/)
+    expect(said).not.toMatch(/didn't send|say the whole/)
   })
 })

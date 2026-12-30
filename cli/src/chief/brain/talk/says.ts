@@ -115,7 +115,7 @@ export function openSays(talk: Talking): Says {
     if (hush !== undefined) turn!.isHushTold = true
     if (hush !== undefined && words.quiet === undefined) words = { text: hushSaid(hush, talk.now(), talk.tongue), answers: words.answers, from: words.from, ends: true, quiet: talk.iso(hush) }
     else if (talk.isQuiet() && !words.isLookedAt && tellsPrivate(ofWhat(words.text, laid && talk.decisions.get(laid.id)), turn, words)) {
-      words = { text: notAloud(talk.tongue), answers: words.answers, from: words.from }
+      words = { text: keepsPrivate(turn), answers: words.answers, from: words.from }
       // It is before them, and they did not hear it: as after a line that broke.
       if (laid) talk.table = laid = { ...laid, broke: true }
     }
@@ -213,7 +213,7 @@ export function openSays(talk: Talking): Says {
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => ({
     t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }),
-    ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, held, asks, id, text: words, decision }) => ({ agent, ok, ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }) })) }),
+    ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, unknown, held, asks, id, text: words, decision }) => ({ agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }) })) }),
   })
 
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
@@ -260,6 +260,8 @@ export function openSays(talk: Talking): Says {
   }
   /** What waits stands on the Pro by its name: "Phone prices" is not for the screen alone, but a sum is, and "Salary of Anna". */
   const openly = (text: string): string[] => hasNumber(text) ? [] : talk.decisions.all().map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
+  /** Said in place of what is not for aloud. An order of theirs that was to be read back first went nowhere, and they hear that too. */
+  const keepsPrivate = (turn: Answering | undefined, isBack = false): string => [notAloud(talk.tongue), turn && !turn.sent.length && (turn.acting || isBack) ? SAID.unsaid[talk.tongue] : ''].filter(Boolean).join(' ')
   /** What a number in it is of may stand in what was left out: "The invoice is open. Send them 900?" */
   const ofWhat = (text: string, d?: Decision): string => (d && hasNumber(text) ? `${text} ${d.topic ?? ''} ${d.spoken}` : text)
   const tellsPrivate = (text: string, turn: Answering | undefined, { second, offer, crowd, which }: Stands): boolean => isPrivate(text, [...talk.reader.agents().map(({ name }) => name), ...openly(text)], turn && (second ?? offer ?? crowd ?? which) !== undefined ? `${turn.earlier ?? ''} ${turn.whole ?? turn.heard}` : '')
@@ -357,7 +359,7 @@ export function openSays(talk: Talking): Says {
       const forTap = talk.tap?.before.step === turn.step ? talk.tap.before : undefined
       if (tellsPrivate(ofWhat(became ? text.replace(became, '') : text, up), turn, { ...forTap, ...stands, offer: stands.offer ?? kept.offer ?? forTap?.offer })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
-        text = notAloud(talk.tongue)
+        text = keepsPrivate(turn, forTap !== undefined)
         // They never heard what a tap would send.
         talk.tap = talk.tapped = undefined
         stands = {}
@@ -448,7 +450,7 @@ export function openSays(talk: Talking): Says {
     const all = missed(turn)
     for (const [i, one] of all.entries()) {
       const id = one.decision ?? `lost:${turn.id}:${i}`, was = talk.begun.raised.get(id)
-      talk.loses(id, one, turn.since)
+      talk.loses(id, one, turn.since, turn.hush !== undefined)
       // They were asked it a moment ago, and took it for answered: it rests no longer.
       if (was) talk.begun.raised.set(id, { ...was, due: talk.now() })
     }

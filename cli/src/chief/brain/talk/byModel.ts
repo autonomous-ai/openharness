@@ -452,7 +452,7 @@ export function openByModel(talk: Talking): ByModel {
           if (!reply.text && await talk.askOwed(turn)) return
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
-          reply.text ||= (acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? SAID.unsent : SAID.cannot)[talk.tongue]
+          reply.text ||= acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID.cannot[talk.tongue]
         }
       }
     }

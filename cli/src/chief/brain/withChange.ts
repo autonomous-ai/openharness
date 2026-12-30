@@ -27,6 +27,8 @@ function swapped(was: string, limit: string): string | undefined {
   let shared = Math.min(mine.length - 1, at)
   while (shared > 0 && mine.slice(0, shared).map(plain).join(' ') !== said.slice(at - shared, at).join(' ')) shared--
   const put = mine.slice(shared), first = plain(put[0]!)
+  // "Five seconds, not two", of "within two seconds": the seconds stand there already.
+  while (put.length > its.length && plain(put.at(-1)!) === said[end + put.length - its.length - 1]) put.pop()
   if (SMALL.test(first) && first !== said[at]) return undefined
   // In the middle it has to be the like of it: "the green" for "the blue", and no "the green one" before "poster".
   if (end < words.length && put.length !== its.length) return undefined
@@ -48,7 +50,9 @@ function behindAct(was: string, own: string): string | undefined {
   const words = own.replace(/^(?:chỉ|just|only) (?=\S+ )/iu, '').split(/\s+/)
   return words.length > 1 && plain(words[0]!) === plain(was).split(' ')[0] ? words.slice(PRONOUN.test(plain(words[1]!)) ? 2 : 1).join(' ') : undefined
 }
-const bareOf = (limit: string): string => limit.replace(LED, '').replace(MEANT, '').replace(INSTEAD, '')
+/** "Under five seconds is fine" wants under five seconds. */
+const IS_FINE = /[\s,]+(?:(?:is|are|will be|would be) (?:fine|enough|ok|okay|good|plenty)|(?:là|thì) (?:được|ổn|đủ|tốt)(?: rồi)?)$/iu
+const bareOf = (limit: string): string => limit.replace(LED, '').replace(MEANT, '').replace(/[\s,]+(?:nhé|nha|ạ)$/iu, '').replace(INSTEAD, '').replace(IS_FINE, '')
 /** What they say changes a part of [was], and is no limit to it: "send it to forty instead", "I mean the February photos", "at five" to "at noon".
  *  Undefined where it does not. [isSure]: by what they say, and not only where there is a place for it. */
 function changes(was: string, limit: string): { what: string; isSure: boolean } | undefined {
@@ -66,7 +70,10 @@ function changes(was: string, limit: string): { what: string; isSure: boolean } 
   const its = said.split(' ').filter((word) => !ARTICLE.test(word)), fresh = its.filter((word) => !has.includes(word) && !STANDS_FOR.test(word) && !SMALL.test(word))
   if (WHOM.test(its[0]!) && has.includes(its[0]!) && (fresh.length || behind !== undefined)) return sure
   if (JOINS.test(said) || (/^(?:chỉ|only|just) /iu.test(own) && fresh.every((word) => word === 'thôi'))) return undefined
-  if (fresh.length && fresh.every((word) => A_NUMBER.test(word)) && has.some((word) => A_NUMBER.test(word))) return sure
+  const many = fresh.filter((word) => !HOW_MUCH.test(word) && word !== 'thôi')
+  // "Tháng tư với tháng năm thôi" is a part of the months, and no other number of them.
+  const isPart = fresh.includes('thôi') && its.some((word) => word === 'tháng' || JOINS.test(word) || /^(?:với|từ|đến)$/u.test(word))
+  if (!isPart && many.length && many.every((word) => A_NUMBER.test(word)) && has.some((word) => A_NUMBER.test(word))) return { what: what.replace(/ thôi$/iu, ''), isSure: true }
   // "Three price lists", of "two price lists at three".
   if (A_NUMBER.test(its[0]!) && its.length > 1 && !had.includes(its.join(' ')) && its.slice(1).every((word) => has.includes(word)) && has.some((word, at) => A_NUMBER.test(word) && has[at + 1] === its[1])) return sure
   // "Delete the videos", to "delete the photos": the two would both be done.
@@ -77,6 +84,7 @@ function changes(was: string, limit: string): { what: string; isSure: boolean } 
   return behind !== undefined && !fresh.length ? sure : undefined
 }
 const once = <T>(all: T[]): T | undefined => (all.length === 1 ? all[0] : undefined)
+const HOW_MUCH = /^(?:within|under|over|below|above|trong|dưới|trên)$/u
 /** [what] in the place of what it changes in [was], where there is just one such place. */
 function inPlace(was: string, what: string): string | undefined {
   const words = was.split(/\s+/), had = words.map(plain), mine = what.split(/\s+/), said = mine.map(plain), spoken = said.join(' ')
@@ -101,6 +109,13 @@ function inPlace(was: string, what: string): string | undefined {
     let to_ = at + 1
     while (A_NUMBER.test(had[to_] ?? '')) to_++
     return put(at, to_, mine.slice(isWhom ? 1 : 0))
+  }
+  // "Under five seconds", for "within two seconds", and for "trong vòng hai giây".
+  if (HOW_MUCH.test(said[0]!)) {
+    const at = once(had.flatMap((word, at) => (HOW_MUCH.test(word) && [1, 2].some((n) => A_NUMBER.test(had[at + n] ?? '')) ? [at] : [])))
+    if (at === undefined) return undefined
+    const n = A_NUMBER.test(had[at + 1]!) ? 1 : 2, rest = inPlace(put(at, at + n, [words[at]!]), mine.slice(1).filter((_, n_) => n_ > 0 || said[1] !== 'vòng').join(' '))
+    return rest?.split(/\s+/).map((word, n_) => (n_ === at ? said[1] === 'vòng' ? `${mine[0]!} ${mine[1]!}` : mine[0]! : word)).join(' ')
   }
   // "Three stores", for "the two stores": how many, and the thing stays as it was called.
   const thing = said.filter((word) => !SMALL.test(word) && !ARTICLE.test(word)), many = thing.findIndex((word) => !A_NUMBER.test(word))
@@ -151,4 +166,9 @@ export function withChange(was: string, limit: string): string | undefined {
   while (same < words.length && plain(words[same]!) === had[same]) same++
   const more = words.slice(same)
   return `${was}, ${behind !== undefined && more.length > 1 && (SMALL.test(plain(more[0]!)) || PART.test(plain(more[0]!))) && !ADDS.test(plain(more[0]!)) && (same > 0 || PRONOUN.test(plain(bare.split(/\s+/)[1]!))) ? more.join(' ') : limit}`
+}
+/** The same for an idea of Chief's own: its order as it is now, and what stands beside it. Undefined: what it has become is not clear. */
+export function ideaWith(order: string, limit: string | undefined): { order: string; beside?: string } | undefined {
+  const was = order.replace(/[.!…]+$/u, ''), now = limit === undefined ? was : withChange(was, limit)
+  return now === undefined ? undefined : now === was ? { order } : now.startsWith(`${was}, `) || now.startsWith(`${was} `) ? { order, beside: limit } : { order: `${now}.` }
 }

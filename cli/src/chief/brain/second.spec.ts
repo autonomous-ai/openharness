@@ -344,7 +344,7 @@ describe('what has gone when all of it is said', () => {
   })
   it('its contrary is not put behind a limit', async () => {
     await ask('Publish the guide?'); await say('Yes, but without the video.')
-    expect(await say('No, with the video.')).toBe("I won't send that to Docs. What should I say instead?")
+    expect(await say('No, with the video.')).toBe("Nothing sent. What should I say instead?")
     expect(await played(['Yes.'])).toEqual([])
   })
   it('letting go of it on its screen never picks what deletes', async () => {
@@ -593,7 +593,7 @@ describe('a yes sends only what the question itself said', () => {
   })
   it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
     await say('Docs could wait with the pictures')
-    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("I won't send that to Docs. What should I say instead?")
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("Nothing sent. What should I say instead?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })

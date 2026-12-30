@@ -175,7 +175,7 @@ describe('in a place with people a tap is the yes', () => {
   })
   it.each([['Docs needs the winter prices by Monday.', 'Docs needs the winter prices by Monday'], ['It would be nice if Docs had the hours as well.', 'It would be nice if Docs had the hours as well'], ['That line under the picture is crooked.', 'That line under the picture is crooked'], ['That button in Docs is too small.', 'That button in Docs is too small'], ['Bìa sách chói quá.', 'Bìa sách chói quá']])('what the model offers to tell of "%s": a yes only has it read back, and the tap sends it, once', async (words, own) => {
     await people(); tap()
-    const isVi = words.startsWith('Bìa'), offer = isVi ? `Bảo Docs ${own} nhé?` : `Should I tell Docs: ${own}?`
+    const isVi = words.startsWith('Bìa'), offer = isVi ? `Bảo Docs ${own} nhé?` : `Should I tell Docs, ‘${own}’?`
     reply = `<offer to="Docs">${own}</offer>`
     const heard = await say(words)
     expect([heard.toLowerCase(), sent()]).toEqual([offer.toLowerCase(), []])
@@ -190,7 +190,7 @@ describe('in a place with people a tap is the yes', () => {
   it('what the model offers and cannot be taken back takes a tap and a yes there', async () => {
     await people(); tap()
     reply = '<offer to="Docs">Delete the old branch.</offer>'
-    expect(await say('what could be better')).toBe('Should I ask Docs to delete the old branch?')
+    expect(await say('what could be better')).toBe('Should I tell Docs to delete the old branch?')
     reply = 'I see.'
     expect([await say('Yes.'), sent()]).toEqual(['Should I ask Docs to delete the old branch? Tap me and say yes.', []])
     ends(1_500); tap()
@@ -500,7 +500,7 @@ describe('what is no such place', () => {
 describe('what is not for aloud, where it is quiet and others are about', () => {
   beforeEach(async () => { talk.line({ pro: true, quiet: true }); await people(); tap() })
   it.each([
-    ['The page still has the old price.', 'Should I tell Docs: the page still has the old price?', 'Yes.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ.'],
+    ['The page still has the old price.', 'Should I tell Docs, ‘the page still has the old price’?', 'Yes.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ.'],
   ])('is read back for their tap where they said it themselves a moment ago: "%s"', async (words, asks, yes) => {
     reply = `<say></say><offer to="Docs">${words}</offer>`
     expect(await say(words)).toBe(asks)
@@ -516,7 +516,7 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
   })
   it('and what they did not say is not: it stays on the screen, and no tap sends it', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Yes.')).toBe('Not out loud now. Open Docs to read it.')
+    expect(await say('Yes.')).toBe("I'll keep that private while I'm quiet. Nothing sent.")
     ends(1_500); tap(); await say('she is back on Thursday')
     expect(devices.sends).toEqual([])
   })
