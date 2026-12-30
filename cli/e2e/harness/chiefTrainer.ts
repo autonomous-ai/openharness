@@ -6,6 +6,7 @@
  *     GET  state   {"ready", "learning"}, and after a night when it was, what it learned from, and how often it had their call
  *     PUT  calls   {"zone", "calls"}: 202, and it learns
  *     POST pick    {"asked"}, the question once for each order of its options: {"letters", "alone"}; 409 where no model is used
+ *     DELETE forget   all that was learned of them is gone, and what it learns from now
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { gunzipSync } from 'node:zlib'
@@ -33,6 +34,8 @@ export class ChiefTrainer {
   /** Each night that began, with what was sent for it. */
   readonly nights: Array<{ at: number; zone: string; calls: Call[] }> = []
   readonly asked: Asked[] = []
+  /** How often it was told to forget them. */
+  forgotten = 0
   private isLearning = false
   private night?: NodeJS.Timeout
   private last?: Record<string, unknown>
@@ -53,6 +56,13 @@ export class ChiefTrainer {
     if (this.status) return say(this.status, { error: 'not now' })
     const as = `${req.method} ${what}`, body: unknown = parts.length ? JSON.parse(gunzipSync(Buffer.concat(parts)).toString('utf8')) : undefined
     if (as === 'GET state') return say(200, this.state())
+    if (as === 'DELETE forget') {
+      clearTimeout(this.night)
+      this.forgotten++
+      this.isReady = this.isLearning = false
+      this.last = this.numbers = this.of = undefined
+      return say(200, this.state())
+    }
     if (as === 'PUT calls') {
       const { zone, calls } = body as { zone: string; calls: Call[] }
       // What cannot be learned from is no call: a question, options, and which of them it was.

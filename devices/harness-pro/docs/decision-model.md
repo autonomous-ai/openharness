@@ -128,15 +128,18 @@ whose model it is comes from the sign-in alone.
 
 | | |
 |---|---|
-| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
-| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","calls":[…]}`: every line of their decisions, whole each time, 10 MB at most and 3 MB packed, only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
-| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…],"alone":0.66}`, for each order how likely each letter is, as logs, and the bar's `sure` or null. 409 where no model of theirs is in use. |
+| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
+| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","calls":[…]}`: every line of their decisions, whole each time, 10 MB at most and 3 MB packed, of which the newest 4,000 decisions count, only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
+| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…],"alone":0.66}`, for each order how likely each letter is, as logs, and the bar's `sure` or null. 26 orders of 20,000 letters at most. 409 where no model of theirs is in use. |
+| `DELETE /api/chief/decide/forget` | nothing. All that was learned of them is gone, from every server that was there within a day. 503 where one of them did not say so: Chief asks again until it is done. |
 
-Where their GPU server is away it is 503, and the pick by past calls stands. An account may ask 600, 12 and 1,200 times an hour.
+Where their GPU server is away it is 503, and the pick by past calls stands. An account may ask 600, 12, 1,200 and 12 times an hour, and have 4, 1, 8 and 1 on
+their way at once. A pod passes four people's calls on at once: whoever comes then hears 503 and tries again after ten minutes. All of it is counted before a
+body is read.
 
 **How a GPU server gets its work** (`training/serve.py`, `backend/src/lib/decideServer.ts`). It has no address and no open port. It asks the Harness server,
 in four requests that wait there for up to 25 seconds, and says each time for how many more people it has room. Each request is signed with a key that was
-made on that server and never leaves it, holds for a minute and counts once. The Harness server has the public halves, in `CHIEF_DECIDE_SERVERS`. A person
+made on that server and never leaves it, holds for a minute and counts once. Work goes to one of the four, and the others wait on for what comes next. The Harness server has the public halves, in `CHIEF_DECIDE_SERVERS`. A person
 is 32 letters of a digest of their account there, so the server cannot tell who anybody is.
 
 **Which one a person is on.** The one with the most room as their first calls came (`User.decideServer`). It stays theirs. Is it away for less than a day,
@@ -144,15 +147,16 @@ its people have the pick by past calls until it is back. Is it gone for longer, 
 Chief sends all calls again, and another server learns them. Nothing has to be moved, as all it learns from is on their own computers.
 
 **More GPUs, for more people.** One card more in a machine that serves already: `systemctl restart chief-decide` there, and that is all. The first card
-answers, and each of the others learns for one person at a time. One machine more:
+answers, and each of the others learns for one person at a time: first who never had a night, then whose last one is longest ago. One machine more:
 
-1. On it, `training/setup.sh`, then `training/service.sh gpu-2`. That makes its key, has it run from now on and after each start, and prints one line.
+1. On it, as root, `training/setup.sh`, then `training/service.sh gpu-2`. That makes its key, has it run from now on and after each start, and prints one line.
 2. That line goes behind the others in `CHIEF_DECIDE_SERVERS`, and the backend is released. New people go to it, as it has the most room.
 
 Each card that learns is counted for 100 people. `chief_decide_room` falls to 0 on every server before anybody is refused.
 
 Their decisions are gone from there as the learning ends; what stays is the adapter and numbers. Chief keeps nothing of its own about it: what the server
-says is where it stands. Where a person set Think to a model of their own ([chief.md](chief.md#your-own-model)), nothing of theirs goes to a GPU server of
+says is where it stands. So it also sees whether what was learned is from before they had everything forgotten ([chief.md](chief.md#forgetting)), and has it
+forgotten there first. Where a person set Think to a model of their own ([chief.md](chief.md#your-own-model)), nothing of theirs goes to a GPU server of
 ours: they have the pick by past calls, made by their own model.
 
 ## On the cable, and between the processes
@@ -179,28 +183,32 @@ ours: they have the pick by past calls, made by their own model.
 | `decisions.jsonl`: with those that were read out of old sessions, `imported`, 1,000 at most | once | 1.5 KB each | with the rest of it |
 | `past.json`: how far back each computer is read, and how many answers were | as it goes | 1 KB | kept: it says that it is done |
 | in the backend's database, `User.decideServer`: the name of the GPU server that has their model | as it takes their first calls | 10 bytes | with the account; replaced where that server is gone |
-| in the backend's Redis: when each GPU server was last heard of and its room; the words that a signature used | each time it asks for work, every 25 s | 60 bytes | after a day; after two minutes |
-| on their GPU server, `people/<digest of their account>/`: the calls while it learns; the adapter, `runs.jsonl` | each night | 5 MB; 160 MB | the calls as the learning ends; an older adapter with the next; all of it with the account, or after 60 days in which their Chief asked nothing |
+| in the backend's Redis: when each GPU server was last heard of and its room; the words that a signature used; which piece of work was taken | each time it asks for work, every 25 s | 60 bytes | after a day; after two minutes; after one |
+| on their GPU server, `people/<digest of their account>/`: the calls while it learns; the adapter, `runs.jsonl` | each night | 5 MB; 160 MB | the calls as the learning ends, or as the server next starts; an older adapter with the next; all of it as they have Chief forget, with the account, or after 60 days in which their Chief asked nothing (14 where no model came of it) |
 
 What passes the Harness server, the calls and the questions, is in its memory and in Redis' as it passes, and in no log, measure or record.
 
 ## Design (docs/feature-design-rules.md)
 
 1. **Growth.** The table above. A GPU server takes nobody new without 0.5 GB free for them beside 5 GB, and has 100 people at most for each card that learns.
-2. **Concurrency.** Each card learns for one person at a time, who has waited longest first, and a second `PUT` meanwhile is learned next. Work is told again until it is answered (after
-   0.4 s, then twice as long each time), under one id, and a server does each id once. Two computers that send first calls at once may land on two servers: the
-   later one stands, and the other forgets them after 60 days.
+2. **Concurrency.** Each card learns for one person at a time, and a second `PUT` meanwhile is learned next. Work is told again until it is answered (after 0.4 s,
+   then twice as long each time, while no request waits; 3 s after one took it), under one id, and a server does each id once. Once whoever asked is answered or
+   gone it is told no more. Two computers that send first calls at once may land on two servers: the later one stands, and the other forgets them after 60 days.
 3. **Read cost.** A pick is one request: some 3 KB up packed, 1 KB down, 0.3 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
-   learns. The calls go once a night at most: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB.
+   learns. The calls go once a night at most: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
+   night begins at a minute of its own between three and four.
 4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 50 such nights a day, and most people have fewer. At ten times the people there are
    ten times the cards: no two servers share anything, and none knows of another. `chief_decide_room` warns first, then `chief_decide_seconds{outcome="late"}`.
 5. **Compatibility.** No release has any of it. A computer that is older asks nothing. A backend that is older answers 404, and the pick by past calls stands.
    The new field is optional, and `UserService.toPublic` leaves it out.
 6. **Migration and rollback.** None to migrate. Backend first, then the GPU server, then their computers. Back: a backend of before ignores the field, and all
    goes on by past calls.
-7. **Audience.** The account of the sign-in, on all three routes; no request can name another. A GPU server opens the folder of the person that the Harness
+7. **Audience.** The account of the sign-in, on all four routes; no request can name another, and Chief sends nothing where somebody else has signed in since it
+   started. A GPU server opens the folder of the person that the Harness
    server names, and nothing else reads there.
 8. **Identity.** A computer acts as its person's sign-in, and a GPU server as itself, by its key. Without either it is 401.
-9. **Failure.** Nobody is told and nobody waits: the pick by past calls stands. `chief_decide_seconds` counts each way it can fail, a person who finds no server
-   is an error in the log, and their Chief tries again after ten minutes, then after twice as long each time, two hours at most.
+9. **Failure.** Nobody is told and nobody waits: the pick by past calls stands. What one person sends, or has there, however it looks, is no trouble of another's:
+   what is read of it and how long the card is at it are bounded, a folder that is damaged is passed over, and a night that is cut off is begun again
+   once. `chief_decide_seconds` counts each way it can fail, a person who finds no server is an error in the log, and their Chief tries again after ten
+   minutes, then after twice as long each time, two hours at most.
 10. **Platforms.** On their computers it is the same on all. A GPU server is Linux with NVIDIA cards.

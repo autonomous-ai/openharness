@@ -1214,7 +1214,9 @@ so, and never before.
 - *No devices process:* then there is no Chief here. One is started for the other computers' sake; where Harness does not run,
   the command deletes the folder itself and says that the others were not told.
 - *Not in it:* what the agents keep themselves, which is where Chief starts over from; a computer that is not linked with the
-  others, whose Chief is one of its own; a training set already made of it.
+  others, whose Chief is one of its own.
+- *Their own model:* the GPU server forgets it as Chief starts over, and is asked until it has ([decision-model.md](decision-model.md)). Where they have
+  set Think to a model of theirs since, nothing of ours is asked any more, and it is gone there after 60 days.
 
 Measured on two computers over the end-to-end relay: gone here 80 ms after Chief ended, on the other 100 ms later, and both
 Chiefs ready again within two seconds.

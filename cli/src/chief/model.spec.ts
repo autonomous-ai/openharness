@@ -50,7 +50,7 @@ const refused = (status: number, code: string): Reply => (res) => json(res, stat
 
 const KEY_FILE = join(accountHome(), '.config', 'harness', 'pro-relay.key')
 const keyFile = (text: string, mode = 0o600) => { mkdirSync(dirname(KEY_FILE), { recursive: true }); writeFileSync(KEY_FILE, text, { mode }); chmodSync(KEY_FILE, mode) }
-const signIn = (accessToken = 'access-1') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', updatedAt: 0 })
+const signIn = (accessToken = 'access-1', machineId = 'one') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', machineId, updatedAt: 0 })
 const SIGN_IN = 'sign in to Harness on this computer (harness login)'
 
 let backend: Fake, relay: Fake, lines: string[], tokens: number
@@ -198,10 +198,12 @@ describe('the model that learns from what they decide', () => {
     expect(await decide!('state', undefined, signal)).toEqual({ ready: true, learning: false })
     await decide!('calls', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }, signal)
     await decide!('pick', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }, signal)
+    await decide!('forget', undefined, signal)
     expect(backend.asked.map(({ method, path, headers, body }) => [method, path, headers.authorization, headers['content-type'], body])).toEqual([
       ['GET', '/api/chief/decide/state', 'Bearer access-1', undefined, null],
       ['PUT', '/api/chief/decide/calls', 'Bearer access-1', 'application/gzip', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }],
       ['POST', '/api/chief/decide/pick', 'Bearer access-1', 'application/gzip', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }],
+      ['DELETE', '/api/chief/decide/forget', 'Bearer access-1', undefined, null],
     ])
     expect(relay.asked).toEqual([])
   })
@@ -216,6 +218,19 @@ describe('the model that learns from what they decide', () => {
     expect(await decide!('calls', { zone: 'UTC', calls: [] }, signal)).toEqual({ ready: false, learning: true })
     expect(backend.asked.map(({ path, body }) => [path, body])).toEqual([
       ['/api/chief/decide/calls', { zone: 'UTC', calls: [] }], ['/api/auth/refresh', expect.anything()], ['/api/chief/decide/calls', { zone: 'UTC', calls: [] }]])
+  })
+
+  it('is sent nothing where somebody else has signed in on this computer, though Chief looks at that once a minute', async () => {
+    const { decide } = (await modelAccess(log))!
+    signIn('access-of-another', 'two')
+    backend.asked.length = 0
+    backend.reply = says(202, { ready: false, learning: true })
+    expect(await decide!('calls', { zone: 'UTC', calls: [{ id: 'theirs' }] }, signal).then(() => 'sent', errorKind)).toMatch(/\bANOTHER_ACCOUNT$/)
+    expect(backend.asked).toEqual([])
+    // And where they have only signed in again themselves, it goes on.
+    signIn('access-3')
+    expect(await decide!('calls', { zone: 'UTC', calls: [{ id: 'theirs' }] }, signal)).toEqual({ ready: false, learning: true })
+    expect(backend.asked.map(({ headers }) => headers.authorization)).toEqual(['Bearer access-3'])
   })
 
   it.each<[string, string, () => void]>([

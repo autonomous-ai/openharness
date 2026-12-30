@@ -5,7 +5,8 @@
  *
  * Nobody has to do anything for it, and nothing waits for it: Chief's pick is made with what they chose before until theirs is right more often, which its
  * nights say (`own.ts` asks it as each decision opens). Where it stands is told by its server alone, so there is nothing here that could differ from that:
- * a server that knows nothing of them is sent all of it again, as where theirs went away and they are on another.
+ * a server that knows nothing of them is sent all of it again, as where theirs went away and they are on another. By that Chief also knows whether it was
+ * learned before they had everything forgotten: then it is forgotten there as well, first of all, and asked for until it is.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,6 +30,8 @@ const NEW = 20
 /** Their night begins then, and what comes after counts for the next one. */
 const NIGHT = 3
 const HOUR_MS = 60 * 60_000
+/** As far apart as a server's clock and this one may be. */
+const CLOCKS_MS = 10 * 60_000
 /** While it learns, which takes 10 to 30 minutes, and after it could not be asked: then twice as long each time, up to [LATEST_MS]. */
 const AGAIN_MS = 10 * 60_000, LATEST_MS = 2 * HOUR_MS
 const ASK_MS = 60_000
@@ -38,8 +41,9 @@ const MOST_BYTES = 9_000_000, MOST_PACKED = 2_900_000
 const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called'] as const
 
 /** Where it stands (training/serve.py): [calls] is what it last learned from, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
- *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before. */
-interface State { ready: boolean; learning: boolean; failed?: boolean; at?: string; calls?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
+ *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before.
+ *  [since]: when what it learns from now came there. */
+interface State { ready: boolean; learning: boolean; since?: string; failed?: boolean; at?: string; calls?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
 
 /** The last time that a night of theirs began. */
 function lastNight(now: number): number {
@@ -58,6 +62,11 @@ export function isDue(calls: readonly Decision[], state: State, isAll: boolean, 
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
   return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now)
 }
+
+/** Whether something there is from before [forgot], when they had everything forgotten: by the calls' own times, or for what is learned now by when it came. Where
+ *  the clocks leave that open it goes as well, as what they decided since then is only sent again. */
+const isOfBefore = ({ newest, learning, since }: State, forgot: string): boolean =>
+  (!!newest && time(newest) <= time(forgot)) || (learning && time(since) < time(forgot) + CLOCKS_MS)
 
 /** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */
 export function linesOf(file: string, calls: readonly Decision[]): object[] {
@@ -86,7 +95,7 @@ export interface Trainer {
 }
 
 export function openTrainer({ book, decisions, past, decide, log, trace, now = Date.now, againMs = AGAIN_MS }: {
-  book: Pick<Book, 'folder'>
+  book: Pick<Book, 'folder' | 'forgot'>
   decisions: Pick<Decisions, 'all' | 'past' | 'follow'>
   past: Pick<Past, 'isOver'>
   decide: DecideAccess
@@ -101,7 +110,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
-  const ask = async (what: 'state' | 'calls', body?: object): Promise<State> => {
+  const ask = async (what: 'state' | 'calls' | 'forget', body?: object): Promise<State> => {
     const state = await decide(what, body, AbortSignal.any([stop.signal, AbortSignal.timeout(ASK_MS)])) as State | null
     if (typeof state?.learning !== 'boolean') throw new TypeError('no state')
     return state
@@ -110,6 +119,10 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   const turn = async (): Promise<void> => {
     const before = is
     is = await ask('state')
+    if (book.forgot && isOfBefore(is, book.forgot.w)) {
+      is = await ask('forget')
+      log('[chief] their own model: forgotten, as the person said')
+    }
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now())) {
@@ -145,13 +158,12 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   }
   /** Asks its server by day only where something may come of it. */
   const look = (): void => { if (!said && is && !is.learning && isDue(calls(), is, past.isOver(), now())) begin() }
-  const nightly = (): void => {
-    begin()
-    night = setTimeout(nightly, lastNight(now()) + 24 * HOUR_MS + 60_000 - now())
-  }
+  /** Everybody has theirs within an hour, each at another minute: a server learns from one after the other. */
+  const minute = Math.random() * HOUR_MS
+  const nightly = (): void => { night = setTimeout(() => { begin(); nightly() }, lastNight(now() - minute) + 24 * HOUR_MS + minute - now()) }
   const unfollow = decisions.follow(look)
   begin()
-  night = setTimeout(nightly, lastNight(now()) + 24 * HOUR_MS + 60_000 - now())
+  nightly()
 
   return {
     look,

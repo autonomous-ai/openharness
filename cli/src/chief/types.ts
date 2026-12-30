@@ -473,7 +473,7 @@ export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: tru
 
 /** One request to the server that has that model, and its answer (decide/own.ts, decide/trainer.ts). It goes by this computer's sign-in, which says whose model is
  *  meant. It rejects where there is no answer, with what a log may say of that (`errorKind`). */
-export type DecideAccess = (what: 'state' | 'calls' | 'pick', body: object | undefined, signal: AbortSignal) => Promise<unknown>
+export type DecideAccess = (what: 'state' | 'calls' | 'pick' | 'forget', body: object | undefined, signal: AbortSignal) => Promise<unknown>
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

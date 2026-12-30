@@ -5,8 +5,10 @@
  *
  * The server is harness/chiefTrainer.ts, the model that reads the old answers a fake one. All of it is made up.
  */
+import { execFile } from 'node:child_process'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { describe, expect, it, onTestFailed } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
 import { chiefFolder } from '../src/chief/folder.js'
@@ -14,7 +16,7 @@ import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
 import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
-import { until, type IsolatedDaemon } from './harness/daemon.js'
+import { sourcesCli, until, type IsolatedDaemon } from './harness/daemon.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE
@@ -168,7 +170,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
 
   it('learns again in the night where enough is new, and not before that', async () => {
     const world = await ChiefWorld.start({ clock: true }), story = new StoryMind(), { machineId } = world.desk
-    // Half a minute before three, by the clock of this computer. It begins at a minute past.
+    // Half a minute before three, by the clock of this computer. Each person's is at another minute of the hour, and here soon.
     const night = new Date()
     night.setHours(2, 59, 30, 0)
     if (night.getTime() < Date.now()) night.setDate(night.getDate() + 1)
@@ -260,6 +262,27 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       expect(world.pro.heard).toEqual([])
     } finally { trainer.close(); await world.close() }
   }, 45 * MINUTE)
+
+  it('is gone from its server as well once they have Chief forget, and learns from nothing of before again', async () => {
+    const world = await ChiefWorld.start({ mode: 'advice' }), story = new StoryMind(), trainer = new ChiefTrainer(), { machineId } = world.desk
+    onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, forgotten ${trainer.forgotten}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')}`) })
+    try {
+      reads(world, story, [])
+      world.backend.decides = trainer
+      trainer.nightMs = 1_000
+      onRecord(world.daemon, machineId, 120, Date.now())
+      new Shelf(world.daemon, Date.now() - 40 * DAY).claude(1, range(1, 20), 1)
+      await world.plug()
+      world.pro.setQuiet(true)
+      await until('its model to be there', () => trainer.isReady || null, 90_000, 50)
+      expect([trainer.nights.length, trainer.forgotten]).toEqual([1, 0])
+      await promisify(execFile)(process.execPath, [...process.env.E2E_BUNDLE_PATH ? [process.env.E2E_BUNDLE_PATH] : sourcesCli(), 'chief', 'forget'], { env: { ...world.daemon.env, TMUX_PANE: '' }, encoding: 'utf8' })
+      await until('it to be forgotten there', () => trainer.forgotten || null, 60_000, 50)
+      await sleep(10_000)
+      expect([trainer.isReady, trainer.nights.length, trainer.forgotten]).toEqual([false, 1, 1])
+      expect(world.decisions()).toEqual([])
+    } finally { trainer.close(); await world.close() }
+  }, 240_000)
 
   it('is not used where it is no better than what they chose before: recalling picks on', async () => {
     const world = await ChiefWorld.start({ mode: 'advice' }), story = new StoryMind(), trainer = new ChiefTrainer(), { machineId } = world.desk

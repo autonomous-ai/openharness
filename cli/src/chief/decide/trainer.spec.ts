@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecideAccess, Decision, Step, Trace } from '../types.js'
+import { none } from '../shared/book.js'
 import { isDue, linesOf, openTrainer, type Trainer } from './trainer.js'
 
 /** The calls of somebody who does not exist, one an hour. */
@@ -78,20 +79,23 @@ describe('at work', () => {
   /** Its server as Chief has it: where it stands, or that it cannot be asked. */
   let folder: string, asked: Array<{ what: string; body?: { zone: string; calls: Decision[] } }>, state: object, fails: Error | undefined
   let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
+  /** When they had everything forgotten. */
+  let forgot: string | undefined
   const decide: DecideAccess = async (what, body) => {
     asked.push({ what, ...(body && { body: body as { zone: string; calls: Decision[] } }) })
     if (fails) throw fails
+    if (what === 'forget') state = { ready: false, learning: false }
     if (what === 'calls') state = { ...state, learning: true }
     return state
   }
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
-    asked = []; fails = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
+    asked = []; fails = undefined; forgot = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
   })
   afterEach(async () => { await trainer?.close(); rmSync(folder, { recursive: true, force: true }); vi.useRealTimers() })
   const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
   const open = (againMs = 10, now = () => Date.parse('2027-01-20T03:00:00.000Z')): void => {
-    trainer = openTrainer({ book: { folder }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
+    trainer = openTrainer({ book: { folder, forgot: forgot === undefined ? undefined : { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
   }
   const sent = () => asked.filter(({ what }) => what === 'calls')
 
@@ -147,6 +151,36 @@ describe('at work', () => {
     await until(() => asked.length >= 2)
     expect([sent(), logs]).toEqual([[], ['[chief] their own model: it could not be asked (TypeError)']])
   })
+  it.each<[string, object, boolean]>([
+    ['what it learned from is all from before', { ready: true, learning: false, at: at(500), calls: 300, newest: at(400) }, true],
+    ['it learned from what they decided since then', { ready: true, learning: false, at: at(500), calls: 300, newest: at(402) }, false],
+    ['it learns from what came before that', { ready: false, learning: true, since: at(400) }, true],
+    ['it learns from what came in the same minutes, and its clock may be another', { ready: false, learning: true, since: new Date(Date.parse(at(401)) + 5 * 60_000).toISOString() }, true],
+    ['it learns from what came long after that', { ready: true, learning: true, since: at(402), at: at(500), calls: 300, newest: at(402) }, false],
+    ['it knows nothing of them', { ready: false, learning: false }, false],
+  ])('has it forgotten what they had Chief forget, where %s', async (_, stands, isTold) => {
+    forgot = at(401)
+    state = stands
+    open(10_000)
+    await until(() => asked.length === (isTold ? 2 : 1))
+    await new Promise((done) => setTimeout(done, 20))
+    expect(asked.map(({ what }) => what)).toEqual(['state', ...(isTold ? ['forget'] : [])])
+    expect(logs).toEqual(isTold ? ['[chief] their own model: forgotten, as the person said'] : [])
+  })
+  it('goes on asking until that is done, and sends nothing of theirs before', async () => {
+    forgot = at(401)
+    has(many(300, 500))
+    state = { ready: true, learning: false, at: at(300), calls: 300, newest: at(299) }
+    let away = 3
+    const before = decide
+    trainer = openTrainer({
+      book: { folder, forgot: { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true }, againMs: 5, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
+      decide: async (what, ...rest) => { if (what === 'forget' && away-- > 0) throw Object.assign(new Error('away'), { code: 'HTTP_503' }); return before(what, ...rest) }, log: (line) => { logs.push(line) }, trace: ((step) => { steps.push(step); return 's' }) as Trace,
+    })
+    await until(() => sent().length === 1)
+    expect(asked.map(({ what }) => what).filter((what) => what !== 'state')).toEqual(['forget', 'calls'])
+    expect(sent()[0]!.body!.calls).toHaveLength(300)
+  })
   it('asks once a night where it stands, and sends all of it again where its server knows nothing of them any more', async () => {
     vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00') })
     has(many(300))
@@ -156,7 +190,21 @@ describe('at work', () => {
     await vi.advanceTimersByTimeAsync(14 * HOUR)
     expect(asked).toEqual([{ what: 'state' }])
     state = { ready: false, learning: false }
-    await vi.advanceTimersByTimeAsync(2 * HOUR)
+    await vi.advanceTimersByTimeAsync(3 * HOUR)
     expect([asked.map(({ what }) => what).slice(0, 3), sent()[0]!.body!.calls.length]).toEqual([['state', 'state', 'calls'], 300])
+  })
+  it('has its night at another minute than others, and one each day', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00') })
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    open(600_000, Date.now)
+    const nights: string[] = []
+    await vi.advanceTimersByTimeAsync(1)
+    for (let quarter = 0; quarter < 3 * 24 * 4; quarter++) {
+      const before = asked.length
+      await vi.advanceTimersByTimeAsync(HOUR / 4)
+      if (asked.length > before) nights.push(`${new Date().getDate()} ${new Date().getHours()}:${new Date().getMinutes()}`)
+    }
+    expect(nights).toEqual(['21 3:30', '22 3:30', '23 3:30'])
+    vi.restoreAllMocks()
   })
 })

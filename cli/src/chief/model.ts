@@ -269,12 +269,19 @@ async function signedIn(accessToken: AccessToken, path: string, body: object | u
 export class NotDecided extends Error {
   constructor(readonly code: string) { super(code) }
 }
-const DECIDE = { state: 'GET', calls: 'PUT', pick: 'POST' }
+const DECIDE = { state: 'GET', calls: 'PUT', pick: 'POST', forget: 'DELETE' }
 /** To the model that learns from what this person decides, through the Harness server (backend/src/routes/chiefDecide.ts), which knows by the sign-in whose that is.
- *  So a tester with a key file asks there as well: a relay's key says nothing of who they are. */
+ *  So a tester with a key file asks there as well: a relay's key says nothing of who they are. Chief looks once a minute whether somebody else signed in (main.ts):
+ *  until then nothing of this person's goes with the other one's sign-in, as it would be the other one's model that learned it. */
 function decideAccess(accessToken: AccessToken): DecideAccess {
+  const mine = chiefFolder()
+  const asMine: AccessToken = async (options) => {
+    const token = await accessToken(options)
+    if (chiefFolder() !== mine) throw new NotDecided('ANOTHER_ACCOUNT')
+    return token
+  }
   return async (what, body, signal) => {
-    const answer = await signedIn(accessToken, `/api/chief/decide/${what}`, body, signal, { method: DECIDE[what], isPacked: true })
+    const answer = await signedIn(asMine, `/api/chief/decide/${what}`, body, signal, { method: DECIDE[what], isPacked: true })
     if (!answer.ok) throw new NotDecided((await refusal(answer)).code)
     return answer.json()
   }
