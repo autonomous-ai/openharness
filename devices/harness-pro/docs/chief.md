@@ -171,7 +171,7 @@ biggest feature"). `brain/opening.ts`:
   A decision they never heard of is said as it comes, however short the last talk is ago. What they have heard of, and news, once
   in ten minutes at most, but for a time that they said, as they come back, or when it is urgent.
 - Nor within ten minutes of a talk that they tapped shut, at whichever of their computers, with a decision they never heard of either. Only what is
-  urgent, a time that they said, and their coming back are sooner. Once a later talk has ended by itself it is the 60 s again.
+  urgent, a time that they said (what they had put off comes back at its own), and their coming back are sooner. Once a later talk has ended by itself it is the 60 s again.
 - Urgent: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago.
 
 **Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:
@@ -540,12 +540,15 @@ Chief to devices:
   on. Ready when you are." To a "What's new?" right after that, and to whoever asks what this version brings, code says it: a thing or two
   that they see or hear. That is one constant, `WHATS_NEW` in `brain/opening.ts`, **set anew with each release**, in both languages.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
-  of, else of the one they asked for something in the last hour, themselves or through Chief. Where two or more fit they are asked, "Which one, Docs or
-  Site?", and the name they say then is the answer to that alone: it sends nothing. With a question before them it is of that, and nothing is asked back.
+  of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
+  more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
+  put to them it is of that, and nothing is asked back.
+- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for the next words alone. A question of theirs ends it: "How
+  is the bakery?" is answered, the order goes to nobody, and no "yes" after that sends it. "The bakery one?" is a choice; "And the bakery?" is not.
 - **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them
   and what is kept, how fast it answers, whose voice it has, and what is new on their Pro. Each says only what is so in the code: whoever changes the voice
   (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
-  them, or the answer, has a voice in it, and "What's new on the Pro?" is of their agents' work: theirs is "my Pro" or "this Pro".
+  them, or the answer, has a voice in it, and "What's new on the Pro?" is of their agents' work: theirs is "my Pro" or "this Pro", and not "our Pro".
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
   within 12 s is heard as one with it. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
   seconds it is said back in one go ("Open it, yes?"), and nothing goes before their yes to that.

@@ -1315,6 +1315,23 @@ describe('the talk', () => {
     }
   })
 
+  it('tapped shut, is begun anew at the time they had said in it, and not again for ten minutes where they tap that one shut', async () => {
+    const [phone] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: phone!.id }); await pass(50)
+    await say('Ask me again in three minutes.')
+    expect(decisions.get(phone!.id)!.how).toBe('later')
+    talk.line({ over: 'tap' })
+    const from = devices.clips.length
+    await pass(2.5 * 60_000)
+    expect(devices.clips).toHaveLength(from)
+    await pass(2 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+    talk.line({ over: 'tap' })
+    const then = devices.clips.length
+    await pass(9 * 60_000)
+    expect(devices.clips).toHaveLength(then)
+  })
+
   it('goes on at another computer, or after Chief started again: a yes there is to what was asked here', async () => {
     const [phone, button] = await there('Phone prices', 'Button edges')
     talk.line({ touch: 'talk' })

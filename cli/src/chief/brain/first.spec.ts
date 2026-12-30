@@ -603,11 +603,11 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
   const VOICE = 'My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', VOICE_VI = 'Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.'
   const NEW = bare(ofItselfSaid('new', 'en')), NEW_VI = bare(ofItselfSaid('new', 'vi'))
   const rows = (words: string[], said: string): Array<[string, string]> => words.map((one) => [one, said])
-  const OF_FAST = ['How fast do you answer?', 'how quickly do you reply', 'How fast can you respond?', 'How fast are you?', 'So how quick are you?', 'How long do you take to answer?', 'How long does it take you to answer?', 'Why are you so slow?', 'Why do you take so long?', 'Why does it take you so long to answer?']
-  const OF_VOICE = ['What voice do you use?', 'Whose voice do you have?', "What's your voice called?", 'Is your voice real?', 'Is that your real voice?', 'Can you change your voice?', 'Can I change your voice?', 'Do you have another voice?', 'How many voices do you have?']
+  const OF_FAST = ['How fast do you answer?', 'how quickly do you reply', 'How fast can you respond?', 'How fast are you?', 'So how quick are you?', 'How long do you take to answer?', 'How long does it take you to answer?', 'Why are you so slow?', 'Why do you take so long?', 'Why does it take you so long to answer?', 'How long does it take for you to answer?']
+  const OF_VOICE = ['What voice do you use?', 'Whose voice do you have?', "What's your voice called?", 'Is your voice real?', 'Is that your real voice?', 'Can you change your voice?', 'Can I change your voice?', 'Do you have another voice?', 'Do you have a different voice?', 'Can I pick another voice?', 'How many voices do you have?']
   /** Said of "that" alone. */
   const LOOSE = ['Which voice is that?', 'Whose voice is this?', 'What voice is that?', 'Is that a real voice?', 'Đây là giọng của ai?']
-  const OF_NEW = ["What's new on my Pro?", 'what is new on this Pro', "What's new with my Harness Pro?", 'What changed on my Pro?', 'Anything new on my Pro?']
+  const OF_NEW = ["What's new on my Pro?", 'what is new on this Pro', "What's new with my Harness Pro?", 'What changed on my Pro?', 'Anything new on my Pro?', 'Is there anything new on my Pro?']
   const all = [
     ...rows(OF_FAST, FAST), ...rows(['Em trả lời nhanh cỡ nào?', 'Em trả lời mất bao lâu?', 'Sao em trả lời lâu vậy?', 'Sao Chief chậm thế?'], FAST_VI),
     ...rows([...OF_VOICE, ...LOOSE.slice(0, 4)], VOICE), ...rows(['Em dùng giọng gì vậy?', 'Giọng của em là giọng ai?', 'Em đổi giọng được không?', LOOSE[4]!], VOICE_VI),
@@ -631,7 +631,7 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
   })
   it('and the voice of a film is that of the film, where the question has one', async () => {
     await puts('Use the new voice for the film?')
-    for (const words of LOOSE.slice(0, 4)) expect(await say(words), words).not.toBe(VOICE)
+    for (const words of [...LOOSE.slice(0, 4), 'Do you have another voice?', 'Can I pick another voice?', 'How many voices do you have?']) expect(await say(words), words).not.toBe(VOICE)
     expect(await say('Whose voice do you have?')).toBe(VOICE)
     // What it has just said of its own has the word as well.
     expect(await say('Which voice is that?')).toBe(VOICE)
@@ -639,7 +639,7 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
   it('is so: the voice that both ways ask for is Will', () => { expect(VOICE_ID).toContain('/bIHbv24MWmeRgasZH58o/') })
   it.each([
     'How fast is the shop?', 'How fast does the page answer?', 'How long does the build take?', 'Why is Site so slow?', 'Why are you?', 'Why are you so sure?', 'Em mất bao lâu?', 'Why did it take so long?', 'How long will it take?', 'How fast can you get it done?', 'How fast can Site answer?', 'Which voice does the film have?', 'Which voice did Docs pick?', 'tell Site to change its voice', 'Is the voice ready?',
-    "What's new on the Pro page?", "What's new in my shop?", 'What is my Pro?', 'Tell me about my Pro.', 'What did my Pro cost?', 'Site trả lời nhanh không?', 'Sao Site chậm vậy?', 'Giọng của phim là giọng ai?',
+    "What's new on the Pro page?", "What's new with our Pro?", 'What changed in our Pro?', "What's new in my shop?", 'What is my Pro?', 'Tell me about my Pro.', 'What did my Pro cost?', 'Site trả lời nhanh không?', 'Sao Site chậm vậy?', 'Giọng của phim là giọng ai?',
   ])('and "%s" is none of these', async (words) => {
     talk.line({ touch: 'talk' }); await pass(50)
     expect([FAST, FAST_VI, VOICE, VOICE_VI, NEW, NEW_VI]).not.toContain(await say(words))

@@ -87,7 +87,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -99,6 +99,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
   toldOf?: (id: string) => Raised | undefined
   /** It is what somebody new hears first of all: others are not waited for. */
   isFirst?: (id: string) => boolean
+  /** They had put it off, and its time has come. */
+  isBack?: (id: string) => boolean
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
@@ -149,7 +151,7 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
     const isPressing = returned !== undefined || ids.some((id) => isUrgent(id) || raised(id)?.isTheirs)
-    if (at < before.shutAt + SHUT_MS && !isPressing) return { why: 'they tapped the last talk shut', until: before.shutAt + SHUT_MS }
+    if (at < before.shutAt + SHUT_MS && !isPressing && !ids.some((id) => isBack(id) && !raised(id))) return { why: 'they tapped the last talk shut', until: before.shutAt + SHUT_MS }
     // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
     // for half an hour it had been twenty times "Got a minute?".
     const isLetBe = waits().some(({ id }) => { const was = raised(id); return !isNews(id) && was?.isMissed === true && was.at >= before.at })
@@ -285,8 +287,8 @@ const SAID_HERE = '(?:(?:all |everything |anything |any )?(?:of )?(?:what (?:i|w
 /** Said only to hear whether it hears: with a question before them "testing" may be the answer. */
 const A_TEST = '(?:(?:testing|test|mic check|one two(?: three)?|1 2(?: 3)?|a lô|alo|thử mic|một hai(?: ba)?)(?: |$))+'
 const VERSION = '(?:this|the|that|your|its) (?:(?:new|latest|last|newest) )?(?:version|update|release|upgrade)', BAN = '(?:bản|phiên bản|bản cập nhật)(?: (?:cập nhật|này|mới|vừa rồi|lần này))*', OR_SO = '(?: (?:mới|hay|khác|hơn|vậy|thế|không|nhỉ|à|hả))*'
-/** The Pro as theirs, or this one: "the Pro" is what somebody's agents build. */
-const THEIR_PRO = '(?:my|this|our) (?:new )?(?:harness )?pro', PRO_CỦA = '(?:(?:con|cái|chiếc) )?pro (?:này|của (?:anh|chị|em|tôi|mình))'
+/** The Pro as theirs, or this one: "the Pro", and "our Pro", is what somebody's agents build. */
+const THEIR_PRO = '(?:my|this) (?:new )?(?:harness )?pro', PRO_CỦA = '(?:(?:con|cái|chiếc) )?pro (?:này|của (?:anh|chị|em|tôi|mình))'
 const ANSWERS_THEM = '(?:answer|reply|respond|react)(?: (?:to )?(?:me|us))?', TRẢ_LỜI = '(?:trả lời|phản hồi)', NHÉ = '(?: (?:vậy|thế|quá|nhỉ|hả|à|không|nào))*'
 /** What changed in Chief, said of "you": of an agent as well, where something else was spoken of. */
 const YOU_CHANGED = ['what (?:did|have) you (?:change|changed|improve|improved|update|updated)(?: (?:about|in) (?:you|yourself))?', 'what(?: s| is) (?:new|different|better) (?:with|about|in) (?:you|chief)', 'what can you do now(?: that you couldn t(?: do)?(?: before)?)?', `(?:em|chief) (?:mới |vừa |có )*(?:đổi|thay đổi|cải tiến|khác) (?:gì|cái gì|những gì)${OR_SO}`]
@@ -308,11 +310,11 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
     '(?:em |chief )?(?:có )?(?:lưu|giữ|ghi)(?: lại)? (?:lời|giọng|tiếng|những gì|gì)(?: (?:của|anh|chị|tôi|mình|nói|lại))* (?:không|à|hả)', '(?:dữ liệu|giọng|tiếng|lời)(?: (?:nói|này|của|anh|chị|tôi|mình))* (?:(?:được|bị|thì|sẽ) )*(?:đi|gửi|lưu|giữ|chuyển)(?: (?:đi|về|ở|tới|lại))* đâu(?: (?:vậy|thế))*']],
   ['new', [`what(?: s| is| was)? (?:new|different|changed|better|improved) (?:in|with|about|on|since) ${VERSION}`, `what(?: s| is) (?:in|inside) ${VERSION}`, `what (?:did|does|has|have) ${VERSION} (?:change|changed|bring|brought|do|done|add|added|fix|fixed|improve|improved)`, `what(?: has)? changed (?:in|with) ${VERSION}`, `(?:tell me |say something |more )?about ${VERSION}`, `what(?: s| is) ${VERSION}(?: (?:about|for))?`,
     `(?:trong )?${BAN} (?:(?:có|thì|nó|đã) )*(?:(?:gì|cái gì|những gì) (?:mới|khác|hay)|(?:khác|đổi|thay đổi|cải tiến|thêm)(?: (?:gì|cái gì|những gì))?)${OR_SO}`, `(?:có )?(?:gì|cái gì|những gì) (?:mới|khác|thay đổi|hay) (?:trong|ở|so với) ${BAN}${OR_SO}`]],
-  ['new', [`(?:what(?: s| is) (?:new|different|better)|what(?: has)? changed|anything new) (?:on|with|in|about) ${THEIR_PRO}`, `${PRO_CỦA} (?:(?:có|thì|nó|đã) )*(?:gì|cái gì|những gì) (?:mới|khác)${OR_SO}`, `(?:có )?(?:gì|cái gì|những gì) (?:mới|khác) (?:trên|trong|ở|với) ${PRO_CỦA}${OR_SO}`]],
-  ['fast', [`how (?:fast|quick|quickly|soon) (?:do|can|will|would) you (?:usually |normally |mostly )?${ANSWERS_THEM}`, 'how (?:fast|quick|slow) (?:are|r) you', 'why (?:are|r) you (?:(?:so|this|that|always|being) )*slow(?: (?:today|now))?', `how long (?:do|does|will|would) (?:it (?:usually )?take you|you (?:usually )?(?:take|need)) (?:to|till you|until you) ${ANSWERS_THEM}`, `why (?:do|does|did) (?:it take you|you (?:always )?take) (?:so|this|that) long(?: to ${ANSWERS_THEM})?`,
+  ['new', [`(?:what(?: s| is) (?:new|different|better)|what(?: has)? changed|(?:is there )?anything new) (?:on|with|in|about) ${THEIR_PRO}`, `${PRO_CỦA} (?:(?:có|thì|nó|đã) )*(?:gì|cái gì|những gì) (?:mới|khác)${OR_SO}`, `(?:có )?(?:gì|cái gì|những gì) (?:mới|khác) (?:trên|trong|ở|với) ${PRO_CỦA}${OR_SO}`]],
+  ['fast', [`how (?:fast|quick|quickly|soon) (?:do|can|will|would) you (?:usually |normally |mostly )?${ANSWERS_THEM}`, 'how (?:fast|quick|slow) (?:are|r) you', 'why (?:are|r) you (?:(?:so|this|that|always|being) )*slow(?: (?:today|now))?', `how long (?:do|does|will|would) (?:it (?:usually )?take(?: for)? you|you (?:usually )?(?:take|need)) (?:to|till you|until you) ${ANSWERS_THEM}`, `why (?:do|does|did) (?:it take you|you (?:always )?take) (?:so|this|that) long(?: to ${ANSWERS_THEM})?`,
     `(?:em|chief) (?:thường )?${TRẢ_LỜI} (?:nhanh|chậm|lâu|mau)(?: (?:cỡ|tới|đến|mức|như thế))*${NHÉ}`, `(?:em|chief) (?:thường )?(?:${TRẢ_LỜI} (?:mất |hết |cần )?bao lâu|(?:mất |hết |cần )?bao lâu (?:(?:thì|mới|để) )*${TRẢ_LỜI})${NHÉ}`, `(?:(?:tại|vì) )?sao (?:em|chief) (?:${TRẢ_LỜI} )?(?:chậm|lâu)${NHÉ}`]],
   ['voice', ['(?:what|which|whose) (?:kind of )?voice (?:is (?:that|this|it|yours)|are you(?: (?:using|speaking (?:in|with)))?|(?:do|did) you (?:have|use|speak (?:in|with)))', 'what(?: s| is) your voice(?: called)?', '(?:is|was) (?:that|this|it) (?:a |your )?(?:own |real |human |computer |robot |ai )+voice', 'is your voice (?:a )?(?:real|human|computer|robot|ai|fake|recorded)(?: (?:one|person))?',
-    '(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got) (?:any |an)?(?:other|more|different)(?: any)? voices?', 'how many voices do you have', '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
+    '(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got|(?:can|could) (?:i|we) (?:have|get|pick|choose|use)) (?:any |an|a )?(?:other|more|different) voices?', 'how many voices do you have', '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
   // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
@@ -358,8 +360,10 @@ const SAYS_ITSELF = new Set(OF_ITSELF_SAID.map(plain))
 /** Chief spoke of itself, and of nothing else. */
 export const saysItself = (said: string): boolean => SAYS_ITSELF.has(plain(said))
 const A_VOICE = /(?:^| )(?:voices?|giọng)(?= |$)/u, YOURS = /(?:^| )(?:you|your|yours|em|chief)(?= |$)/u
+/** "Do you have another voice?": of Chief's own, or of what it knows of the film's. */
+const MORE_VOICES = /(?:^| )(?:another|other|more|different|many) voices?(?= |$)/u
 /** "Which voice is that?" is of Chief's, but where the question before them ([asked]), or the answer before it, has a voice in it. "Your voice" is always. */
-export const isOfItsVoice = (words: string, asked: string | undefined, before: string): boolean => YOURS.test(plain(words)) || saysItself(before) || !A_VOICE.test(plain(`${asked ?? ''} ${before}`))
+export const isOfItsVoice = (words: string, asked: string | undefined, before: string): boolean => (YOURS.test(plain(words)) && !MORE_VOICES.test(plain(words))) || saysItself(before) || !A_VOICE.test(plain(`${asked ?? ''} ${before}`))
 /** "Is this private?" is of their talk, and "where does this go?" only where nothing else was spoken of: not with a question before them ([asked], all of
  *  its words), nor after an answer about an agent ([before]). A word that the question has itself is of that: "Make the notes public?" */
 export function isOfTheTalk(words: string, asked: string | undefined, before: string): boolean {
