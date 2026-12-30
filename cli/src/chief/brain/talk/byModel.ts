@@ -11,6 +11,7 @@ import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
+import { asksForHands, byVoice } from '../byVoice.js'
 import { nearTo } from '../near.js'
 import { isTold } from '../toldChief.js'
 import { isSame, mostly } from '../reads.js'
@@ -241,7 +242,7 @@ export function openByModel(talk: Talking): ByModel {
       if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       // Who only asked something has no tool behind the answer: one that claims to have sent or done something is heard to its end first, and none of it is said.
       if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore }).isDone)) return
-      const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one))
+      const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
@@ -263,8 +264,9 @@ export function openByModel(talk: Talking): ByModel {
           },
         })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
-        const whole = sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), promised = turn.sent.length ? undefined : tellPromised(whole)
+        const written = sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), { text: whole, out } = byVoice(written), promised = turn.sent.length ? undefined : tellPromised(whole)
         const said = withoutClaims(whole, { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
+        for (const one of out) code.push(`took out "${one}": Chief is always voice, and sends nobody to a tap or a screen`)
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         // A question of the model's own cannot turn news into an instruction.
         const line = isFact && !did() ? sentences(said.text).filter((one) => !offersToAsk(one)).join(' ') : said.text

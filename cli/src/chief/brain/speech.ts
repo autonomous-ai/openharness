@@ -5,6 +5,7 @@
  */
 import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
+import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { MASK } from '../listen/redact.js'
@@ -269,14 +270,14 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = f
   const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
-  const failed = names(not)
+  const failed = names(not), blocked = failed.length === 1 ? blockedSaid(failed[0]!, not[0]!.reason, tongue) : undefined
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
     if (took.length) out.push(WENT_TO.vi[way % 3](nhom(took)))
     if (held.length) out.push(`[reassuring] ${nhom(held)} đang bận, làm xong sẽ nhận được.`)
     if (off.length) out.push(`[sorry] ${nhom(off)} đang tắt, nên chưa nhận được.`)
-    if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
+    if (failed.length) out.push(`[sorry] ${blocked ?? `Chưa gửi được cho ${nhom(failed)}.`}`)
     for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] Câu của ${who} đã được trả lời rồi.` : `[calm] Câu hỏi của ${who} ${what === 'changed' ? 'đã đổi' : 'đã đóng'}. Chưa gửi câu trả lời.`)
     if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận ${isAnswer ? 'câu trả lời' : 'lời nhắn'} chưa.`)
     if (waits.length) out.push(waitsSaid(waits, tongue, isBrought && waits.length === 1, out.at(-1) ?? before))
@@ -286,7 +287,8 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = f
   if (took.length) out.push(WENT_TO.en[way % 3](them(took)))
   if (held.length) out.push(`[reassuring] ${them(held)} ${held.length === 1 ? 'is' : 'are'} busy, and ${held.length === 1 ? 'gets' : 'get'} it when ${held.length === 1 ? 'it finishes' : 'they finish'}.`)
   if (off.length) out.push(`[sorry] ${them(off)} ${off.length === 1 ? 'is' : 'are'} not running, so nothing reached ${off.length === 1 ? 'it' : 'them'}.`)
-  if (failed.length) {
+  if (blocked) out.push(`[sorry] ${blocked}`)
+  else if (failed.length) {
     const why = failed.length === 1 ? sayable(not[0].reason ?? '', 120) : ''
     out.push(`[sorry] That did not reach ${them(failed)}.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ''}`)
   }
@@ -432,13 +434,13 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   if (who.length > to.length) return tongue === 'vi' ? `[sorry] ${who.length} lời nhắn cho ${names} chưa tới nơi. Gửi lại hết nhé?` : `[sorry] Your ${who.length} messages to ${names} did not arrive. Send them all again?`
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
-/** Leave to run a command that [who] ask on the screen of [machine] (as said after "On your", names.ts `yourComputer`): where to answer it, and nothing asked, nor the command (part 8). */
-export function leaveSaid(who: string[], machine: string | undefined, tongue: Tongue): string {
-  const names = [...new Set(who)]
-  // A computer it no longer knows, as that agent is gone.
-  if (tongue === 'vi') return `Trên ${machine ?? 'một máy khác'}, hãy xem lệnh mà ${list(names, 'và')} muốn chạy.`
-  const where = machine ? `On your ${machine}` : 'On another computer'
-  return names.length > 1 ? `${where}, review the commands ${list(names, 'and')} want to run.` : `${where}, review ${names[0]}'s request to run a command.`
+/** Leave to run a command, which nothing said can give: who asks for it and on which computer (as said after "On your", names.ts `yourComputer`; none for
+ *  one it no longer knows), one after the other, and nothing asked, nor the command (part 8). */
+export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string }>, tongue: Tongue): string {
+  const vi = tongue === 'vi', all = asks.map(({ who, machine }) => ({ names: [...new Set(who)], machine }))
+  const each = all.map(({ names, machine }) => vi ? `${list(names, 'và')} ${names.length > 1 ? 'đều ' : ''}cần quyền chạy ${names.length > 1 ? '' : 'một '}lệnh${machine ? ` trên ${machine}` : ''}.`
+    : `${list(names, 'and')} ${names.length > 1 ? 'each need' : 'needs'} permission to run a command${machine ? ` on your ${machine}` : ''}.`)
+  return [...each, vi ? 'Không thể duyệt bằng giọng nói.' : `I can't approve ${all.flatMap(({ names }) => names).length > 1 ? 'those' : 'it'} by voice.`].join(' ')
 }
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
@@ -612,13 +614,15 @@ export const SAID = {
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
   /** Twice nothing could be made of what was heard, where others speak: they lead from here. */
-  loud: { en: "[calm] It's loud here. Tap me when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần thì chạm vào đèn nhé.' },
+  loud: { en: "[calm] It's too noisy for me to hear clearly. I'll pause here.", vi: '[calm] Ở đây ồn quá, nghe không rõ. Tạm dừng nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   /** Behind a no with something else to it. */
   instead: { en: 'What should I say instead?', vi: 'Vậy nói sao?' },
-  /** What of it cannot be said aloud, or not in a few words. */
-  look: { en: "[calm] There is more in that than I can say. Look at it on the computer first.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Xem trên máy trước nhé.' },
+  /** An order longer than anybody follows by ear. */
+  tooLong: { en: "[sorry] I can't read all of that back. Nothing sent. Could you shorten it?", vi: '[sorry] Lời nhắn dài quá, không đọc lại hết được. Chưa gửi gì cả. Nói ngắn hơn giúp nhé?' },
+  /** Its agent would be asked for more than they heard, and that is too much to say back. */
+  moreToIt: { en: "[calm] There's more to this idea than you've heard. I haven't sent it.", vi: '[calm] Ý này còn phần chưa đọc hết. Chưa gửi gì cả.' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
@@ -631,7 +635,7 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). */
-export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead, SAID.tooLong].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string[], spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${list(who, 'và')}: ${spoken}` : who.length > 1 ? `[calm] That's for ${list(who, 'and')}. ${spoken}` : `[calm] That's ${who[0]}'s. ${spoken}`)
 /** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */

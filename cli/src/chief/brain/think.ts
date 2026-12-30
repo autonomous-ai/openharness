@@ -441,13 +441,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** The screens whose leave to run a command has its row: one each, however often Listen tells it. */
   const leaves = new Set<string>()
-  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by where it is answered, with nothing to choose. */
+  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by who needs it and where, with nothing to choose. */
   const openLeave = (agent: ChiefAgent, screen: string, messages: ChiefMessage[]) => {
     const key = `${agent.id} ${screen}`
     if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
     leaves.add(key)
     const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
-    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], yourComputer(agent, reader.agents()), tongue ?? 'en'),
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([{ who: [nameOf(agent)], machine: yourComputer(agent, reader.agents()) }], tongue ?? 'en'),
       pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
   }
 

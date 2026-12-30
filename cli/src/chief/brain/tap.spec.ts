@@ -412,7 +412,7 @@ describe('what cannot be taken back needs the tap and a yes there', () => {
     await people(); const d = await ask('Publish the offer?', { options: ['Yes, publish it and pay the 4,500 dollars', 'No'], yes: 0, no: 1 })
     talk.line({ pro: true, quiet: true })
     talk.line({ touch: 'next', decision: d.id }); await new Promise((done) => setTimeout(done, 20)); while (talk.turn()) await new Promise((done) => setImmediate(done))
-    expect(await say('Yes.')).toContain('Not out loud now.')
+    expect(await say('Yes.')).toContain('I\'ll keep that private while I\'m quiet.')
     ends(1_500); tap()
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     // Their yes is to nothing they heard: the question comes again.

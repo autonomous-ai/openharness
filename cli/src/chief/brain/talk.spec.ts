@@ -1757,7 +1757,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     mind = () => { throw new SessionFailed('refused', true) }
     hear('what is Chief for')
     await pass(100)
-    expect(last()!.text).toMatch(/\. I can't use your Talk model\. Check Chief models in Harness Device\.$/)
+    expect(last()!.text).toMatch(/\. I can't use your Talk model right now\./)
     hear('what is Chief for')
     await pass(100)
     expect(last()!.text).toMatch(/\. I can't think right now\./)
@@ -2886,6 +2886,23 @@ describe('for whoever watches', () => {
     expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0], from: ['s2'] })
     expect(step.runs!.map((run) => run.out)).toEqual(["<say>I've told Site to go on. </say>", '<say>Which one, Site or Docs?</say>'])
     expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
+  })
+
+  it('a sentence of the model that sends them to the light or a screen is left out, and what an agent did there is told', async () => {
+    reader.write(site, 'agent', 'The login screen is done.')
+    mind = () => 'The login screen is done. You can see the rest on your screen. Tap the light for more.'
+    await say('how is the login page of Site?')
+    await settle()
+    expect(devices.clips.at(-1)!.text).toMatch(/The login screen is done\.$/)
+    expect(devices.clips.some(({ text }) => /tap the light|on your screen/i.test(text))).toBe(false)
+  })
+  it('and where that was all it wrote, they are not left in silence', async () => {
+    reader.write(site, 'agent', 'The login screen is done.')
+    mind = () => 'Look at it on your screen.'
+    await say('how is the login page of Site?')
+    await settle()
+    expect(devices.clips.at(-1)!.text).toMatch(/\p{L}/u)
+    expect(devices.clips.some(({ text }) => /on your screen/i.test(text))).toBe(false)
   })
 
   it('listens from the moment the microphone opens, and says where the time went', async () => {

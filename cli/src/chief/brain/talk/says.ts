@@ -114,7 +114,7 @@ export function openSays(talk: Talking): Says {
     if (hush !== undefined) turn!.isHushTold = true
     if (hush !== undefined && words.quiet === undefined) words = { text: hushSaid(hush, talk.now(), talk.tongue), answers: words.answers, from: words.from, ends: true, quiet: talk.iso(hush) }
     else if (talk.isQuiet() && !words.isLookedAt && tellsPrivate(ofWhat(words.text, laid && talk.decisions.get(laid.id)), turn, words)) {
-      words = { text: notAloud(laid ? talk.nameOf(talk.decisions.get(laid.id)?.agent ?? '') : undefined, talk.tongue), answers: words.answers, from: words.from }
+      words = { text: notAloud(talk.tongue), answers: words.answers, from: words.from }
       // It is before them, and they did not hear it: as after a line that broke.
       if (laid) talk.table = laid = { ...laid, broke: true }
     }
@@ -257,12 +257,6 @@ export function openSays(talk: Talking): Says {
     const on = turn.clip && (!turn.taken || await turn.taken) ? turn.clip : undefined
     await speak({ text, ...(!on?.isOver && { answers: turn.id }), from: [turn.step], ends: true, quiet: talk.iso(quiet) }, on?.isOver ? undefined : on)
   }
-  /** The agent whose window has it: the one it names, or the one they were asked about. */
-  const whereItIs = (turn: Answering, text: string): string | undefined => {
-    const [one, more] = [...new Set(namedIn(talk.reader.agents(), text).map(({ id }) => id))]
-    const id = more === undefined ? one ?? turn.asked?.agent : undefined
-    return id === undefined ? undefined : talk.nameOf(id)
-  }
   /** What waits stands on the Pro by its name: "Phone prices" is not for the screen alone, but a sum is, and "Salary of Anna". */
   const openly = (text: string): string[] => hasNumber(text) ? [] : talk.decisions.all().map(({ topic }) => topic ?? '').filter((topic) => !isPrivate(topic.replace(/(?<!\p{L})(?:prices?|giá)(?!\p{L})/giu, '')))
   /** What a number in it is of may stand in what was left out: "The invoice is open. Send them 900?" */
@@ -334,7 +328,10 @@ export function openSays(talk: Talking): Says {
       up = undefined
     }
     if ((goesOn || isDecided) && !up && !ends && talk.some && !said_.includes('?') && !missed(turn).length) {
-      said_ = [said_, thoseSaid(talk.some, talk.waits().length, talk.tongue)].filter(Boolean).join(' ')
+      const left = talk.waits()
+      said_ = [said_, thoseSaid(talk.some, left.length, talk.tongue)].filter(Boolean).join(' ')
+      // A yes to "Want the next one?" brings it, and a no ends the talk.
+      if (left.length) stands.opens = [left[0]!.id]
       talk.some = undefined
     }
     const its_ = up && (isTold ? questionsIn(up.spoken) || up.spoken : isIdea(up) ? asIdea(up) : words(up))
@@ -352,7 +349,7 @@ export function openSays(talk: Talking): Says {
       if (only !== text) { text = only; stands = {} }
       if (tellsPrivate(ofWhat(became ? text.replace(became, '') : text, up), turn, { ...stands, offer: stands.offer ?? (heardBySession && stands.second === undefined ? talk.offerIn(questionsIn(text), turn.heard) : undefined) })) {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
-        text = notAloud(whereItIs(turn, text), talk.tongue)
+        text = notAloud(talk.tongue)
         // They never heard what a tap would send.
         talk.tap = talk.tapped = undefined
         stands = {}

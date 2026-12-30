@@ -7,7 +7,8 @@ to it through a Harness Pro. It never decides for them: it records each decision
 **Always voice, never UI** (owner, 2026-12-30). Talking to Chief is like talking to a person, not using a device: it asks aloud, and
 what they say is the answer, a yes too, wherever they are. No sentence of Chief's asks for a tap, a button or a look at a screen. What a
 hand does is theirs to choose and is never asked for: the tap that wakes Chief or sends at once, a row or the mode of DECISIONS, a key of
-LIVE.
+LIVE. `brain/byVoice.spec.ts` reads every text in the code and the prompts for it, and `brain/byVoice.ts` leaves such a sentence out of what
+the model writes itself; what an agent did at a screen is told as ever.
 
 Built for every Harness Pro, with no switch (owner, 2026-12-29). Now an internal test on `dee/harness-pro-chief`: nothing
 here is released.
@@ -176,8 +177,8 @@ The owner's words, 2026-12-29.
   before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
   first had begun. A hold counts at any time.
 - What Chief can make nothing of it asks about: "Which one, the door or the lamp?" Where others were heard it does so once in a row, as
-  each question opens the microphone anew: the second time it says "It's loud here. Tap me when you want to talk.", and the talk is
-  over. After a tap that shut the microphone it asks nothing of the kind there. An order, a question of theirs, which agent they
+  each question opens the microphone anew: the second time it says "It's too noisy for me to hear clearly. I'll pause here.", and
+  the talk is over. After a tap that shut the microphone it asks nothing of the kind there. An order, a question of theirs, which agent they
   mean and what Chief offers to do for them are asked as ever.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
   gets none either, begins them anew once after each clip. A pause ends a recording only
@@ -307,7 +308,7 @@ terminal to see.
   (`quiet.jsonl`, [One Chief, every computer](#one-chief-every-computer)). Nothing is said of it. What any Pro says is cut at
   once, in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders,
   greetings and ideas wait. Who taps and says nothing hears nothing; who picks one or asks something is answered that
-  alone, with nothing of Chief's own behind it, and what is private is not said: "Not out loud now. Open Mail to read it." (`quiet.ts`,
+  alone, with nothing of Chief's own behind it, and what is private is not said: "I'll keep that private while I'm quiet." (`quiet.ts`,
   by its words, money above all: it takes too much for private rather than too little). "Be quiet" is the same for ten minutes
   ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
   "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
@@ -548,8 +549,8 @@ Chief to devices:
 - **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
   nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/computer.ts`,
   also for one only its screen shows). Think opens its row by code, with no look and no model's words, and with nothing to choose
-  (`isAtKeyboard`): "On your MacBook, review Shop's request to run a command.", and for several of one computer "On your
-  MacBook, review the commands Shop and Docs want to run." The computer is said by the part of its name before a dot where no
+  (`isAtKeyboard`): "Shop needs permission to run a command on your MacBook. I can't approve it by voice.", and for several
+  "Shop and Docs each need permission to run a command on your MacBook. I can't approve those by voice." The computer is said by the part of its name before a dot where no
   other of theirs has it (`brain/names.ts` yourComputer). It is told once, two minutes after it came, with those of the same
   moment in one sentence for each computer, and never brought again by the hour; a yes to it goes nowhere
   (`cable/chiefSend.ts`). Its row goes as that question leaves the screen, also where the next one stands there within the same

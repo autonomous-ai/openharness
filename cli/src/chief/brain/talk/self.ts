@@ -9,6 +9,7 @@ import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf 
 import { namedIn } from '../names.js'
 import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
 import { inWords } from '../picking.js'
+import { byVoice } from '../byVoice.js'
 import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
 import { heardFirst, type Answering, type Talking } from './talking.js'
@@ -104,7 +105,7 @@ export function openSelf(talk: Talking): Self {
     const step = talk.trace({ kind: 'talk', title: `The model answers again, and they had asked: ${heard}`, prompt: 'talk', in: told })
     try {
       const reply = await talk.session.ask(told, { timeoutMs: talk.limits.answer, signal: stop.signal, begins: heardFirst(tongue) })
-      const said = sayable(withoutClaims(talk.feelings.words(aloud(reply.run?.out ?? reply.text).said ?? '')).text, 240), isNews = said !== '' && !saysUnseen(said)
+      const said = sayable(byVoice(withoutClaims(talk.feelings.words(aloud(reply.run?.out ?? reply.text).said ?? '')).text).text, 240), isNews = said !== '' && !saysUnseen(said)
       asked = undefined
       if (isNews) late = { heard, said, tongue }
       talk.trace({ id: step, ...(reply.run && { runs: [reply.run] }), code: [isNews ? 'they are told as Chief says that it is back' : 'it found nothing, so nothing is said of it'] })
