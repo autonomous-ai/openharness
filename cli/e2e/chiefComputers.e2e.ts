@@ -162,7 +162,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await other.light(0, 60_000)
     await world.plug()
     await pro.light(0, 60_000)
-    other.swipe('live')
+    other.swipe('decisions')
     const since = other.heard.length
     await world.says(site, BETA, desk)
     expect((await other.says(since, 90_000, 'Chief to begin a talk')).answer).toBe(false)
@@ -185,7 +185,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.given(shop, 'use the new photo', desk)
     // They go to the other computer.
     pro.hangUp()
-    other.swipe('live')
+    other.swipe('decisions')
     const told = () => [pro, other].map((one) => one.heard.filter(({ answer }) => !answer).map(({ text }) => text))
     await until('the news', () => told().flat().length || null, 150_000, 100)
     // A minute after that talk it may begin again, and does not, at neither.

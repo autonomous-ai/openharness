@@ -29,7 +29,7 @@ class Desk {
   private readonly log: string[] = []
   /** How far the computer's clock was moved on. */
   private moved = 0
-  private onLive = false
+  private isAside = false
   site = ''
   shop = ''
   lamp = ''
@@ -70,8 +70,8 @@ class Desk {
       await sleep(250)
     }
   }
-  /** A finger that moves to the next screen, or back: somebody is there. */
-  touches(what: string): void { this.note(what); this.pro.swipe(this.onLive ? 'right' : 'left'); this.onLive = !this.onLive }
+  /** A finger that moves to DECISIONS, or back: somebody is there. On LIVE they are with their agents, and Chief would begin nothing. */
+  touches(what: string): void { this.note(what); this.pro.swipe(this.isAside ? 'left' : 'right'); this.isAside = !this.isAside }
 
   private get isOpen(): boolean { return this.pro.screen.mic && !this.pro.screen.note }
   get heard(): string[] { return this.pro.heard.filter(({ ok }) => ok).map(({ text }) => text) }
@@ -107,7 +107,12 @@ class Desk {
     return clip.text
   }
   /** Nobody says anything, and the talk is over by itself. */
-  async rests(): Promise<void> { await until('the talk to be over', () => !this.pro.screen.talk || null, 45_000, 50); this.note('the talk is over') }
+  async rests(): Promise<void> {
+    await until('the talk to be over', () => !this.pro.screen.talk || null, 45_000, 50)
+    // Chief knows that too, before the clock is moved on.
+    await sleep(1_500)
+    this.note('the talk is over')
+  }
   /** Nothing is heard for so long. */
   async isStill(seconds: number): Promise<void> {
     const n = this.pro.heard.length

@@ -851,7 +851,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await sleep(25_000)
       expect(it.pro.heard, 'said while nobody was there').toEqual([])
       if (isLocked) await it.lock(false)
-      else it.pro.swipe('live')
+      // Not to LIVE: there they are with their agents.
+      else it.pro.swipe('decisions')
       const heard = await it.pro.says(0, 40_000, 'a welcome back')
       expect(heard.text).toMatch(/back|there you are/i)
       expect(heard.text).toMatch(/button edge/i)
