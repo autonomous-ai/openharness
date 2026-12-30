@@ -18,10 +18,15 @@ typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  int filters_max;    // horizontal travel of the team names, in pixels
                  int speech_level;   // 0..100 from the current speaker block
                  int mic_level;   // 0..100, how loud they speak over the room (pro_rec_loudness)
+                 // Live's keys: the one under the finger, "" none; those that are held in, and those let go, which come up from `at` on. What
+                 // moves there: a key that comes up, the lamp of a green one, a figure at work.
+                 char finger[ID_MAX];
+                 struct { char id[ID_MAX]; uint8_t in; bool held; uint32_t at; } keys[4];
+                 bool moves, blinks, works;
                } pod_out_frame_t;
 
-// Layout, in px on the 720 x 720 glass. POD_TRANSPORT_Y: the notice pill sits above it.
-enum { POD_W = 720, POD_TRANSPORT_Y = 594 };
+// Layout, in px on the 720 x 720 glass. POD_NOTICE_Y: the top of the notice, between two rows of Live's keys, where it hides no name and no figure.
+enum { POD_W = 720, POD_NOTICE_Y = 464 };
 
 // ---- shared helpers (pod_shared.c) ------------------------------------------------------------------------
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);

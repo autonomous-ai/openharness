@@ -4,20 +4,10 @@
 
 #include "pod/pod_apps.h"
 
-void pod_nav_size(pod_nav_t *n)
-{
-    const int cols = pod_live_cols(n);
-    int *offset = n->team_id[0] ? &n->members_y : &n->live_y;
-    const int first = *offset / pod_live_step(cols) * cols;
-    n->live_cols = (uint8_t)(cols == 1 ? 3 : cols - 1);
-    *offset = first / n->live_cols * pod_live_step(n->live_cols);
-    if (n->team_id[0]) n->live_y = 0;
-}
-
 void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 {
     if (n->agent[0] && !pod_model_find(m, n->agent)) n->agent[0] = 0;
-    const int most = pod_live_max(n, pod_home_keys(m));
+    const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
     if (!n->team_id[0]) return;
     const int count = pod_members(n, m, NULL);
@@ -25,7 +15,7 @@ void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
     bool present = count > 0;
     for (int i = 0; n->team_app && !present && i < m->app_count; i++) present = m->apps[i].count && !strcmp(n->team_id, m->apps[i].id);
     if (!present) { n->team_id[0] = 0; n->team_app = false; }
-    if (n->members_y > pod_live_max(n, count)) n->members_y = pod_live_max(n, count);
+    if (n->members_y > pod_live_max(count)) n->members_y = pod_live_max(count);
 }
 
 // Harness tabs first, then the other apps. Skip empty tabs, including terminal-only work.

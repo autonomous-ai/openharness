@@ -21,8 +21,8 @@ REGIONS = {
     "look:cli": ("look:cli", (150, 180, 620, 480)),                  # asking; the "?" bubble is cream, not blue: never measured
     "look:be:offline": ("look:be:offline", (150, 180, 620, 480)),    # rest
     "look:docs": ("look:docs", (150, 180, 620, 480)),                # done
-    "live": ("live", (480, 90, 690, 205)),                           # backend's tile, in three columns
-    "live:2": ("live:2", (30, 400, 345, 590)),                       # and in two
+    "live": ("live", (492, 90, 684, 205)),                           # backend's key, at work
+    "live:rest": ("live", (36, 300, 228, 415)),                      # and harness-cli's, at rest
 }
 
 

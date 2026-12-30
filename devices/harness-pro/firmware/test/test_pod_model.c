@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "pod/pod_model.h"
-#include "pod/home/ph.h"   // ph_room_scene, ph_card_scene: the scene a working agent plays
+#include "pod/home/ph.h"   // ph_room_scene: the scene a working agent plays
 
 static int checks;
 #define CHECK(c) do { assert(c); checks++; } while (0)
@@ -1333,12 +1333,12 @@ static void pod_model_test_work_alt(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_turn(&M, "a1", "started", "", 0, 1000);
-    CHECK(a->state == POD_WORKING && !a->work_alt && ph_room_scene(&M, a) == POD_SCENE_WORK && ph_card_scene(&M, a) == POD_SCENE_WORK);
+    CHECK(a->state == POD_WORKING && !a->work_alt && ph_room_scene(&M, a) == POD_SCENE_WORK);
     pod_model_turn(&M, "a1", "done", "", 3, 1500);
     pod_model_random(rnd_count);
     rnd_n = 1;
     pod_model_turn(&M, "a1", "started", "", 0, 2000);
-    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT && ph_card_scene(&M, a) == POD_SCENE_WORK_ALT);
+    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT);
     pod_model_turn(&M, "a1", "activity", "Reading files", 2, 2100);
     pod_model_turn(&M, "a1", "verb", "Infusing", 2, 2200);
     pod_model_turn(&M, "a1", "step", "Read · a.c", 3, 2300);
@@ -1353,7 +1353,7 @@ static void pod_model_test_work_alt(void) {
     rnd_n = 1;
     pod_model_turn(&M, "a2", "started", "", 0, 3000);   // Codex has no builder: a drawn builder plays its one WORK
     const pod_agent_t *b = pod_model_find(&M, "a2");
-    CHECK(b->work_alt && ph_room_scene(&M, b) == POD_SCENE_WORK && ph_card_scene(&M, b) == POD_SCENE_WORK);
+    CHECK(b->work_alt && ph_room_scene(&M, b) == POD_SCENE_WORK);
     // The room draws the builder at exactly 2x, as the chef (its 273 px gets the wider square).
     for (int k = 0; k < 2; k++) {
         ht_scene_t s; ht_scene_clear(&s, 0);

@@ -19,7 +19,6 @@ typedef enum {
     POD_A_FOLLOW,       // the hit's id: an agent's tile, or its closer look
     POD_A_OPEN_TAB,     // the names over Live: the hit's id the tab, "" for everyone
     POD_A_PICK_APP,     // the same, the hit's id an app
-    POD_A_LAYOUT,       // the size of Live's tiles
     // The Max's card (pod_card_act).
     POD_A_TALK,         // its Reply, sent
     POD_A_NEED_ASIDE,   // its cross: sets the page aside

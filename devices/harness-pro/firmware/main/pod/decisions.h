@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 enum { DEC_MAX = 49, DEC_ID_MAX = 25, DEC_TEXT_MAX = 49, DEC_PICK_MAX = 81 };   // 24, 48 and 80 bytes on the cable
-enum { DEC_ROWS = 5, DEC_PITCH = 126 };                      // five rows fill the glass under the title
+enum { DEC_ROWS = 5, DEC_PITCH = 126, DEC_TOP = 84 };                      // five rows fill the glass under the title
 enum { DEC_SLIDE_MS = 260, DEC_GREEN_MS = 900 };
 enum { DEC_SEEN_MS = 250 };        // a finger that comes down was sent on its way this long before
 enum { DEC_REST_MS = 8000 };       // untouched this long, and no talk on: the list is ranked anew

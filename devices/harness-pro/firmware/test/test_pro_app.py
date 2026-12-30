@@ -131,8 +131,6 @@ static const char *RENDER_PHASE;   // the render task's crumb, as last_words wou
 void last_words_phase(lw_task_t t, const char *p) { if (t == LW_RENDER) RENDER_PHASE = p; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
-uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
@@ -562,7 +560,7 @@ static void sweep_schedule(void) {
     CHECK(pod_ui_library_page(&U, r, 1, 0, 50, 910002) == -1 && !pod_ui_sweeping(&U));
 }
 
-enum { K_TEXT = 1, K_RECT = 2, K_RECT_AA = 4 };
+enum { K_TEXT = 1, K_RECT_AA = 4, K_RECT_RIM = 5 };
 #define STACK_BYTES 16384   // the smallest stack pthreads accept everywhere (macOS refuses less)
 #define CABLE_STACK_BUDGET 3584   // of the device's 12 KB: kept at its old, tighter figure (the parser alone is ~7 KB of the rest)
 static void *idle_task(void *arg) { (void)arg; return NULL; }
@@ -1364,8 +1362,9 @@ static void notice_shows_three_seconds(void) {
     pod_ui_notice(&U, "Still sending the last message", now);
     CHECK(pod_ui_take_changed(&U));
     render();
-    CHECK(S.count == base + 2 && S.runs[base].pro_kind == K_RECT);   // the pill and its line
-    CHECK(S.runs[base].y + 40 == POD_TRANSPORT_Y - 8 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
+    CHECK(S.count == base + 2 && S.runs[base + 1].pro_kind == K_TEXT);   // the pill and its line
+    // Between two rows of keys: over the side of one and the top edge of the next, and over no name and no figure.
+    CHECK(S.runs[base].y == POD_NOTICE_Y && S.runs[base].pro_height == 40 && abs(S.runs[base].x * 2 + S.runs[base].w - 720) <= 1);
     now += 2900; render();
     CHECK(S.count == base + 2);
     now += 200; render();
@@ -1811,7 +1810,7 @@ static void toast_clips_a_name_it_cannot_draw(void) {
     const size_t n = strlen(words->text);
     CHECK(words->pro_kind == K_TEXT && n > 3 && !strcmp(words->text + n - 3, "...") &&
           !strncmp(words->text, "Queued for [U+1F600]", 20));
-    CHECK(pill->pro_kind == K_RECT && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
+    CHECK(pill->pro_kind == K_RECT_RIM && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
 }
 
 // Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test), its cut

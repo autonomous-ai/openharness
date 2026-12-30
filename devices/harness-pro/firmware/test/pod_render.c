@@ -7,7 +7,8 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty][:news]   every agent, in 3, 2 or 1 columns; :news, one has something new
+//   live[:note|:sending|:sent][:needs][:hundred][:team][:empty][:news][:finger][:names][:offline][:marks][:flat]   every agent; :news, one has something new; :finger, on
+//                                             a key; :flat, before the keys are worked out
 //   live|look:<id>…:line[:listen[:low|:loud|:late]|:think|:speak][:told]   they are on the line with one, and it has their words
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
@@ -19,6 +20,7 @@
 #include <time.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_key.h"
 #include "pod/pod_view.h"
 #include "pro_canvas.h"
 
@@ -134,13 +136,14 @@ static void line(const char *screen, const char *id)
 {
     struct pod_chief *c = &M.chief;
     if (has(screen, ":line")) {
-        c->talk = c->lines = true;
+        c->talk = true;
         snprintf(c->line, sizeof c->line, "%s", id);
     }
     if (has(screen, ":told")) {
         snprintf(c->told, sizeof c->told, "%s", id);
         c->told_until = UINT32_MAX;
     }
+    c->lines = !has(screen, ":needs") && !c->direct[0];   // a computer that knows lines tells which are green; with one that does not, who asks is
     if (!has(screen, ":news")) return;
     pod_model_turn(&M, "be", "done", NULL, 0, T0);
     snprintf(M.news[M.news_count++], ID_MAX, "be");
@@ -225,7 +228,6 @@ static bool build(const char *screen, uint32_t *now, bool relative)
     if (!strncmp(screen, "live", 4)) {
         N.screen = POD_LIVE;
         does(screen);
-        N.live_cols = has(screen, ":2") ? 2 : has(screen, ":1") ? 1 : 3;
         for (int i = 12; has(screen, ":hundred") && i < 100; i++) {
             char id[16], name[48];
             snprintf(id, sizeof id, "rep-%d", i + 1);
@@ -233,7 +235,14 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             pod_model_agent(&M, id, name, i % 3 ? "codex" : "claude", "Lab");
             pod_model_turn(&M, id, "started", NULL, 0, T0);
         }
-        if (has(screen, ":hundred")) N.live_y = 3 * pod_live_step(3) + 70;   // under a finger, between two rows
+        if (has(screen, ":hundred")) N.live_y = 3 * POD_LIVE_STEP + 70;   // under a finger, between two rows
+        if (has(screen, ":finger")) snprintf(F.finger, sizeof F.finger, "%s", has(screen, ":news") ? "be" : has(screen, ":line") ? "ota" : "desk");
+        static const char *const NAMES[] = {"Weekly report for the shop", "mobile-release-candidate-build-forty-two", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "Thi\u1ebft k\u1ebf l\u1ea1i trang ch\u1ee7",
+                                            "a", "Shop monitor requests", "docs_of_the_api", "Internationalisation", "New price list for Europe"};
+        for (int i = 0; has(screen, ":names") && i < 9; i++) snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", NAMES[i]);
+        if (has(screen, ":offline")) pod_model_link(&M, false);
+        static const char *const MARKS[] = {"cursor", "opencode", "grok", "amp", "pi", "devin", "nobody-knows-it", "fo", "copilot"};
+        for (int i = 0; has(screen, ":marks") && i < 9; i++) snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", MARKS[i]);
         if (has(screen, ":team")) snprintf(N.team_id, sizeof N.team_id, "s2");
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_swarms(&M, NULL, NULL, NULL, 0, "", NULL, 0); }
         note(screen, "fw");
@@ -331,7 +340,7 @@ static void write_spec(const char *path, const char *screen)
         fputc('}', f);
     }
     static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_MODE] = "MODE", [POD_A_FOLLOW] = "FOLLOW",
-                                       [POD_A_OPEN_TAB] = "OPEN_TAB", [POD_A_PICK_APP] = "PICK_APP", [POD_A_LAYOUT] = "LAYOUT"};
+                                       [POD_A_OPEN_TAB] = "OPEN_TAB", [POD_A_PICK_APP] = "PICK_APP"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -368,6 +377,7 @@ int main(int argc, char **argv)
     const char *screen = argv[1];
     const bool timing = !strncmp(screen, "time:", 5);
     if (timing) screen += 5;
+    while (!has(screen, ":flat") && pod_key_work()) {}
     uint32_t now = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : T0;
     demo();
     ht_scene_clear(&S, ht_rgb(0xffffffu));

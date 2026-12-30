@@ -24,6 +24,7 @@
 #include "display/touch_health.h"
 #include "pod/pod_wake.h"
 #include "pod/home/ph.h"
+#include "pod/pod_key.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
@@ -66,7 +67,7 @@ static const char *TAG = "pro";
 #define LINE_FORGOT_MS 60000u       // a line of Live is open from press to press: one they forgot shuts so long after the last word
 #define LINE_SETTLES_MS 3000u
 #define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
-#define LINE_SENT_MS 1500u          // its tile says Sent
+#define LINE_SENT_MS 1500u          // its figure works, before its turn has begun
 #define LINE_NEWS_MS 10000u         // a green tile was pressed and its agent says nothing: it rests again
 #define LINE_HEARD_MS 1500u         // from an agent's last word to when the computer has taken the green away
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
@@ -613,7 +614,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
     if (atomic_load(&s_clip_at) == CLIP_READY) {
-        // A sound that may be their first word, or a note whose tile still says Sent: he begins after it.
+        // A sound that may be their first word, or a note that has only just gone: he begins after it.
         if (!s_clip.cut && (doubt(ms()) || (!c->talk && c->sent_until && (int32_t)(c->sent_until - ms()) > POD_TILE_SENT_MS - POD_TILE_SEEN_MS))) {
             leave();
             return 0;
@@ -1440,14 +1441,11 @@ bool pro_app_touch(bool down, int x, int y)
     const int64_t now_us = esp_timer_get_time();
     const uint32_t now = (uint32_t)(now_us / 1000);
     const bool was_dirty = s_dirty;
-    const int previous_cols = s_pod.nav.live_cols;
     pod_ui_touch(&s_pod, down, x, y, now, &redraw);
-    const int cols = s_pod.nav.live_cols;
     if (redraw) change();
     settle();
     if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
-    if (cols && cols!=previous_cols) (void)config_save_columns((uint8_t)cols);
     return true;
 }
 
@@ -1977,6 +1975,26 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
+// Live's keys and figures are worked out ahead, a slice between two pictures, from the first picture on: some three seconds in all, and not while somebody talks or has a finger
+// on the glass. Returns when it goes on.
+static uint32_t work_ahead(void)
+{
+    enum { PAUSE_MS = 4, LATER_MS = 200 };
+    static bool done;
+    if (done || !atomic_load(&s_painted)) return UINT32_MAX;
+    pro_app_lock();
+    const bool busy = s_pod.down || s_pod.ota || s_pod.model.chief.talk || s_pod.model.chief.recording;
+    pro_app_unlock();
+    if (busy) return LATER_MS;
+    if (pod_key_work()) return PAUSE_MS;
+    done = true;
+    ESP_LOGI(TAG, "live: keys and figures ready, %u KB", (unsigned)(pod_key_bytes() / 1024));
+    pro_app_lock();
+    change();   // Live is drawn with them from now on
+    pro_app_unlock();
+    return 1;
+}
+
 uint32_t pro_app_render_pass(void)
 {
     static int front;
@@ -2033,6 +2051,8 @@ uint32_t pro_app_render_pass(void)
     // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
     const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;
     wake_ms = remaining > 0 ? (uint32_t)remaining : 1;
+    const uint32_t ahead = work_ahead();
+    if (ahead < wake_ms) wake_ms = ahead;
     return wake_ms > 1000 ? 1000 : wake_ms;
 }
 
@@ -2058,7 +2078,6 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
-    s_pod.nav.live_cols = config_load_columns();
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
@@ -2175,7 +2194,6 @@ void pro_app_test_reset(void)
     atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
-    s_pod.nav.live_cols = config_load_columns();
     memset(s_info, 0, sizeof s_info);
     memset(s_busy, 0, sizeof s_busy);
     memset(s_quest, 0, sizeof s_quest);
