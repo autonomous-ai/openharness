@@ -9,7 +9,6 @@
  */
 
 import { redact } from '../chief/listen/redact.js'
-import type { OnScreen } from '../chief/types.js'
 
 /** As the core shapes a question (engines/facets/screen.ts `ShapedQuestion`). */
 interface Shaped { key: string; q: string; options: string[]; multi: boolean; canText?: true }
@@ -92,19 +91,14 @@ function shaped(question: unknown): Shaped | undefined {
   return { key, q, options, multi: multi === true, ...(canText === true && { canText }) }
 }
 
-/** Of a question on a screen that is answered (services/devicesListener.ts), so much of its words and of the choice goes with the answer. */
-export const ON_SCREEN_MAX = 1_000
-const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
-/** [open] is the question that Chief read, with the choice that is to be picked in it. Its conversation and its screen have an id each for the same one,
- *  so its words tell too, as Chief reads them: with no key in them, and as many as were sent. */
-export function isAsked(open: OpenQuestion, { id, text, option }: OnScreen): boolean {
-  if (open.requestId === id) return true
-  const all = open.questions.map(shaped), words = redact(all.map((one) => one?.q ?? '').join('\n')).trim()
-  return flat(words.slice(0, ON_SCREEN_MAX)) === flat(text) && (option === undefined || all.some((one) => one?.options.some((label) => plain(redact(label)) === plain(option))))
-}
-
 /** A choice as it is said: agents mark the one they would take. */
 const plain = (label: string): string => label.replace(/\s+/g, ' ').trim().replace(/ ?\(recommended\)$/i, '').toLowerCase()
+
+/** A choice longer than this is none that goes beside the words: then all they said goes. */
+export const OPTION_MAX = 1_000
+/** The choice of [open] that Chief calls [option]: it reads them with no key in them. */
+export const labelOf = (open: OpenQuestion, option: string): string | undefined =>
+  open.questions.flatMap((one) => shaped(one)?.options ?? []).find((label) => plain(redact(label)) === plain(option))
 
 /**
  * The person's word as the answer to [open], or why it is none: one of the question's own choices when [text] is just that,

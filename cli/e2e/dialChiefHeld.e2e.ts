@@ -127,18 +127,16 @@ describe('an answer that was held as Harness started again', () => {
   })
 
   it('on another computer: lost with what Harness held there, or taken where it was typed already', async () => {
-    const far = agents.get('far')!, typed = agents.get('typed')!
+    const far = agents.get('far')!
     await Promise.all([works('far'), works('typed')])
     await types('far')
     const [held, waits] = await Promise.all([send('far', 'And the changelog.'), send('typed', 'And the notes.')])
-    expect([held, waits]).toEqual([{ ok: true, held: true, id: expect.any(String) }, { ok: true, held: true, id: expect.any(String) }])
-    // Its engine has them in its own line by now.
-    await until('the words in its pane', async () => (await daemonOf('there').capture(typed.pane)).includes('And the notes.') || null, 30_000, 100)
+    expect([held, waits]).toMatchObject([{ ok: true, held: true, id: expect.any(String) }, { ok: true }])
+    // The second's stand in its engine's own line by now.
     await restart('there')
     ends('far')
     ends('typed')
-    expect(await endOf(waits.id, 60_000)).toEqual({ id: waits.id, agentId: typed.id, ok: true })
-    expect((await given('typed')).filter((prompt) => prompt.includes('the notes'))).toHaveLength(1)
+    await until('the words to be its next prompt', async () => (await given('typed')).filter((prompt) => prompt.includes('the notes')).length === 1 || null, 60_000, 250)
     // A person's words stand in its box, and may be all that holds these up. Gone, and it still rests: they are lost.
     await types('far', true)
     expect(await endOf(held.id, 90_000)).toMatchObject({ agentId: far.id, ok: false, reason: 'It has finished and never took them.' })

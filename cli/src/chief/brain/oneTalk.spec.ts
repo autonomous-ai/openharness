@@ -1289,6 +1289,20 @@ describe('words that were held for a busy agent and never got there', () => {
     expect(devices.clips).toHaveLength(clips)
   })
 
+  it('an answer that nobody knew of is never sent again as words alone: its question is still open, and is put as itself', async () => {
+    const [phone] = await there('Phone prices')
+    devices.taking = async () => ({ ok: false, unknown: true, id: 'h1' }) as never
+    talk.line({ touch: 'next', decision: phone.id })
+    await pass(50)
+    expect(await say('yes, but not on a Friday')).toMatch(/I can't tell if Site got your answer\./)
+    talk.line({ sent: { id: 'h1', agentId: phone.agent, ok: false } })
+    talk.line({ over: 'silence' })
+    const from = devices.clips.length
+    await pass(3 * 60 * 60_000)
+    expect(JSON.stringify(devices.clips.slice(from))).not.toMatch(/end it again/)
+    expect(devices.sends).toHaveLength(1)
+  })
+
   it('are known for good: whether it got there is told as it is, also after a restart and fifty turns later', async () => {
     heldFor('h1')
     talk.line({ touch: 'talk' })

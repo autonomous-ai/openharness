@@ -28,7 +28,10 @@ export function openLost(talk: Talking): Lost {
     talk.heed(line)
     try { talk.book.write('talk', { ...line }) } catch (error) { talk.log(`talk: what came of an order was not kept: ${errorKind(error)}`) }
     if (!one.text || ok) return
-    const d = one.decision === undefined ? undefined : talk.decisions.lost(one.decision, agentId), key = d?.id ?? `lost:${id}`
+    const d = one.decision === undefined ? undefined : talk.decisions.lost(one.decision, agentId)
+    // An answer that is none of theirs any more: its question is open and asked again as itself, or gone. It never goes alone.
+    if (one.decision !== undefined && !d) return talk.opening.changed()
+    const key = d?.id ?? `lost:${id}`
     talk.lost.set(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) })
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: ['it is not sent again by itself: they are asked'] })
     // In a talk, between two turns, it is said as it is known. Else Chief begins one with it.

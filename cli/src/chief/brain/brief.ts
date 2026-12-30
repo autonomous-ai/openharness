@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { ReadBack } from './second.js'
 import type { Was } from './whereWas.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
@@ -87,7 +88,7 @@ export interface Stands {
   /** The decision its question is about. */
   asks?: string
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
-  second?: { key: string; agents: string[] }
+  second?: ReadBack
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }

@@ -9,7 +9,7 @@ import type { ChiefLine } from '../types.js'
 import { openNotes } from '../brain/notes.js'
 import { stamp } from '../brain/page.js'
 import { Book, none, TALK_DAYS } from './book.js'
-import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
+import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -824,29 +824,12 @@ describe('a decision', () => {
   it('is answered on one computer, and the other is told and gives none of its own', async () => {
     const { desk, laptop } = await two()
     expect(await desk.share.take('d1-aaa')).toBe(true)
+    await pass(0)
     expect(laptop.told.at(-1)).toEqual({ taken: 'd1-aaa' })
     expect(await laptop.share.take('d1-aaa')).toBe(false)
     expect(await laptop.share.take('d2-aaa')).toBe(true)
     // The same again from where it was answered: a turn that is asked twice.
     expect(await desk.share.take('d1-aaa')).toBe(true)
-  })
-
-  it('answered on both in the same moment goes from one, however far apart their clocks are', async () => {
-    for (const skew of [0, 5_000, -5_000]) {
-      const { desk, laptop } = await two()
-      laptop.skew = skew
-      const both = await Promise.all([desk.share.take('d1-aaa'), laptop.share.take('d1-aaa')])
-      expect(both.filter(Boolean)).toHaveLength(1)
-      net = []
-    }
-  })
-
-  it('stays answered for a computer whose clock is behind, and that has not had the line', async () => {
-    const { desk, laptop } = await two()
-    laptop.skew = -60_000
-    expect(await desk.share.take('d1-aaa')).toBe(true)
-    ;(laptop.share as unknown as { taken: Map<string, unknown> }).taken.clear()
-    expect(await laptop.share.take('d1-aaa')).toBe(false)
   })
 
   it('may be answered anywhere again when the words did not arrive, and not when they did', async () => {
@@ -861,15 +844,15 @@ describe('a decision', () => {
     expect(await desk.share.take('d2-aaa')).toBe(false)
   })
 
-  it('is not held up by a computer that is not there, and is free again when the one that took it says nothing', async () => {
+  it('waits for no other computer, and is free again when the one that took it says nothing', async () => {
     const { desk, laptop } = await two()
     cut.add('desklaptop')
-    const from = Date.now(), taking = desk.share.take('d1-aaa')
-    await vi.advanceTimersByTimeAsync(TAKE_MS)
-    expect(await taking).toBe(true)
-    expect(Date.now() - from).toBe(TAKE_MS)
+    const from = Date.now()
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(Date.now()).toBe(from)
     cut.clear()
     await laptop.share.take('d3-aaa')
+    await pass(0)
     laptop.isOn = false
     expect(await desk.share.take('d3-aaa')).toBe(false)
     await pass(TAKEN_MS)
@@ -915,6 +898,7 @@ describe('forget', () => {
     await quiet(); await pass(AGAIN_MS)
     for (const one of net) expect(one.all).not.toContain('SECRET')
     expect([desk, laptop].map(({ talk }) => talk)).toEqual([[], []])
+    expect([...new Set(mini.untils)]).toEqual([w])
     // Life goes on.
     desk.write('new')
     await pass(SOON_MS)

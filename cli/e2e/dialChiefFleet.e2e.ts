@@ -9,7 +9,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
-import type { ChiefLine } from '../src/chief/types.js'
+import { saidIn } from '../src/chief/listen/history.js'
+import { askedDigest, digest } from '../src/chief/shared/saw.js'
+import type { About, ChiefLine } from '../src/chief/types.js'
 import { createChiefClient, type ChiefClient } from '../src/devices/chiefClient.js'
 import { ChiefPro } from './harness/chiefPro.js'
 import { ChiefRelay } from './harness/chiefRelay.js'
@@ -17,6 +19,7 @@ import { LocalClient, type Frame } from './harness/client.js'
 import { until } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
 
+const DRINK = 'Which drink would you like?'
 interface Row { id: string; sessionId?: string; createdAt: string; status?: string }
 
 describe('Chief sends to an agent on any computer', () => {
@@ -51,6 +54,7 @@ describe('Chief sends to an agent on any computer', () => {
     await pro.dial.next((m) => m.t === 'chief.ready', 15_000, 'chief.ready')
     await Promise.all([
       create(there, 'api'), create(there, 'worker'), create(there, 'stopped'), create(there, 'last'),
+      create(there, 'keys-there'), create(there, 'alone-there'),
       create(there, 'asks-there'), create(here, 'asks-here'), create(there, 'permit-there', false), create(here, 'permit-here', false),
     ])
   })
@@ -85,9 +89,16 @@ describe('Chief sends to an agent on any computer', () => {
     }, 60_000, 250)
   }
   /** As Chief sends: it knows which computer each agent is on. */
-  const send = (name: string, text: string) => {
+  const send = (name: string, text: string, about?: About) => {
     const { client, id } = agents.get(name)!
-    return chief.send({ agentId: id, text, machine: (client === here ? fleet.a : fleet.b).machineId })
+    return chief.send({ agentId: id, text, machine: (client === here ? fleet.a : fleet.b).machineId, ...(about && { about }) })
+  }
+  /** What an answer is to, as Chief has it once it read that agent's newest question: in its words, and on its screen where [id] is told. */
+  async function aboutNow(name: string, id?: string): Promise<About> {
+    const { client, id: agentId } = agents.get(name)!
+    const { said, standing } = saidIn((await conversation(name)) as never, Date.now(), true)
+    const read = [...said.flatMap(({ from, text }) => from === 'tool' ? [] : [text]), ...(standing?.asked ? [standing.asked.text] : [])].map(digest).slice(-8)
+    return { conversation: (await row(client, agentId))!.sessionId!, asked: read.at(-1)!, read, ...(id && { screen: { id, words: askedDigest(DRINK, ['Tea', 'Coffee']) } }) }
   }
   /** The newest of that agent's conversation, as its own computer reads it. */
   const conversation = async (name: string): Promise<Frame[]> => {
@@ -97,11 +108,11 @@ describe('Chief sends to an agent on any computer', () => {
   /** Every prompt that agent was given. */
   const given = async (name: string) => (await conversation(name)).filter(({ type }) => type === 'user_message').map(({ payload }) => String(payload?.content))
   /** It asks, and the Pro shows it. */
-  async function asking(name: string, prompt: string): Promise<void> {
+  async function asking(name: string, prompt: string): Promise<string> {
     const { client, id } = agents.get(name)!
     const shown = pro.dial.next((m) => m.t === 'question' && m.agentId === id, 45_000, `${name}'s question on the Pro`, pro.dial.messages.length)
     client.send('message', { agentId: id, content: prompt })
-    await shown
+    return String((await shown).id)
   }
   /** What that agent says it was told. */
   const chosen = (name: string) => until(`${name} to say what it was told`, async () => {
@@ -125,26 +136,25 @@ describe('Chief sends to an agent on any computer', () => {
     await until('the green lights', () => pro.greens === greens + 3 || null, 15_000, 50)
   })
 
-  it('one at work has them once its turn ends: held, and no green light for it', async () => {
+  it('one at work has them once its turn ends: said to be held where its engine had not taken them yet, and that is kept', async () => {
     const { id } = agents.get('worker')!
     there.send('message', { agentId: id, content: '!until busy' })
     await there.waitFor(isOf('turn_started', id), 45_000, 'its turn')
     const greens = pro.greens
     const sent = await send('worker', 'And the changelog.')
-    expect(sent).toEqual({ ok: true, held: true, id: expect.any(String) })
-    expect(pro.greens).toBe(greens)
+    expect(sent.ok).toBe(true)
+    const isHeld = sent.ok && sent.held === true
+    await until('the green light, for words that it took', () => pro.greens === greens + (isHeld ? 0 : 1) || null, 15_000, 50)
     expect(await given('worker')).toEqual(['!until busy'])
     writeFileSync(join(fleet.b.daemon.root, 'busy.release'), 'done')
     await until('the words to be its next prompt', async () => (await given('worker')).includes('And the changelog.') || null, 45_000, 250)
-    // Held was a promise: Chief hears that it is kept.
-    const end = await until('Chief to hear of it', () => lines.find((one) => 'sent' in one) ?? null, 30_000, 100)
-    expect(end).toEqual({ sent: { id: (sent as { id: string }).id, agentId: id, ok: true } })
+    if (isHeld) expect(await until('Chief to hear of it', () => lines.find((one) => 'sent' in one) ?? null, 30_000, 100)).toEqual({ sent: { id: sent.id, agentId: id, ok: true } })
   })
 
   it.each(['asks-here', 'asks-there'])('%s: its question is answered, by its own choice or in the person\'s words', async (name) => {
     const greens = pro.greens
-    await asking(name, '!ask')
-    expect(await send(name, 'coffee')).toEqual({ ok: true, held: false })
+    const first = await aboutNow(name, await asking(name, '!ask'))
+    expect(await send(name, 'coffee', first)).toEqual({ ok: true, held: false })
     expect(await chosen(name)).toBe('you chose Coffee')
 
     // More than a choice: every word of it is the answer. And here said as soon as the question stands in the conversation,
@@ -157,10 +167,11 @@ describe('Chief sends to an agent on any computer', () => {
       client.send('message', { agentId: id, content: '!ask' })
       await until(`${name}'s question in its conversation`, async () => await asked() > before || null, 45_000, 50)
     }
-    expect(await send(name, 'Coffee, but not after six.\n\nThat is my answer to "Which drink would you like?"')).toEqual({ ok: true, held: false })
+    expect(await send(name, 'Coffee, but not after six.\n\nThat is my answer to "Which drink would you like?"', await aboutNow(name))).toEqual({ ok: true, held: false })
     await until('its words', async () => /not after six/.test(await chosen(name)) || null, 45_000, 250)
     await until('the green lights', () => pro.greens === greens + 2 || null, 15_000, 50)
-    // An answer is no prompt.
+    // An answer is no prompt, and one to a question from before goes nowhere.
+    expect(await send(name, 'tea', first)).toMatchObject({ ok: false, over: 'answered' })
     expect(await given(name)).toEqual(['!ask', '!ask'])
   })
 
@@ -172,6 +183,37 @@ describe('Chief sends to an agent on any computer', () => {
     const { activity } = await client.request<{ activity: string }>('agent_close', { ...await row(client, id), agentId: id, mode: 'inspect' }, 30_000)
     expect(activity).toBe('needs_input')
     expect([await given(name), pro.greens]).toEqual([['!permit printf hi'], greens])
+  })
+
+  it.each([0, 1_000, 5_500])('one answered at its keyboard %i ms before is closed: nothing goes, not as a prompt either', async (ms) => {
+    const name = 'keys-there', about = await aboutNow(name, await asking(name, '!ask')), prompts = await given(name), greens = pro.greens
+    const { id } = agents.get(name)!, since = there.frames.length, { tmuxPane } = (await row(there, id))! as Row & { tmuxPane: string }
+    await fleet.b.daemon.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
+    // What is measured is the time between the person's key and Chief's words.
+    await new Promise((resolve) => { setTimeout(resolve, ms) })
+    expect(await send(name, 'coffee', about)).toMatchObject({ ok: false, over: 'closed' })
+    await there.waitFor(isOf('turn_ended', id), 45_000, 'its turn to end', since)
+    expect(await chosen(name)).toBe('you chose Tea')
+    expect([await given(name), pro.greens]).toEqual([prompts, greens])
+  })
+
+  it('a yes from two Pros at once goes in once, on a computer with no window and no dial', async () => {
+    const name = 'alone-there'
+    const about = await aboutNow(name, await asking(name, '!ask'))
+    there.close()
+    try {
+      const both = await Promise.all([send(name, 'coffee', about), send(name, 'coffee', about)])
+      expect(both.filter(({ ok }) => ok)).toEqual([{ ok: true, held: false }])
+      expect(both.find(({ ok }) => !ok)).toMatchObject({ over: 'answered' })
+    } finally {
+      there = await LocalClient.connect(fleet.b.daemon, { machineId: fleet.b.machineId })
+      agents.forEach((agent, one) => { if (agent.client.closed) agents.set(one, { ...agent, client: there }) })
+    }
+    expect(await chosen(name)).toBe('you chose Coffee')
+    // It has finished since, and asked nothing: a yes to what it asked then is none to this, and an order goes.
+    expect(await send(name, 'tea', about)).toMatchObject({ ok: false, over: 'answered' })
+    expect(await send(name, 'Go on.')).toEqual({ ok: true, held: false })
+    expect(await given(name)).toEqual(['!ask', 'Go on.'])
   })
 
   it('one that was stopped, and one that never was, are said to be so', async () => {

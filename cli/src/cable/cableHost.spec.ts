@@ -4700,6 +4700,18 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       expect(host.runsOutside('h-unknown')).toBe(false)
     })
 
+    it('asksOutside: one that waits for the person in its app is named with it, and no other is', () => {
+      const { host } = setup()
+      onTab(host, ['r1'])
+      for (const id of ['o1', 'r1', 'nobody']) expect(host.asksOutside(id)).toBeUndefined()
+      scratch.state = 'needs-you'
+      try {
+        expect(host.asksOutside('o1')).toBe('scratch in Orca needs you. Open it to answer.')
+      } finally {
+        scratch.state = 'idle'
+      }
+    })
+
     // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
     describe('takesVoice', () => {
       /** The merged list, as the rows read it once for all of them, with that source's agents beside Harness's. */
