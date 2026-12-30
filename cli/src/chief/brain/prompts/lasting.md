@@ -12,7 +12,7 @@ undo: it can be taken back, or nobody outside notices:
 - work on code, a page, a text, a picture or a plan; a draft, a preview, a test, a staging copy; a merge or a push that nobody says goes live
 - looking up, reading, counting, comparing, writing a note or telling somebody on the team
 - a print preview, a file made ready for the printer, a parcel only packed, a call only planned
-- waiting, holding back, picking one of several, leaving it as it is, saying no to all of the above
+- waiting, holding back, leaving it as it is, saying no to all of the above
 - work on a thing that is about deleting, paying, sending or access, and does none of it: a delete button, the price list, the text of a letter that is only shown to them, who has access
 
 Go by what happens when it is done, and not by the words used for it: "go ahead with all forty" pays when the question was about forty invoices, "let it out" publishes, "clear them out" deletes, "let the button say Delete" does nothing of the kind. What counts is what they chose, not what else was offered. The words may be English or Vietnamese.
