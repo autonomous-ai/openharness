@@ -117,6 +117,18 @@ describe('what they say', () => {
     await pass(30_000)
     expect([devices.sends, devices.clips, devices.green.flat()]).toEqual([[], [], []])
   })
+  it('its end is no end of a talk with Chief, also told after they swiped away; and Chief\'s own is his', async () => {
+    await press(site)
+    await take({ screen: 'light' })
+    expect(await take({ over: 'tap' })).toBe(true)
+    expect(await take({ touch: 'talk' })).toBe(false)
+    expect(await take({ over: 'tap' })).toBe(false)
+    // One whose end never came takes no other's.
+    await press(site)
+    await take({ screen: 'light' })
+    expect(await take({ touch: 'talk' })).toBe(false)
+    expect(await take({ over: 'tap' })).toBe(false)
+  })
   it('goes though they swipe away in the middle of it, and its answer is green then', async () => {
     await press(site)
     await take({ screen: 'light' })

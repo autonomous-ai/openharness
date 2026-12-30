@@ -89,6 +89,8 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, { to: string; upTo?: string; hasBegun?: true }>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** What was not heard to its end. The cable tells that first, and right after it how the talk ended. */
   let stopped: { to: string; upTo?: string } | undefined
+  /** They left a line by a swipe, and its end is told after that. */
+  let isLeft = false
   /** A Pro that knows no lines: that agent answered a note, and what they say next goes to it. */
   let noted: string | undefined
   let hold: (() => void) | undefined
@@ -290,7 +292,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         // As the stream opens it says where it is: that is no touch of theirs.
         if (screen !== undefined && screen !== line.screen) touchedAt = now()
         screen = line.screen
-        if (screen !== 'live' && on) closes()
+        if (screen !== 'live' && on) {
+          closes()
+          isLeft = true
+        }
         return true
       }
       if ('note' in line) {
@@ -345,6 +350,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       }
       if ('touch' in line) {
         noted = undefined
+        isLeft = false
         // The light, or a row of DECISIONS: they are with Chief then.
         if (on && ('decision' in line || line.touch === 'talk')) closes()
         if (!on) return false
@@ -356,7 +362,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         // Cut off by a touch of theirs, they had heard enough of it. One that the voice failed stays news.
         if (line.over === 'tap' && stopped?.upTo) news.heard(stopped.to, stopped.upTo)
         stopped = undefined
-        if (!on) return false
+        // It is LIVE's still, and no end of a talk with Chief: one that they tap shut has him silent for ten minutes.
+        const wasLeft = isLeft
+        isLeft = false
+        if (!on) return wasLeft
         closes()
         return true
       }
