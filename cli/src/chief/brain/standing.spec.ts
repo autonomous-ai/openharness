@@ -192,6 +192,23 @@ describe('a question that the model asked in its own words', () => {
     await say(yes)
     expect(sent()).toEqual(went)
   })
+  // An "it" that points at nothing, and a thing said with where it is: nobody has to know what was spoken of before.
+  it.each([
+    ['It would be nice if Shop had the winter prices as well', 'Yes.'], ["It'd be better to have the hours at the top", 'Yes.'], ["It's time to change the picture on the front", 'Sure.'], ['It looks like the footer is cut off', 'Yes.'],
+    ['It is important that the hours are right', 'Yes.'], ['That sign at the door is too dark', 'Yes.'], ['Those two lines under the picture are crooked', 'Yes.'], ['Cái bảng đó ở cửa tối quá', 'Ừ.'], ['Mấy dòng này dưới tấm hình bị lệch', 'Ừ.'],
+  ])('their own "%s", said back whole by the model: one yes sends it', async (words, yes) => {
+    const question = yes === 'Ừ.' ? `Em nói với Shop: ${words} nhé?` : `Shall I tell Shop: ${words}?`
+    mind = () => `<say>[curious] ${question}</say>`
+    expect(await say(`${words}, Chief`)).toBe(question)
+    await say(yes)
+    expect(sent()).toEqual([`Shop: ${words}.`])
+  })
+  it.each(['Cancel it', 'It is too dark', "It's too dark", 'It is ready to go out', 'It needs to go', 'Move that sign in it', 'Take that down in the morning', "It's good to go", 'It is to go out', 'It looks like a mess', 'It seems to be slow', 'Print that page in the morning', 'Print that page on Friday', 'Print those pages at ten', 'Mend that and put bread on the table', 'In mấy trang này trong tối nay', 'Move that sign at the door and wash it', 'Xóa mấy bản này', 'Take that down', 'Delete those', 'Move that sign', 'It would be nice if Shop took it down', 'It is time to delete those'])('"%s" says to nobody what it means: no yes sends it by code', async (words) => {
+    mind = () => `<say>[curious] Shall I tell Shop: ${words}?</say>`
+    await say('the cake with the ginger is so good, Chief')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
   it.each(['Shall I tell Shop to add it now?', 'Shall I tell Shop and Mail to add the ginger cake?', 'Shall I tell the kitchen to add the ginger cake?', 'Did you tell Shop to add the ginger cake?'])('"%s" does not say whom, or what: no yes sends it by code', async (question) => {
     mind = () => `<say>[curious] ${question}</say>`
     await say('the cake with the ginger is so good, Chief')
