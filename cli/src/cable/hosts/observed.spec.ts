@@ -1557,7 +1557,8 @@ describe('ObservedSource codex and open sessions', () => {
   it('otherApp of a Codex its daemon runs is codex_no_client while no terminal of it is known', async () => {
     let served: Served | undefined = {}
     const terminal = vi.fn(async () => undefined)
-    const { src, ev } = setup({ served: async () => [served], terminal })
+    let fails = false
+    const { src, ev } = setup({ served: async () => { if (fails) throw new Error('no'); return [served] }, terminal })
     src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
     const id = src.list()[0].id
     // Not known yet to be the daemon's.
@@ -1578,6 +1579,13 @@ describe('ObservedSource codex and open sessions', () => {
     src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
     await src.placing(id)
     expect(src.otherApp(id)).toBe('codex_no_client')
+    // Asked again, as it may have been resumed in a terminal: the last answer says nothing of it.
+    fails = true
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    expect(src.otherApp(id)).toBe('unknown')
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    fails = false
     served = { client: { app: 'ghostty' } }
     src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
     await src.placing(id)
