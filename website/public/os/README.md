@@ -34,8 +34,8 @@ releases are excluded. The lookup is cached server-side for five minutes; the
 browser redirect is never cached. Future OS publications need no page deploy
 and this website deployment publishes no OS or runtime.
 
-Open Source opens `openharness/tree/main/os`. Neither action implies native
-Apple Silicon or T2 support.
+Open Source opens `os/` on the branch `archive/harness-os`, where its code is
+kept. Neither action implies native Apple Silicon or T2 support.
 
 The design uses the local Geist Mono font with one font size and line height per
 breakpoint. Spacing uses character widths and text rows. The OS screen fits the
