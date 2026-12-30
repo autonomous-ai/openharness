@@ -793,7 +793,9 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
 neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 10,000, as our server
-reads a conversation again whole at each turn; the page carries over.
+reads a conversation again whole at each turn; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
+slow to its first word: past 10,000 it is replaced as the talk is over, or at the next turn out of a talk. A failure or a
+conversation too long for the model replaces it at once.
 
 Talk keeps its earlier messages word for word. Changes to the page or to the choices that wait come with the next turn.
 When the model reports counts, the trace and log give each turn’s cache hits, misses and written tokens separately. Misses

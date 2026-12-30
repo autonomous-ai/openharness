@@ -98,7 +98,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
 
   /** A Pro is plugged in at one of their computers: not before the devices have said so. */
   let isPlugged = false
