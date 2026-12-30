@@ -26,7 +26,7 @@ import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPict
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
-import { asksOwn } from './plain.js'
+import { asksOwn, saysWhom, whomAsked } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { warningSaid } from './talk/warning.js'
@@ -320,10 +320,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const names = mentioned(talk.reader.agents(), heard).map((one) => one.heard)
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
   }
-  /** To what Chief asked back with [last]: "Which one, Docs or Site?" is of agents, whoever asked it. */
-  const isOwnAsk = (heard: string, last: Exchange | undefined): boolean => {
-    const agents = talk.reader.agents()
-    return asksOwn(agents, heard, last?.stands?.which !== undefined || namedIn(agents, questionsIn(last?.said ?? '')).length > 1)
+  /** Whom Chief asked about with [last], where that is which agent [order] is for. */
+  const askedWhom = (order: string, last: Exchange | undefined): string[] | undefined => last?.stands?.which?.agents ?? last?.stands?.whom?.agents ?? whomAsked(talk.reader.agents(), order, questionsIn(last?.said ?? ''))
+  /** [heard] does not go on with the [order] that Chief asked back about with [last]. */
+  const leavesIt = (order: string, heard: string, last: Exchange | undefined): boolean => {
+    const agents = talk.reader.agents(), among = askedWhom(order, last)
+    return among ? !saysWhom(agents, heard, among) : asksOwn(agents, heard)
   }
   /** What they said last to what is before them now, [asked] or an order of theirs, where it was more than a yes or a no. */
   const lastReply = (asked: Decision | undefined): string | undefined => {
@@ -341,26 +343,33 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     return undefined
   }
-  /** Their order that Chief asked back about, when these words answer that. */
+  /** Their order that Chief asked back about, when these words may answer that. */
   const unfinished = (): string | undefined => {
-    const said: string[] = []
+    const since: Exchange[] = []
     let from = talk.now()
     for (const one of talk.past.toReversed()) {
       const at = Date.parse(one.t)
       // "Say it once more?" asks for all of it: what comes after that is an order by itself, or none. An "Okay" to it was the rest of the
       // order, and so was every word that the room said after that (2026-12-29).
       if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
-      said.unshift(one.heard)
-      if (isOrder(one.heard)) return said.join(' … ')
-      // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
-      if (isOwnAsk(one.heard, talk.past[talk.past.indexOf(one) - 1])) return undefined
+      since.unshift(one)
+      if (isOrder(one.heard)) break
+      if (one === talk.past[0]) return undefined
       from = at
     }
-    return undefined
+    const [first, ...more] = since, said = first ? [first.heard] : []
+    for (const [index, one] of more.entries()) {
+      // What said nothing plainly, and was asked once more, is no part of it.
+      if (one.stands?.whom || one.stands?.which?.isAgain) continue
+      // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
+      if (leavesIt(first!.heard, one.heard, since[index])) return undefined
+      said.push(one.heard)
+    }
+    return said.join(' … ') || undefined
   }
 
   /** Whether a word of what they had begun may have been heard wrong. */
-  const earlierDoubted = (earlier: string): boolean => talk.past.slice(-earlier.split(' … ').length).some((one) => one.isDoubted)
+  const earlierDoubted = (): boolean => talk.past.slice(talk.past.findLastIndex((one) => isOrder(one.heard))).some((one) => one.isDoubted)
 
   /** The agents that "it" or "them" can mean: those Chief just spoke of, else the one whose question is before them, else whom
    *  their own last words were for or about. */
@@ -600,14 +609,17 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (isSince && talk.table) talk.askedLast = { id: talk.table.id, at: talk.now() }
     const last = isSince ? undefined : talk.recent(), asked = isSince ? undefined : talk.onTable()
     // A new order, or a question, leaves the one before it.
-    const earlier = isOrder(heard) || isQuestion(heard) || isOwnAsk(whole ?? heard, talk.past.at(-1)) ? undefined : unfinished()
+    const waiting = isOrder(heard) ? undefined : unfinished(), asker = talk.past.at(-1), isLeft = waiting !== undefined && leavesIt(waiting, whole ?? heard, asker)
+    // "Docs?" says it too.
+    const pending = waiting !== undefined && isQuestion(heard) && (isLeft || askedWhom(waiting, asker) === undefined) ? undefined : waiting
+    const earlier = isLeft ? undefined : pending, among = isLeft && pending !== undefined ? askedWhom(pending, asker) : undefined
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined
     const isFresh = talk.talking?.isFresh === true, isCalled = callsChief(heard, whole), isToEm = callsEm(heard, whole), looks = isChiefs(whole ?? heard, room.hasChief()) ? ANOTHER_CHIEF : looksLike(heard, asked, earlier)
     const tongueWas = talk.tongue, stood = { before: talk.before, table: talk.table }
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped, isAfterTouch = isTouched
     const turn: Answering = {
-      id, heard, ...(last?.broke && { broke: last.broke }), ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
+      id, heard, ...(last?.broke && { broke: last.broke }), ...(whole && { whole }), ...(among && { unnamed: { agents: among, ...((asker?.stands?.whom || asker?.stands?.which?.isAgain) && { isAgain: true as const }) } }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [], ...(isGuess && { isGuess }), ...(isTap && { isTap }),
       step: talk.listening?.step ?? '',
     }

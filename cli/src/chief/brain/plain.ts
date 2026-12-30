@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, isForChief, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, named, namesOf, SURE, whichOf } from './names.js'
+import { byPlace, mentioned, NAMED, named, namedIn, namesOf, onlyNames, SURE, whichOf } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 import { DOES_EN } from './words.js'
 
@@ -365,17 +365,32 @@ const NO_FIRST = /^\s*(?:(?:no|nope|nah|không|thôi)\s*[,.!–-]+\s*)+/iu
 const aroundOff = (heard: string): string => plain(heard.replace(NO_FIRST, '')).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
 const WANTS_NEWS = /^(?:i|we) (?:(?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|wonder)(?= |$)|(?:^| )(?:status|news|latest|update|tình hình|cập nhật|muốn biết|(?:ra )?sao(?: rồi)?|thế nào(?: rồi)?)(?= |$)/u
 const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
-/** Asked back about an order, they ask something of their own. [ofAgents]: what Chief asked is which agent, and then whatever is no name is that. Else it
- *  is a question, or what they want to hear of an agent: "The blue one?" and "the news" are answers, "How is Docs?" and "the news on Docs" are not. */
-export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean): boolean {
+/** What may stand around a name that is plainly said: "Yes, Docs", "it's the docs one", "Docs, please". Nothing that doubts, turns down or adds. */
+const SAYS_IT = /(?<=^| )(?:yes|yeah|yep|ok|okay|oh|ah|uh+|um+|hmm+|well|please|just|only|it s|it is|that s|i (?:mean|meant|said|want)|let me see|give it to|tell|to|for|of course|definitely|surely|thanks|ừ|ờ|dạ|à|ạ|nhé|nha|đi|là|chỉ|cho|bảo|(?:ý|của) (?:anh|chị|tôi|mình)|em|chief|thôi$)(?= |$)/gu
+const isName = (agents: ChiefAgent[], one: string): boolean => (!byPlace(one) && onlyNames(agents, agents.map(({ id }) => id), one) && whichOf(agents, agents.map(({ id }) => id), one) !== undefined) || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
+/** They plainly say which agent they mean, and nothing else: its name, "the docs one", "Docs and Site", or "both" and "the first" of [among], those
+ *  they were asked about. "Docs can't" and "Docs is fine" sent the order to it, ten times of ten (2026-12-30). */
+export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = []): boolean {
+  const said = plain(heard).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
+  return said !== '' && ((whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || said.split(/ (?:and|và|với) /u).every((one) => isName(agents, one)))
+}
+const WHO = /(?:^| )(?:who|whom|whose|which (?:one|agent|of (?:them|those|these))|which (?:do|did|should)|ai|(?:agent|con|đứa|thằng|bên|cái) nào)(?= |$)/u
+/** Chief's [question] asks which agent an order of theirs is for: those that it names, none where it names nobody. Undefined: it asks something else. */
+export function whomAsked(agents: ChiefAgent[], order: string, question: string): string[] | undefined {
+  const among = namedIn(agents, question).map(({ id }) => id)
+  return among.length > 1 || (WHO.test(plain(question)) && !mentioned(agents, order).some(({ score }) => score >= NAMED)) ? among : undefined
+}
+/** Asked back about an order, they ask something of their own. It is a question, or what they want to
+ *  hear of an agent: "The blue one?" and "the news" are answers, "How is Docs?" and "the news on Docs" are not. Which agent: `saysWhom`. */
+export function asksOwn(agents: ChiefAgent[], heard: string): boolean {
+  return asksNews(agents, heard) || (NOT_THAT.test(aroundOff(heard)) && names(agents, aroundOff(heard)))
+}
+const names = (agents: ChiefAgent[], said: string): boolean => mentioned(agents, said).some((one) => one.score >= NAMED)
+/** The same, where a no to an agent is none: that says something of whom they mean. */
+export function asksNews(agents: ChiefAgent[], heard: string): boolean {
   const said = aroundOff(heard), isAnd = AND_THAT.test(said) && (/\?\s*$/.test(heard) || /^(?:thế |vậy )?còn /u.test(said)), isTag = /,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu.test(heard)
   if (isQuestion(said) || asksReady(heard)) return true
-  // Its name alone, or what sounds like it.
-  const isName = (one: string): boolean => whichOf(agents, agents.map(({ id }) => id), one) !== undefined || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
-  const isNot = isAnd || isTag || NOT_THAT.test(said)
-  // "Yes." is to what Chief asked since.
-  if (ofAgents && said) return isNot || !said.split(/ (?:and|và|với) /u).every(isName)
-  return mentioned(agents, said).some((one) => one.score >= NAMED) && (isNot || isForChief(said) || WANTS_NEWS.test(said))
+  return names(agents, said) && (isAnd || isTag || isForChief(said) || WANTS_NEWS.test(said))
 }
 
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the

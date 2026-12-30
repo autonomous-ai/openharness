@@ -301,6 +301,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('finishes the order Chief asked back about with who it is for', async () => {
     const asked = { before: 'Which one, Site or Docs?', earlier: 'tell them to stop the cleaning' }
+    // Whatever the model makes of it, only words that plainly name one let it go.
+    for (const heard of ["Docs can't.", 'Docs is fine.', 'Neither Docs.', 'thôi, Docs', 'Docs, I think.']) for (const before of [asked.before, 'Which one should stop?', 'Who?']) expect([heard, before, (await delivery.tell(turn(heard, { ...asked, before }), { agents: ['Docs'], message: 'Stop the cleaning.', words: heard })).ok]).toEqual([heard, before, false])
     expect(await delivery.tell(turn('Site', asked), { agents: ['Site'], message: 'Stop the cleaning.', words: 'stop the cleaning' })).toMatchObject({ ok: true })
     // Whatever the model makes of it, the agent gets the order and not the word "Docs".
     expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: true })

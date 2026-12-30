@@ -772,8 +772,11 @@ Chief to devices:
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
-- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for its answer alone (`asksOwn` in `brain/plain.ts`). Asked
-  which agent, that is a name with small words around it: "Docs, I think", "Docs?". Asked anything else ("Which page?") it is whatever is no question,
+- **An order that is asked back about** waits for its answer alone. Asked which agent, by code or by the model ("Which one should wait?"), only words
+  that plainly name one let it go (`saysWhom` in `brain/plain.ts`): "Docs", "the docs one", "Docs, please", "yes, Docs", "Docs and Site", or "both" of
+  those that were named. All else, "Docs can't", "Docs is fine", "Docs, I think", is asked once more with the names; a second time the order is dropped,
+  and they hear that nothing is sent. The same is looked at again where it is sent (`tell` in `brain/deliver.ts`), whatever the model makes of it. Asked
+  anything else ("Which page?") it is whatever is no question,
   and asks to hear nothing of an agent. All else ends it: "How is the bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the
   order goes to nobody, and no "yes" after it sends it.
 - **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them

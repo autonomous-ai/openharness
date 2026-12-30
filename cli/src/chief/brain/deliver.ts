@@ -26,6 +26,7 @@ import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
 import { bareOption, isUntold, offersToAsk, questionsIn, takesYes } from './speech.js'
+import { saysWhom, whomAsked } from './plain.js'
 import { untraced } from './steps.js'
 import { isAskedAnew, onItsScreen } from './still.js'
 import { wantsTime } from './time.js'
@@ -63,6 +64,8 @@ export interface Turn {
   earlier?: string
   /** One of its words may have been heard wrong. */
   isEarlierDoubted?: true
+  /** They were asked which agent that is for, of these, and what they said does not plainly say it: nothing goes. */
+  unnamed?: { agents: string[]; /** That was the second time. */ isAgain?: true }
   /** They ask whether it is ready and name nobody: whose work that is (whose.ts). */
   means?: string[]
   /** That was a question of theirs which Chief offered to ask an agent, and they said yes. */
@@ -734,6 +737,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (doubts(heard) || (!said.turn.isOffered && beforeDoubt(heard) !== undefined)) return no(`They are not sure yet: "${heard}" is no order. Nothing was sent.`)
       if (!said.turn.isOffered && saysThere(heard)) return no(`"${heard}" only says that they hear you, and is no order. Nothing was sent.`)
       if (said.turn.mayBeCall) return no('That may have been a call beside the Pro. Nothing was sent. If it was said to you, say back in one short question, in their language, what they want; else say nothing.')
+      const among = earlier !== undefined && !said.turn.isOffered && !input.isSure ? whomAsked(reader.agents(), earlier, questionsIn(before)) : undefined
+      if (said.turn.unnamed || (among && !saysWhom(reader.agents(), said.turn.whole ?? heard, among))) return no(`"${heard}" does not plainly say which agent that order is for. Nothing was sent. Ask which one, with the names.`)
       const names = handles(reader.agents())
       const nameOf = (agent: ChiefAgent): string => names.get(agent.id) ?? 'that agent'
       const to: ChiefAgent[] = []
