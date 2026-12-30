@@ -13,7 +13,7 @@ import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { isSessionStoreEngine, sessionStoreContracts, type SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
 import { claudeHomeListed, listedHomeOr, readLinkedPaths } from '../../lib/claudeHomes.js'
-import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
+import { checkPidRuntime, ENGINE_STOP_LIMIT_MS } from '../../lib/deleteAgentFallback.js'
 import { transcriptIn } from '../../lib/engineHomes.js'
 import type { MoveGate } from '../../lib/hostMove/gate.js'
 import { bounded } from '../../lib/hostMove/moveAgent.js'
@@ -372,9 +372,9 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
 }
 
 /** The longest each step may take while the agent's input is held. One after another, with the second record and the
- *  second try, they are 85 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
-export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 10_000, start: 30_000 } as const
-/** From the hold to the old engine's end, for both tries to fit in those 85 s. An engine that was told to stop is waited for
+ *  second try, they are 88 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
+export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: ENGINE_STOP_LIMIT_MS, start: 30_000 } as const
+/** From the hold to the old engine's end, for both tries to fit in those 88 s. An engine that was told to stop is waited for
  *  a `look` more, and one that leaves past this is followed by none. */
 const STOPPED_WITHIN_MS = HOME_RESTART_MS.look + HOME_RESTART_MS.record + HOME_RESTART_MS.stop
 const LEAVING_POLL_MS = 250

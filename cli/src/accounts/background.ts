@@ -6,9 +6,11 @@
  */
 import type { AgentView } from '../core/api.js'
 import { claudeBackgroundCommands } from '../engines/claude/backgroundCommands.js'
-import { processRows, type ProcessRow } from '../lib/processTable.js'
+import { processStartTicks } from '../lib/processLiveness.js'
+import { codexSharedServerProcess, hermesGatewayProcess, processRows, type ProcessRow } from '../lib/processTable.js'
+import { readTable, runningRows, TREE_LIMIT } from '../lib/processTree.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
-import type { Background } from './switcher.js'
+import type { Background, Started } from './switcher.js'
 
 /** The most processes one command is followed by: a command that forks without end must not hold the read. */
 const TREE_MAX = 256
@@ -34,6 +36,100 @@ export async function backgroundOf(row: Pick<AgentView, 'engine' | 'processIdent
       const now = await rows()
       if (!now) throw new Error('process table not read')
       return commands.map((tree) => tree.some((member) => now.some((each) => sameProcessIdentity(each, member))))
+    },
+  }
+}
+
+/** How long what an engine started has to end by itself, then once it was asked to, and how often that is looked at. */
+const ENDS_MS = 1_000, LOOKS_EVERY_MS = 100
+/** How often, and how many times at most, it is read until then: a restart waits for what is being typed, 3 s at most. */
+const READS_EVERY_MS = 500, READS_MAX = 20
+
+/** The running processes with their groups. Null on Windows too, where an engine's processes end with its pane. */
+const groupedRows = async (): Promise<ProcessRow[] | null> => runningRows(await readTable(), process.platform, processStartTicks)
+
+/** What the engine of [row] started, read before that engine ends and until `end` (#6398): a Codex's commands outlive it on a
+ *  Mac, and nothing names them its own any more. `end` ends those alone, each by its pid and its start: what runs below the engine
+ *  or below one of them, or is left in a group that one of them led. It says how many commands run still: the groups they run in. */
+export async function startedBy({ processIdentity: engine }: Pick<AgentView, 'processIdentity'>, { table = groupedRows, rows = processRows, kill = process.kill, platform = process.platform }:
+  { table?: () => Promise<ProcessRow[] | null>; rows?: () => Promise<ProcessRow[] | null>; kill?: (pid: number, signal: NodeJS.Signals) => unknown; platform?: NodeJS.Platform } = {}): Promise<Started> {
+  const found = new Map<number, ProcessRow>(), isWatched = !!engine && platform !== 'win32'
+  /** The groups they led that have had a member since: an empty one's number can be anybody's next. */
+  const led = new Set<string>()
+  let isRead = !isWatched, over = false
+  /** Those that run, in one read; null: it can't be read. */
+  const look = async (): Promise<ProcessRow[] | null> => {
+    const now = isWatched ? await table().catch(() => null) : []
+    if (!now) return null
+    isRead = true
+    const groups = new Set(now.map(({ executable }) => executable)), below = new Map<number, ProcessRow[]>()
+    for (const group of led) {
+      const leader = now.find(({ pid }) => `${pid}` === group)
+      if (leader ? !sameProcessIdentity(found.get(leader.pid), leader) : !groups.has(group)) led.delete(group)
+    }
+    for (const each of now) below.set(each.parentPid, [...below.get(each.parentPid) ?? [], each])
+    /** [from] and all that runs below them, but for [not]. */
+    const treeOf = (from: ProcessRow[], not = new Set<number>()): ProcessRow[] => {
+      const its = new Set(from.map(({ pid }) => pid))
+      for (let next = 0; next < from.length && from.length < TREE_LIMIT; next++) {
+        for (const each of below.get(from[next]!.pid) ?? []) if (!its.has(each.pid) && !not.has(each.pid)) { its.add(each.pid); from.push(each) }
+      }
+      return from
+    }
+    // Hermes' gateway and Codex's shared server serve every session of their engine (lib/processTree.ts), with what they run.
+    const shared = new Set(treeOf(now.filter((each) => hermesGatewayProcess(each) || codexSharedServerProcess(each))).map(({ pid }) => pid))
+    const run = treeOf(now.filter((each) => !shared.has(each.pid)
+      && (sameProcessIdentity(each, engine) || sameProcessIdentity(found.get(each.pid), each) || led.has(each.executable))), shared)
+      .filter((each) => !sameProcessIdentity(each, engine))
+    for (const each of run) {
+      found.set(each.pid, each)
+      if (each.executable === `${each.pid}`) led.add(each.executable)
+    }
+    return run
+  }
+  await look()
+  const reads = (async () => {
+    for (let count = 0; isWatched && !over && count < READS_MAX; count++) {
+      await new Promise((resolve) => { setTimeout(resolve, READS_EVERY_MS) })
+      if (!over) await look()
+    }
+  })()
+  const pause = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, LOOKS_EVERY_MS) })
+  return {
+    leave() { over = true },
+    async isOver() {
+      const runs = async (): Promise<boolean> => {
+        const now = engine && await rows()
+        if (!now) throw new Error('process table not read')
+        return now.some((each) => sameProcessIdentity(each, engine))
+      }
+      // A read under way is shared (lib/processTable.ts), and one begun before it ended names it still.
+      return !(await runs() && await runs())
+    },
+    async end() {
+      over = true
+      await reads
+      if (!isRead) throw new Error('process table not read')
+      let run: readonly ProcessRow[] = []
+      for (const signal of [null, 'SIGTERM', 'SIGKILL'] as const) {
+        if (signal) for (const { pid } of run) try { kill(pid, signal) } catch { /* It is gone. */ }
+        let isSeen = false
+        // By a clock that nobody sets: one read can take 3 s, and what is signalled was seen just before.
+        const until = performance.now() + ENDS_MS
+        if (signal) await pause()
+        do {
+          const now = await look()
+          if (now) {
+            isSeen = true
+            run = now
+            if (!run.length) return 0
+          }
+          await pause()
+        } while (performance.now() <= until)
+        // Nobody is signalled unseen.
+        if (!isSeen) throw new Error('process table not read')
+      }
+      return new Set(run.map(({ executable }) => executable)).size
     },
   }
 }

@@ -284,8 +284,9 @@ class AccountsController extends ChangeNotifier {
     (engine, _) => engine.startingOn(account.id),
   );
 
-  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
-  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  /// The agents running on [machineId] on other accounts move to [account] (#5820): one after another, each once its
+  /// turn ended, or with [now], pressed where [nowLine] stands, at once, and everything they run stops (#6398). The move's
+  /// id makes one that is sent twice one move.
   Future<void> moveAllHere(
     String machineId,
     EngineAccount account, {
@@ -297,7 +298,7 @@ class AccountsController extends ChangeNotifier {
       'action': 'move',
       'id': account.id,
       'moveId': _newMoveId(),
-      if (now) 'now': true,
+      if (now) ...{'now': true, 'stopsWork': true},
     },
     target: (machineId, account.engine, 'move all'),
     isItsAlone: true,
@@ -944,8 +945,9 @@ class AccountsController extends ChangeNotifier {
       if (tap == SwitchTap.wait) 'menu': ?menu,
       // Where more run by now, nothing ends, and the line says the new count.
       if (tap == SwitchTap.go && ends > 0) 'mayEnd': ends,
-      // The commands its button named as the finger went down.
-      if (tap == SwitchTap.now) 'mayEnd': ends,
+      // Pressed where [nowLine] stands, it stops everything (#6398). An older Harness stops nothing where more commands run
+      // than its line said.
+      if (tap == SwitchTap.now) ...{'mayEnd': ends, 'stopsWork': true},
     });
     // The agent went on by itself meanwhile.
     if (_disposed || !identical(_switching[id], switching)) return;

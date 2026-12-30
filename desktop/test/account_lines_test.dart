@@ -486,6 +486,8 @@ void main() {
       DateTime? resetsAt,
       int commands = 0,
       int survivors = 0,
+      bool messageLost = false,
+      bool commandNotRun = false,
       bool paused = false,
       bool back = false,
       AccountEngine engine = AccountEngine.claude,
@@ -500,6 +502,8 @@ void main() {
         resetsAt: resetsAt,
         commands: commands,
         survivors: survivors,
+        messageLost: messageLost,
+        commandNotRun: commandNotRun,
         paused: paused,
         back: back,
       ),
@@ -676,27 +680,96 @@ void main() {
       },
     );
 
-    test('a switch made at once: its button, and the line after (#5869)', () {
-      expect(nowLabel(0), 'Now');
-      expect(nowLabel(1), 'Now · stops 1 command');
-      expect(nowLabel(2), 'Now · stops 2 commands');
-      // Where they can't be counted (Windows), the restart ends them all the same.
-      expect(nowLabel(null), 'Now · stops its commands');
-      // The waiting line names no commands: its button does.
+    test('a switch made at once: what it costs (#6398)', () {
+      expect(nowLine(), 'Stops everything it runs. Unsent text is lost.');
+      expect(nowLine(2), 'Stops everything they run. Unsent text is lost.');
+      // The waiting line names no commands: a Now stops everything.
       expect(
         line(AgentAccountShow.waiting, commands: 2),
         'Switches to Work when this turn ends',
       );
-      String? moved(int survivors, {String? to = 'Work'}) => line(
+    });
+
+    test('what a Now left behind is said, and nothing after a smooth one (#6380, #6398)', () {
+      const message = 'A waiting message was lost.';
+      const command = 'A waiting command was not run.';
+      String? moved({
+        SwitchWhy? why,
+        String? to = 'Work',
+        int survivors = 0,
+        bool messageLost = false,
+        bool commandNotRun = false,
+      }) => line(
         AgentAccountShow.moved,
+        why: why,
         to: to,
         commands: 3,
         survivors: survivors,
+        messageLost: messageLost,
+        commandNotRun: commandNotRun,
       );
-      expect(moved(0), isNull);
-      expect(moved(1), "On Work · 1 command didn't stop");
-      expect(moved(2), "On Work · 2 commands didn't stop");
-      expect(moved(1, to: null), "Switched accounts · 1 command didn't stop");
+      expect(moved(), isNull);
+      expect(moved(messageLost: true), 'On Work · $message');
+      expect(moved(commandNotRun: true), 'On Work · $command');
+      expect(
+        moved(messageLost: true, commandNotRun: true),
+        'On Work · $message $command',
+      );
+      expect(moved(survivors: 1), "On Work · 1 command didn't stop");
+      expect(
+        moved(to: null, survivors: 1),
+        "Switched accounts · 1 command didn't stop",
+      );
+      expect(
+        moved(survivors: 2, messageLost: true),
+        "On Work · 2 commands didn't stop · $message",
+      );
+      expect(
+        moved(to: null, messageLost: true),
+        'Switched accounts · $message',
+      );
+      expect(
+        moved(why: SwitchWhy.unsure, messageLost: true),
+        'Switched to Work. Check that it went on. $message',
+      );
+
+      String? refused(
+        SwitchWhy why, {
+        int survivors = 0,
+        bool messageLost = false,
+        bool commandNotRun = false,
+      }) => line(
+        AgentAccountShow.refused,
+        why: why,
+        commands: 2,
+        survivors: survivors,
+        messageLost: messageLost,
+        commandNotRun: commandNotRun,
+      );
+      // The agent's own row says that it stopped: its line says what that lost, once it is started again.
+      expect(refused(SwitchWhy.stopped), isNull);
+      expect(refused(SwitchWhy.stopped, messageLost: true), message);
+      expect(
+        refused(SwitchWhy.stopped, survivors: 1, commandNotRun: true),
+        "1 command didn't stop. $command",
+      );
+      const back = 'Work did not start. Still on Personal.';
+      expect(refused(SwitchWhy.wentBack), back);
+      expect(refused(SwitchWhy.wentBack, messageLost: true), '$back $message');
+      expect(
+        refused(
+          SwitchWhy.wentBack,
+          survivors: 1,
+          messageLost: true,
+          commandNotRun: true,
+        ),
+        "$back 1 command didn't stop. $message $command",
+      );
+      // Refused by the lab once it was there: a line with no full stop of its own gets one.
+      expect(
+        refused(SwitchWhy.loginExpired, messageLost: true),
+        'Sign in to Work on Mac Studio. $message',
+      );
     });
 
     test('why it was not made', () {
@@ -756,6 +829,18 @@ void main() {
           engine: AccountEngine.codex,
         ),
         "Codex can't continue this conversation on Work. Still on Personal.",
+      );
+      // What a Now lost before that is said behind it (#6398).
+      expect(
+        line(
+          AgentAccountShow.refused,
+          why: SwitchWhy.labRefused,
+          back: true,
+          messageLost: true,
+          engine: AccountEngine.codex,
+        ),
+        "Codex can't continue this conversation on Work. Still on Personal. "
+        'A waiting message was lost.',
       );
       expect(line(AgentAccountShow.refused), isNull);
     });

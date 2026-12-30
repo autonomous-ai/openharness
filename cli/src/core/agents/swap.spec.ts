@@ -12,14 +12,19 @@ import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } f
 import { bypassPermissionActive } from '../../lib/processTable.js'
 import { AgentRestartCoordinator, restartAgent } from '../../lib/restartAgent.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
-import { createPaneSwap, type PaneSwapDeps } from './swap.js'
+import { createPaneSwap, type Door, type PaneSwapDeps } from './swap.js'
+import { SessionInputController } from '../../lib/sessionInput.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted } from '../../lib/terminalTypes.js'
+import { QuietClock } from '../../lib/hostMove/quiet.js'
+import { readInlineScreen } from '../../testing/inlineScreen.js'
+import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import { createLaunchHelpers } from './launch.js'
 import type { RestartAsk } from '../../engines/worker/restartProtocol.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { NATIVE_LAUNCH_MARKER } from '../../lib/nativePaneHold.js'
 
 vi.mock('../../lib/processTree.js', async (real) => ({ ...await real<object>(), engineDescendants: vi.fn() }))
-vi.mock('../../lib/deleteAgentFallback.js', async (real) => ({ ...await real<object>(), terminateDeletedAgent: vi.fn(async () => ({ ok: true })) }))
+vi.mock('../../lib/deleteAgentFallback.js', async (real) => ({ ...await real<object>(), terminateDeletedAgent: vi.fn(async () => 'terminated') }))
 vi.mock('../../lib/engineLaunch.js', async (real) => ({ ...await real<object>(), buildEngineLaunchArgv: vi.fn(() => ['zsh', '-lc', 'claude']) }))
 vi.mock('../../lib/terminalAgentDiscovery.js', async (real) => ({ ...await real<object>(), processRows: vi.fn(async () => null) }))
 vi.mock('../../lib/paneEngineProcess.js', async (real) => ({
@@ -61,6 +66,9 @@ function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwap
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
     askRunning: vi.fn(async () => null),
+    typedAgo: vi.fn(() => Infinity),
+    door: vi.fn(),
+    ending: vi.fn(),
     ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
@@ -222,6 +230,163 @@ describe('the pane-process swap', () => {
     expect(signalCurrent?.()).toBe(false)
     await prepared.respawn(['fixture-engine'])
     expect(tmuxBackend.respawn).toHaveBeenCalledWith(runtime, expect.objectContaining({ current }))
+  })
+
+  // Every swap is this one: a plain restart, a move to a grid or another host, a person's Now into another account (#6398).
+  describe('before it signals the engine', () => {
+    afterEach(() => { vi.useRealTimers(); vi.mocked(terminateDeletedAgent).mockReset().mockResolvedValue('terminated') })
+    const others = { process: session().processIdentity, row: session(), stopping: () => {}, signalled: () => {} }
+    const swapped = (typedAgo: (at: number) => number, over: Partial<PaneSwapDeps> = {}, into?: typeof others, current = () => true) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      vi.mocked(terminateDeletedAgent).mockClear()
+      const began = performance.now(), { swap, deps } = setup(session(), { typedAgo: () => typedAgo(performance.now() - began), ...over })
+      const done = swap.paneSwapDeps(session(), place(), {}, null, current, into).terminate()
+      return { deps, done, signalledBy: async (ms: number) => {
+        await vi.advanceTimersByTimeAsync(ms - (performance.now() - began))
+        return vi.mocked(terminateDeletedAgent).mock.calls.length > 0
+      } }
+    }
+
+    it.each([['a plain restart', undefined], ['one into another home', others]] as const)('lets what is being typed go in, and 0.5 s after it, for %s', async (_what, into) => {
+      const run = swapped((at) => at < 400 ? 0 : at - 400, {}, into)
+      expect([await run.signalledBy(850), await run.signalledBy(950)]).toEqual([false, true])
+      expect(await run.done).toBe('terminated')
+    })
+
+    it('waits only for what is left of the 0.5 s, and not at all with nothing typed in them', async () => {
+      const late = swapped((at) => 300 + at)
+      expect([await late.signalledBy(150), await late.signalledBy(250)]).toEqual([false, true])
+      vi.useRealTimers()
+      expect(await swapped(() => 500).signalledBy(0)).toBe(true)
+    })
+
+    it('goes on after 3 s of typing that does not end', async () => {
+      const run = swapped(() => 0)
+      expect([await run.signalledBy(2_950), await run.signalledBy(3_050)]).toEqual([false, true])
+    })
+
+    // Claude Code writes a message down only once its prompt hook ran, a second or more on a slow computer, and one stopped
+    // before that was in no file (#6398). The input and the clock, as core/main.ts tells them the engine's word.
+    it.each([['a plain restart', undefined], ['one into another home', others]] as const)('waits for its engine to say it took each message typed, then 0.5 s, for %s', async (_what, into) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+      vi.mocked(terminateDeletedAgent).mockClear()
+      const quiet = new QuietClock({ now: Date.now }), input = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: (id) => ['s1', 'a1'].includes(id) ? session() : undefined, validateRuntime: async () => true, inject: async () => true,
+        sendKey: async () => true, capture: async () => `✻ Working… (3s)\n\n${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`, onError: () => {} })
+      const typed = async (text: string) => { input.submit('a1', text); await vi.advanceTimersByTimeAsync(0); quiet.noteLanded('a1') }
+      const heard = () => { quiet.noteLanded('a1'); input.promptTaken('a1') }
+      input.setTurnOpen('s1', true)
+      await typed('one')
+      await vi.advanceTimersByTimeAsync(600)
+      await typed('two')
+      await vi.advanceTimersByTimeAsync(400)
+      heard()
+      const { swap } = setup(session(), { typedAgo: (id) => input.typing(id) ? 0 : quiet.sinceLanded(id) })
+      const done = swap.paneSwapDeps(session(), place(), {}, null, () => true, into).terminate()
+      const signalledBy = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); return vi.mocked(terminateDeletedAgent).mock.calls.length > 0 }
+      expect(await signalledBy(600)).toBe(false)
+      heard()
+      expect([await signalledBy(450), await signalledBy(100)]).toEqual([false, true])
+      expect(await done).toBe('terminated')
+      input.forget('a1')
+    })
+
+    // The wait left the door open: a message sent just after a Restart was typed into the engine on its way out, and lost, told
+    // sent (#6398). It waits for the new one; the one being typed as the wait begins is finished.
+    it.each([['a plain restart', undefined], ['one into another home', others]] as const)('begins no message meanwhile: it is typed after the respawn, and the wait is not for it, for %s', async (_what, into) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+      vi.mocked(terminateDeletedAgent).mockClear()
+      let door: () => Door = () => 'open', engine = 'old'
+      const quiet = new QuietClock({ now: Date.now }), typed: string[] = []
+      const input = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: (id) => ['s1', 'a1'].includes(id) ? session() : undefined, validateRuntime: async () => true,
+        inject: async (_id, text) => {
+          if (door() !== 'open') return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          typed.push(`${text} in the ${engine}`)
+          quiet.noteLanded('a1')
+          return true
+        }, sendKey: async () => true, capture: async () => `✻ Working… (3s)\n\n${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`, onError: () => {} })
+      input.setTurnOpen('s1', true)
+      input.submit('a1', 'before')
+      await vi.advanceTimersByTimeAsync(50)
+      const { swap } = setup(session(), { typedAgo: (id) => input.typing(id) ? 0 : quiet.sinceLanded(id), door: (_id, now) => { door = now } })
+      const swapDeps = swap.paneSwapDeps(session(), place(), {}, null, () => true, into), done = swapDeps.terminate()
+      await vi.advanceTimersByTimeAsync(0)
+      input.submit('a1', 'after')
+      input.submit('a1', 'and then')
+      await vi.advanceTimersByTimeAsync(100)
+      input.promptTaken('a1')
+      expect(typed).toEqual(['before in the old'])
+      await vi.advanceTimersByTimeAsync(400)
+      expect(vi.mocked(terminateDeletedAgent)).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await done).toBe('terminated')
+      await swapDeps.respawn(['claude'])
+      engine = 'new'
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(typed).toEqual(['before in the old', 'after in the new', 'and then in the new'])
+      input.forget('a1')
+    })
+
+    // A picture typed for 7 to 16 s on a slow computer outlasted the 3 s, and its Enter went in as its engine was stopped, its
+    // sender told it was sent (#6398). From the end of the wait to the respawn, nothing more is typed into that engine.
+    it.each([['a plain restart', undefined], ['one into another home', others]] as const)('types nothing more into the engine it stops, until its respawn, for %s', async (_what, into) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      vi.mocked(terminateDeletedAgent).mockClear()
+      let now: () => Door = () => 'open'
+      const ending = vi.fn<PaneSwapDeps['ending']>(() => { expect(now()).toBe('shut') })
+      const { swap } = setup(session(), { typedAgo: () => 0, ending, door: (id, its) => { expect(id).toBe('a1'); now = its } })
+      const swapDeps = swap.paneSwapDeps(session(), place(), {}, null, () => true, into), done = swapDeps.terminate()
+      await vi.advanceTimersByTimeAsync(2_950)
+      expect([now(), ending.mock.calls]).toEqual(['begun', []])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(ending.mock.calls).toEqual([['a1']])
+      expect(ending.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(terminateDeletedAgent).mock.invocationCallOrder[0]!)
+      expect(await done).toBe('terminated')
+      expect(now()).toBe('shut')
+      await swapDeps.respawn(['claude'])
+      expect(now()).toBe('open')
+    })
+
+    // Every way out of the wait and of the stop: a door left closed would hold every message to an agent that runs on.
+    it.each<[string, Partial<PaneSwapDeps>, string | Error]>([
+      ['an engine it could not stop', {}, 'failed'],
+      ['one whose server does not let go of it', { stopNative: async () => { throw new Error('no answer') } }, new Error('no answer')],
+      ['one whose typing it could not ask for', { typedAgo: () => { throw new Error('closed') } }, new Error('closed')],
+    ])('takes messages again for %s', async (_what, over, end) => {
+      vi.mocked(terminateDeletedAgent).mockResolvedValueOnce('failed')
+      const door = vi.fn<PaneSwapDeps['door']>(), { swap } = setup(session(), { ...over, door })
+      const done = swap.paneSwapDeps(session(), place(), {}, null, () => true).terminate()
+      if (end instanceof Error) await expect(done).rejects.toThrow(end.message)
+      else expect(await done).toBe(end)
+      expect(door.mock.calls[0]![1]()).toBe('open')
+    })
+
+    // Its launch refused, held, or its history not prepared: nothing comes to the pane by this swap, whose respawn opens the door.
+    it.each(['its job is over', 'another engine is on its row'])('takes messages again after a stop with no respawn once %s', async (how) => {
+      let over = false
+      const row = session(), door = vi.fn<PaneSwapDeps['door']>(), { swap } = setup(row, { door })
+      expect(await swap.paneSwapDeps(session(), place(), {}, null, () => !over).terminate()).toBe('terminated')
+      const now = door.mock.calls[0]![1]
+      expect(now()).toBe('shut')
+      if (how === 'its job is over') over = true
+      else row.processIdentity = { ...row.processIdentity!, pid: 9_999 }
+      expect(now()).toBe('open')
+    })
+
+    it('takes messages again, and signals nothing, when its agent changes meanwhile', async () => {
+      let current = true
+      const door = vi.fn<PaneSwapDeps['door']>(), run = swapped(() => 0, { door }, undefined, () => current)
+      expect([await run.signalledBy(1_000), door.mock.calls[0]![1]()]).toEqual([false, 'begun'])
+      current = false
+      // At once, not at the next look: the pane is another's.
+      expect(door.mock.calls[0]![1]()).toBe('open')
+      expect(await run.signalledBy(4_000)).toBe(false)
+      expect(await run.done).toBe('not-ours')
+      current = true
+      expect(door.mock.calls[0]![1]()).toBe('open')
+    })
   })
 
   it('restarts only the agent it was asked about: same registration, same pane, same engine', () => {
@@ -512,7 +677,7 @@ describe('the pane-process swap', () => {
     })
     afterEach(() => { rmSync(folder, { recursive: true, force: true }) })
 
-    it.each(['grok', 'commandcode', 'cursor', 'copilot', 'pi'])('marks where the new %s engine\'s writing begins, for a restart, a retarget and a host move alike', (engine) => {
+    it.each(['claude', 'codex', 'grok', 'commandcode', 'cursor', 'copilot', 'pi'])('marks where the new %s engine\'s writing begins, for a restart, a retarget and a host move alike', (engine) => {
       const note = vi.fn()
       const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
       const { swap } = setup(row, { relaunchMarks: { note } })
@@ -520,12 +685,21 @@ describe('the pane-process swap', () => {
       expect(note).toHaveBeenCalledExactlyOnceWith('s1', RECORDS.length, true)
     })
 
-    it.each(['claude', 'codex', 'opencode', 'hermes'])('marks nothing for %s: its attach stays as it is today', (engine) => {
+    it.each(['opencode', 'hermes'])('marks nothing for %s, whose worker reads no bytes', (engine) => {
       const note = vi.fn()
       const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
       const { swap } = setup(row, { relaunchMarks: { note } })
       swap.paneSwapDeps(row, latest).relaunching?.()
       expect(note).not.toHaveBeenCalled()
+    })
+
+    it('marks the file its engine reopens, where a Restart brings it to System default\'s copy', () => {
+      const note = vi.fn()
+      const row = session({ engine: 'codex', transcriptPath }), copy = join(folder, 'copy.jsonl')
+      writeFileSync(copy, '{"type":"user"}\n')
+      const { swap } = setup(row, { relaunchMarks: { note } })
+      swap.paneSwapDeps(row, latest, {}, null, undefined, undefined, { ...row, transcriptPath: copy }).relaunching!()
+      expect(note).toHaveBeenCalledExactlyOnceWith('s1', '{"type":"user"}\n'.length, true)
     })
 
     it('marks nothing for a row with no conversation or no transcript on disk', () => {

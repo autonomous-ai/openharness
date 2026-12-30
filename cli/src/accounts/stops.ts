@@ -55,6 +55,13 @@ export const whichStop = (engine: AccountEngine, at: number): number => engine =
 /** Whether the person has written since [at]: their message carries the work on. */
 export const askedSince = (engine: AccountEngine, lines: readonly string[], at: number): boolean => lastAsked(engine, lines) > at
 
+/** A teammate's message as Agent Messages types it, a long one in the tag Claude Code puts a paste in. */
+const TEAMMATES = /"(?:content|text)":"(?:<pasted_content id=\\"[a-f0-9]+\\">\\n)?\[(?:[a-z0-9]{1,20} )?from (?:[^"\\]|\\"){1,200}? · /
+
+/** Whether the person's own words were taken since [at]: a teammate's carry no work on (#6398). */
+export const personAskedSince = (engine: AccountEngine, lines: readonly string[], at: number): boolean =>
+  askedSince(engine, lines.filter((line) => !TEAMMATES.test(line)), at)
+
 /** When the newest of the person's messages in [lines] was written: a resumed conversation has its older ones again after
  *  it. One with no time is none. -Infinity: none. */
 export function lastAsked(engine: AccountEngine, lines: readonly string[]): number {

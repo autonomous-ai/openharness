@@ -42,8 +42,8 @@ import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isNoAnswer } from '../accounts/answered.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
-import { backgroundOf } from '../accounts/background.js'
-import { createSwitcher, inTime, type Background } from '../accounts/switcher.js'
+import { backgroundOf, startedBy as startedByEngine } from '../accounts/background.js'
+import { createSwitcher, inTime, type Background, type Started } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
 import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, Stop, SwitchEnd, SwitchWhy, UsageWindow } from '../accounts/types.js'
 import { createStopWatch } from '../accounts/watch.js'
@@ -106,6 +106,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   tellDials(): Promise<void>
   /** The background commands of an agent's engine, as this process reads them. */
   background(row: AgentView): Promise<Background | null>
+  /** What that engine started, for once it has ended. */
+  startedBy(row: AgentView): Promise<Started>
   home: string
   now(): number
   /** Whether the automatic setting is on, as the account says now (accounts/setting.ts). Never rejects. */
@@ -131,7 +133,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     identities = createIdentities({ readText: settingsThere, env, statusEndedByHarness }),
     rows = async () => core.agents.all(), live = async () => core.agents.live(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
-    tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
+    tellDials = () => tellLimits(core.dataDir), background = backgroundOf, startedBy = startedByEngine,
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
     switchAccounts = () => {
       const port = savedDaemonPort(core.dataDir, config.PORT)
@@ -276,7 +278,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
-    background,
+    background, startedBy,
     stays: stillOn,
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
@@ -880,15 +882,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name, paused, moveId, now: hurried, enabled, byAgent }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, paused, moveId, now: hurried, stopsWork, enabled, byAgent }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (action === 'automatic') return setAutomatic(enabled, byAgent)
     if (!isEngine(engine)) return INVALID
     // Move all (#5820): the agents running on the other accounts go to [id], as the person asked; [now] stops working ones' turns.
     if (action === 'move') {
-      if (!isText(id) || !isText(moveId) || moveId.length > ID_MAX || hurried !== undefined && typeof hurried !== 'boolean') return INVALID
+      if (!isText(id) || !isText(moveId) || moveId.length > ID_MAX || hurried !== undefined && typeof hurried !== 'boolean'
+        || stopsWork !== undefined && (stopsWork !== true || hurried !== true)) return INVALID
       const to = store.list(engine).find((account) => account.id === id)
       if (!to) return { error: 'NOT_FOUND' }
-      await automatic.moveAll({ engine, to, moveId, at: now(), now: hurried === true })
+      await automatic.moveAll({ engine, to, moveId, at: now(), now: hurried === true, stopsWork: stopsWork === true })
       return list(false)
     }
     // Its Stop: what has not begun stays.
@@ -1050,13 +1053,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
    *  the account its button named, which it goes to or nowhere. [menu]: the rows of Claude Code's own menu at that limit, where
    *  the person saw it open as they chose to wait. */
-  async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (!isText(agentId) || !isCount(mayEnd)) return INVALID
+  async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [], stopsWork }: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!isText(agentId) || !isCount(mayEnd) || stopsWork !== undefined && (stopsWork !== true || action !== 'now')) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (action === 'dismissLeft') return switcher.dismissLeft(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (action === 'now') {
       if (running.get(agentId)?.guest) return { error: 'NOT_YOURS' }
-      return await switcher.hurry(agentId, mayEnd) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }
+      return await switcher.hurry(agentId, mayEnd, stopsWork === true) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }
     }
     if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
     if (!isText(stop)) return INVALID
@@ -1144,7 +1147,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
     // Where this process can't count them, as a Codex's, the core's look may. One that fails is made again by the switch's
     // check, which says so.
-    commands: async (row) => (await background(row))?.count ?? await door.look(row).then(({ commands }) => commands, () => 0),
+    commands: async (row) => (await background(row))?.count ?? (row.engine === 'codex' ? await door.look(row).then(({ commands }) => commands, () => null) : null),
   })
 
   // Whether the core takes requests yet: a setup's step asks it for the agents (#6140).
@@ -1228,8 +1231,10 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
  *  Sent as no row from here, every app shows none for it, older ones too. So does one a Now made, as the agent is told to go
- *  on by itself (#5926, #6380): only a command that outlived the stop is said (#5869). */
-const isDone = ({ show, why, survivors }: AccountState): boolean => show === 'moved' && why === undefined && !survivors
+ *  on by itself (#5926, #6380): only a command that outlived the stop is said (#5869), and what waited and didn't go with it
+ *  (#6398). */
+const isDone = ({ show, why, survivors, messageLost, commandNotRun }: AccountState): boolean =>
+  show === 'moved' && why === undefined && !survivors && !messageLost && !commandNotRun
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a
  *  switch's `resetsAt` and `commands` where it says them. */

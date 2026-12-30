@@ -95,6 +95,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
     terminalHintMachineName: () => 'studio',
     announceSession: vi.fn(),
     attach: vi.fn(),
+    attachSession: vi.fn(async () => true),
     refreshGridAssignment: vi.fn(),
     relaunchOverrides: vi.fn(async () => ({ ok: true, overrides: { env: { GRID_KEY: 'k' } } })) as never,
     downgradedPermission: vi.fn(async (_s, bypass: boolean) => ({ bypassPermission: bypass, permissionMode: 'auto' })) as never,
@@ -846,6 +847,39 @@ describe('restarting an agent', () => {
       expect(restartAgent).toHaveBeenCalled()
     })
 
+    // The turn it cut ends by that (#6398). Codex says which conversation it is in only at its next prompt.
+    it.each(['claude', 'codex'] as const)('reads the conversation of a %s before it is over, however that reading ends', async (engine) => {
+      for (const ends of ['done', 'failed'] as const) {
+        const run = setup(agent({ engine })), order: string[] = []
+        let read!: () => void
+        vi.mocked(run.deps.attachSession).mockImplementationOnce(() => new Promise((resolve, reject) => { read = () => { order.push('read'); ends === 'done' ? resolve(true) : reject(new Error('EIO')) } }))
+        const over = run.restart('a1').then((answer) => { order.push('over'); return answer })
+        await vi.waitFor(() => expect(run.deps.attachSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'a1', processIdentity: newProcess })))
+        read()
+        expect([await over, order]).toEqual([expect.objectContaining({ ok: true }), ['read', 'over']])
+      }
+    })
+
+    it.each<[string, Partial<RegisteredSession>]>([['another engine', { engine: 'pi' }], ['one with no conversation yet', { sessionId: null as never }]])('waits for no reading of %s', async (_what, over) => {
+      const run = setup(agent(over))
+      expect(await run.restart('a1')).toMatchObject({ ok: true })
+      expect(run.deps.attach).toHaveBeenCalledOnce()
+      expect(run.deps.attachSession).not.toHaveBeenCalled()
+    })
+
+    it('is over without a reading that takes too long', async () => {
+      vi.useFakeTimers()
+      try {
+        const run = setup()
+        vi.mocked(run.deps.attachSession).mockReturnValue(new Promise(() => {}))
+        const over = vi.fn(), answer = run.restart('a1').then((result) => { over(); return result })
+        await vi.advanceTimersByTimeAsync(4_900)
+        expect([vi.mocked(run.deps.attachSession).mock.calls.length, over.mock.calls.length]).toEqual([1, 0])
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await answer).toMatchObject({ ok: true })
+      } finally { vi.useRealTimers() }
+    })
+
     // A question the old engine stood at is read as a launch's (#6250), not on the slow reads it was left to.
     it('looks at the relaunched agent as a create looks at its own, and at none that did not come back', async () => {
       const run = setup()
@@ -928,7 +962,7 @@ describe('restarting an agent', () => {
       const row = agent({ runtimes: [pty] })
       const run = setup(row, { terminals: { backendFor: () => backend as never, serverOf: async () => undefined } })
       expect(await run.restart('a1')).toMatchObject({ ok: true, resumed: true })
-      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(row, { backend, runtime: pty }, { env: { GRID_KEY: 'k' } }, 'auto', expect.any(Function))
+      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(row, { backend, runtime: pty }, { env: { GRID_KEY: 'k' } }, 'auto', expect.any(Function), undefined, row)
       expect(backend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
       expect(releaseHold).not.toHaveBeenCalled()
       expect(run.deps.agentReconciler.releaseRoute).toHaveBeenCalledWith(terminalRouteKey(pty))
@@ -1025,7 +1059,8 @@ describe('restarting an agent', () => {
       expect(bypassPermissionFor).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', engine: 'claude' }), expect.any(Function))
       expect(run.deps.liveBypassPermission).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', engine: 'claude' }))
       expect(run.deps.downgradedPermission).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', engine: 'claude' }), true, 'restart', undefined)
-      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', sessionId: 's1' }), { backend: run.tmuxBackend, runtime }, { env: { GRID_KEY: 'k' } }, 'auto', expect.any(Function))
+      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', sessionId: 's1' }), { backend: run.tmuxBackend, runtime }, { env: { GRID_KEY: 'k' } }, 'auto', expect.any(Function), undefined,
+        expect.objectContaining({ agentId: 'a1', sessionId: 's1' }))
       const [target, bypass, swapDeps] = vi.mocked(restartAgent).mock.calls[0]
       expect(target).toEqual({ engine: 'claude', sessionId: 's1' })
       expect(bypass).toBe(true)
@@ -1049,7 +1084,7 @@ describe('restarting an agent', () => {
       const run = setup(grid, { downgradedPermission: vi.fn(async () => ({ bypassPermission: false })) as never })
       vi.mocked(restartAgent).mockResolvedValueOnce({ ok: true, resumed: false, processIdentity: newProcess } as never)
       expect(await run.restart('a1')).toEqual({ ok: true, session: grid, resumed: false })
-      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(grid, { backend: run.tmuxBackend, runtime }, { env: { GRID_KEY: 'k' } }, null, expect.any(Function))
+      expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(grid, { backend: run.tmuxBackend, runtime }, { env: { GRID_KEY: 'k' } }, null, expect.any(Function), undefined, grid)
       expect(vi.mocked(restartAgent).mock.calls[0][1]).toBe(false)
       const lines = vi.mocked(console.log).mock.calls.map((call) => call.map(String).join(' ')).join('\n')
       expect(lines).not.toContain('sentinel')
@@ -1278,6 +1313,18 @@ describe('a Claude Code started by hand on an account of its own (#5751)', () =>
     expect(await run.restart('a1')).toMatchObject({ ok: true })
     expect(vi.mocked(run.deps.registry.confirmLaunch).mock.calls.map(([, input]) => input.home))
       .toEqual([{ home: null, transcriptPath: null, resumeOnly: false }])
+  })
+
+  it('on no list, with a whole copy on System default: its new engine is marked in the copy, which it opens', async () => {
+    const old = join(root, 'old'), home = join(root, 'home', '.codex'), file = join('sessions', '2026', '12', '29', 'rollout-s1.jsonl')
+    for (const each of [old, home]) {
+      mkdirSync(dirname(join(each, file)), { recursive: true })
+      writeFileSync(join(each, file), '{}\n')
+    }
+    const row = agent({ engine: 'codex', codexHome: old, transcriptPath: join(old, file) }), run = setup(row)
+    expect(await run.restart('a1')).toMatchObject({ ok: true })
+    const [swapped, , , , , into, reopened] = vi.mocked(run.deps.paneSwapDeps).mock.calls[0]!
+    expect([swapped.transcriptPath, into, reopened?.transcriptPath]).toEqual([join(old, file), undefined, join(home, file)])
   })
 
   it('in a home nobody added: refused in words, before anything is stopped', async () => {

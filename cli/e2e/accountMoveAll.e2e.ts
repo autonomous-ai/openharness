@@ -37,8 +37,8 @@ afterEach(async ({ task }) => {
 afterAll(async () => { await on?.close() })
 
 /** Move all to [to], as the Desktop's popup and ⋯ ask for it, and the list it answers with. */
-async function moveAll(to: TestAccount, now = false): Promise<Json> {
-  const answer = await on!.client.request('accounts_update', { engine: 'claude', action: 'move', id: to.id, moveId: randomUUID(), ...(now ? { now: true } : {}) }, 60_000)
+async function moveAll(to: TestAccount, now = false, more: Json = {}): Promise<Json> {
+  const answer = await on!.client.request('accounts_update', { engine: 'claude', action: 'move', id: to.id, moveId: randomUUID(), ...(now ? { now: true } : {}), ...more }, 60_000)
   if (answer.error) throw new Error(`accounts_update: ${JSON.stringify(answer)}`)
   return answer.engines.find(({ engine }: Json) => engine === 'claude')
 }
@@ -109,6 +109,21 @@ describe('Move all agents here', () => {
     rmSync(join(d.root, 'now-turn.release'))
     await working.turn('after it')
     expect(working.said(b, 'after it')).toBe(1)
+  })
+
+  it('Now, that may stop all their work: two in the middle of a turn go at once, side by side', async () => {
+    const a = await on!.systemDefault('claude'), b = await on!.account('claude')
+    const agents = [await AccountAgent.begin(on!, a), await AccountAgent.begin(on!, a)], before = await Promise.all(agents.map((agent) => agent.row()))
+    await Promise.all(agents.map((agent, i) => holds(agent, `side-${i}`)))
+    await moveAll(b, true, { stopsWork: true })
+    await Promise.all(agents.map((agent, i) => goesTo(agent, b, before[i])))
+    const { moved, stayed } = await ended()
+    expect([[...moved].sort(), stayed]).toEqual([agents.map(({ id }) => id).sort(), []])
+    for (const agent of agents) {
+      await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 60_000, 100)
+      expect(agent.told(b).length).toBe(1)
+      await agent.turn('after it')
+    }
   })
 
   it('one the person picks another account for meanwhile goes there, and is the batch\'s no more', async () => {

@@ -194,7 +194,7 @@ restarts in the same home.
 | `transcriptBytes` | With `home`: its transcript's size as it was copied |
 | `endBackground` | How many running background commands may end: with no more than those, what its engine started ends with it, as at a close; left out, none may |
 
-Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
+Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 88 seconds, and
 never starts a new conversation. Refused, with nothing closed:
 
 - `INVALID_HOME`: not a home this caller may name, the one it runs in, one on a computer that doesn't answer, or sent
@@ -349,15 +349,22 @@ it ended. One that waits on a choice in its terminal is moved once the person an
 It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
 unless that one is at its limit. The person always may, and their switch goes first.
 
-`--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
-switches it at once, as the Now on its row does: `reviewer: stopped its turn, now on Work · same conversation · stopped 2
-commands`. The stopped turn and its partial answer stay in the conversation, and it is told to go on, as at a limit, with the
-background commands that stopped named (#5926). A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
-a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
-waiting. It is never for the agent that asks: its own switch happens when its turn ends.
+`--now` (`now: true`) switches another agent at once. Typed by a person in a terminal it does what the Now on its row does
+(#6398): it stops everything the agent runs, whatever that is, and unsent text in its terminal is lost. The agent is told to go
+on, and gets the messages that waited in its queue. One at work is restarted where it is first, then moved. The answer names only what was left behind: `1 command didn't stop.`,
+`A waiting message was lost.`, `A waiting command was not run.`
+
+From an agent or a script `--now` stops the turn alone, as Esc does: `reviewer: stopped its turn, now on Work · same
+conversation`. While background commands run, or where they can't be counted, it is refused with `COMMANDS` and nothing stops:
+only the person can press `Now`. The stopped turn and its partial answer stay in the conversation, and it is told to go on, as
+at a limit. A switch of it already waiting for its turn stops that turn, and a Now pressed meanwhile is the same one. One whose
+pane didn't take the Esc goes on waiting.
+
+`--now` is never for the agent that asks: its own switch happens when its turn ends.
 
 `--json` answers `{"agent", "result", "from", "account", "asks"?: true, "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
-`asks` for one that waits on a choice in its terminal, the three after it once `--now` stopped a turn, with `result` one of `switched`,
+`asks` for one that waits on a choice in its terminal, the three after it once `--now` stopped a turn, `"messageLost"` and
+`"commandNotRun"` beside `"survivors"` where a person's `--now` left that behind, with `result` one of `switched`,
 `already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
 
 | `code` | When | Exit |

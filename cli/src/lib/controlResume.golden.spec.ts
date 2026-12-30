@@ -28,7 +28,7 @@ vi.mock('./bootId.js', async original => ({ ...await original<object>(), current
 vi.mock('./processLiveness.js', async original => ({ ...await original<object>(),
   processLockIdentity: () => ({ startMarker: 'fixture-start', generationMarker: 'fixture-generation' }), lockOwnerAlive: () => true,
 }))
-vi.mock('./deleteAgentFallback.js', () => ({ checkPidRuntime: async () => ({ state: 'gone', reason: 'fixture' }) }))
+vi.mock('./deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: async () => ({ state: 'gone', reason: 'fixture' }) }))
 // The engine this fake stands for never exits, so there is no settle time to wait out; the rule is tested in
 // `resumeStoppedAgent.spec.ts`.
 vi.mock('./paneEngineProcess.js', async (real) => ({ ...await real<object>(), checkSessionRuntime: async () => ({ state: 'alive' }),
