@@ -1,4 +1,4 @@
-// Chief's light, and that of a note on its agent's tile. The render task owns both the scene request and the frame.
+// Chief's light, and that of a line or a note on its agent's tile. The render task owns both the scene request and the frame.
 // Each spoke of the light moves independently. Polar coordinates and the base
 // filaments stay cached, so the moving edge needs no per-pixel trigonometry.
 #include <math.h>
@@ -74,9 +74,9 @@ void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion,
     light(s,360,356,LARGE,rest,now,motion,energy,open);
 }
 
-void ph_note_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, int energy)
+void ph_tile_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, ph_motion_t motion, int energy, int open)
 {
-    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,PH_DIM,now,PH_LIGHT_LISTEN,energy,100);
+    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,PH_DIM,now,motion,energy,open);
 }
 
 // What the person decided is on its way: the light turns green and leaves by the top.

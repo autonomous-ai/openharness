@@ -16,7 +16,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 - A press on a tile with nothing new, and 2.5 s without a word: it says where it stands, in a sentence.
 - A press on the tile that speaks: it stops and listens. On the one that listens: what they said until then goes, and the line is closed; with nothing said it is only closed.
-- A stroke up throws away what they are saying. A swipe to another screen closes the line; what they had said goes.
+- A stroke up throws away what they are saying, and closes the line. A swipe to another screen closes the line; what they had said goes.
 - 20 s without a word close the line. The agent's answer still opens it again by itself for a minute after their last word to it, if they are on LIVE and on no
   other line. Later, or from any other line, it is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
@@ -63,9 +63,10 @@ hold; only a pause is 2 s, not 1.05, and `pause` is not said.
 | `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s, also while the microphone is open. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
-shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue.
+shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue, a working agent's clock is grey, and no other alert makes a sound there. Two quick
+taps on a tile are one.
 
-Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then the agents they talked to last. One that turns green outside
+Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. One that turns green outside
 the glass shows as a short green bar at the edge on its side.
 
 ## Between the processes

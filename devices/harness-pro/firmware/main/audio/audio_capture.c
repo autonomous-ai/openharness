@@ -40,6 +40,7 @@ static const audio_codec_ctrl_if_t *s_spk_ctrl;
 static const audio_codec_if_t *s_es8311;
 static esp_codec_dev_handle_t s_spk;
 static TaskHandle_t s_beep_task;
+static atomic_bool s_soft;   // what it plays next is the chime
 static atomic_uint s_rx_overruns;
 
 uint32_t audio_capture_overruns(void) { return atomic_load(&s_rx_overruns); }
@@ -341,14 +342,15 @@ static void play_tone(void)
     bool ok;
     if (!speaker_on(BEEP_VOLUME, NULL, &ok)) return;
     last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
-    const size_t total = beep_tone_samples();
+    const bool soft = atomic_load(&s_soft);
+    const size_t total = soft ? chime_tone_samples() : beep_tone_samples();
     for (size_t offset = 0, count; ok && !s_open && offset < total; offset += count) {   // a recording stops it within a block
         count = total - offset < TONE_BLOCK_SAMPLES ? total - offset : TONE_BLOCK_SAMPLES;
-        beep_tone_render(s_tone, offset, count);
+        (soft ? chime_tone_render : beep_tone_render)(s_tone, offset, count);
         ok = speaker_write(count);
     }
     (void)speaker_off();
-    ESP_LOGI(TAG, "beep");
+    ESP_LOGI(TAG, "%s", soft ? "chime" : "beep");
 }
 
 // The person cut Chief off, or a recording began.
@@ -523,15 +525,19 @@ void audio_beep_init(void)
     ESP_LOGI(TAG, "speaker (ES8311) ready");
 }
 
-void audio_beep(void)
+static void ring(bool soft)
 {
     // At most one chime a second (the round's rule): two turns ending together ring once.
     static atomic_uint_least32_t last;
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t was = atomic_load(&last);
     if (!s_beep_task || s_open || audio_speaking() || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
+    atomic_store(&s_soft, soft);
     xTaskNotifyGive(s_beep_task);
 }
+
+void audio_beep(void) { ring(false); }
+void audio_chime(void) { ring(true); }
 
 bool audio_capture_start(void)
 {

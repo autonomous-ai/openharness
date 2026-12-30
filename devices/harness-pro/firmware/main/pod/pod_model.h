@@ -16,6 +16,7 @@ typedef cable_app_t pod_app_t;                      // { char id[16]; char name[
 enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL = 15 };
 
 #define POD_FAMILIAR_MAX POD_AGENTS_MAX
+#define POD_NEWS_MAX POD_AGENTS_MAX
 #define POD_AGENTS_MAX 100   // agent records live in PSRAM. Pane and ring positions use signed bytes.
 _Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
 #define POD_TABS_MAX   24
@@ -134,11 +135,17 @@ typedef struct {
     bool linked;
     // Stable for this connection, including across the Mac's sleep and return.
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
+    char news[POD_NEWS_MAX][ID_MAX];     // the agents with something new for them, the newest first: their tiles on Live are green
+    uint8_t news_count;
     // Chief (docs/chief.md), as his light shows it.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool quiet;                      // held: Chief never speaks first
         bool talk;                       // a talk is on, from its first tap or clip until it is over
+        bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
+        char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
+        char told[ID_MAX];               // Live: the agent that has their words, and its tile says Sent until then
+        uint32_t told_until;
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
         bool gap;                        // … and waits for its next words: the light thinks
@@ -156,6 +163,7 @@ typedef struct {
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
+        bool fresh;                      // they pressed a green tile: it says what is new, and the microphone opens only after that
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
@@ -357,5 +365,12 @@ const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
+// Whether the talk is on that agent's line; and whether it has something new for them.
+bool pod_on_line(const pod_model_t *m, const char *id);
+bool pod_has_news(const pod_model_t *m, const char *id);
+// The agents with news, whole each time. True: one of them had none before.
+bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
+// Its tile says Sent: of what they said on its line, or of a note.
+bool pod_told(const pod_model_t *m, const char *id);
 // A tab's agents in pane order, skipping unknown slots; at most max; 0 for a tab out of range.
 int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);
