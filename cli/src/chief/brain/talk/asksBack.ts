@@ -148,9 +148,11 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
     if (whole) return whole
     if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
-    const stands: Stands = d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
+    // What Chief took for them stays as it is until then (talk/tooks.ts).
+    const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
+    const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
     if (turn.currentFact && stands.offer) stands.offer.fact = turn.stands.offer?.fact
-    return talk.finish(turn, text, { ...stands, second: { key, agents }, ...((d ?? turn.asked) && { asks: (d ?? turn.asked)!.id }), heardBySession: true })
+    return talk.finish(turn, text, { ...stands, second: { key, agents }, ...(asks && { asks: asks.id }), heardBySession: true })
   }
   /** An idea with a limit of theirs: the whole order, and the limit in it. */
   const askLimited = (turn: Answering, d: Decision, limit: string, to?: string): Promise<void> => {

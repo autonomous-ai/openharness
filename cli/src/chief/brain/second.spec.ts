@@ -307,6 +307,10 @@ describe('what has gone when all of it is said', () => {
   it.each(['it is only the old ones from May', 'they are only the big ones', 'it has to be Monday'])('nor is "%s" mere talk', async (limit) => {
     expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
   })
+  // "Shall I keep it open for you?" is an offer, and a yes to it puts the question off (time.ts).
+  it.each(['Open the page to everyone?', 'Open it to everyone again?', 'Publish the guide until Friday?'])('"Yes." to "%s", read back, is no wish for time', async (question) => {
+    expect(await played(['Yes.', 'Yes.'], question)).toEqual(['Yes'])
+  })
   it('letting go of it never picks what goes on with it', async () => {
     docs.state = 'asking' as never
     expect((await played(['Never mind.'], 'Merge the branch?', { options: ['Yes, merge it', 'No, delete it'] })).join()).not.toMatch(/merge|delete/i)

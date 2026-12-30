@@ -90,6 +90,8 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
   const it = /^(\S+) (?:it|them|that|this|nó)$/u.exec(said)?.[1], isOne = !/[,;]| (?:and|then|but|và|rồi|nhưng) /iu.test(before.replace(who, ''))
   return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
 }
+/** [was], and with it what they said beside their yes, as one. */
+export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
 /** What they say beside their yes. */
 function beside(heard: string, known: string): string {
   const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(afterYes(all).replace(/^[\s,.;–-]+/u, ''))

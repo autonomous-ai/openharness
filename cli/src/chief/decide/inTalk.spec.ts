@@ -232,6 +232,47 @@ describe('their own words', () => {
   })
 })
 
+// What cannot be taken back goes at a second yes, to the whole of it read back (brain/second.ts), also where Chief had said what it would do.
+describe('what cannot be taken back', () => {
+  const PUBLIC = { ...BETA, question: 'Open it to everyone tonight?', spoken: 'The beta is ready. Open it to everyone tonight?' }
+  const GUIDE = { question: 'Publish it now, or on Monday?', spoken: 'The guide is ready. Publish it now, or on Monday?', options: ['Publish it now', 'Publish it on Monday'] }
+  it.each(['Yes.', 'You decide.', 'Open it.'])('"%s" is read back, once, and goes at the next yes', async (words) => {
+    await tap(open(site, PUBLIC, 0))
+    expect((await say(words)).text).toMatch(/^The beta is ready\. Should I ask Site to open it to everyone tonight\?$/)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect([devices.sends.length, got()]).toEqual([1, expect.stringMatching(/^Yes, open it\n/)])
+  })
+  it('leaving it as it is needs none', async () => {
+    await tap(open(site, PUBLIC, 1))
+    expect((await say('Yes.')).text).toBe('Keeping it closed.')
+    expect(got()).toMatch(/^No, keep it closed\n/)
+  })
+  it.each([['Yes.', /Monday\?$/, /^Publish it on Monday\n/], ['Yes, but only after lunch.', /Monday.*after lunch\?$/i, /Monday.*after lunch/i]])('of two it is the one that Chief would take, with all that they said beside it: %s', async (words, back, goes) => {
+    await tap(open(docs, GUIDE, 1))
+    expect((await say(words)).text).toMatch(back)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect([devices.sends.length, got()]).toEqual([1, expect.stringMatching(goes)])
+  })
+  it('and so does what they want in place of what Chief took', async () => {
+    const d = open(docs, { question: 'Keep the old photos?', spoken: 'The new photos are in. Keep the old ones?', options: ['Keep them', 'Delete them'] }, 0)
+    decisions.took(d.id, 0, [{ agent: docs.id, ok: true }])
+    talk.line({ touch: 'next', decision: 'none' }); await devices.says()
+    expect((await say('No, delete them.')).text).toMatch(/delete.*\?$/i)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], 'auto'])
+    await say('Yes.')
+    expect([devices.sends.length, got(), decisions.get(d.id)!.how]).toEqual([1, expect.stringMatching(/^Delete them\n/), 'said'])
+  })
+  it('or stays as Chief took it, at a no', async () => {
+    const d = open(docs, { question: 'Keep the old photos?', spoken: 'The new photos are in. Keep the old ones?', options: ['Keep them', 'Delete them'] }, 0)
+    decisions.took(d.id, 0, [{ agent: docs.id, ok: true }])
+    talk.line({ touch: 'next', decision: 'none' }); await devices.says()
+    await say('No, delete them.'); await say('No.')
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], 'auto'])
+  })
+})
+
 describe('they cut in', () => {
   /** So many seconds into it. */
   const cutsIn = async (d: Decision, seconds: number): Promise<void> => {

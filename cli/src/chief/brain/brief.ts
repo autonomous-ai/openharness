@@ -80,6 +80,8 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
+  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  many?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
@@ -97,7 +99,7 @@ export interface Stands {
   took?: string[]
   tookLeft?: string[]
   /** One of them that they may want another way: it goes so with their yes. */
-  redo?: { id: string; option?: number }
+  redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: { key: string; agents: string[] }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
