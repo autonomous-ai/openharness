@@ -82,5 +82,8 @@ describe('a yes or a no in their own words, and what it is to', () => {
   it.each(['Yes, open it, but only for the team.', 'Yes, keep it closed until Friday.', 'No, open it for the team.', 'No, not before Friday.', 'No, wait until Monday.', 'No, not yet.', 'Yes.', 'No.', 'Yes, thanks, bye.', 'Only for the team.', 'Until Friday.'])('%s: it says which, or nothing of a yes', (words) => {
     expect(to(BETA, 1, words)).toBeUndefined()
   })
+  it.each(['good morning', 'nice shirt', 'okay so what is it', 'sure what have you got', 'yeah what is it', 'go to the shop', 'go back to yellow', 'có nên huỷ dự án không', 'yes, put them up', 'yes, the green box', 'yes and close it again on Friday', 'ừ nói đi', 'okay, the green box then'])('%s: is no yes to it', (words) => {
+    expect(to(SITE, 1, words)).toBeUndefined()
+  })
   it('and with none said it is nothing', () => expect(yesTo(BETA, 'Yes, but only for the team.')).toBeUndefined())
 })

@@ -4,6 +4,7 @@
  */
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
+import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
@@ -13,7 +14,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
-import { afterYes, answersIt, askedBehindYes, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, cannotBeUndone, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, handsOver, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, leavesIt, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
+import { afterYes, answersIt, askedBehindYes, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, handsOver, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, leavesIt, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
@@ -728,7 +729,7 @@ export function openByCode(talk: Talking): ByCode {
       // "You decide.", once Chief has said what it would do, is a yes to that; where it cannot be taken back, or they only do not mind, it is said back.
       // Its own voice, back from the room: nobody else says it in these very words.
       const isOwnVoice = !turn.put && !turn.saidTwice && turn.before !== '' && asked.advice !== undefined && plain(heard).endsWith(plain(asked.advice.said)) && plain(talk.recent()?.full ?? '').endsWith(plain(heard))
-      const theirs_ = isOwnVoice ? { option: asked.advice!.option, sure: false } : asked.advice && !turn.put && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && (handsOver(heard) || leavesIt(heard)) ? { option: asked.advice.option, sure: handsOver(heard) && !asked.advice.isCut && !cannotBeUndone(asked) } : undefined
+      const theirs_ = isOwnVoice ? { option: asked.advice!.option, sure: false } : asked.advice && !turn.put && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && (handsOver(heard) || leavesIt(heard)) ? { option: asked.advice.option, sure: handsOver(heard) && !asked.advice.isCut && !isGrave(asked) } : undefined
       const choice = turn.question && isYesOrNo(answer_) ? undefined : theirs_ ?? (turn.put || turn.question ? undefined : goesAhead(asked, heard)) ?? understood(asked, answer_, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, answer_)
       // Something else came in between, and they name nothing of it: "why not" and "not tonight" may be about that.
       if (turn.isFar && (typeof choice === 'object' || isTheirAnswer(turn, asked)) && !asked.options.some((one) => plain(bareOption(one)) === plain(bareOption(heard))) && !namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)) {

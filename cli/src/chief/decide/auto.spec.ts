@@ -40,7 +40,7 @@ describe('4. it can be taken back, and is a question to them alone', () => {
   it.each<[string, Partial<Decision>]>([
     ['it goes out', { kind: 'ship' }], ['it costs', { kind: 'spend' }], ['it deletes', { kind: 'delete' }], ['it lets somebody in', { kind: 'access' }],
     ['the question has a word of that', { question: 'Delete the old page first?' }], ['an option has', { options: ['Topics', 'Topics, and send it to everyone'] }], ['the option that it would not take has', { options: ['Topics', 'Delete the page'] }], ['they hear one', { spoken: 'The page needs an order. Topics, or publish it as it is?' }],
-    ['in Vietnamese', { question: 'Xoá trang cũ trước nhé?', options: ['Có', 'Không'] }],
+    ['the model says so', { final: true }], ['in Vietnamese', { question: 'Xoá trang cũ trước nhé?', options: ['Có', 'Không'] }],
     ['it is a permission prompt, or another form on its screen', { screen: 'q1' }], ['two agents wait for it', { also: [{ agent: 'docs', message: 3 }] }], ['it is an idea of Chief\'s own', { order: 'Do it.' }], ['there is one option', { options: ['Topics'] }],
   ])('not where %s', (_, d) => expect(why(d)).toEqual(expect.any(String)))
 })
@@ -66,7 +66,7 @@ it('what its agent gets says whose answer it is and who gave it, and no reader t
 })
 
 describe('taking it', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, auto: Auto, agent: ChiefAgent, mode: Mode, isTalking: boolean, isHere: boolean, waits: () => boolean
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, auto: Auto, agent: ChiefAgent, mode: Mode, isTalking: boolean, isHere: boolean, isSmall: boolean, waits: () => boolean
   const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(1) }
   const { id: _, t: __, by: ___, machine: ____, ...bare } = page
   /** One that opened, and what its own model picks a moment later. */
@@ -79,9 +79,9 @@ describe('taking it', () => {
     reader = new FakeReader()
     devices = new FakeDevices()
     agent = reader.add('Site')
-    ;[mode, isTalking, isHere, waits] = ['auto', false, true, () => true]
+    ;[mode, isTalking, isHere, isSmall, waits] = ['auto', false, true, true, () => true]
     decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {}, weighs: (d) => auto?.weighs(d) ?? 0 })
-    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, still: async () => waits(), trace: () => 's1', log: () => {} })
+    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, still: async () => waits(), small: async () => isSmall, trace: () => 's1', log: () => {} })
   })
   afterEach(async () => { await auto.close(); decisions.stop(); vi.useRealTimers() })
 
@@ -137,6 +137,15 @@ describe('taking it', () => {
     waits = () => true; devices.take = async () => false; auto.look(); await settle()
     expect(devices.sends).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it('what the model does not call a small thing is theirs from then on, at once and on every computer', async () => {
+    isSmall = false
+    const d = opens()
+    auto.look(); await settle()
+    expect([devices.sends, decisions.get(d.id)!.final, decisions.open().map((one) => one.id)]).toEqual([[], true, [d.id]])
+    isSmall = true
+    auto.look(); await settle()
+    expect(devices.sends).toEqual([])
   })
   it('what changed while it was asked whether its agent waits counts: right before the words go all of it is held once more', async () => {
     const d = opens()

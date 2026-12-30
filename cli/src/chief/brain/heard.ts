@@ -226,6 +226,10 @@ function fitting(options: string[], clause: string, but?: number): number | unde
   return best && best.there > 0 && best.there > (next?.there ?? 0) ? best.index : undefined
 }
 
+/** An option that lets the thing rest. */
+const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
+/** Of two, the one that does, where the other does something. */
+export const restsIn = (options: string[]): number | undefined => (options.length === 2 ? only(options, (option) => RESTS.test(option.replace(/^(?:yes|no|có|không) /u, ''))) : undefined)
 /** What a no most likely means, of "this, or that?": the second. */
 const skips_ = (options: string[], offered: ReturnType<typeof offers>): number | undefined => (offered.second === undefined ? undefined : fitting(options, offered.second))
 /** "Do it", where a yes says only that. */
@@ -255,6 +259,8 @@ const TELLS_OF = has(`${OF_OTHERS}|it s|it is|is|are|was|were|thought|nó đang|
  */
 /** None of what was put to them: "neither", "không cái nào". To whether something is done it is no answer that code can tell. */
 const NEITHER = whole('(?:(?:um|oh|well|hmm?|no|sorry|không|thôi) )*(?:neither(?: one| of (?:them|those|these|the two))?|none(?: of (?:them|those|these|the two|it))?|not either(?: one)?|(?:i )?(?:don t|do not) (?:really )?(?:like|want) (?:either(?: of (?:them|those))?|any of (?:them|those))|(?:không|chẳng) (?:cái|màu|phương án) nào|(?:cả hai|hai cái)(?: đều)? không)(?: (?:please|thanks|thank you|really|actually|cả|hết|nhé))*')
+/** Not now, whatever was asked: to "Wait with it?" it is to wait. */
+const HOLDS = whole('(?:(?:um|oh|well|no|please|không|thôi|dạ) )*(?:not (?:yet|now)|hold off|hold (?:it|on to it)|chưa(?: được)?|khoan(?: đã)?)(?: (?:please|then|chief|đi|nhé|nha|em))*')
 /** They see it as Chief does, or not: of what it said that it would do, and of nothing else. */
 const LEADS_IT = '(?:(?:um|oh|well|hmm?|yes|yeah|yep|ok|okay|right|sure|alright|no|dạ|ừ|vâng|không|thôi) )*'
 const WITH_IT = whole(`${LEADS_IT}(?:me too|same(?: here)?|(?:i )?agree(?:d)? with (?:you|that|it)|good (?:call|thinking|point|one)|fair (?:enough|point)|so (?:would|do) i|(?:i m|i am) with you(?: (?:on|there)(?: that| this)?)?|my thoughts? exactly|exactly (?:my thoughts?|what i (?:think|thought|d do|would do|d say))|(?:that s |that is )?what i(?: d| would)? (?:think|thought|do|say|said)|i(?: d| would)? (?:think|say|do) (?:so|the same|that) too|(?:anh|em|chị|tôi|mình|tui) cũng (?:nghĩ|thấy|định|tính|muốn) (?:vậy|thế|như vậy|như thế)|(?:(?:cứ|vậy|thì) )*(?:nghe|theo|làm theo) (?:ý )?(?:em|chief)|cứ (?:vậy|thế|như vậy|như thế)(?: mà làm)?)(?: (?:then|there|totally|completely|đi|nhé|nha|luôn))*`)
@@ -270,7 +276,7 @@ const NOT_IT = whole('(?:(?:um|oh|well|no|please|không|thôi) )*(?:(?:don t|do 
 const JUST_WHEN = whole('(?:(?:yes|yeah|no|nope|right|do it|let s do it|ừ|không|thôi|làm) )*(now|today|tonight|bây giờ|hôm nay|tối nay)')
 const THE_OTHER = whole('(?:(?:um|oh|well|hmm?|no|không|thôi) )*(?:(?:rather|i d (?:rather|say|take|prefer)|take|let s (?:take|do)|lấy|chọn|làm) )?(?:the other(?: one| way| option)?|cái kia|cái còn lại|cách kia|ngược lại)(?: (?:please|then|instead|đi|nhé))*')
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
-export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'> & { advice?: Advice }, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
+export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'> & { advice?: Advice; kind?: Decision['kind'] }, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d, advice = put || isBack ? undefined : d.advice
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
@@ -307,7 +313,9 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips), isDoing = forms(words).some((form) => DOES.test(form))
     if (advice) {
       if ((isDoing || DOING.test(plain(words))) && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
-      return { option: advice.option, sure: !advice.isCut || (offered.one && (d.yes ?? yes ?? other(no)) === advice.option) }
+      // "Keep the old one? I'd delete it." "Okay." may be to keeping it, and there is no way back from the other.
+      const its = offered.one ? d.yes ?? yes ?? other(no) : undefined, isHeavy = its !== undefined && its !== advice.option && ((plain(options[advice.option] ?? '').match(FINAL) ?? []).length > 0 || (d.kind !== undefined && FINAL_KINDS.includes(d.kind) && restsIn(options) !== advice.option))
+      return { option: advice.option, sure: its === advice.option || (!advice.isCut && !isHeavy) }
     }
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
@@ -321,13 +329,16 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const left = put && (offered.one || offered.orNot) ? other(put.option) : undefined
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (isBack) return 'neither'
-    const takes = offered.one ? d.no ?? no ?? other(yes) : undefined
+    const takes = offered.one ? d.no ?? no ?? other(yes) : undefined, rests = restsIn(options)
+    // "The letter is written. Wait with it?" "Not yet." is to wait, and had sent it (chief-cable, 2026-12-30).
+    if (takes !== undefined && rests !== undefined && rests !== takes && says(HOLDS)) return { option: rests, sure: true, not: true }
     if (advice) {
       const left = takes ?? other(advice.option)
-      return left === undefined ? 'neither' : { option: left, sure: takes !== undefined && (takes !== advice.option || says(NOT_IT)), ...(takes === undefined ? { how: 'other' } : { not: true }) }
+      return left === undefined ? 'neither' : { option: left, sure: takes !== undefined && (takes !== advice.option || says(NOT_IT)), ...(takes === undefined ? { how: 'other' } : rests === undefined || rests === takes ? { not: true } : {}) }
     }
     const skips = takes === undefined && options.length === 2 && offered.orNot ? skips_(options, offered) : undefined
-    return takes !== undefined ? { option: takes, sure: true, not: true } : skips !== undefined ? { option: skips, sure: false } : 'neither'
+    // A no to "Keep the old one?" does something: what of that they never heard is said back (isTold).
+    return takes !== undefined ? { option: takes, sure: true, ...((rests === undefined || rests === takes) && { not: true }) } : skips !== undefined ? { option: skips, sure: false } : 'neither'
   }
   const left = advice && forms(words).some((form) => THE_OTHER.test(form)) ? other(advice.option) : undefined
   if (left !== undefined) return { option: left, sure: false, how: 'other' }
@@ -384,11 +395,8 @@ export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' |
   if (BEGINS.has(said[0]) || WANTS.test(`${said.join(' ')} `) || SO.test(plain(words))) return 'plain'
   return !TELLS_HOW.test(said.join(' ')) && (shares(words, about) || TIME.test(said.join(' ')) || NUMBER.test(said.join(' '))) ? 'maybe' : undefined
 }
-const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu
-const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
-/** What nobody can take back once it is done: by its kind, or by a word in the question or in any of its options. Chief never decides it itself (decide/auto.ts), and
- *  how sure their own model has to be is found on calls that are none of these (training). */
-export const cannotBeUndone = ({ kind, question, options }: Pick<Decision, 'kind' | 'question' | 'options'>): boolean => FINAL_KINDS.includes(kind) || [question, ...options].some((text) => (plain(text).match(FINAL) ?? []).length > 0)
+export const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu
+export const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
 /**
  * They know what they say yes to. An option may say more than they heard where nothing is lost with it. What cannot be taken
  * back, by its kind or by what the option says, is done only when they heard it: "Run the cleanup?" had a yes that was "Yes, and

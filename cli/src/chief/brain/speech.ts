@@ -372,7 +372,9 @@ function goesOut(words: string, tongue: Tongue): string {
 export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */
-export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : VERB.test(option) || (TO_A_THING.test(option) && !BEFORE_ONE.test(option)))
+export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : VERB.test(option) || ((TO_A_THING.test(option) || PARTS.test(option)) && !BEFORE_ONE.test(option)))
+/** "Carry on", "wrap up", and not "black on white". */
+const PARTS = /^\p{L}+ (?:on|off|up|down|out|over|back)$/iu
 /** "Widen the margin", "clear them": what stands before a thing is what is done with it, but for "only the front" and "with the photos". */
 const TO_A_THING = /^\p{L}+ (?:it|them|the|a|an|both|all|that|this|these|those|my|our|your|its|their|everything|nothing|each|any)(?= |$)/iu
 const BEFORE_ONE = /^(?:only|just|even|not|all|both|half|most|some|either|neither|the|a|an|this|that|these|those|yes|no|in|on|at|by|for|from|to|of|off|out|up|down|over|under|with|without|within|before|after|until|during|between|behind|beside|as|like|than|then|and|or|but|if|when|once|because|maybe|first|last|next|now|later|every|one|two|three)(?= )/iu
