@@ -1,0 +1,205 @@
+/** In a place with people no word tells whose it is: nothing goes but at their tap, and what cannot be taken back at a tap and a yes (2026-12-30). */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+const MINUTE = 60_000
+const READ = 'Should I ask Docs to publish the guide?', TAP = `${READ} Tap me and say yes.`
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number | undefined
+let reply = 'I see.'
+const now = (): number => clock
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; odds = 4
+  const book = new Book(folder(), now)
+  reader = new FakeReader(now); devices = new FakeDevices()
+  ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  const delivery = openDelivery({ reader, decisions, devices })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: `<say>${reply}</say>`, tokens: 1 }), close: async () => {} }, log: () => {}, now, whom: async () => odds })
+  reply = 'I see.'
+  tap()
+  for (let n = 0; n < 6; n++) await say('how is Docs')
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+
+const say = async (text: string, loud = -20): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  clock += 2_000
+  talk.line({ heard: { id: `t${++voices}`, text, loud } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const others = async (...all: string[]): Promise<void> => { odds = -5; for (const one of all) expect(await say(one, -21)).toBe(''); odds = 4 }
+const CHAT = ['they moved the desk over there', 'she is back on Thursday']
+const over = (ms = 0, how: 'silence' | 'end' = 'end'): void => { talk.line({ over: how }); clock += ms }
+const tap = (): void => talk.line({ touch: 'talk' })
+const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+  return d
+}
+const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+/** Two who said something make it a place with people. */
+const people = async (since = 1_000): Promise<void> => { await others(...CHAT); over(since, 'silence') }
+const PLAIN = 'Should I ask Docs to use the short title? To send it, tap once.'
+/** The read-back was heard to its end, and so long after it they tap. */
+const ends = (after: number): void => { over(after) }
+const tapped = async (after = 1_500): Promise<void> => { ends(after); const from = devices.clips.length; tap(); if (after >= 500 && after <= 8_000) await devices.until(() => devices.clips.length > from); while (talk.turn()) await new Promise((done) => setImmediate(done)) }
+const open_ = (): string[] => decisions.open().map(({ id }) => id)
+
+describe('in a place with people a tap is the yes', () => {
+  it('their yes is read back whole, and goes at the tap, once', async () => {
+    await people(); const d = await ask('Use the short title?')
+    expect([await say('Yes.'), sent()]).toEqual([PLAIN, []])
+    expect(devices.clips.at(-1)!.ends).toBe(true)
+    await tapped()
+    expect([sent(), decisions.get(d.id)!.call]).toEqual([['Yes'], 0])
+    tap(); tap()
+    expect(sent()).toEqual(['Yes'])
+  })
+  it('what is said to that tap answers no voice note', async () => {
+    await people(); await ask('Use the short title?'); await say('Yes.'); await tapped()
+    expect([devices.clips.at(-1)!.text, devices.clips.at(-1)!.answers]).toEqual([expect.stringMatching(/Sent|Done|have/), undefined])
+  })
+  it.each([[0, 0], [400, 0], [600, 1], [7_900, 1], [8_100, 0], [60_000, 0]])('%i ms after its last word a tap sends %i', async (after, goes) => {
+    await people(); const d = await ask('Use the short title?'); await say('Yes.'); await tapped(after)
+    expect([sent().length, open_()]).toEqual([goes, goes ? [] : [d.id]])
+  })
+  it('one while Chief still says it stops it, and sends nothing', async () => {
+    await people(); const d = await ask('Use the short title?'); await say('Yes.')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); talk.line({ touch: 'stop' })
+    ends(1_000); tap()
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it.each(['silence', 'tap', 'lost', 'elsewhere'] as const)('nor does one after a talk that ended by %s', async (how) => {
+    await people(); await ask('Use the short title?'); await say('Yes.')
+    talk.line({ over: how }); clock += 1_500; tap()
+    expect(sent()).toEqual([])
+  })
+  it('no word sends anything, with the talk still open or after it', async () => {
+    await people(); const d = await ask('Use the short title?'); await say('Yes.')
+    for (const words of ['Yes.', 'Ừ.', 'Yes, do it.', 'Go ahead.', 'Agreed.']) await say(words)
+    over(3_000)
+    for (const words of ['Yes.', 'Ừ.', 'Sure, send it.']) await say(words)
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it('a question that was settled or has changed since sends nothing', async () => {
+    await people(); const d = await ask('Use the short title?'); await say('Yes.'); ends(1_500)
+    decisions.better(d.id, { spoken: 'Use the long title?' })
+    tap(); while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(sent()).toEqual([])
+  })
+  it('an order that names an agent too', async () => {
+    await people(); tap()
+    expect([await say('Tell Docs to use the short title.'), sent()]).toEqual([PLAIN, []])
+    await tapped()
+    expect(sent()).toEqual(['Use the short title.'])
+  })
+  it('a colleague\'s words in it are heard before the tap', async () => {
+    await people(); await ask('Use the short title?')
+    expect(await say('Yes, but only until six.')).toMatch(/until six.*To send it, tap once\.$/)
+    expect(sent()).toEqual([])
+  })
+  it('a no is no yes: it takes a tap as well, or waits', async () => {
+    await people(); const d = await ask('Use the short title?'); await say('No.')
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
+  it('in Vietnamese', async () => {
+    await people(); await ask('Dùng tên ngắn không?', { options: ['Có', 'Không'] })
+    expect(await say('Có.')).toMatch(/Muốn gửi thì chạm một lần\.$/)
+    await tapped()
+    expect(sent()).toEqual(['Có'])
+  })
+})
+
+describe('what others say there is not read back all day', () => {
+  it('nothing is, of a yes from much farther away than theirs; said once more it is', async () => {
+    await people(); const d = await ask('Use the short title?')
+    expect([await say('Yes.', -34), sent(), open_()]).toEqual(['', [], [d.id]])
+    expect(await say('Yes.', -34)).toBe(PLAIN)
+  })
+  it('nor of what the judge gives to somebody else, though code sees an answer in it', async () => {
+    await people(); await ask('Use the short title?'); await say('what does it cost'); await others('did you find it'); odds = -1
+    expect(await say('Yes.')).toBe('')
+    odds = 4
+    expect(await say('Yes.')).toBe(PLAIN)
+  })
+  it('with no verdict it is once, and after that only what they have tapped for', async () => {
+    await people(); await ask('Use the short title?'); await say('what does it cost'); await others('did you find it'); odds = undefined
+    expect(await say('Yes.')).toBe(PLAIN)
+    over(9_000)
+    expect(await say('Yes, use it.')).toBe('')
+    await ask('Use the blue cover?')
+    expect(await say('Yes.')).toMatch(/tap once\.$/)
+    expect(sent()).toEqual([])
+  })
+})
+
+describe('what cannot be taken back needs the tap and a yes there', () => {
+  it('is read back once; the tap alone sends nothing, and a yes to it does', async () => {
+    await people(); const d = await ask('Publish the guide?')
+    expect(await say('Yes.')).toBe(TAP)
+    ends(1_500); tap()
+    expect(sent()).toEqual([])
+    expect(await say('Yes.')).toMatch(/Sent|Done|have/)
+    expect([sent(), decisions.get(d.id)!.call]).toEqual([['Yes'], 0])
+  })
+  it('a yes that comes later than that is none, and it is not asked twice in a row', async () => {
+    await people(); const d = await ask('Publish the guide?'); await say('Yes.'); ends(1_500); tap(); clock += 9_000
+    expect([await say('Yes.'), sent(), open_()]).toEqual(['', [], [d.id]])
+  })
+  it('nor one after somebody else has spoken since the tap', async () => {
+    await people(); await ask('Publish the guide?'); await say('Yes.'); ends(1_500); tap()
+    odds = -9; await say('the kettle is on over there', -21); odds = 4
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('a change is read back again and needs its own tap', async () => {
+    await people(); await ask('Publish the guide?'); await say('Yes.'); ends(1_500); tap()
+    expect(await say('Yes, but without the video.')).toBe('Should I ask Docs to publish the guide, but without the video? Tap me and say yes.')
+    ends(1_500); tap(); await say('Yes.')
+    expect(sent()).toEqual(['Yes, but without the video'])
+  })
+  it('what comes of it is said before the tap is asked for', async () => {
+    await people(); await ask('Publish the guide?', { comes: { option: 0, said: 'Anyone can read it then.' } })
+    expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide? Anyone can read it then. Tap me and say yes.')
+  })
+  it('in Vietnamese', async () => {
+    await people(); await ask('Đăng thực đơn mùa đông tối nay không?', { options: ['Có', 'Không'] })
+    expect(await say('Có.')).toBe('Bảo Docs đăng thực đơn mùa đông tối nay, đúng không? Chạm vào Chief rồi nói ừ nhé.')
+    ends(1_500); tap(); await say('Ừ.')
+    expect(sent()).toEqual(['Có'])
+  })
+})
+
+describe('what is no such place', () => {
+  it('alone nothing changes', async () => {
+    await ask('Use the short title?'); await say('Yes.')
+    expect(sent()).toEqual(['Yes'])
+  })
+  it.each([['their own “Okay.” and “Good.”', ['Okay.', 'Good.', 'Thanks.']], ['one sentence', ['that was too loud']]] as const)('%s makes none', async (_what, words) => {
+    odds = -9; for (const one of words) await say(one, -21); odds = 4; over(1_000, 'silence')
+    await ask('Use the short title?'); await say('Yes.')
+    expect(sent().length + devices.clips.filter(({ text }) => /Tap me|tap once/.test(text)).length).toBe(1)
+    expect(devices.clips.some(({ text }) => /Tap me|tap once/.test(text))).toBe(false)
+  })
+  it.each([[6, true], [8, false]])('%i days later: %s', async (days, isStill) => {
+    await people(days * 24 * 60 * MINUTE); await ask('Use the short title?'); await say('Yes.')
+    expect(sent().length).toBe(isStill ? 0 : 1)
+  })
+  it('Chief itself, heard back, is nobody', async () => {
+    reply = 'The guide has three new pages and a map.'
+    tap(); expect(await say('how is Docs')).toBe(reply)
+    odds = -12; for (let n = 0; n < 3; n++) await say(reply)
+    odds = 4; over(1_000, 'silence')
+    await ask('Use the short title?'); await say('Yes.')
+    expect(devices.clips.some(({ text }) => /Tap me|tap once/.test(text))).toBe(false)
+  })
+})

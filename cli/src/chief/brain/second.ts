@@ -7,9 +7,9 @@ import { lastingOf } from './lasting.js'
 import { bareOption, INSIDE, ORDERS, sentences, SAID, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
-export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
+export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** In a place with people: it cannot be taken back, so a tap alone is not enough. Left out where nobody has told yet. */ andYes?: boolean }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
-export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
+export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; andYes?: true }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:em|mình) (?:có )?(?:nên )?)(?= )\s*/iu

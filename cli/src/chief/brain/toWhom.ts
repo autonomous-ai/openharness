@@ -47,9 +47,9 @@ const LEAST = -1.5
 const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
-/** And that others work there for a long weekend: their first two sentences of a day were taken for the person's, and what they agreed on among
+/** And that it is a place with people for a week, over a weekend and a day off: their first two sentences of a day were taken for the person's, and what they agreed on among
  *  themselves went (2026-12-30). */
-const MANY_MS = 4 * 24 * 60 * 60_000
+const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4
 export interface Room {
@@ -63,7 +63,7 @@ export interface Room {
   saidSince(at: number): boolean
   /** Somebody else has spoken in the last ten minutes, in a room of many. */
   isLively(): boolean
-  /** Others work here, too: heard twice within a working day, in the last four days. One sentence may be the person's own, taken wrongly, and "Good." or "Thanks." is
+  /** Others work here, too: heard twice within a working day, in the last seven days. One sentence may be the person's own, taken wrongly, and "Good." or "Thanks." is
    *  theirs to Chief: alone in their room nothing changes for them. */
   isOfMany(): boolean
   /** So it was [at] that time, as the book says of a talk before this Chief began. */
