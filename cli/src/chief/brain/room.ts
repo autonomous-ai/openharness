@@ -155,6 +155,32 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
 /** All of it is another Chief's. */
 export const isChiefs = (heard: string, hasOne = false): boolean => withoutChiefs(heard, hasOne) === ''
 
+/** What a lamp, a speaker or a phone says that took a voice here for its own person's and has no answer. No person says these to Chief or to an agent. */
+const MACHINE = new RegExp(`^(?:(?:oh|hello|hi|hey|sorry|xin lỗi) )*(?:${[
+  'i (?:couldn t|could not) answer that(?: could you ask me again)?$', 'here s what i found(?: on the (?:web|internet))?$', 'how can i help(?: you)?(?: today)?$', 'i m not sure how to help(?: you)? with that$',
+].join('|')})`, 'u')
+/** And these only as an apology: "I can't reach the internet on this laptop" is a person's. */
+const SORRY_MACHINE = new RegExp(`^(?:sorry|xin lỗi) (?:${[
+  'i (?:can t|couldn t) (?:reach|connect to) the (?:internet|network|server)(?: right)?(?: now)?$', 'i m having trouble (?:thinking|connecting|answering|understanding)(?: (?:right|just))?(?: now)?$',
+  'i m (?:(?:going to be|running|thinking|a (?:bit|little)) )+slow(?:er|ly)?(?: (?:right|just))?(?: now)?$', '(?:giờ )?mình (?:không kết nối được internet|đang (?:nghĩ )?hơi chậm|vừa gặp trục trặc)',
+].join('|')})`, 'u')
+/** So it goes on, and so may a person who was not heard: only behind one of those it is the machine. */
+const MACHINE_GOES_ON = /^(?:(?:please )?(?:(?:could|can) you )?(?:ask me|try)(?: that)? again|give me a (?:moment|minute|second)$|i ll be back soon$|(?:mình )?sẽ quay lại sớm|đợi mình một chút|bạn hỏi lại mình|lát nữa hỏi lại mình)/u
+const SORRY = /^(?:(?:oh|i m) )?(?:sorry|xin lỗi)$/u, HELLO = /^(?:hello|hi|hey)(?: there)?$/u
+/** [heard] without that, before it or after it: '' where that is all there is. */
+export function withoutMachines(heard: string): string {
+  const all = sentences(heard), said = all.map(plain), its = said.map((one, i) => {
+    const whole = i && SORRY.test(said[i - 1]!) ? `sorry ${one}` : one
+    return MACHINE.test(whole) || SORRY_MACHINE.test(whole)
+  })
+  if (!its.includes(true)) return heard
+  // "Sorry." or "Hello!" in front of it, and what stands behind it, to a word that was cut off.
+  said.forEach((one, i) => {
+    if (its[i - 1] && (MACHINE_GOES_ON.test(one) || (i === all.length - 1 && !/[.!?…]$/u.test(all[i]!) && one.split(' ').length <= 2))) its[i] = true
+  })
+  return all.filter((_, i) => !its[i] && !(its[i + 1] && (SORRY.test(said[i]!) || HELLO.test(said[i]!)))).join(' ')
+}
+
 /** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. One word of a
  *  call is in what one of a hundred agents wrote last: that is no sign. */
 const CALL = 16

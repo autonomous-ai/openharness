@@ -49,6 +49,14 @@ describe('what they say', () => {
     await says(docs, 'Use the short title.')
     expect(devices.sends.map((one) => one.agentId)).toEqual([site.id, docs.id])
   })
+  it('what a lamp beside it answers goes nowhere, however often it says so, and is taken out of what they said', async () => {
+    odds = 5
+    await press(site)
+    for (const _ of [1, 2, 3]) await says(site, "Sorry. I couldn't answer that. Could you ask me again?")
+    expect(devices.sends).toEqual([])
+    await says(site, "Open it tonight. Sorry, I couldn't answer that.")
+    expect(devices.sends.map((one) => one.text)).toEqual(['Open it tonight.'])
+  })
   it('later words that were somebody else\'s in the room go nowhere, and the first after a press are never doubted', async () => {
     odds = -5
     await press(site)

@@ -32,7 +32,7 @@ import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt 
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
-import { forWhom, isCall, isChiefs, withoutChiefs } from './room.js'
+import { forWhom, isCall, isChiefs, withoutChiefs, withoutMachines } from './room.js'
 import { SessionFailed } from './session.js'
 import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
@@ -717,16 +717,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('nothing' in line) {
         go(lead())
       } else if ('perhaps' in line) {
-        const said = redact(line.perhaps.text.trim()), heard = bareWords(said, afterWhat())
+        const said = withoutMachines(redact(line.perhaps.text.trim())), heard = bareWords(said, afterWhat())
         talk.drop()
         if (heard && withoutChiefs(said, room.hasChief()) === undefined) talk.guessAt(line.perhaps.id, heard, said === heard ? undefined : said)
       } else if ('heard' in line) {
         // What another Chief said in the same breath is none of theirs, and whose the rest of it is nobody can be sure of.
-        const text = redact(line.heard.text.trim()), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
+        const its = redact(line.heard.text.trim()), text = withoutMachines(its), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
         const unsure = left ? heard.split(/\s+/) : line.heard.unsure
         if (left) room.heardChief()
         if (heard && talk.isGuessed(line.heard.id, heard)) return talk.stand(heard, line.heard.ms, unsure, line.heard.loud, said === heard ? undefined : said)
         talk.drop()
+        if (its && !text) {
+          // "Got a minute?" was answered by the lamp beside it, and that by Chief. What is being answered to them goes on.
+          spoke()?.()
+          heardStep({ title: `Heard: ${its}`, in: its, code: ['a lamp or a speaker that has no answer: it is nobody, and they are not listened to for longer'] }, line.heard.ms)
+          return talk.current ? undefined : go(talk.listenOn(undefined, line.heard.id))
+        }
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
         if (!heard) { heardNothing(); return void spoke()?.() }
         const later = overtaken(heard, line.heard.ms)
