@@ -214,6 +214,8 @@ describe('what Chief sends', () => {
     await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     await client.say({ id: 8, text: 'The beta is ready.' })
     await client.say({ id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' })
+    await client.makes('The beta is ready.')
+    await client.makes()
     await client.end()
     await client.end(true, 'v1')
     await client.through('v1', 0.25)
@@ -228,6 +230,7 @@ describe('what Chief sends', () => {
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
       { type: 'chiefSay', id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' },
+      { type: 'chiefMakes', text: 'The beta is ready.' }, { type: 'chiefMakes' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
       { type: 'chiefThrough', id: 'v1', chance: 0.25 }, { type: 'chiefThrough', id: 'v1', ready: true }, { type: 'chiefThrough', id: 'v2', ready: true, plain: true }, { type: 'chiefThrough', id: 'v2', room: true },

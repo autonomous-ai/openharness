@@ -176,6 +176,18 @@ describe('what it says went, and did not', () => {
     expect(await heard).toBe('Site wrote that the gate is dry. It paints now.')
     expect(asked).toHaveLength(1)
   })
+  it('it is said once the devices know that its voice is made already', async () => {
+    let know = (): void => {}
+    const known = new Promise<void>((done) => { know = done }), { makes } = devices
+    devices.makes = async (text) => { await makes.call(devices, text); await known }
+    mind = [async ({ onText }) => { onText('<say>Site wrote at ten that the gate is dry.</say>'); return '<say>Site wrote at ten that the gate is dry.</say>' }]
+    const heard = say('How is the gate?')
+    await devices.until(() => devices.made.length > 0)
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    expect(devices.pieces).toEqual([])
+    know()
+    expect(await heard).toBe('Site wrote at ten that the gate is dry.')
+  })
   it('the voice of what claims it is thrown away, and the next sentence begins the answer', async () => {
     const all = "I've asked Kite. The gate is dry. "
     mind = [async ({ onText }) => { onText(`<say>${all}</say>`); await devices.until(() => devices.pieces.length > 0); return `<say>${all}</say>` }, says('The gate is dry.')]

@@ -114,7 +114,7 @@ export interface Told { lines: string[]; wrong: number; ms: number[] }
 
 /** One turn, for whoever measures: what was said and sent, each step whole, what the model asked the check (borne.ts), and all it could have the answer from. */
 /** From asking Chief's voice to its first sound, in the middle. */
-const VOICE_MS = 250
+const VOICE_MS = 310
 export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** Until its first words could be heard: their voice made, and Chief let them go. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */

@@ -105,7 +105,7 @@ export class Speech {
 }
 
 /** One text's sound, from the moment it is asked for: it may be made while the one before is still said. */
-class Piece {
+export class Piece {
   private readonly made: Buffer[] = []
   private readonly over = new AbortController()
   private isOver = false
@@ -113,8 +113,8 @@ class Piece {
   private stall: NodeJS.Timeout | undefined
   private wake = (): void => {}
 
-  constructor(voice: VoiceAccess, text: string, stopped: AbortSignal, as: string | undefined) {
-    const signal = AbortSignal.any([stopped, this.over.signal])
+  constructor(voice: VoiceAccess, text: string, stopped?: AbortSignal, as?: string) {
+    const signal = AbortSignal.any([...(stopped ? [stopped] : []), this.over.signal])
     // Stopped, it is over whatever the voice does.
     const stop = new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }))
     Promise.race([this.gather(voice, text, signal, as), stop]).catch((error: unknown) => { this.fault = error }).finally(() => {
@@ -143,6 +143,8 @@ class Piece {
   }
 
   stop(why?: Error): void { this.over.abort(why) }
+
+  get hasFailed(): boolean { return this.fault !== undefined }
 
   async *sound(): AsyncGenerator<Buffer> {
     for (;;) {

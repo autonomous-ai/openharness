@@ -286,6 +286,7 @@ export function openByModel(talk: Talking): ByModel {
         return
       }
       if (!isTheirs) return
+      made = undefined
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
     }
@@ -364,7 +365,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push('they ask who is stuck: those that wait for them are named first, by code')
       talk.begin(turn, stuckSaid(theirs.map(talk.nameOf), false, talk.tongue))
     })
-    early?.signal.addEventListener('abort', unmake, { once: true })
+    for (const one of [signal, early?.signal]) one?.addEventListener('abort', unmake, { once: true })
     onceTheirs(() => {
       isTheirs = true
       if (written_) begins(written_)

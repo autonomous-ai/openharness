@@ -55,13 +55,18 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
   /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
   const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; soundsSince?: number; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
+  /** What its voice makes ahead, and when the devices know. */
+  let ahead: { text?: string; isAsked: Promise<void> } | undefined
   const asSpoken = (text: string, on?: Clip): { words: string; felt: ReturnType<Feelings['aloud']> } => {
     const words = feelings.words(withoutAnswer(text))
     return { words, felt: feelings.aloud(words, on && going.get(on.id)?.feeling) }
   }
 
   return {
-    make(text, on) { void devices.makes(text && asSpoken(text, on).felt.text) },
+    make(text, on) {
+      const its = text && asSpoken(text, on).felt.text
+      ahead = { text: its, isAsked: devices.makes(its) }
+    },
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
     say({ text, answers, from, decision, code = [], ends, more, quiet }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
@@ -85,6 +90,8 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       one.clip.isWhole = !more
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
+        // They are two requests: a clip that came first would have its voice made twice.
+        if (ahead?.text === felt.text) await ahead.isAsked
         if (clip.isOver) return false
         const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         if (took) return true
