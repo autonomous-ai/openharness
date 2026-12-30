@@ -1037,6 +1037,7 @@ describe('a question on its screen', () => {
     here.questions.set(agent.id, { requestId: 'p1', questions: [{ q: 'Do you want to proceed?', options: ['Yes', 'No'] }], permission: { command: 'git push --force' } })
     here.push(agent, 'commander_question', { requestId: 'p1' })
     await until(async () => expect((await kept(agent.id)).at(-1)).toBe('agent: Do you want to proceed?\ngit push --force\n- Yes\n- No'))
+    expect(reader!.agent(agent.id)!.question).toMatchObject({ isPermission: true })
     here.questions.clear()
     here.say(agent, 'Pushed.')
     here.push(agent, 'commander_question_close', { requestId: 'p1' })
