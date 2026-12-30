@@ -1,0 +1,24 @@
+name: One paste into a console agent
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-paste']
+permissions:
+  contents: read
+jobs:
+  paste:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Paste
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-paste/run.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paste
+          path: ${{ runner.temp }}/paste/out
+          retention-days: 1
