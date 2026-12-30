@@ -32,7 +32,7 @@ const SOON_MS = 100
 /** A write older than this and not read was not heard: the follower reads one within 0.05 s. */
 const HEARD_MS = 2_000
 /** On Windows, whose watch hears no write to a file that is held open, a file is looked at this often, and at every tick for
- *  as long after it was read as HOT_MS, as the core's follower does (watcher.ts `followBySize`). That one knows no agent's
+ *  as long after it was read on as HOT_MS, as the core's follower does (watcher.ts `followBySize`). That one knows no agent's
  *  state: with 60 files it asked for 105 sizes a second for 6 reads (Dell, 2026-12-30). So Listen looks for itself, and an
  *  agent at rest every [LOOK_MS] only. */
 const QUIET_MS = 1_000
@@ -303,7 +303,8 @@ export class Files {
     }
     one.reading = handle
     const now = performance.now()
-    one.hotTo = now + HOT_MS
+    // Its first reading tells of no write: 60 files were each looked at four times a second for 10 s after a start.
+    if (one.isOpen) one.hotTo = now + HOT_MS
     try { await this.check(one, handle) } catch (error) {
       await handle.close().catch(() => {})
       throw error
