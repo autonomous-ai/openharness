@@ -189,8 +189,8 @@ describe('what another Chief says beside this one', () => {
     expect(await heard("I'm passing that on. Sent to Docs!")).toBe('')
     expect(await heard('It is green. I would open it.')).toBe('')
     expect(devices.sends).toEqual([])
-    // Their own clear yes, beside the Pro, goes at once there too.
-    await heard('Yes.')
+    // Their own yes, beside the Pro, goes at once there too.
+    await heard('Okay.')
     expect(devices.sends).toHaveLength(1)
   })
 
