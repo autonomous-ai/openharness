@@ -2,7 +2,8 @@
 // EP1 is one register for both directions: a read takes a received byte, a write queues a byte to send. ESP-IDF
 // 5.5.4's usb_serial_jtag_ll_write_txfifo reads EP1 before each write, so a send could take bytes out of a received
 // packet that still waited. ESP-IDF 5.5.5 dropped that read (espressif/esp-idf 72d7affdb7), and so does this.
-// When the IDF version moves past 5.5.4, delete this file and go back to the two IDF functions.
+// ESP-IDF 5.5.5, 6.0.1 and 6.1 have that fix, 6.0 does not: on a version with it, delete this file and what tests it
+// in test/run.sh, and go back to the two IDF functions.
 #pragma once
 #include <stdint.h>
 #include "hal/usb_serial_jtag_ll.h"
@@ -29,5 +30,6 @@ static inline int usj_fifo_read(uint8_t *buf, uint32_t len)
     return (int)i;
 }
 
-// A copy of the driver refreshed from IDF must not bring the extra read back: using these no longer compiles.
+// Our copy of the driver cannot call these: it no longer compiles. A file copied again from IDF drops the include of
+// this one, and test/run.sh fails on it.
 #pragma GCC poison usb_serial_jtag_ll_write_txfifo usb_serial_jtag_ll_read_rxfifo
