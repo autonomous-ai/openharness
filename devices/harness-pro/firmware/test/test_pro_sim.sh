@@ -1884,6 +1884,25 @@ row(17500, 1)
 check(page() == "chief" and light() == "thinks" and sent("chief.control")[-1]["decision"] == "d1", "a tap is a talk again")
 ends("gone")
 
+# His process may end as he says why he is not there. The computer cuts the sentence and says that he is gone once more: the light held half of it,
+# and thought about the rest for 25 seconds (2026-12-30, with the computer's own code at the other end).
+for has in (0, 700):   # announced alone, or half of it in
+    boot(f"gone as he says why, {has}")
+    sim.rx(1500, [dict(t="chief.gone")])
+    press(1700)
+    sim.rx(1900, [dict(t="chief.say", id=231, answer=False, ends=True)])
+    check(not has or add(1910, 231, 0, has, last=False), "the first of it")
+    sim.cmd({"at": 2300})
+    check(light() == ("speaks" if has else "rests"), f"he says why: {light()}")
+    sim.rx(2400, [dict(t="chief.gone")])
+    sim.cmd({"at": 2600})
+    check(light() == "rests" and not talk() and page() == "off" and played() == [(231, False)] * bool(has), f"with {has} ms of it in, that is all: {light()} {played()}")
+    check(pcm(2700, 231, has * 32, 640) == -1, "the rest is refused")
+    sim.rx(3000, READY)
+    press(3300)
+    check(mic() and light() == "listens", "and a tap works once he is back")
+    ends("gone as he says why")
+
 # Or he is not there as the Pro greets a computer that is new to it: a tap asks the same.
 boot("not there")
 sim.cmd({"at": 1000, "host": False})

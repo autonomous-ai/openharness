@@ -402,15 +402,15 @@ void pro_app_chief_gone(void)
     struct pod_chief *c = &s_pod.model.chief;
     bool words = false;
     c->gone = true;
+    pod_ui_talk_over(&s_pod, NULL);   // also the one sentence that says why he is not there: nobody is left for the rest of it
     if (c->ready) {
-        pod_ui_talk_over(&s_pod, NULL);
         c->ready = false;   // the decisions still wait: they stay as they are until he is back
         c->gone_at = stamp();
         // Words on their way have nobody to hear them. A note to an agent goes on.
         words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting() && !begin_pending();
-        settle();
-        change();
     }
+    settle();
+    change();
     leave();
     if (words) voice_abort();
 }

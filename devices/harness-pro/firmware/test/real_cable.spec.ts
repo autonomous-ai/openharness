@@ -264,6 +264,17 @@ flow('his voice is refused in a talk: the light goes, and a tap works once he is
   await says(world)
 })
 
+flow('his process ends as he says why he is not there: nothing more is waited for, and a tap works once he is back', async (world) => {
+  world.desk.isOut('voice', true); await world.run(1_000)
+  world.tap()
+  await until(world, SPEAKS, 2_500, 'a tap on the dim light')
+  world.loses(3_000); await world.run(400)
+  is(world, RESTS, 'with nobody there')
+  world.desk.isOut('voice', false); await world.run(3_500)
+  await begins(world)
+  await says(world)
+})
+
 for (const what of ['a tap ends the talk', 'a hold sets it quiet', 'his voice is refused']) flow(`their words take four seconds to be made out, and meanwhile ${what}: no talk is left on the computer alone`, async (world) => {
   world.slowMs = 4_000
   await begins(world)
