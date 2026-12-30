@@ -371,9 +371,9 @@ const SAYS_IT = /(?<=^| )(?:yes|yeah|yep|ok|okay|oh|ah|uh+|um+|hmm+|well|please|
 const isName = (agents: ChiefAgent[], one: string): boolean => (!byPlace(one) && onlyNames(agents, agents.map(({ id }) => id), one) && whichOf(agents, agents.map(({ id }) => id), one) !== undefined) || mentioned(agents, one).some(({ heard: name, score }) => score >= NAMED && one.replace(name, '').replace(/(?<=^| )(?:the|one|agent|con|cái)(?= |$)/gu, '').trim() === '')
 /** They plainly say which agent they mean, and nothing else: its name, "the docs one", "Docs and Site", or "both" and "the first" of [among], those
  *  they were asked about. "Docs can't" and "Docs is fine" sent the order to it, ten times of ten (2026-12-30). */
-export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = []): boolean {
+export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = [], isAskedWho = false): boolean {
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
-  const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || (MAY_TURN_DOWN.test(one) && !agents.some(({ id, name }) => among.includes(id) && plain(name) === one)) || isNo(one) || drops(one) || letsItBe(one)
+  const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || (MAY_TURN_DOWN.test(one) && !agents.some(({ id, name }) => (isAskedWho || among.includes(id)) && plain(name) === one)) || isNo(one) || drops(one) || letsItBe(one)
   // "For Archive." is that agent, whatever else the word may say.
   if (agents.some(({ name }) => FOR_NAME.exec(plain(heard))?.[1] === plain(name))) return true
   // "It's for the docs" says what the order is for.
@@ -388,7 +388,7 @@ const beginsOne = (agents: ChiefAgent[], said: string, among: string[]): boolean
 }
 /** Whether [heard], to Chief's [question] about an order, leaves open whom that is for. [among]: `whomAsked`. A name is no answer to that where the
  *  question named nobody and did not ask who: "Where should it go?" "To the shop." sent the order to Shop. */
-export const leavesWhom = (agents: ChiefAgent[], among: string[], question: string, heard: string): boolean => (among.length === 0 && !WHO.test(plain(question))) || !saysWhom(agents, heard, among)
+export const leavesWhom = (agents: ChiefAgent[], among: string[], question: string, heard: string): boolean => (among.length === 0 && !WHO.test(plain(question))) || !saysWhom(agents, heard, among, WHO.test(plain(question)))
 /** They think aloud: "Let me see, Docs." "Let me see the docs" asks for something. */
 const LET_ME = /\blet me (?:see|think)\s*[,.;:…–-]/giu
 const FOR_NAME = /^(?:(?:yes|yeah|no|it s|that s|ok|okay|à|ừ) )*(?:for|cho) (.+?)(?: (?:please|thanks|nhé|đi|ạ))*$/u
@@ -399,7 +399,7 @@ const TURNS_DOWN = new RegExp(`^(?:${[
   'yes sure maybe perhaps right wrong true false good great fine nice bad same different other else another again more less next new old now today tonight tomorrow soon here there that this what why how when',
   'hello hi hey bye help mute quiet silence louder continue go start keep save change check look listen think repeat thôi bỏ không khoan dừng huỷ hủy đúng sai được tốt lại nữa khác',
 ].join(' ').split(' ').join('|')}|not now|go on|go back|để sau)$`, 'u')
-/** These may do so too, but where the question has just named an agent that is called that. */
+/** These may do so too, but where the question has just named an agent that is called that, or asked which one it is for. */
 const MAY_TURN_DOWN = /^(?:ignore|dismiss|discard|revert|archive|reject|refuse|decline|deny|disregard|scrap|block|hide|exclude|omit|withdraw|retract|halt|cease|void|trash|dump|cut|erase|wipe|silent)$/u
 const PLEASE = '(?:(?:please|chief|ok|okay|so|and|then|now|well|can you|could you|will you|would you) )*'
 /** Whom an order is for: "Tell the docs one to wait." "I want one of them to wait." "One of them should wait." */

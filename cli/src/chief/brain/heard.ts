@@ -213,19 +213,19 @@ export interface Choice {
  *  is a question of yes and no. */
 const AUX = "(?:['’]s\\b| (?:else|is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\\b|\\?)"
 const OPEN = new RegExp([
-  `(?:^|[:;–-] ?|^(?:(?:so|and|but|well|then|now|okay|ok|for|in|on|at|with|if|when|once|after|before)\\b[^,]*, ?)|^(?:so|and|but|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under|into|onto|around|between) )?(?:(?:which|who|whom|whose)\\b|what(?:['’]s\\b|\\?| (?!about\\b|if\\b|we\\b|it\\b|you\\b|they\\b))|how (?!about\\b)|(?:when|where|why)${AUX})`,
+  `(?:^|[:;–-] ?|^(?:(?:so|and|but|well|then|now|okay|ok|for|in|on|at|with|if|when|once|after|before)\\b[^,]*, ?)|^(?:so|and|but|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under|into|onto|around|between) )?(?:(?:which|who|whom|whose)\\b|what(?:${AUX}|(?! (?:about|if|we|it|you|they)\\b) [^,]*$)|how (?!about\\b)|(?:when|where|why)${AUX})`,
   '^(?:what|where) (?!about\\b|if\\b)[^,]*$',
   // "Of these, which one goes first?" "Drop the label, which nobody reads?" is of yes and no.
-  `, ?(?:which (?:ones?|of)\\b|what(?:['’]s\\b| (?!about\\b|if\\b))|how (?:much|many|long|often|should|do|does|can)\\b|(?:when|where|why)${AUX}|who (?:should|shall|may|can|will|would|gets)\\b)`,
+  `, ?(?:which (?:ones?|of)\\b|what(?:['’]s\\b| (?!about\\b|if\\b))|how (?:much|many|long|often|should|do|does|can)\\b|(?:when|where|why)${AUX}|who (?:should|shall|gets)\\b)`,
   '^(?:of|for|the|these|those|on|with) [^,]*, (?:which|who|whom|whose|what|where|when|how)\\b[^,]*$',
   // Asked round a corner: "Could you say which one?", "Site asks where they should go?" An order to ask or say something is of yes and no.
   '^(?:(?:(?:can|could|will|would) you|please) (?:please )?(?:say|tell (?:me|us)|pick|choose|decide|let me know)|tell me|let me know|do you know|any (?:ideas?|thoughts?|wish(?:es)?|preference)|(?!(?:should|shall|have|let|make|do|ask|tell)\\b)\\p{L}+ (?:asks|wonders|wants to know))(?: (?:on|about|of|as to))? (?:which|what|where|when|who|whom|why|how)\\b',
   // "They should go where?"
-  '^(?:they|it|he|she|that|those|these|this|you want (?:it|them)) [^,]* (?:where|when|who|whom|what|which(?: one)?|how (?:much|many|long))\\?+$',
+  '^(?!.*\\bno matter\\b)(?:they|it|he|she|that|those|these|this|you want (?:it|them)) [^,]* (?:where|when|who|whom|what|which(?: one)?|how (?:much|many|long))\\?+$',
 ].join('|'), 'iu')
-const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|(?<!(?:bản|không|ngôi|vì) )sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu|mấy (?:giờ|ngày|tuần|tháng|lần|người)(?! (?:này|đó|kia)))(?=$|[^\p{L}])|(?:^| )mấy(?: \p{L}+)?(?: (?:ạ|hả|vậy|thế|anh|chị|em))*\?$/iu, STILL_OPEN = /(?:^|[^\p{L}])(?:thế nào|làm gì|tới đâu|ở đâu|đi đâu|ra sao|(?:cho|với|của|nhờ|giao) ai|bao nhiêu)(?=$|[^\p{L}])[^,]*(?:nhé|nha|chứ)\s*\?+$|^(?:khi nào|bao giờ|mấy giờ|ai|cái nào)(?! cũng) [^,]*(?:nhé|nha|chứ)\s*\?+$/iu
+const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|(?<!(?:bản|không|ngôi|vì) )sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu|mấy (?:giờ|ngày|tuần|tháng|lần|người)(?! (?:này|đó|kia)))(?=$|[^\p{L}])|(?:^| )mấy(?! (?:anh|chị|em|bạn|cô|chú)(?= |\?))(?: \p{L}+)?(?: (?:ạ|hả|vậy|thế|anh|chị|em))*\?$/iu, STILL_OPEN = /(?:^|[^\p{L}])(?:thế nào|làm gì|tới đâu|ở đâu|đi đâu|ra sao|(?:cho|với|của|nhờ|giao) ai|bao nhiêu)(?=$|[^\p{L}])[^,]*(?:nhé|nha|chứ)\s*\?+$|^(?:mấy giờ|ai|cái nào)(?! cũng) [^,]*(?:nhé|nha|chứ)\s*\?+$/iu
 /** "Whichever is broken goes", "nobody uses it": nothing is asked with those words. */
-const NONE_ASKED_VI = /(?:^|[^\p{L}])(?:(?:không|chẳng|chưa) (?:ai|gì|nơi nào|cái nào|đâu)|(?:ai|nào|gì|đâu) cũng|(?:nào|ai|đâu|gì|bao nhiêu)(?= [^,?]*,? thì ))(?=$|[^\p{L}])/giu
+const NONE_ASKED_VI = /(?:^|[^\p{L}])(?:không sao(?: đâu)?|(?:không|chẳng|chưa|đừng)(?: [\p{L}]+){0,3}? (?:ai|gì|nào|đâu|sao)|bất (?:kỳ|kì|cứ) (?:\p{L}+ )?(?:ai|gì|nào|đâu)|(?:ai|gì|nào|đâu) (?:đó|đấy)|(?:ai|nào|gì|đâu) cũng|(?:nào|ai|đâu|gì|bao nhiêu|bao giờ)(?= [^,?]*,? thì ))(?=$|[^\p{L}])/giu
 /** "Có gì cần đổi không anh?", "Khi nào xong thì đăng luôn?": a yes answers it. "Giao tới đâu ạ?" is only polite. */
 const ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|chăng|hông|luôn)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|hả|à))*\s*\?+$/iu
 export const asksOpenly = (spoken: string): boolean => {

@@ -276,6 +276,7 @@ const AGAIN = 'they were asked just that, and this is what they said to it. Ask 
 const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng|chưa)(?= |$)/u
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
 const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
+const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
@@ -487,22 +488,24 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
    *  that is in the question or its options is a part of the answer. */
   const namesOf = (turn: Turn, d: Decision): string[] | undefined => {
     if (!d.also?.length || isIdea(d)) return undefined
-    // "Just archive them for Docs.", to what was read back for both, is for the one.
-    const back = turn.second?.key.startsWith(`${d.id}|`) ? turn.second.agents : undefined
-    const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = back ?? [d, ...d.also].map(({ agent }) => agent)
+    const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = [d, ...d.also].map(({ agent }) => agent)
     const named = [...new Set(mentioned(reader.agents(), turn.whole ?? turn.heard).filter((one) => one.score >= NAMED && ids.includes(one.agent.id) && (!` ${its} `.includes(` ${plain(one.heard)} `) || isOnlyFor(plain(turn.whole ?? turn.heard), plain(one.heard)))).map(({ agent }) => agent.id))]
-    return named.length ? named : back
+    return named.length ? named : undefined
   }
+  /** Whom it was read back for. "Just archive them for Docs.", to what was read back for both, is for the one that they name. */
+  const backOf = (turn: Turn, d: Decision): string[] | undefined => (d.also?.length && !isIdea(d) && turn.second?.key.startsWith(`${d.id}|`) ? turn.second.agents : undefined)
   /** They give the answer to one of them, and do not say which. "The first one." by itself is an option. */
   const isForOne = (turn: Turn, d: Decision): boolean => {
-    if (!d.also?.length || isIdea(d) || (namesOf(turn, d)?.length ?? 2) < 2) return false
+    if (!d.also?.length || isIdea(d) || namesOf(turn, d) || backOf(turn, d)?.length === 1) return false
     const said = plain(turn.whole ?? turn.heard), rest = said.replace(FOR_ONE, ' ')
+    // "Dollars to the second one." "Change it to the second one" is an option.
+    if (TO_ONE.test(said) && d.options.some((option) => content(option).some((word) => content(said.replace(TO_ONE, ' ')).includes(word)))) return true
     return FOR_ONE.test(said) && !d.options.some((option) => FOR_ONE.test(plain(option))) && (content(rest).length > 0 || isYesOrNo(rest.trim()))
   }
   /** Every agent that waits on it, that they heard of, and that their answer is for. */
   const sidesOf = (turn: Turn, d: Decision): Array<Pick<Decision, 'agent' | 'message' | 'saw'>> => {
     const heardAt = heardAtOf(turn, d), heardOf = (side: { since?: string }): boolean => turn.table !== d.id || heardAt === undefined || side.since === undefined || Date.parse(side.since) <= heardAt
-    const named = namesOf(turn, d)
+    const named = namesOf(turn, d) ?? backOf(turn, d)
     return [d, ...d.also?.filter(heardOf) ?? []].filter(({ agent }) => named === undefined || named.includes(agent))
   }
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of

@@ -275,7 +275,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       expect(devices.sends).toHaveLength(2)
     })
     // What cannot be taken back is read back once more where it is now for one of the two only.
-    it.each([['Yes.', 0, ['docs', 'site'], undefined], ['Just archive them for Docs.', 1, ['docs'], undefined], ['Yes, for Docs.', 0, [], ['docs']], ['Yes, but not for Docs.', 0, [], undefined], ['Yes, for the second one.', 0, [], undefined]] as const)('read back for both, "%s" goes to nobody that it is not for', async (words, option, whom, next) => {
+    it.each([['Yes.', 0, ['docs', 'site'], undefined], ['Just archive them for Docs.', 1, ['docs'], undefined], ['Yes, for Docs.', 0, [], ['docs']], ['Yes, but not for Docs.', 0, [], undefined], ['Yes, for the second one.', 0, [], undefined], ['No, archive them.', 1, ['docs', 'site'], undefined], ["Archive them, don't delete them.", 1, ['docs', 'site'], undefined], ['Archive them for Site.', 1, ['site'], undefined]] as const)('read back for both, "%s" goes to nobody that it is not for', async (words, option, whom, next) => {
       const d = joint(['Delete them', 'Archive them'], 'Delete them or archive them?'), nameOf = (id: string): string => (id === docs.id ? 'docs' : 'site'); devices.sends.length = 0
       const backs: Array<NonNullable<Turn['second']>> = [], onSecond: Turn['onSecond'] = (one) => { backs.push({ ...one, at: Date.now() } as NonNullable<Turn['second']>) }
       await delivery.choose(turn('Delete them.', { table: d.id, onSecond }), 0)
@@ -283,6 +283,18 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       await delivery.choose(turn(words, { table: d.id, second: backs[0], onSecond }), option)
       expect(devices.sends.map((one) => nameOf(one.agentId)).sort()).toEqual(whom)
       expect(backs[1]?.agents.map(nameOf)).toEqual(next)
+    })
+    it('and read back for one, a yes for the other is read back for that one', async () => {
+      const d = joint(['Delete them', 'Archive them'], 'Delete them or archive them?'); devices.sends.length = 0
+      const backs: Array<NonNullable<Turn['second']>> = [], onSecond: Turn['onSecond'] = (one) => { backs.push({ ...one, at: Date.now() } as NonNullable<Turn['second']>) }
+      await delivery.choose(turn('Delete them for Docs.', { table: d.id, onSecond }), 0)
+      await delivery.choose(turn('Yes, for Site.', { table: d.id, second: backs[0], onSecond }), 0)
+      expect([devices.sends, backs.map(({ agents }) => agents)]).toEqual([[], [[docs.id], [site.id]]])
+    })
+    it.each([['Dollars to the second one.', 0], ['Dollars.', 2], ['Change it to the second one.', 2]])('"%s" goes to %i of them', async (words, count) => {
+      const d = joint(); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends).toHaveLength(count)
     })
     it('a name that is an answer says not whom it is for', async () => {
       const d = joint(['The site first', 'The docs first'], 'The site or the docs first?'); devices.sends.length = 0

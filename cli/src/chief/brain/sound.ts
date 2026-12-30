@@ -136,7 +136,8 @@ const waysOf = (question: string, options: string[]): number => {
   const bare = question.replace(/^[^,:]*:\s*/u, '').replace(/^(?:so|well|and|okay|ok|vậy|thế)\b,? /iu, ''), or = / (?:or|hay|hoặc)(?! (?:quá|lắm))(?= )/iu
   // "For Anna," is no way, and "On the door, the wall or the gate?" begins with one: the options tell.
   const lead = /, (?:or|hay|hoặc) /iu.test(bare) ? undefined : /^(?:for|in|at|on|with|to|cho|với|về|ở) ([^,]*), /iu.exec(bare), its = plain(options.join(' ')).split(' ')
-  const asks = lead && !plain(lead[1]!).split(' ').some((word) => !/^(?:the|this|that|our|your|my|a|an)$/u.test(word) && its.includes(word)) ? bare.slice(lead[0].length) : bare
+  const isWay = lead && (new RegExp(`, ${/^\p{L}+/u.exec(lead[0])![0]} `, 'iu').test(bare) || / (?:both|all|everyone|everybody|none|neither|cả hai|tất cả|mọi người)\s*\?+$/iu.test(bare))
+  const asks = lead && !isWay && !plain(lead[1]!).split(' ').some((word) => !/^(?:the|this|that|our|your|my|a|an)$/u.test(word) && its.includes(word)) ? bare.slice(lead[0].length) : bare
   return namesTwoWays(question) && or.test(` ${asks}`) ? asks.split(/,(?: (?:or|hay|hoặc|and|và)(?= ))?| (?:or|hay|hoặc|and|và)(?= )/iu).filter((way) => /[\p{L}\p{N}]/u.test(way)).length : 1
 }
 /** Why nobody would say it so, or undefined when a person would. */

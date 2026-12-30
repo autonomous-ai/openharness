@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { handles } from './names.js'
-import { asksDone, order, saysWhom, sinceSaid, type SentTo, type Since, whetherDone, whomAsked } from './plain.js'
+import { asksDone, order, leavesWhom, saysWhom, sinceSaid, type SentTo, type Since, whetherDone, whomAsked } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Studio', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
 const TEAM = ['Site', 'Docs', 'Mail', 'Cleaner', 'Pumps', 'Shop planner', 'Low mountain bakery business model', 'chief-cable', 'Desk plants', 'Painter 2B'].map((name) => agent(name))
@@ -335,4 +335,11 @@ describe('which agent an order is for, asked back about', () => {
   it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
     expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)
   })
+})
+describe('leavesWhom', () => {
+  const agents = [agent('Archive'), agent('Site'), agent('Docs'), agent('Ignore list'), agent('Mail')]
+  it.each([
+    ['Which one should do that?', 'Archive.', false], ['Which one, Docs, Site, Mail or another?', 'Archive.', false], ['Which one should do that?', 'Ignore.', true], ['Which one should do that?', 'Cancel.', true],
+    ['Where should they go?', 'Archive.', true],
+  ])('to "%s" "%s": %s', (question, heard, isLeft) => { expect(leavesWhom(agents, [], question, heard)).toBe(isLeft) })
 })
