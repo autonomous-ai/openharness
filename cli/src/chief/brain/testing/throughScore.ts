@@ -1,8 +1,9 @@
 /**
  * Whether the light and a line of LIVE wait for who is still speaking, on the real model: each of throughCases.ts read at each silence, as pause.ts does.
  *   npx tsx src/chief/brain/testing/throughScore.ts [--all]
- * On 2026-12-30, held to be through after 0.5, 1.5, 3, 5, 8 and 12 s: of 79 whole ones 76, 79, 79, 79, 79, 79, and of 83 that had stopped in the middle 0, 0, 1, 1, 3, 83.
- * Read in 0.42 s, 0.7 at nine in ten. The bar: at 3 s 77 whole ones, and at most one of those in the middle, at 8 s at most four of them.
+ * On 2026-12-31, held to be through after 0.5, 1.5 and 3 s: of the 79 whole ones 79, 79, 79; of 33 that tell something and want something, or answer Chief, 30 by 0.5 s and 32 by 3; of 83 that had stopped
+ * in the middle one by 3 s and one by 8; of 40 that only tell none, one by 3 s and all by 5. Read in 0.35 s, 0.62 at nine in ten.
+ * The bar: at 3 s all but three of the whole ones, at most one in the middle and at most two that only tell; at 5 s all of these, and at 8 s at most four in the middle.
  */
 import { parseArgs } from 'node:util'
 import { SILENCES } from '../pause.js'
@@ -21,19 +22,20 @@ async function main(): Promise<void> {
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
       const { one, silentMs } = next, since = Date.now()
-      const chance = await through({ said: one.said, silentMs, talk: { past: [], ...(one.before !== undefined && { before: { text: one.before, ago: 3_000 } }) } }, access, new AbortController().signal).catch(() => undefined)
-      if (chance === undefined) continue
+      const is = await through({ said: one.said, silentMs, talk: { past: [], ...(one.before !== undefined && { before: { text: one.before, ago: 3_000 } }) } }, access, new AbortController().signal).catch(() => undefined)
+      if (is === undefined) continue
       took.push(Date.now() - since)
-      read.get(one)!.set(silentMs, chance)
+      read.get(one)!.set(silentMs, silentMs < 5_000 ? is.through : is.through + is.telling)
     }
   }))
   const letGo = (one: ThroughCase): number => SILENCES.find((ms) => (read.get(one)!.get(ms) ?? 0) >= EVEN) ?? Infinity
-  const by = (isThrough: boolean, ms: number): ThroughCase[] => THROUGH_CASES.filter((one) => one.isThrough === isThrough && letGo(one) <= ms)
+  const of = (kind: ThroughCase['kind']): ThroughCase[] => THROUGH_CASES.filter((one) => one.kind === kind), by = (kind: ThroughCase['kind'], ms: number): ThroughCase[] => of(kind).filter((one) => letGo(one) <= ms)
+  const NAMES = { whole: 'whole', telling: 'only told', middle: 'in the middle' } as const
   console.log(`${'held to be through after'.padEnd(28)}${SILENCES.map((ms) => `${ms / 1_000} s`.padStart(7)).join('')}`)
-  for (const isThrough of [true, false]) console.log(`${`${isThrough ? 'whole' : 'in the middle'}, of ${THROUGH_CASES.filter((one) => one.isThrough === isThrough).length}`.padEnd(28)}${SILENCES.map((ms) => String(by(isThrough, ms).length).padStart(7)).join('')}`)
-  const wrong = [...THROUGH_CASES.filter((one) => one.isThrough && letGo(one) > 3_000), ...by(false, 8_000)]
-  for (const one of values.all ? THROUGH_CASES : wrong) console.log(`${wrong.includes(one) ? 'WRONG' : 'right'}  ${one.isThrough ? 'whole' : 'in the middle'}, let go after ${letGo(one) / 1_000} s  "${one.said}"${one.before === undefined ? '' : `  after "${one.before}"`}`)
-  const isGood = by(true, 3_000).length >= 77 && by(false, 3_000).length <= 1 && by(false, 8_000).length <= 4
+  for (const kind of ['whole', 'telling', 'middle'] as const) console.log(`${`${NAMES[kind]}, of ${of(kind).length}`.padEnd(28)}${SILENCES.map((ms) => String(by(kind, ms).length).padStart(7)).join('')}`)
+  const wrong = [...of('whole').filter((one) => letGo(one) > 3_000), ...by('telling', 3_000), ...of('telling').filter((one) => letGo(one) > 5_000), ...by('middle', 8_000)]
+  for (const one of values.all ? THROUGH_CASES : wrong) console.log(`${wrong.includes(one) ? 'WRONG' : 'right'}  ${NAMES[one.kind]}, let go after ${letGo(one) / 1_000} s  "${one.said}"${one.before === undefined ? '' : `  after "${one.before}"`}`)
+  const isGood = by('whole', 3_000).length >= of('whole').length - 3 && by('telling', 3_000).length <= 2 && by('telling', 5_000).length === of('telling').length && by('middle', 3_000).length <= 1 && by('middle', 8_000).length <= 4
   took.sort((a, b) => a - b)
   console.log(`${isGood ? 'GOOD' : 'NOT GOOD'}. ${took.length} readings, in ${took[took.length >> 1]} ms in the middle, ${took[Math.floor(took.length * 0.9)]} at nine in ten.`)
 }
