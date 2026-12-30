@@ -109,7 +109,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -124,6 +124,9 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isStill?: (id: string) => boolean | Promise<boolean>
   /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
   isIdea?: (id: string) => boolean
+  /** It is of the agent they are talking with now: nothing of it is brought until they leave it, but a deadline it set at its last
+   *  useful moment, and a time they said (part 5). */
+  isWith?: (id: string) => boolean
   /** What became of a piece of news, or an idea, that was told already. */
   toldOf?: (id: string) => Raised | undefined
   /** It is what somebody new hears first of all: others are not waited for. */
@@ -227,7 +230,9 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     clearTimeout(timer)
     if (!isClosed) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
   }
-  const rest = (): void => { const next = Math.min(...open().map(dueAt)); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
+  /** What was let be at the last look because they talk with its agent: while they still do, only its deadline wakes Chief. */
+  let withIt = new Set<string>()
+  const rest = (): void => { const next = Math.min(...open().map((id) => withIt.has(id) && isWith(id) ? warning(id) : dueAt(id))); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
   const attempt = async (): Promise<void> => {
     if (isBeginning || isClosed) return
     const all = open().filter((id) => dueAt(id) !== Infinity)
@@ -259,7 +264,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       held(id, 'its agent works on: it waits on the list')
       return false
     })
-    ids.splice(0, ids.length, ...ready)
+    // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
+    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs))
+    for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
+    ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
     if (no) {
