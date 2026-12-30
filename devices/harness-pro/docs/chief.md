@@ -553,7 +553,9 @@ Chief to devices:
   (`brain/fresh.ts`): no agent of it, or of all where they ask of all, wrote, or was written to by them, past the page's mark,
   and the agents of the project they name are known. Otherwise the model answers, with the page and what came after it: of
   eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
-  (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet. The page lags Think by a round,
+  (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet, and it says it has not looked
+  at them, never that nothing is wrong. "Nothing is broken" is not told from the page alone either: where an agent has failed by
+  now, of a project the page's answer leaves out, the model answers, with its state. The page lags Think by a round,
   and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
   19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
   mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s

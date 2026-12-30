@@ -215,7 +215,7 @@ function sinceText({ news, unread }: Since, nameOf: (id: string) => string): str
     ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
   const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
   const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
-  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say so where it matters.` : ''}\n</since>\n\n`
+  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say that you have not looked at them yet, and never that nothing is wrong.` : ''}\n</since>\n\n`
 }
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
