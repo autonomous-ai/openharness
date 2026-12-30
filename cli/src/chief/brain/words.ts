@@ -89,8 +89,10 @@ export const SAYS_YES = 'yes|yeah|yep|yup|ya|sure|sure thing|for sure|of course|
 export const YES_WORDS = `${SAYS_YES}|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|let s do it|let s go|i do|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi`
 export const NO_WORDS = 'no|nope|nah|no no|no thanks|no thank you|no way|never|not at all|don t|do not|don t do it|please don t|please no|(?:absolutely|definitely|certainly|totally|of course|surely|please) not|(?:i d |i would )?rather not|better not|hold off|not yet'
   + '|không|không không|không nhé|không được|không đâu|dạ không|đừng|đừng làm|chưa|chưa được|chưa(?: được)? đâu|(?:tất nhiên|dĩ nhiên|đương nhiên|tuyệt đối)(?: là)? không'
+/** Right after a question a yes, and else no more than "heard". */
+export const MERE_OKAYS = 'ok|okay|oke|alright|all right|fine'
 /** They like what they hear: a yes to what was put forward, and to a question perhaps one. */
-export const GLAD_WORDS = 'perfect|great|good|cool|nice|excellent|awesome|lovely|wonderful|brilliant|fantastic|tốt|tốt lắm|hay|hay đó|tuyệt|tuyệt vời'
+export const GLAD_WORDS = 'perfect|great|good|cool|nice|excellent|awesome|lovely|wonderful|brilliant|fantastic|tốt|tốt lắm|hay|hay đó|tuyệt|tuyệt vời|ngon'
 /** Yes or no, and they are not sure of it. */
 export const MAYBE_YES = 'i think so|i guess so|i suppose so|i guess|i suppose|probably|probably yes|most likely|chắc vậy|chắc có|chắc được', MAYBE_NO = 'not really|i don t think so|i guess not|i suppose not|probably not|i think not|chắc không|chắc là không'
 

@@ -2427,3 +2427,18 @@ describe('a yes and a no with "em" behind it', () => {
     expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
   })
 })
+
+// "Good, do it." went, and "great, go ahead." was the model's (2026-12-30).
+describe('they like it, and say yes', () => {
+  it.each([['Great, go ahead.', 0], ['Great, yes.', 0], ['Perfect, do it.', 0], ['Nice, do it.', 0], ['Cool, yes please.', 0], ['Awesome. Go ahead.', 0], ['Lovely, go for it.', 0], ['Tốt, làm đi.', 0], ['Hay đó, làm đi.', 0], ['Ngon, làm đi em.', 0], ['Great, leave it.', 1], ['Perfect. Leave it.', 1], ['Great, but not yet.', 1]])('"%s" is that', async (words, call) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say(words as string)
+    expect([decisions.get(d!.id)!.call, devices.sends.length, asked]).toEqual([call, 1, []])
+  })
+  it.each(['Great, go home.', 'Nice, do that again.', 'Great, how is Docs?', 'Nice, who did that?', 'Great work.', 'Great, okay.', 'Good, okay.', 'Good, fine.', 'Cool, no.', 'Good, no.', 'Hay có.', 'Hay thôi.', 'Good, thanks.', 'Perfect.', 'Great, yes?', 'Great, go ahead?', 'Good, is it tested?', 'Nice do', 'Good morning, yes.', 'Nice leave it alone.'])('"%s" sends nothing by code', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    mind = () => '<say></say>'
+    await say(words)
+    expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
+  })
+})

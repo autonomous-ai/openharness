@@ -4,7 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
+import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -109,7 +109,9 @@ const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
 
 const YES = HUM_YES + '|yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|có|có chứ|vâng|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi'
 const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|hold off|not yet'
-const SAID_YES = new RegExp(`^(?:(?:${HUM_YES}|${YES_WORDS})(?: |$))+$`, 'u')
+/** They like it, before what they say: "great" of "great, go ahead". "Hay" by itself is "or" as well. With "okay" behind it it may only take note. */
+const LIKED = `(?:(?:${GLAD_WORDS.replace('|hay|', '|')}) )`, OKAYS = `(?:(?:${MERE_OKAYS})(?: |$))+`
+const SAID_YES = new RegExp(`^(?!${LIKED}+${OKAYS}$)${LIKED}*(?:(?:${HUM_YES}|${YES_WORDS})(?: |$))+$`, 'u'), ONLY_OKAY = new RegExp(`^${OKAYS}$`, 'u')
 const SAID_NO = whole(NO_WORDS)
 const IS_GLAD = new RegExp(`^${led(['sounds', 'okays', 'yes'])}(?:(?:that s |that is |sounds )?(?:${GLAD_WORDS})(?: |$))+(?:then|thanks|chief|nhé)?$`, 'u'), IS_MAYBE = [MAYBE_YES, MAYBE_NO].map((ways) => new RegExp(`^${led(['sounds', 'joins', 'okays', 'yes', 'no'])}(?:${ways})$`, 'u'))
 /** "Great.": to an offer of Chief's that is a yes. Right after a question it may be to what was said before that. */
@@ -245,11 +247,18 @@ const TELLS_OF = has(`${OF_OTHERS}|it s|it is|is|are|was|were|thought|nó đang|
  * other (both at once were asked three times over, and nothing was ever sent). "Do it", to "do this, or not?", is to do it.
  * `neither`: a no, and nothing says what instead. Undefined: for the model.
  */
+const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
 export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
+  }
+  // "Perfect, print it.": they like it, and say what they want. "Cool, no." is said back, and "great, but not yet" is clear.
+  const wish = words.replace(LIKES_IT, '')
+  if (wish !== words && !isYes(words) && !ONLY_OKAY.test(plain(wish))) {
+    const choice = understood(d, wish, put, before, isBack)
+    if (typeof choice === 'object') return isNo(wish) && !holdsBack(plain(wish)) ? { ...choice, sure: false } : choice
   }
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
