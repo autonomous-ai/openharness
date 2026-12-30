@@ -18,6 +18,7 @@ import { findAgent, handles, mentioned } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
+import type { Calls } from './session.js'
 import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { wantsTime } from './time.js'
@@ -107,6 +108,8 @@ export interface Turn {
   found?: string[]
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
+  /** What the model calls in the message that it writes now. */
+  calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
   isAside?: boolean
   /** As long as a call beside the Pro, in another language than they talk in, and right after a question: the model tells which it is. */

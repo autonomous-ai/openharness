@@ -10,14 +10,14 @@ import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import type { Session } from './session.js'
+import type { AskOptions, Calls, Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
 /** What the stand-in does with a turn, and what it says after it. */
-let tries: () => Promise<void>
+let tries: (options?: AskOptions) => Promise<void>
 let asked: number
 let claims: string
 /** Those of its sentences that are borne out by what it was told, and what was asked of that. */
@@ -38,7 +38,7 @@ beforeEach(async () => {
   claims = 'Tell me more.'
   borne = () => false
   judged = []
-  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }), close: async () => {} }
+  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (_, options) => { asked++; await tries(options); return { text: `<say>${claims}</say>`, tokens: 1 } }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -232,6 +232,16 @@ describe('an order for many', () => {
     }
     tries = stop(['Site', 'Docs', 'Shop'], 'tell Site, Docs and Shop to stop until tomorrow')
     expect(await say('tell Site, Docs and Shop to stop until tomorrow')).toBe('All three, stop until tomorrow?')
+  })
+  // "Sent to Site!", and Docs had it as well (2026-12-30).
+  it('they hear of all that the model calls for in one message, as the last of it is done', async () => {
+    const words = 'Site and Docs should stop until tomorrow'
+    tries = async (options) => {
+      const calls: Calls = { all: ['Site', 'Docs'].map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
+      options!.onCalls!(calls)
+      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words }) }
+    }
+    expect(await say(words)).toMatch(/Site and Docs/)
   })
 })
 

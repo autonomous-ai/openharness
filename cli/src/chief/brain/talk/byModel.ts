@@ -66,6 +66,8 @@ export function openByModel(talk: Talking): ByModel {
     onceTheirs(() => {
       // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
       turn.onSent = (words) => {
+        // "Yes, and tell Shelf to wait": what became of all of it is said as the last of it is done.
+        if (turn.calls && turn.calls.begun < turn.calls.all.length) return
         // "…, and is the price page live": what they said beside it, when that is a question, or an order for another.
         const at = heard.indexOf(words), after = heard.slice(at + words.length), other = (after.length >= at ? after : heard.slice(0, at)).replace(/^[\s,.;–-]*(?:and|then|also|và|rồi|còn)?\s+/iu, '').replace(/[\s,.;–-]+(?:and|then|và|rồi)?$/iu, '')
         code.push('what became of it is said at once')
@@ -177,7 +179,7 @@ export function openByModel(talk: Talking): ByModel {
       }), vain: looksNoFurther(turn, talk.tongue) }
       try {
         const reply = await talk.session.ask(words, {
-          begins: how, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal, ...(early ? [early.signal] : [])]), onWords: talk.trace.words?.(step),
+          begins: how, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal, ...(early ? [early.signal] : [])]), onWords: talk.trace.words?.(step), onCalls(calls) { turn.calls = calls },
           onText(...soFar) {
             turn.isWriting ||= soFar[0].trim() !== ''
             if (isTheirs) begins(...soFar)

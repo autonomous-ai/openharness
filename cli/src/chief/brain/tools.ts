@@ -57,6 +57,8 @@ const BODY_BYTES = 1024 * 1024
 /** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
 const LETTERS: Record<Mind, number> = { think: 14_000, talk: 6_000, ideas: 6_000 }
 const MESSAGE_LETTERS = 1_800
+/** A message of the model's that is not whole by then is taken as it is. */
+const WHOLE_MS = 2_000
 const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
 const count = (value: unknown, least: number, most: number, otherwise: number): number => {
@@ -244,6 +246,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     if (turn.isGuess) throw new Refused('They have not finished speaking. Nothing was done.')
     return turn
   }
+  const orderOf = (input: Input): Parameters<Delivery['tell']>[1] => ({
+    agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), words: text(input.words),
+  })
   const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
     const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
     if (!answer.ok) throw new Refused(answer.why)
@@ -274,7 +279,12 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         words: { type: 'string', description: 'Their own words that order it, copied from what they just said.' },
       },
       required: ['agents', 'message', 'words'],
-      run: (input) => delivered(talk?.delivery.tell(talk.turn(), { agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), words: text(input.words) })),
+      run(input) {
+        const turn = talk?.turn(), its = orderOf(input)
+        // One call for each of them is one order for all of them: it goes to all at once, and is asked first where that is many.
+        const alike = (turn?.calls?.all ?? []).filter(({ name }) => name === 'tell').map((one) => orderOf(asMeant(this, one.input))).filter(({ message }) => plain(message) === plain(its.message))
+        return delivered(talk?.delivery.tell(turn, { ...its, agents: [...new Set([...its.agents, ...alike.flatMap(({ agents }) => agents)])] }))
+      },
     },
     {
       name: 'later',
@@ -359,8 +369,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   /** What the round of ideas has left. */
   let looks = 0, isFree = true
   const call = async (session: Mind, params: Input): Promise<unknown> => {
-    const tool = sets[session].find((one) => one.name === params.name)
+    const tool = sets[session].find((one) => one.name === params.name), calls = session === 'talk' ? talk?.turn()?.calls : undefined
     const since = Date.now()
+    if (calls) calls.begun++
     const say = (words: string, isError = false) => {
       log(`tools: ${session} ${tool?.name ?? 'none'} ${isError ? 'refused' : 'ok'} in ${Date.now() - since} ms`)
       return { content: [{ type: 'text', text: words }], ...(isError && { isError }) }
@@ -374,6 +385,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     const lacking = tool.required.filter((name) => input[name] === undefined || input[name] === null || (input[name] === '' && tool.name !== 'write_page'))
     if (lacking.length) return say(`${lacking.join(', ')} ${lacking.length === 1 ? 'is' : 'are'} missing. Nothing was done.`, true)
     try {
+      // What it calls beside it may be the same order for another, and stands there a moment later.
+      if (calls && talking.includes(tool)) await Promise.race([calls.whole, new Promise((done) => setTimeout(done, WHOLE_MS).unref())])
       // What was kept before the mask knew a key's form still has it, and not every mind's model is on our own servers.
       return say(redact(await tool.run(input)))
     } catch (error) {
