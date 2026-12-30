@@ -14,7 +14,6 @@ void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_
     f->scene->background = ht_rgb(0x03060B);
     if (nav->screen == POD_LIGHT) ph_chief(f, m, now_ms);
     else if (nav->screen == POD_DECISIONS) ph_decisions(f, m, now_ms);
-    else if (nav->agent[0]) ph_chief_agent(f, nav, m, now_ms);
     else {
         ph_live(f, nav, m, now_ms);
         return;

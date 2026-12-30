@@ -176,11 +176,10 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
 // Chief (chief.md), in evs[] by the frame's name; what the app answers is the test's to set.
-static bool chief_quiet;
 static int chief_next = 4096;
 static struct { uint32_t id; bool ok; const char *by; } chief_over;   // a clip that ended on the speaker, told at the next tick, and a talk with it
 static ev_t *chief(const char *what) { return add(EV_CHIEF, what); }
-bool pro_app_chief_ready(bool lines, bool overs) { chief("ready")->n1 = lines + 2 * overs; return chief_quiet; }
+void pro_app_chief_ready(bool lines, bool overs) { chief("ready")->n1 = lines + 2 * overs; }
 void pro_app_chief_gone(void) { chief("gone"); }
 static char chief_about[32], chief_took[32], chief_to[ID_MAX];   // chief_to: whose line of Live
 void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, const char *to)
@@ -1147,16 +1146,6 @@ static void test_notifications(void)
     feed("{\"t\":\"notif.seen\",\"agentId\":\"a\",\"readToken\":7}");
     feed("{\"t\":\"notif.seen\"}");
     CHECK(nev == 2 && evs[0].kind == EV_NSEEN && !strcmp(evs[0].id, "a") && !strcmp(evs[0].a, "(none)") && !strcmp(evs[1].a, "tok_1-x"));
-
-    // notif.read goes out with the token, and never without a valid one.
-    reset();
-    updates_sent = 0;
-    CHECK(pro_cable_send_notif_read("a", "tok_1-x"));
-    CHECK(updates_sent == 1);   // a read receipt never waits: a full queue drops it (tx_shed), it is no person's action (#5475)
-    CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"notif.read\"") && strstr(sent[0], "\"agentId\":\"a\"") && strstr(sent[0], "\"readToken\":\"tok_1-x\""));
-    reset();
-    CHECK(!pro_cable_send_notif_read("a", "") && !pro_cable_send_notif_read("a", NULL) && !pro_cable_send_notif_read("", "t") &&
-          !pro_cable_send_notif_read("a", "no good") && nsent == 0);
 }
 
 #define SHA64 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -3164,7 +3153,7 @@ static void a_transfer_drops_the_range(void)
 
 // ---- Chief (docs/chief.md, "On the cable"): the Pro alone; a Max hears nothing of it ----
 static bool is_chief(int i, const char *what) { return i < nev && evs[i].kind == EV_CHIEF && !strcmp(evs[i].id, what); }
-static void chief_session(void) { welcome(); reset(); chief_quiet = false; chief_over.id = 0; chief_over.by = NULL; }
+static void chief_session(void) { welcome(); reset(); chief_over.id = 0; chief_over.by = NULL; }
 
 static void hello_names_chief(void)
 {
@@ -3193,9 +3182,6 @@ static void chief_frames_in(void)
     chief_session();
     feed("{\"t\":\"chief.ready\"}");
     CHECK(nev == 1 && is_chief(0, "ready") && !evs[0].n1 && nsent == 0);
-    chief_quiet = true;   // the Pro is quiet: said again to every Chief that comes
-    feed("{\"t\":\"chief.ready\"}");
-    CHECK(nev == 2 && nsent == 1 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"quiet\"}"));
     reset();
     feed("{\"t\":\"chief.light\",\"waiting\":0}");
     feed("{\"t\":\"chief.light\",\"p\":{\"waiting\":49}}");

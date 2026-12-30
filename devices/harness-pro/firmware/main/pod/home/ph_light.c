@@ -74,9 +74,9 @@ static void light(ht_scene_t *s, int x, int y, unsigned on_key, int theme, uint3
     else ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
-void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
+void ph_light(ht_scene_t *s, uint32_t now, ph_motion_t motion, int energy, int open)
 {
-    light(s,360,356,0,rest,now,motion,energy,open);
+    light(s,360,356,0,PH_DIM,now,motion,energy,open);
 }
 
 void ph_line_light(ht_scene_t *s, int x, int y, unsigned on_key, uint32_t now, ph_motion_t motion, int energy)
@@ -172,9 +172,8 @@ static void bake(int theme)
             float r=8+91*shift, g=248-195*shift, b=264;
             if (theme==PH_DIM) { r*=.4f; g*=.4f; b*=.46f; }
             if (theme==PH_GREEN) { r=24+70*shift; g=304; b=126+108*shift; }
-            if (theme==PH_SILVER) { r=88+24*shift; g=r+5; b=r+12; }
             if (theme==PH_OFF) { r=38; g=42; b=48; }
-            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : theme==PH_SILVER ? .6f*white : white;
+            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : white;
             row[j][0]=fade*(light*r+shine);
             row[j][1]=fade*(light*g+shine);
             row[j][2]=fade*(light*b+shine);

@@ -37,9 +37,6 @@ static void names(void)
     NAME("ota");       // the update owns the glass
     pod_ui_ota(&U, "0.1.0", "0.1.1", -1, false);
     U.waiting_for_host = false;
-    pod_model_agent(&U.model, "a", "Alpha", "claude", "Mac");
-    snprintf(U.nav.agent, sizeof U.nav.agent, "a");
-    NAME("agent");     // a closer look, whose own name the line never carries
     U.nav.screen = POD_LIGHT;
     NAME("off");
 }

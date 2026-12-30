@@ -125,7 +125,6 @@ static bool s_result_arriving;
 static char s_voice_agent[ID_MAX];
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
-static bool s_chimeq;  // a tile of Live turned green: chime once, likewise
 static bool s_beep_set;
 static uint32_t s_beep_ms;   // when the last beep was queued (POD_BEEP_COALESCE_MS)
 
@@ -269,17 +268,6 @@ __attribute__((noinline)) static bool perform(const pod_out_t *o)
     return true;
 }
 
-// The entries read on the Pod, told to the host with no lock held. A frame of its own (448 B of receipts), taken after
-// leave()'s effects: leave() keeps the effect queue on its frame, and the 1 KB cap is per function.
-__attribute__((noinline)) static void send_reads(void)
-{
-    pod_read_out_t reads[POD_READS_MAX];
-    pro_app_lock();
-    const int n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);
-    pro_app_unlock();
-    for (int i = 0; i < n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
-}
-
 // A note to an agent is recorded, or waits for its result: one at a time. What they said to Chief, still being made out,
 // holds no recording back.
 static bool note_out(void)
@@ -299,8 +287,8 @@ static void leave(void)
     const int lib_offset = s_libq.offset;
     const uint32_t lib_request = s_libq.request;
     s_libq.on = false;
-    const bool beep = s_beepq || s_chimeq, soft = !s_beepq, wake = s_wakeq;
-    s_beepq = s_wakeq = s_chimeq = false;
+    const bool beep = s_beepq, wake = s_wakeq;
+    s_beepq = s_wakeq = false;
     // Whether a voice is open (pod_ui_voice_out). Read at every entry's end, so the voice's own
     // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
     if (pod_ui_voice_out(&s_pod, note_out())) change();
@@ -308,11 +296,10 @@ static void leave(void)
     bool sent = true;
     for (int i = 0; i < n; i++) sent &= perform(&q[i]);
     if (!sent) pro_app_notice("Not sent");   // never a person's action lost quietly (#5475)
-    send_reads();   // no person's action: a full queue drops them, unsaid
     if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
-    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) (soft ? audio_chime : audio_beep)();
+    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
     if (lib) send_library(lib_request, lib_offset);
 }
 
@@ -442,7 +429,7 @@ static uint32_t s_came_ms;
 static bool settles(void) { return ms() - s_came_ms < LINE_SETTLES_MS; }
 static uint32_t s_news_by;   // the green tiles of before are told again until then, or none is green any more; 0 they are as told
 
-bool pro_app_chief_ready(bool lines, bool overs)
+void pro_app_chief_ready(bool lines, bool overs)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
@@ -452,7 +439,6 @@ bool pro_app_chief_ready(bool lines, bool overs)
         c->ready = true;
         change();
     }
-    const bool quiet = c->quiet;
     c->lines = c->ready && lines;
     c->overs = overs;
     s_news_by = ms() + LINE_TOLD_MS;
@@ -460,7 +446,6 @@ bool pro_app_chief_ready(bool lines, bool overs)
     pod_ui_tell_screen(&s_pod);
     settle();
     leave();
-    return quiet;
 }
 
 static void decisions_none(void) { decisions_set(&s_pod.model.decisions, NULL, 0); }
@@ -535,15 +520,14 @@ void pro_app_chief_keys(const char *const ids[], int n)
     pro_app_unlock();
 }
 
-// The green tiles. One that was not among the last ones chimes, where they look at Live and no talk is on.
+// The green tiles. That one turns green makes no sound.
 void pro_app_chief_news(const char *const ids[], int n)
 {
     pro_app_lock();
     const struct pod_chief *c = &s_pod.model.chief;
-    const bool on_live = s_pod.nav.screen == POD_LIVE, fresh = pod_model_news(&s_pod.model, ids, n);
+    pod_model_news(&s_pod.model, ids, n);
     s_news_by = 0;
-    if (on_live && settles() && !s_pod.down && !c->talk && !c->recording) pod_ui_live_enter(&s_pod);
-    if (fresh && on_live && !c->talk && !to_agent() && chief_awake()) s_chimeq = true;
+    if (s_pod.nav.screen == POD_LIVE && settles() && !s_pod.down && !c->talk && !c->recording) pod_ui_live_enter(&s_pod);
     change();
     leave();
 }
@@ -562,17 +546,17 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     if (answer) chief_has_words();
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    // One that they cut is over, also while the speaker still lets go of it: what he says to a hold comes as soon as that.
+    // One that they cut is over, also while the speaker still lets go of it: what a touch asked for comes as soon as that.
     if (s_clip.cut && (atomic_load(&s_clip_at) == CLIP_READY || atomic_load(&s_clip_at) == CLIP_PLAYING)) clip_end(false);
     const int at = atomic_load(&s_clip_at);
     const bool again = id == s_clip.id && at != CLIP_NONE;
-    // What a touch asked for is said though he is gone or quiet, and under that very finger. One clip, and no talk.
+    // What a touch asked for is said though he is gone, and under that very finger. One clip, and no talk.
     const bool line = to[0], asked = ends && !line && c->asked_at && ms() - c->asked_at < CHIEF_ASKED_MS;
     const bool theirs = !c->talk || !strcmp(c->line, to);   // while they are on a line nobody else speaks
     // An agent speaks on its own line, and never else: while they say nothing, whatever it answers. Chief says the words a thinking light waits for, or goes on in the talk before they
-    // say anything, or begins one, which he never does over the person: not while they talk, record or touch, nor when they set him quiet.
+    // say anything, or begins one, which he never does over the person: not while they talk, record or touch.
     const bool wanted = line ? on_line() && theirs && has_line(to) && !their_turn() : theirs && (c->thinking ? answer : !answer && !talking() &&
-        (c->talk || (!c->recording && (asked || (!c->quiet && !s_pod.down && !pro_voice_open() && !begin_pending())))));
+        (c->talk || (!c->recording && (asked || (!s_pod.down && !pro_voice_open() && !begin_pending())))));
     const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && (asked ? glass_awake() : chief_awake());
     if (again) {
         s_clip.ends = ends;   // known with its last sentence. A clip that is over stays over.
@@ -785,7 +769,7 @@ void pro_app_chief_disconnect(bool restarted)
     s_want.on = false;
     s_session = false;
     clip_forget();
-    *c = (struct pod_chief){.quiet = c->quiet, .theirs = c->theirs, .early_at = restarted ? c->early_at : 0};
+    *c = (struct pod_chief){.theirs = c->theirs, .early_at = restarted ? c->early_at : 0};
     s_over = s_line_over = NULL;
     decisions_none();
     news_none();
@@ -841,7 +825,7 @@ void pro_app_link(bool up, const char *machine)
         // is abandoned and the next link starts it again from offset 0.
         s_linked = s_session = false;
         clip_forget();
-        s_pod.model.chief = (struct pod_chief){.quiet = s_pod.model.chief.quiet, .theirs = s_pod.model.chief.theirs};
+        s_pod.model.chief = (struct pod_chief){.theirs = s_pod.model.chief.theirs};
         s_over = NULL;
         decisions_none();
         news_none();
@@ -1087,7 +1071,7 @@ static bool turn_locked(const char *id, const char *kind, const char *text, int 
         pod_ui_turn(&s_pod, id, kind, "", 0, now);
         settle();
         if (!strcmp(kind, "error")) {   // a failure is always an alert, whatever the daemon's tiers say
-            if (pod_ui_notify_text(&s_pod, id, POD_TIER_ALERT, text && text[0] ? text : "The turn failed", false, !pro_app_asleep(), now)) alert_locked();
+            if (pod_ui_notify_text(&s_pod, id, POD_TIER_ALERT, text && text[0] ? text : "The turn failed", false, now)) alert_locked();
             change();
         }
     }
@@ -1127,7 +1111,7 @@ void pro_app_summary(const char *id, const char *text, const char *recap, const 
         if ((recap && recap[0]) || has_text) { pod_ui_recap(&s_pod, id, recap && recap[0] ? recap : text, restore); settle(); }
         if (full && full[0]) { pod_ui_recap(&s_pod, id, full, restore); settle(); }   // the long recap wins last (R6)
         if (!restore && tier != POD_TIER_SILENT) {   // news: an entry; an alert also toasts, wakes and beeps
-            if (pod_ui_notify(&s_pod, id, tier, !pro_app_asleep(), now)) alert_locked();
+            if (pod_ui_notify(&s_pod, id, tier, now)) alert_locked();
             change();
         }
     }
@@ -1178,7 +1162,7 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
             // A question is an alert unless the daemon tells it again; filed again after a relink it is the same one, and
             // only the row returns.
             const pod_tier_t tier = list ? POD_TIER_LIST : POD_TIER_ALERT;
-            if (pod_ui_notify_text(&s_pod, id, tier, q, true, !pro_app_asleep(), ms()) && !again) alert_locked();
+            if (pod_ui_notify_text(&s_pod, id, tier, q, true, ms()) && !again) alert_locked();
         }
         change();
     }
@@ -1561,7 +1545,7 @@ static bool sleep_locked(pro_sleep_t why)
         // The computer knows of its own lock, not of the button.
         pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
         struct pod_chief *c = &s_pod.model.chief;
-        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .gone = c->gone, .quiet = c->quiet};
+        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .gone = c->gone};
         settle();
         change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
@@ -1703,7 +1687,7 @@ void pro_app_host_wake(void)
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once: it wakes a sleeping screen, and does nothing else, since nothing is visible yet. Else it drops a
-// note, closes a closer look, goes to the light, or there ends the talk (pod_ui_back).
+// note, goes to the light, or there ends the talk (pod_ui_back).
 // A 0.8 s hold puts an awake screen to sleep; the hold that belongs to the press which just woke it does nothing, so
 // holding the button to wake the screen does not put it straight back to sleep.
 static bool s_button_woke;   // under the lock: the press in progress woke the screen

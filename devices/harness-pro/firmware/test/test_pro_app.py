@@ -135,8 +135,7 @@ size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
 static bool MUTED = false;   // the Sound setting the beep reads
-static int BEEPS, READS;
-static char READ_AGENT[ID_MAX], READ_TOKEN[64];
+static int BEEPS;
 // The link stayed too busy to take a person's action (cable_link_send's 200 ms, #5475): open, pick, ✕, read and
 // needs.text return false.
 static bool UNSENT;
@@ -171,9 +170,6 @@ bool pro_cable_line(const char *op, const char *to) {
     return true;
 }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
-static int CHIMES;
-void audio_chime(void) { CHECK(LOCK_DEPTH == 0); CHIMES++; }
-bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
 static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
@@ -365,8 +361,7 @@ static bool not_sent(void) {
     U.notice_on = false;
     return shown;
 }
-static const char *cur(void) { return U.nav.agent; }
-// Where a person goes: Live, a tile, a closer look (held), a note on a1, Chief's open microphone.
+// Where a person goes: Live, a tile, a note on a1, Chief's open microphone.
 static void to_live(void) {
     (void)drag(600, 330, 120, 330, 8);
     CHECK(U.nav.screen == POD_LIVE && !strcmp(pod_ui_screen_name(&U), "live"));
@@ -382,30 +377,19 @@ static pod_out_t tap_tile(const char *id) {
     CHECK(h);
     return tap_at(h->x + h->w / 2, h->y + h->h / 2);
 }
-static bool looking_at(const char *id) { return !strcmp(pod_ui_screen_name(&U), "agent") && !strcmp(cur(), id); }
-// Held: a closer look, and its agent comes up on the computer.
-static void look(const char *id) {
-    const pod_hit_t *h = tile(id);
-    CHECK(h);
-    bool c;
-    contact(true, h->x + 40, h->y + 40, &c);
-    now += 600;
-    const pod_out_t o = contact(false, h->x + 40, h->y + 40, &c);
-    render();
-    CHECK(looking_at(id) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, id));
-}
+static bool on_live(void) { return !strcmp(pod_ui_screen_name(&U), "live"); }
 static void change_touch(void) {
     pro_touch_feed(&TCH, PRO_TOUCH_ONE, 360, 400);
     pro_touch_feed(&TCH, PRO_TOUCH_NONE, 0, 0);
 }
-// The alert tests' ground: Live on a lit glass, nothing beeped yet, and a closer look at a1.
+// The alert tests' ground: Live on a lit glass, nothing beeped yet.
 static void notif_setup(void) {
     setup();
-    MUTED = false; BEEPS = 0; READS = 0;
+    MUTED = false; BEEPS = 0;
     now = 5300;
     render();
 }
-static void notif_room(void) { notif_setup(); to_live(); look("a1"); now = 5300; }
+static void notif_room(void) { notif_setup(); to_live(); now = 5300; }
 static void to_note(void) {   // a1's, recording
     notif_setup();
     to_live();
@@ -414,7 +398,7 @@ static void to_note(void) {   // a1's, recording
 }
 static void to_chief(void) {
     notif_setup();
-    CHECK(!pro_app_chief_ready(false, false));
+    pro_app_chief_ready(false, false);
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
@@ -1420,24 +1404,21 @@ static void offline_member_through_the_glue(void) {
 }
 
 // ---- the glass is the person's --------------------------------------------------------------------------------------------
-static void looked_a_while_at(const char *id) {
+static void on_live_for_a_while(void) {
     setup();
     to_live();
-    look(id);
     now += 6000;
     memset(&R, 0, sizeof R);
     (void)pod_ui_take_changed(&U);
 }
 
-// What comes to the front on the computer, an agent, a tab or another app, moves nothing on the Pro: not the closer look, not
-// Live, not the light.
+// What comes to the front on the computer, an agent, a tab or another app, moves nothing on the Pro: not Live, not the light.
 static void the_computer_moves_nothing(void) {
     static const cable_app_t apps[2] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}};
-    for (int where = 0; where < 3; where++) {
-        looked_a_while_at("a1");
+    for (int where = 0; where < 2; where++) {
+        on_live_for_a_while();
         if (where) pro_app_button_press();
-        if (where == 2) pro_app_button_press();
-        static const char *const names[] = {"agent", "live", "off"};
+        static const char *const names[] = {"live", "off"};
         now += 6000;
         library_of(3);
         pro_app_focus("a3");
@@ -1446,16 +1427,7 @@ static void the_computer_moves_nothing(void) {
         feed_swarms("s0", NULL, 0);
         render();
         CHECK(!strcmp(pod_ui_screen_name(&U), names[where]) && !R.opens && LOCK_DEPTH == 0);
-        if (!where) CHECK(looking_at("a1"));
     }
-}
-
-// Its agent is gone from the computer: the grid is back.
-static void a_look_closes_with_its_agent(void) {
-    looked_a_while_at("a2");
-    pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
-    pod_ui_roster(&U, rows, 2);
-    CHECK(!strcmp(pod_ui_screen_name(&U), "live"));
 }
 
 static const cable_app_t APP_ROWS[3] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 1, 0, 0}};
@@ -1511,20 +1483,21 @@ static void library_fills_other_tabs(void) {
     CHECK(!strcmp(l[0]->name, "Delta") && !strcmp(l[0]->engine, "gemini") && !strcmp(l[0]->machine, "Box"));
     CHECK(!strcmp(l[1]->name, "Echo") && !strcmp(l[1]->engine, "codex"));
     CHECK(pod_model_state(&U.model, l[0], now) == POD_WORKING && pod_model_state(&U.model, l[1], now) == POD_ASKING);
-    // A later sweep that no longer lists b2 drops it, and the closer look at it closes.
+    // A later sweep that no longer lists b2 drops it, and its tile.
     render();
     to_live();
-    look("b2");
+    CHECK(tile("b2"));
     now = 40000;
     pod_ui_sweep_begin(&U, now);
     next = pod_ui_library_page(&U, p0, 3, 0, 3, now);   // a1, a2, b1 only
-    CHECK(next == -1 && !agent("b2") && !strcmp(pod_ui_screen_name(&U), "live"));
+    render();
+    CHECK(next == -1 && !agent("b2") && !tile("b2") && on_live());
 }
 
 // The real cable cadence for a working agent (dial log 2026-10-10 15:08-15:09): every ~5 s the daemon's heartbeat
 // sends turn.started(text) then turn.activity(text, action), then at once turn.activity with NO text (no terminal
 // footer); between heartbeats an empty turn.activity every ~3 s. pro_cable turns those into pro_app_turn calls
-// (verb, activity, step) and pro_app into these pod feeds. What a closer look shows must not change between them.
+// (verb, activity, step) and pro_app into these pod feeds. What the agent does must not change between them.
 static void activity_text_is_stable_through_the_real_cadence(void) {
     notif_room();
     pro_app_turn("a1", "started", "", 0);
@@ -1538,7 +1511,7 @@ static void activity_text_is_stable_through_the_real_cadence(void) {
         }
         pro_app_turn("a1", "verb", "", -1);                                 // event(): empty footer text
         pro_app_turn("a1", "activity", "", (int)a->elapsed_s);              // elapsedSeconds only: no action
-        CHECK(looking_at("a1") && !strcmp(a->activity, "Reading files"));
+        CHECK(on_live() && !strcmp(a->activity, "Reading files"));
         render();
         static ht_scene_t again;   // the frame at the same instant, after one more empty read
         memcpy(&again, &S, sizeof again);
@@ -1619,7 +1592,7 @@ static void ota_screen_and_touch(void) {
     // The failed path ends it: what was on the glass is back.
     ota_end();
     render();
-    CHECK(!pod_ui_updating(&U) && looking_at("a1"));
+    CHECK(!pod_ui_updating(&U) && on_live());
 }
 
 // ---- what the computer tells the Pro of ------------------------------------------------------------------------------------
@@ -1673,10 +1646,10 @@ static void notify_question_and_error(void) {
     now += 40000;
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
-    // Its own closer look: a beep (#5494: presence never quiets a need), nothing filed, as it shows in place.
+    // Presence never quiets a need (#5494).
     notif_room();
     pro_app_question("a1", "r1", "Here?", false);
-    CHECK(BEEPS == 1 && U.model.unread_count == 0);
+    CHECK(BEEPS == 1 && U.model.unread_count == 1);
     notif_room();
     pro_app_turn("a3", "error", "Build broke", 0);
     const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
@@ -1945,7 +1918,7 @@ static void ota_failed_returns(void) {
     fw_update_ui_pct(10);
     now = 21000;
     fw_update_ui_failed();
-    CHECK(!pod_ui_updating(&U) && !strcmp(pod_ui_screen_name(&U), "agent") && pod_ui_take_changed(&U));
+    CHECK(!pod_ui_updating(&U) && on_live() && pod_ui_take_changed(&U));
     render();
     CHECK(U.notice_on && !strcmp(U.notice, "Update failed \xc2\xb7 trying again later") && U.notice_bad);   // the red pill
     now = 24100; render();
@@ -2225,14 +2198,12 @@ static void a_lock_drops_the_recording(void) {
 }
 
 // ---- what the person and the computer do at once ------------------------------------------------------------------------
-// The side button. A press lights a dark glass and does no more; lit, it drops a recording, else a closer look closes, else
+// The side button. A press lights a dark glass and does no more; lit, it drops a recording, else
 // Live gives way to the light. A hold darkens the glass, except the hold of the press that lit it.
 static void side_button(void) {
     notif_room();
     pro_app_button_press();
-    CHECK(!strcmp(pod_ui_screen_name(&U), "live") && LOCK_DEPTH == 0);
-    pro_app_button_press();
-    CHECK(!strcmp(pod_ui_screen_name(&U), "off"));
+    CHECK(!strcmp(pod_ui_screen_name(&U), "off") && LOCK_DEPTH == 0);
     render();
     to_live();
     pro_app_button_press(); pro_app_button_hold();
@@ -2355,8 +2326,8 @@ static void a_rows_line_is_cleaned(void) {
     CHECK(!strcmp(U.model.needs.row[0].text + strlen(U.model.needs.row[0].text) - 4, "d\xe2\x80\xa6"));
 }
 
-// The computer's list of what is unread replaces the Pro's; read on the window, it goes; read here, the computer is told.
-static void notices_replaced_seen_and_read(void) {
+// The computer's list of what is unread replaces the Pro's; read on the window, it goes.
+static void notices_replaced_and_seen(void) {
     notif_setup();
     pro_notif_row_t rows[] = {{"a1", "Alpha", "Renamed the module.", "tok_a1"}, {"a2", "Bravo", "Fixed the parser.", "tok_a2"}, {"nobody", "Ghost", "Gone.", "tok_g"}};
     pro_app_notif_replace(rows, 3);
@@ -2368,10 +2339,7 @@ static void notices_replaced_seen_and_read(void) {
     pro_app_notif_seen("a1", "other");   // another occurrence of a1
     CHECK(U.model.unread_count == 2);
     pro_app_notif_seen("a1", "tok_a1");
-    CHECK(U.model.unread_count == 1 && READS == 0);
-    to_live();
-    look("a2");   // its recap is on the glass
-    CHECK(U.model.unread_count == 0 && READS == 1 && !strcmp(READ_AGENT, "a2") && !strcmp(READ_TOKEN, "tok_a2"));
+    CHECK(U.model.unread_count == 1);
 }
 
 // ---- Chief's light, where two tasks meet (test_pro_sim.sh walks through all of it as a person does) ---------------------
@@ -2470,7 +2438,7 @@ static void a_line_is_over_behind_its_last_words(void) {
     for (int way = 0; way < 4; way++) {   // by a press, with the words gone or on their way; by the next tile; by the computer that went
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true, false);
+        pro_app_chief_ready(true, false);
         render();
         expect(tap_tile("a1"), POD_FX_VOICE_BEGIN, "@chief");
         CHECK(!strcmp(LINE_OP, "talk") && !strcmp(LINE_TO, "a1") && !strcmp(V.to, "a1") && U.model.chief.recording);
@@ -2498,7 +2466,7 @@ static void a_turn_goes_and_the_line_goes_on(void) {
     for (int full = 0; full < 2; full++) {
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true, false);
+        pro_app_chief_ready(true, false);
         render();
         (void)tap_tile("a1");
         V.pending = false;
@@ -2540,7 +2508,7 @@ static void an_agent_waits_for_them_alone(void) {
     for (int way = 0; way < WAYS; way++) {
         notif_setup();
         to_live();
-        (void)pro_app_chief_ready(true, false);
+        pro_app_chief_ready(true, false);
         render();
         struct pod_chief *c = &U.model.chief;
         if (way < NEW) {   // they say something first, as loud as 1000
@@ -2596,7 +2564,7 @@ static void nothing_the_room_does_holds_a_talk(void) {
     enum { SILENCE, FAR_WORDS, STEADY, NEAR_NO_WORD, NEAR, NEAR_THEN_ROOM, TOO_LATE, WAYS };
     for (int line = 0; line < 2; line++) for (int way = 0; way < WAYS; way++) {
         notif_setup();
-        (void)pro_app_chief_ready(true, true);
+        pro_app_chief_ready(true, true);
         if (line) { to_live(); render(); (void)tap_tile("a1"); }
         else { render(); (void)pro_app_touch(true, 360, 330); now += 80; (void)pro_app_touch(false, 360, 330); }
         V.pending = false;
@@ -2714,7 +2682,7 @@ static void *cable_task(void *arg) {
     // Chief's frames, a clip that plays, and the end of Chief and of the link.
     static const char *order[POD_FAMILIAR_MAX];
     for (int n = 0; n < POD_FAMILIAR_MAX; n++) order[n] = CIDS[POD_AGENTS_MAX - 1 - n];
-    (void)pro_app_chief_ready(true, false);
+    pro_app_chief_ready(true, false);
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
     pro_app_chief_news(order, POD_NEWS_MAX);
     static uint8_t pcm[4096];
@@ -2748,7 +2716,7 @@ static void *cable_task(void *arg) {
 static void a_slow_voice_on_a_still_live(void) {
     setup();
     to_live();
-    (void)pro_app_chief_ready(true, false);
+    pro_app_chief_ready(true, false);
     pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
     struct pod_chief *c = &U.model.chief;
     c->talk = c->thinking = c->fresh = true;     // they pressed its green key, and it is to say what is new
@@ -2778,7 +2746,7 @@ static void a_slow_voice_on_a_still_live(void) {
 // A clip that is there in the first seconds after a start waits until the supply stands still, and is not lost by it.
 static void a_voice_waits_for_the_start(void) {
     setup();
-    (void)pro_app_chief_ready(true, false);
+    pro_app_chief_ready(true, false);
     static uint8_t pcm[4096];
     bool ok = true;
     const char *over;
@@ -2796,7 +2764,7 @@ static void a_voice_waits_for_the_start(void) {
 }
 
 static void small_cable_stack(void) {
-    looked_a_while_at("a1");               // the feeds move a closer look
+    on_live_for_a_while();
     size_t base = stack_used(idle_task);   // what the thread itself puts on it (TLS, start frames)
     size_t used = stack_used(cable_task) - base;
     printf("cable_link callbacks used %zu bytes of stack (budget %d)\n", used, CABLE_STACK_BUDGET);
@@ -2815,7 +2783,6 @@ int main(int argc, char **argv) {
         {"notice_shows_three_seconds", notice_shows_three_seconds},
         {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"the_computer_moves_nothing", the_computer_moves_nothing},
-        {"a_look_closes_with_its_agent", a_look_closes_with_its_agent},
         {"harness_alone_is_no_filter", harness_alone_is_no_filter},
         {"an_app_shows_its_agents", an_app_shows_its_agents},
         {"library_fills_other_tabs", library_fills_other_tabs},
@@ -2857,7 +2824,7 @@ int main(int argc, char **argv) {
         {"an_update_files_quietly", an_update_files_quietly},
         {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet},
         {"a_rows_line_is_cleaned", a_rows_line_is_cleaned},
-        {"notices_replaced_seen_and_read", notices_replaced_seen_and_read},
+        {"notices_replaced_and_seen", notices_replaced_and_seen},
         {"a_tick_before_chiefs_words_go", a_tick_before_chiefs_words_go},
         {"words_chief_did_not_get", words_chief_did_not_get}, {"no_pause_after_the_end", no_pause_after_the_end},
         {"the_clock_runs_on", the_clock_runs_on}, {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},

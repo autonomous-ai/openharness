@@ -30,7 +30,6 @@
 #include "pro_frame.h"
 
 #include "esp_log.h"
-#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -85,7 +84,6 @@ void app_main(void)
     start_step(START_LIGHT);
     pro_display_light_up(config_load_brightness());
     start_step(START_APP);
-    pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
     pro_app_start();     // the render task, whose first frame is the light, dim and still
     pro_touch_start();
     // The side button, after the microphone and the app are up (as the round firmware started its button after the

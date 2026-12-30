@@ -1,7 +1,7 @@
 // Dev tool (golden.sh, codex_size.py, test_ph_perf.sh and pod_render.py build it): one screen of a fixed demo model as a
 // 720 x 720 PPM.
 // Usage: pod_render [--spec out.json] <screen> <out.ppm|-> [now_ms]
-//   chief[:listen[:low|:loud|:late|:late:talks]|:think|:speak[:low]|:quiet|:sent]   the light: nobody, low or loud words, late
+//   chief[:listen[:low|:loud|:late|:late:talks]|:think|:speak[:low]|:sent]   the light: nobody, low or loud words, late
 //                                             in the twenty seconds, and a voice then
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
@@ -9,8 +9,7 @@
 //                                             a finger
 //   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks]   every agent; :news, one has something new; :finger, on
 //                                             a key
-//   live|look:<id>…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
-//   look:<id>[:note|:sending|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
+//   live…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
 // now_ms counts from the touch for :sent and :no, else it is the clock.
@@ -176,7 +175,6 @@ static void does(const char *screen)   // what Chief does meanwhile
     c->recording = has(screen, ":listen");
     c->thinking = has(screen, ":think");
     c->speaking = has(screen, ":speak");
-    c->quiet = has(screen, ":quiet");
     c->talk = c->recording || c->thinking || c->speaking || has(screen, ":sent");
     c->heard_at = has(screen, ":talks");   // a voice: it stands open
     F.speech_level = has(screen, ":low") ? 12 : 60;
@@ -235,25 +233,6 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_apps(&M, NULL, 0, ""); }
         note(screen, "fw");
         line(screen, "ota");
-        c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
-        return true;
-    }
-    if (!strncmp(screen, "look:", 5)) {
-        char id[ID_MAX];
-        snprintf(id, sizeof id, "%.*s", (int)strcspn(screen + 5, ":"), screen + 5);
-        pod_agent_t *a = (pod_agent_t *)pod_model_find(&M, id);
-        if (!a) return false;
-        N.screen = POD_LIVE;
-        snprintf(N.agent, sizeof N.agent, "%s", id);
-        does(screen);
-        if (has(screen, ":offline")) a->state = POD_OFFLINE;
-        if (has(screen, ":long"))
-            snprintf(a->name, sizeof a->name, "%.*s", CABLE_NAME_MAX - 1, "marketing-site-redesign-with-a-long-name");
-        if (has(screen, ":long"))
-            pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing tests. The retry now waits for the "
-                            "bank's answer, and the double charge is gone. I also added a test for a card that is declined twice.", false);
-        note(screen, id);
-        line(screen, id);
         c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }

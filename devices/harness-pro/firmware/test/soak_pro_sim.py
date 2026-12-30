@@ -5,7 +5,7 @@
 
 A person and a computer do what they do in a day, at random but by the rules of docs/chief.md: talks that either begins,
 answers in pieces that come early, late or too late, taps that cut Chief off, end what they say or end the talk, decisions
-that come, go, turn green and change places, quiet, Live and its lines (docs/live-talk.md) or, on some days, its notes, closer looks, chimes, a computer that locks, a cable
+that come, go, turn green and change places, Live and its lines (docs/live-talk.md) or, on some days, its notes, a computer that locks, a cable
 that is pulled, a Chief that ends and comes back. Whatever happens, no frame breaks a rule: one recording at a time, each
 ended once; one end for each clip, heard whole only if it was; each talk over once; nothing but a swipe or the side button
 changes the screen; no word on the light; no microphone nobody sees; no row that moves under a finger, and a tap for none but
@@ -32,7 +32,7 @@ MINUTES = float(sys.argv[1]) if len(sys.argv) > 1 else 60
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 R = random.Random(SEED)
 MODES = "advice", "auto", "ask"
-LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "decisions", "live", "agent", "ota"}
+LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "decisions", "live", "ota"}
 IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 37)]
 APP_OF = dict(zip(IDS[30:], ("codex", "codex", "orca", "ghostty", "codex", "orca")))   # these live in other apps
 
@@ -44,7 +44,7 @@ class Broken(Exception):
 class Day:
     def __init__(self, sim):
         self.sim, self.t, self.n, self.todo, self.read, self.log = sim, 0, 0, [], 0, []
-        self.host = self.session = self.chief = self.quiet = self.locked = False
+        self.host = self.session = self.chief = self.locked = False
         self.welcomed = False                          # the session is up: what the Pro says before that is of the one before
         self.upload = self.clip = self.think = None    # an open recording, a clip on its way or playing, a think Chief owes an answer
         self.talk = False     # a talk is on, as the computer has it from what it heard and said
@@ -159,10 +159,9 @@ class Day:
         if s["mic"] and not s["note"] and not s["line"]:
             self.rule(s["light"] == "listens" and s["page"] == "listen", f"Chief's microphone is open, and the glass shows {s['page']}")
         if s["line"] and s["light"] in ("listens", "speaks"):   # off Live the last words of a line may be on their way
-            self.rule(s["page"] == "agent" or s["page"] == "live" and s["line"] in [h["id"] for h in s["hits"] if h["action"] == "follow"], f"the line to {s['line']} {s['light']}, and its tile is not on {s['page']}")
-        self.rule(s["page"] != "agent" or not s["line"] or s["look"] == s["line"], "a closer look at another than the one they talk with")
+            self.rule(s["page"] == "live" and s["line"] in [h["id"] for h in s["hits"] if h["action"] == "follow"], f"the line to {s['line']} {s['light']}, and its tile is not on {s['page']}")
         self.rule(not self.chief or not self.welcomed or not self.lines or self.shown - self.came < 2600 or set(s["news"]) == set(self.fresh), f"green is {s['news']}, and should be {self.fresh}")
-        self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
+        self.rule(not s["mic"] or not s["note"] or s["page"] == "live", "a note is open where nobody sees its tile")
         if s["page"] == "live":
             self.look_at_keys(s)
             self.rule(self.finger or self.shown - self.touched < 1100 or not s["shade"], f"the grid stands between two rows, and nobody holds it: {s['shade']}")
@@ -417,18 +416,6 @@ class Day:
             self.at(wait, self.made, c, n, i == len(said) - 1)
         self.count("clips of agents" if to else "clips")
 
-    def explains(self, c):   # what a hold has done, unless they did something else since
-        if self.clip is not c:
-            return
-        if self.talk or self.think or self.locked:
-            self.clip = None
-            return
-        self.rx({"t": "chief.say", "id": c["id"], "answer": False, "about": "", "ends": True})
-        self.made(c, R.randint(900, 2500) * 32, True)
-        s = self.screen()
-        self.rule(not c["over"] or s["dark"] or s["note"], "what a hold has done is not taken")
-        self.count("sentences to a hold")
-
     def made(self, c, n, last):   # the voice has made one more sentence of it
         if c["over"]:
             return
@@ -570,7 +557,7 @@ class Day:
             self.upload["held"] = None
         to = m.get("to")
         if op == "screen":
-            page, there = self.sim.screen()["page"], {"light": LIGHT, "live": ("live", "agent"), "decisions": ("decisions",)}[m["screen"]]
+            page, there = self.sim.screen()["page"], {"light": LIGHT, "live": ("live",), "decisions": ("decisions",)}[m["screen"]]
             self.rule(self.lines and (page in there or page in LIGHT), f"it says that they are on {m['screen']}, and the glass shows {page}")
         elif to and op in ("talk", "next"):   # another line: what was on is over with it, and only a talk with Chief is told to be
             self.rule(self.lines and self.chief and (not self.talk or self.line or self.clip and self.clip.get("begun_talk")), f"a line begins in a talk with Chief: {self.talk}, {self.line}")
@@ -608,15 +595,7 @@ class Day:
             if was and R.random() < .3:   # it has more for them
                 self.at(R.randint(5, 200), self.agent_says, was)
         elif op in ("quiet", "voice"):
-            self.quiet = op == "quiet"
-            if m.get("by") == "hold":   # said again after a chief.ready it ends nothing
-                if self.clip:
-                    self.clip["over"] = True
-                    self.cut[self.clip["id"]] = self.clip
-                self.talk, self.think = False, None
-                self.ident += 1
-                self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": True, "answer": False, "about": "", "to": {}}
-                self.at(R.choice((5, 20, 40, 300)), self.explains, self.clip)
+            self.rule(False, "a touch sets Chief quiet, or ends that")
 
     def on_player_library_get(self, m):
         at, page = m.get("offset", 0), self.agents[m.get("offset", 0):][:12]
@@ -672,7 +651,7 @@ class Day:
 
     def press_again(self, u):
         tile = self.sim.hit("follow", u["line"])
-        if tile and self.screen()["page"] in ("live", "agent") and self.screen()["line"] == u["line"] and self.upload is u and self.t - self.changed_places > 450 and self.t - u["since"] > 750:   # they may be on another key, and this is still being sent
+        if tile and self.screen()["page"] == "live" and self.screen()["line"] == u["line"] and self.upload is u and self.t - self.changed_places > 450 and self.t - u["since"] > 750:   # they may be on another key, and this is still being sent
             self.tap(tile)
             self.run(self.t + 250)
             self.rule(self.upload is not u and (not self.talk or self.line != u["line"]), "a press on the tile of the open line does not end it")   # by now they may be on another
@@ -734,7 +713,7 @@ class Day:
         self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points[1:]])
         after = self.screen()
         sideways = abs(points[-1][1] - x) >= 60
-        self.rule(sideways or after["page"] in LIGHT and before["page"] in LIGHT or after["page"] == before["page"] or {before["page"], after["page"]} <= {"live", "agent"} or
+        self.rule(sideways or after["page"] in LIGHT and before["page"] in LIGHT or after["page"] == before["page"] or
                   "waiting" in (before["page"], after["page"]) or before["dark"] or
                   after["page"] in LIGHT and (after["talk"] or before["talk"]) or before["page"] in LIGHT and not after["talk"],   # a talk brings the light, and its end leaves it
                   f"a touch that was no swipe went from {before['page']} to {after['page']}")
@@ -812,7 +791,7 @@ class Day:
                         self.at(R.randint(80, 690), self.again, h)
                 elif what < .55:
                     self.touch([1, 360, 350, 0], [1, 364, 352, 600], [1, 362, 351, 1220], [0, 362, 351, R.choice((1230, 1300, 2500))])
-                    self.count("holds")
+                    self.count("long presses")
                 elif what < .65:
                     self.touch([1, 360, 470, 0], [1, 362, 400, 90], [1, 366, 300, 170], [0, 366, 300, 200])
                 elif what < .85:
@@ -853,8 +832,6 @@ class Day:
                 pass
             elif s["mic"] or s["page"] not in LIGHT or s["talk"]:
                 self.cmd(button="press")
-            elif self.quiet:
-                self.touch([1, 360, 350, 0], [1, 361, 351, 1220], [0, 361, 351, 1300])
             elif s["page"] == "chief" and s["light"] == "rests":
                 break
         else:
