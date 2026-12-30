@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery, type Delivery } from './deliver.js'
+import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
-import { wholeSaid } from './second.js'
+import { wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -319,5 +319,51 @@ describe('what has gone when all of it is said', () => {
     const d = await ask('Shall I have Site delete the old videos?', { kind: 'idea', message: 0, agent: site.id, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
     expect(await played(['Yes.', 'No, leave it.'])).toEqual([])
     expect(decisions.get(d.id)!.how).toBeDefined()
+  })
+})
+
+// "Yes. The ones from Shop.", to a deletion read back: the talk took the "Yes" for the answer, and all of it was deleted (2026-12-30). So whoever sends looks at all they said.
+describe('there is one door, and every sender goes through it', () => {
+  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
+  const photos = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'delete', agent: docs.id, message: reader.write(docs, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'], facts: [], spoken: 'Delete the old photos?', pick: 0, why: '', yes: 0, no: 1, ...more })
+  const idea = (): Decision => photos({ kind: 'idea', order: 'Delete the old photos.' })
+  /** Each way to an agent, as the talk or the model calls it. */
+  const WAYS: Record<string, () => (turn: Turn) => Promise<{ ok: boolean }>> = {
+    choose: () => { const d = photos(); return (turn) => delivery.choose(Object.assign(turn, { table: d.id }), 0) },
+    'choose, an idea': () => { const d = idea(); return (turn) => delivery.choose(Object.assign(turn, { table: d.id }), 0) },
+    'decide, an option': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id }), { decision: d.id, option: 'Yes, delete them', words: turn.heard, clear: true }) },
+    'decide, their own words': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id, isOffered: true, earlier: 'Delete the ones from May.' }), { decision: d.id, words: 'Delete the ones from May.' }) },
+    entrust: () => { const d = idea(); return (turn) => delivery.entrust(Object.assign(turn, { table: d.id }), d.id, site.id) },
+    handOver: () => { const d = idea(); return (turn) => delivery.handOver(Object.assign(turn, { table: d.id }), d.id) },
+    tell: () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs'], message: 'Delete the old photos.', words: turn.heard }),
+    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { earlier: 'Tell Docs and Shop to delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
+  }
+  it('and these are all of them: a new one is walked here too', () => {
+    // [again] sends what had their yes already, and [letGo] never picks what deletes (above).
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo'])].sort())
+  })
+  it.each(Object.keys(WAYS))('%s', async (way) => {
+    const go = WAYS[way]!()
+    let waits: Second | undefined
+    const onSecond = (second: Second): void => { waits = second }
+    expect([(await go(turnOf('Yes.', { onSecond }))).ok, sent()]).toEqual([false, []])
+    expect(waits).toBeDefined()
+    const second = { key: waits!.key, agents: waits!.agents }, before = 'Should I ask Docs to delete the old photos?'
+    for (const whole of ['Yes. The ones from Shop.', 'Yes. As soon as Shop is done.', 'Yes. But Yes.', 'Yes, but not today.', 'Yes. Tomorrow.', 'Ừ. Nhưng không phải hôm nay.']) {
+      expect([whole, (await go(turnOf('Yes.', { onSecond, second, before, whole }))).ok, sent()]).toEqual([whole, false, []])
+    }
+    for (const unsure of [['Yes.'], ['yes']]) expect([(await go(turnOf('Yes.', { onSecond, second, before, unsure }))).ok, sent()]).toEqual([false, []])
+    expect((await go(turnOf('Yes.', { onSecond, second, before, whole: 'Yes. Thanks.' }))).ok).toBe(true)
+    expect(sent().length).toBeGreaterThan(0)
+  })
+  it.each(['Yes. The ones from Shop.', 'Yes. Shop first.', 'Yes. Provided Shop agrees.', 'Yes. As soon as Shop is done.'])('and in the talk "%s" is read back with it', async (words) => {
+    await say('Tell Docs to delete the old photos.')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/^Should I ask Docs to delete the old photos, .+\?$/), []])
+  })
+  it('the same limit again is the yes to it, and does not pile up', async () => {
+    await say('Tell Docs to delete the old photos.')
+    expect(await say('Yes, but not the ones from May.')).toBe('Should I ask Docs to delete the old photos, but not the ones from May?')
+    await say('Yes, but not the ones from May.')
+    expect(sent()).toEqual([expect.stringMatching(/^Delete the old photos, but not the ones from May/)])
   })
 })
