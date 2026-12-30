@@ -151,7 +151,7 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), over: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
@@ -218,8 +218,10 @@ describe('Chief\'s messages', () => {
     for (const message of [{}, { renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
     expect(handle(handlers.chiefEnd, { type: 'chiefEnd', renews: true, answers: 'v1' })).toBeUndefined()
     expect(did.end.mock.calls).toEqual([[false, undefined], [true, undefined], [true, 'v1']])
-    for (const bad of [{ renews: 'yes' }, { renews: false }, { answers: '' }, { answers: 7 }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...bad })).toBe(REFUSED)
-    expect(did.end).toHaveBeenCalledTimes(3)
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', over: true })).toBeUndefined()
+    expect(did.over).toHaveBeenCalledTimes(1)
+    for (const bad of [{ renews: 'yes' }, { renews: false }, { answers: '' }, { answers: 7 }, { over: false }, { over: 'lost' }, { over: true, renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...bad })).toBe(REFUSED)
+    expect([did.end.mock.calls.length, did.over.mock.calls.length]).toEqual([3, 1])
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefEnd', renews: true, answers: 'v'.repeat(64) }))).toBeLessThanOrEqual(handlers.chiefEnd.maxBytes)
   })
 

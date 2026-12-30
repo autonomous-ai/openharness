@@ -106,6 +106,8 @@ export interface Opening {
   changed(): void
   /** They came back, and so many things they had asked for were finished while they were away. */
   back(finished: number): void
+  /** Another app took the microphone, which ended the talk: once it is free, what waits comes as after quiet. */
+  taken(): void
   /** Something that stood in the way may not any more. */
   poke(): void
   close(): void
@@ -328,6 +330,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       returned = { finished }
       wait(BACK_MS)
     },
+    taken() {
+      returned = { finished: 0, isQuiet: true }
+      wait(BACK_MS)
+    },
     poke() {
       const { quiet } = around()
       if (wasQuiet && !quiet) returned = { finished: 0, isQuiet: true }
@@ -353,10 +359,13 @@ const BACK: Ways = {
   en: [(topic, n) => n === '1' ? `Welcome back. ${upper(topic)} came up. Got a minute?` : `Welcome back. ${upper(n)} things came up. Got a minute?`, (topic, n) => n === '1' ? `There you are. It's about ${topic}. Got a minute?` : `There you are. ${upper(n)} things came up, ${topic} first. Got a minute?`],
   vi: [(topic, n) => n === '1' ? `Về rồi à! Có chuyện ${topic}. Nghe chút nhé?` : `Về rồi à! Có ${n} việc mới. Nghe chút nhé?`, (topic, n) => n === '1' ? `Mừng về lại. ${upper(topic)} có việc. Rảnh không?` : `Mừng về lại. Có ${n} việc, ${topic} trước. Rảnh không?`],
 }
-/** That a turn is over is all that is known of these: whether it is done, only the agent's words tell. */
-const ANSWERS: Ways = {
-  en: [(_, n) => `Welcome back. You have ${n === '1' ? 'one answer' : `${n} answers`}. Want to hear?`],
-  vi: [(_, n) => `Về rồi à! Có ${n === '1' ? 'một' : n} câu trả lời mới. Nghe không?`],
+/** Whose answers wait: that a turn is over is all that is known of them, whether it is done only the agent's words tell. Two names at
+ *  most before the rest are counted. */
+function answersSaid(names: string[], isBack: boolean | undefined, tongue: Tongue): string {
+  const vi = tongue === 'vi', shown = names.length > 3 ? [...names.slice(0, 2), vi ? `${count(names.length - 2, tongue)} agent khác` : `${count(names.length - 2, tongue)} more`] : names
+  const who = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} ${vi ? 'và' : 'and'} ${shown.at(-1)}` : shown[0] ?? ''
+  if (vi) return `${isBack ? 'Về rồi à! ' : ''}${who} đã trả lời. Nghe không?`
+  return `${isBack ? 'Welcome back. ' : ''}${who} ${names.length === 1 ? 'has' : 'have'} answered. Want to hear?`
 }
 /** With what they know of, and that still waits. */
 const STILL: Ways = {
@@ -364,7 +373,7 @@ const STILL: Ways = {
   vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue, by, against, now = Date.now() }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; against?: string; now?: number }): string {
+export function openingSaid(all: Waits[], { answered = [], isBack, isAgain, times, tongue, by, against, now = Date.now() }: { answered?: string[]; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; against?: string; now?: number }): string {
   if (against && all.length) {
     const { agent, topic } = all[0]!
     const when = by === undefined ? '' : new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
@@ -378,8 +387,10 @@ export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, to
     if (tongue === 'vi') return `${all.length > 1 ? `Có ${n} việc, ` : ''}${topic} cần quyết định trước ${when}.`
     return `${all.length > 1 ? `${upper(n)} things need you, ${topic} first` : `${upper(topic)} ${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
   }
-  const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : ANSWERS, total = n || finished || 0
-  return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
+  const n = all.length
+  if (!n) return answersSaid(answered, isBack, tongue)
+  const ways = isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY
+  return ways[tongue][times % ways[tongue].length](inWords(all[0].topic, tongue), n === 1 ? '1' : count(n, tongue))
 }
 
 /** As quiet ends: how many things still need them, [asks] and [leaves] of them, leave to run a command by its own sentence [leave], and then the

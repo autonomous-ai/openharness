@@ -206,6 +206,8 @@ export interface TalkOptions {
   tryNow?: () => void
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
+  /** Tells that now and at each change, until it is stopped. */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   log: Log
   now?: () => number
   limits?: Limits
@@ -293,6 +295,8 @@ export interface State {
   short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  /** When they last came back after being away. */
+  backAt: number
   late: Late
   byes: number
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */

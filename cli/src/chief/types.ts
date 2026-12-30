@@ -186,8 +186,9 @@ export type ChiefLine =
   | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
-   *  at the Pro is louder than the room, most of the time. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number } }
+   *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
+   *  The words are discarded. Only the request to repeat may follow. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; tooMany?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
    *  a pause had ended that a moment before. */
@@ -255,6 +256,8 @@ export interface Devices {
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
   end(renews?: true, answers?: string): Promise<void>
+  /** Another app took the computer's microphone: the talk that is on is over on every Pro, cut in the middle of a word. */
+  over(): Promise<void>
   /** How loud Chief is on the Pro they spoke to, 1 to 10: sets [level], which is kept and holds from the next clip on, or only
    *  tells. The level that holds now; undefined with no Pro. */
   volume(level?: number): Promise<number | undefined>

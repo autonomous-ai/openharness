@@ -87,7 +87,7 @@ beforeEach(async () => {
   devices = new FakeDevices()
   site = reader.add('Site')
   docs = reader.add('Docs')
-  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', now: () => Date.now(), log: () => {} })
   notes = await openNotes({ book: new Book(dir), log: () => {} })
   steps = new Map()
   delivery = openDelivery({ reader, decisions, devices, trace })
@@ -509,6 +509,164 @@ describe('a rule of their own', () => {
     hear('Never deploy again, just kidding!')
     await answered()
     expect(notes.rules()).toEqual([])
+  })
+})
+
+describe('whose words they were', () => {
+  const ask = async (words: string): Promise<string> => {
+    await talk.close()
+    start()
+    hear(words)
+    await answered()
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+    return devices.clips.at(-1)!.text
+  }
+  const at = (hour: number, minute = 0): string => {
+    const time = new Date(2026, 5, 3, hour, minute)
+    vi.setSystemTime(time)
+    return time.toISOString()
+  }
+  const record = (heard: string, said: string, sent?: { ok: boolean; text: string }) => {
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard, said, ...(sent && { sent: [{ agent: site.id, id: String(Date.now()), ...sent }] }) })
+  }
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at(10)
+  })
+
+  it.each([
+    ['What did I change my mind about today?', 'Publish the guide tomorrow?', "I couldn't find a change of mind today."],
+    ['Hôm nay mình đổi ý về việc gì?', 'Mai đăng hướng dẫn nhé?', 'Hôm nay chưa thấy đổi ý về việc nào.'],
+  ])('a plan that was only proposed is no change in "%s"', async (words, plan, expected) => {
+    const d = open(site, plan, { yes: 0, no: 1 })
+    decisions.close(d.id, 'moved_on')
+    record('', plan)
+    at(11)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve posting it tomorrow?', 'Post the guide tomorrow?', 'Don’t post it. Just remind me before noon.', 'I found no approval. You said, “Just remind me before noon.”'],
+    ['Khi nào mình đã duyệt đăng bài ngày mai?', 'Mai đăng bài nhé?', 'Đừng đăng. Chỉ nhắc mình trước trưa thôi.', 'Chưa thấy lời duyệt nào. Đã dặn: “Chỉ nhắc mình trước trưa thôi.”'],
+  ])('reminding them is no approval in "%s"', async (words, plan, request, expected) => {
+    const d = open(site, plan, { yes: 0, no: 1 })
+    record('', plan)
+    at(11)
+    record(request, 'I’ll ask you again before noon.')
+    decisions.close(d.id, 'later', { words: request, until: at(11, 50) })
+    at(12)
+    const other = open(docs, 'Print the map?', { yes: 0, no: 1 })
+    decisions.called(other.id, { call: 0, words: 'Yes', sent: [{ agent: docs.id, ok: true }] })
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve printing the map?', 'Print the map?', 'Remind me about lunch.', 'I found no approval.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Nhắc mình ăn trưa.', 'Chưa thấy lời duyệt nào.'],
+  ])('a reminder about something else is left out of "%s"', async (words, plan, reminder, expected) => {
+    open(site, plan, { yes: 0, no: 1 })
+    record(reminder, 'Okay.')
+    at(11)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve printing the map?', 'Should I remind you about printing the map?', 'Yes', 'I found no approval.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'Nhắc bạn về việc in bản đồ nhé?', 'Ừ', 'Chưa thấy lời duyệt nào.'],
+  ])('a yes to a reminder has its own scope in "%s"', async (words, question, yes, expected) => {
+    const d = open(site, question, { yes: 0, no: 1 })
+    decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
+    at(11)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve printing the map?', 'Print the map?', 'No', 'I found no approval.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Không', 'Chưa thấy lời duyệt nào.'],
+  ])('a no is never an approval in "%s"', async (words, question, no, expected) => {
+    const d = open(site, question, { yes: 0, no: 1 })
+    decisions.called(d.id, { call: 1, words: no, sent: [{ agent: site.id, ok: true }] })
+    at(11)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve printing the map?', 'Print the map?', 'Yes', 'You said yes today at 10.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Đã đồng ý lúc 10 giờ sáng nay.'],
+  ])('the time of their own yes in "%s"', async (words, question, yes, expected) => {
+    const d = open(site, question, { yes: 0, no: 1 })
+    decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
+    at(11)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['When did I approve printing the map?', 'Print the map?', 'Yes', 'Tell Site to cancel printing the map.', 'You said yes today at 10. You cancelled it today at 11.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Nhắn Site hủy in bản đồ.', 'Đã đồng ý lúc 10 giờ sáng nay. Đã hủy lúc 11 giờ trưa nay.'],
+  ])('a later cancellation leaves the earlier yes in "%s"', async (words, question, yes, cancel, expected) => {
+    const d = open(site, question, { yes: 0, no: 1 })
+    decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
+    at(11)
+    record(cancel, 'Sent!', { ok: true, text: cancel })
+    at(12)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['What did I change my mind about today?', 'Which title?', 'Tell Docs to change the title to Still water.', "I couldn't find a change of mind today."],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Nhắn Docs đổi tiêu đề thành Nước lặng.', 'Hôm nay chưa thấy đổi ý về việc nào.'],
+  ])('another agent’s work is separate in "%s"', async (words, question, order, expected) => {
+    const d = open(site, question, { options: ['Blue river', 'Other'], topic: question })
+    decisions.close(d.id, 'typed', { call: 0, words: 'Blue river' })
+    at(11)
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent!', sent: [{ agent: docs.id, ok: true, text: order }] })
+    at(12)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['What did I change my mind about today?', 'Which title?', 'Change the price to twelve.', "I couldn't find a change of mind today."],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Đổi giá thành mười hai.', 'Hôm nay chưa thấy đổi ý về việc nào.'],
+  ])('a nearby order about another subject is separate in "%s"', async (words, question, change, expected) => {
+    const d = open(site, question, { options: ['Blue river', 'Other'], topic: question })
+    decisions.close(d.id, 'typed', { call: 0, words: 'Blue river' })
+    at(10, 1)
+    record(change, 'Shall I tell Site?')
+    at(12)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['What did I change my mind about today?', 'Which title?', 'Actually, change it to Still water.', 'You switched from Blue river to Still water.'],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'À, đổi thành Nước lặng.', 'Đã đổi từ Blue river sang Nước lặng.'],
+  ])('a change of mind is theirs even before it reaches the agent in "%s"', async (words, question, change, expected) => {
+    const d = open(site, question, { options: ['Blue river', 'Other'], topic: question })
+    decisions.called(d.id, { call: 0, words: 'Blue river', sent: [{ agent: site.id, ok: true }] })
+    at(10, 1)
+    record(change, 'Shall I tell Site?')
+    at(10, 2)
+    record('Yes', 'It didn’t go.', { ok: false, text: 'Change the title.' })
+    at(12)
+    expect(await ask(words)).toBe(expected)
+  })
+
+  it.each([
+    ['What did I change my mind about today?', 'Which title?', 'Blue river', 'Still water', 'Actually, change it to Still water. Keep the draft.', 'Tell Site to change the title to Still water and keep the draft.', 'You switched from Blue river to Still water.'],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Sông xanh', 'Nước lặng', 'À, đổi thành Nước lặng. Giữ bản nháp.', 'Nhắn Site đổi tiêu đề thành Nước lặng và giữ bản nháp.', 'Đã đổi từ Sông xanh sang Nước lặng.'],
+  ])('a new choice in their own words, even after a failed send, in "%s"', async (words, question, first, next, change, order, expected) => {
+    const d = open(site, question, { options: [first, 'Other'], topic: question })
+    decisions.called(d.id, { call: 0, words: first, sent: [{ agent: site.id, ok: true }] })
+    at(10, 1)
+    record(change, 'Shall I tell Site?')
+    at(10, 2)
+    record('Yes', 'It didn’t go.', { ok: false, text: next })
+    at(10, 3)
+    record(order, 'Sent!', { ok: true, text: order })
+    at(11)
+    record('', 'The draft could go out tomorrow.')
+    at(12)
+    expect(await ask(words)).toBe(expected)
   })
 })
 

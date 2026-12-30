@@ -359,8 +359,13 @@ export class ChiefDesk {
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
    *  nothing is said of it. */
   quieted(): void {
-    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) pro.leaves('lost')
+    if (this.deps.quiet.isQuiet()) this.ends()
     this.changed()
+  }
+
+  /** Another app took the computer's microphone, or it is to be quiet: the talk that is on is over, in the middle of a word. */
+  ends(): void {
+    for (const pro of this.pros) pro.leaves('lost')
   }
 
 
@@ -771,9 +776,10 @@ export class ChiefPro {
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
    *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
-   *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in. */
-  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current): void {
-    if (known !== undefined && isSame(text, known)) return
+   *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in.
+   *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false): void {
+    if (!tooMany && known !== undefined && isSame(text, known)) return
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
       if (!this.talk!.hasRecorded) this.speaks(false)
@@ -793,12 +799,12 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(tooMany && { tooMany: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
     if (text) this.goes('they').turns++
     // What the light thinks about already goes on: what waits, or words before this.
-    if (isBeside || (!text && this.thinking) || (!text && this.leads())) return
+    if (isBeside || (!text && this.thinking) || (!text && !tooMany && this.leads())) return
     // Its microphone is open again already: these are answered as long as nobody says more.
     if (!isLate && this.port.talking() === 'chief') {
       if (text) this.late = note
@@ -811,7 +817,7 @@ export class ChiefPro {
       return
     }
     this.think(note)
-    if (!text || !told || this.desk.outSince !== undefined) this.end()
+    if ((!text && !tooMany) || !told || this.desk.outSince !== undefined) this.end()
   }
 
   /** A `chief.*` frame of the Pro's. Anything not as chief.md has it does nothing. */

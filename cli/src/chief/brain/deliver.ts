@@ -357,7 +357,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Two that their words fit alike: which one is theirs to say.
     const alike = whoIsNamed(running, turn.heard).either.find((group) => group.length > 1)
     if (alike && !isEach) return { ok: false, could: alike.map(({ agent }) => agent.id), why: `"${alike[0].heard}" could be ${list(alike.map(({ agent }) => agent.id))}. Nothing was sent. Ask which, with both names.` }
-    if (named.length ? saysTheRest(turn.heard) : saysEveryone(said) && !(isEach && about.length > 1)) return { ok: true, to: running }
+    // "Docs and the others to stop" names a group. "Docs to pack the rest"
+    // names one agent and the things it should pack.
+    const rest = saysTheRest(turn.heard) && /(?:^| )(?:and the (?:rest|others) to|(?:và|với|cùng) (?:mấy |các )?(?:đứa|con|agent) (?:kia|khác|còn lại))(?= |$)/u.test(plain(turn.heard))
+    if (named.length ? rest : saysEveryone(said) && !(isEach && about.length > 1)) return { ok: true, to: running }
     // One that does not run is named all the same: the order is not for whoever does.
     const resting = named.length ? [] : restingIn(reader.agents(), said)
     if (resting.length) return { ok: true, to: [], resting }
@@ -708,6 +711,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (!all.some((agent) => agent.id === found.agent.id)) all.push(found.agent)
       }
       const isOffered = said.turn.isOffered === true
+      // A read-back can confirm a group, but cannot invent one for a single order.
+      if (to.length > 1 && (input.isSure || isOffered) && earlier) {
+        const their = orderIn(earlier, reader.agents())?.agents
+        if (their?.length === 1) return no('They named one agent. Nothing was sent.')
+      }
       const named = mentioned(reader.agents(), aloudOf(earlier, heard)).map((one) => one.heard)
       let isAgreed = false
       if (!input.isSure) {
