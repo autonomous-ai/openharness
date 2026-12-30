@@ -131,16 +131,20 @@ void pro_app_needs_text(const char *id, const char *text);
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
 // ---- Chief (chief.md, "On the cable") ----
-// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again.
-bool pro_app_chief_ready(void);
+// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again. lines: a tile of Live is
+// a line to its agent (live-talk.md), else it takes a note.
+bool pro_app_chief_ready(bool lines);
 // chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
 void pro_app_chief_gone(void);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
+// chief.news: the agents with something new for them, whole each time, at most POD_NEWS_MAX. Their tiles are green.
+void pro_app_chief_news(const char *const ids[], int n);
 // chief.list: one page of DECISIONS, `at` its first row's place among `total`. `mode`: what Chief does with them, by its name; NULL none told.
 void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode);
 // chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `ends`.
-void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends);
+// to: the agent that says it, on its line of Live and nowhere else; "" for Chief.
+void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, const char *to);
 // The clip's bytes as they are made. `total` is 0 until the last, which may be none. The count held of it, which is where the
 // next ones start; -1: not taken, or over.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
@@ -154,8 +158,8 @@ void pro_app_wall(uint32_t epoch_s);
 // chief.heard: the computer made out a word, or one more, in the recording that is open. over: it listened on and there was no
 // more, so what they said is over, whatever hums in the room.
 void pro_app_chief_heard(bool over);
-// chief.sent: an agent took the person's words, for this decision ("" none).
-void pro_app_chief_sent(const char *decision);
+// chief.sent: an agent took the person's words, for this decision ("" none), or on its own line, `to`.
+void pro_app_chief_sent(const char *decision, const char *to);
 // chief.over: the talk goes on at another Pro of theirs.
 void pro_app_chief_over(void);
 // chief.control volume: how loud Chief's words play from the next clip on, 0 to 100.

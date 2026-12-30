@@ -36,7 +36,10 @@ screens=(chief chief:listen chief:listen:low chief:listen:loud chief:listen:late
  decisions:off:auto:pick
  live live:2 live:1 live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred
  live:team live:team:needs live:empty
- look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent
+ live:news live:2:news live:1:news live:needs:news live:hundred:news live:told live:line:listen live:2:line:listen live:1:line:listen live:line:listen:late live:line:think:told
+ live:2:line:think:told live:line:speak live:2:line:speak
+ look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent look:fw:told
+ look:fw:line:listen look:fw:line:think:told look:fw:line:speak
  ota:0 ota:62 ota:100 ota:restart)
 python3 - "$out/pod_render" "${screens[@]}" > "$out/now.txt" <<'EOF'
 import concurrent.futures, hashlib, os, subprocess, sys

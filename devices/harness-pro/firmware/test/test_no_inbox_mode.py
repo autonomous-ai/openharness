@@ -77,7 +77,7 @@ GONE = [
 # Common words, each banned only in the files that held it, from the repository's root.
 PRO = "devices/harness-pro/firmware/main/"
 GONE_IN = [
-    (r'"screen"', [PRO + "cable/pro_cable.c", PRO + "sys/config_store.c"]),
+    (r'"screen"', [PRO + "sys/config_store.c"]),   # on the cable it is where the glass is (live-talk.md)
     (r"\bdrag_px\b", [PRO + "app/pod_glue.c", PRO + "pod/home/ph.h", PRO + "pod/pod_nav.h"]),
     # needs.h's ht_need_t holds got_ms and age_s again: a row's age, which the card and Notices show (#5735).
     (r"\bgot_ms\b", [PRO + "cable/pro_cable.c", PRO + "pod/home/ph.h", PRO + "pod/pod_shared.c"]),

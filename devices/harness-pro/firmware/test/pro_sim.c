@@ -285,7 +285,7 @@ static void rec_finish(void)
 }
 
 bool pro_rec_init(void) { return true; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply, const char *to)
 {
     if (g_rec.active || (reply && strlen(reply) >= 16)) return false;
     const unsigned room = g_rec.activity.room;   // the codec's bang at the start is the real recorder's to test
@@ -293,7 +293,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
     snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload ? upload : "");
-    if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL)) {
+    if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL, to)) {
         g_rec.aborted = true;
         rec_finish();
     }
@@ -331,6 +331,7 @@ bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.
 static int64_t g_chime_end;
+static unsigned g_chimes;
 static bool g_speaker = true;
 static struct { bool on, whole, played; int64_t have, at, ms, dry, cut; } g_say;   // cut: when it was silenced, 0 not
 static void say_run(void)   // up to now
@@ -370,7 +371,12 @@ bool audio_speech_waits(void) { say_run(); return g_say.on && g_say.dry >= SPEEC
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
-void audio_beep(void) { if (!audio_beep_active() && !g_rec.recording) g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE; }
+void audio_beep(void)
+{
+    if (audio_beep_active() || g_rec.recording) return;
+    g_chimes++;
+    g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
+}
 
 static void rec_pcm(const uint8_t *pcm, size_t n)
 {
@@ -726,7 +732,14 @@ static void put_screen(void)
             c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
-    fputs(",\"look\":", g_out);
+    fputs(",\"line\":", g_out);   // whom the talk is with on Live, and the green tiles
+    put_str(c->talk ? c->line : "", sizeof c->line);
+    fputs(",\"news\":[", g_out);
+    for (int i = 0; i < m->news_count; i++) {
+        if (i) fputc(',', g_out);
+        put_str(m->news[i], ID_MAX);
+    }
+    fprintf(g_out, "],\"chimes\":%u,\"look\":", g_chimes);
     put_str(u->nav.agent, sizeof u->nav.agent);
     fputs(",\"lit\":", g_out);
     put_str(m->decisions.lit, sizeof m->decisions.lit);

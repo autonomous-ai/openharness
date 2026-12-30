@@ -160,6 +160,13 @@ bool pro_cable_chief(const char *op, const char *what) {
     snprintf(TOLD + n, sizeof TOLD - n, "%s ", op);
     return true;
 }
+static char LINE_OP[16], LINE_TO[ID_MAX];   // the last thing said of a line of Live, and whose it is
+bool pro_cable_line(const char *op, const char *to) {
+    CHECK(LOCK_DEPTH == 0 && to[0]);
+    snprintf(LINE_OP, sizeof LINE_OP, "%s", op);
+    snprintf(LINE_TO, sizeof LINE_TO, "%s", to);
+    return true;
+}
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
@@ -200,7 +207,7 @@ static struct {   // what the last contact (or call) made the app send
     bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
-static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], upload[24]; } V;
+static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], to[ID_MAX], upload[24]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return !UNSENT; }
@@ -218,8 +225,9 @@ void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us,
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload, const char *to) {
     CHECK(LOCK_DEPTH == 0 && !reply);   // the Pro answers no card
+    snprintf(V.to, sizeof V.to, "%s", to);
     snprintf(V.upload, sizeof V.upload, "%s", upload ? upload : "");
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
@@ -388,7 +396,7 @@ static void to_note(void) {   // a1's, recording
 }
 static void to_chief(void) {
     notif_setup();
-    CHECK(!pro_app_chief_ready());
+    CHECK(!pro_app_chief_ready(false));
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
@@ -2495,8 +2503,9 @@ static void *cable_task(void *arg) {
     // Chief's frames, a clip that plays, and the end of Chief and of the link.
     static const char *order[POD_FAMILIAR_MAX];
     for (int n = 0; n < POD_FAMILIAR_MAX; n++) order[n] = CIDS[POD_AGENTS_MAX - 1 - n];
-    (void)pro_app_chief_ready();
+    (void)pro_app_chief_ready(true);
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
+    pro_app_chief_news(order, POD_NEWS_MAX);
     static uint8_t pcm[4096];
     bool ok;
     const char *over;
@@ -2506,10 +2515,12 @@ static void *cable_task(void *arg) {
         for (int i = 0; i < n; i++) { snprintf(page[i].id, sizeof page[i].id, "d%d", at + i); memset(page[i].topic, 'W', sizeof page[i].topic - 1); }
         pro_app_chief_list(DEC_MAX, at, page, n, "auto");
     }
-    pro_app_chief_say(1, false, "d7", false);
+    pro_app_chief_say(1, false, "d7", false, "");
     CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
     (void)pro_app_chief_played(&ok, &over);
-    pro_app_chief_sent("d7");
+    pro_app_chief_sent("d7", "");
+    pro_app_chief_sent("", CIDS[0]);
+    pro_app_chief_say(2, false, "", false, CIDS[0]);
     pro_app_chief_end(true);
     pro_app_chief_over();
     pro_app_chief_gone();
