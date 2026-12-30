@@ -810,7 +810,7 @@ describe('a yes with a limit behind it', () => {
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {
       decisions.add({
-        kind: 'cleanup', agent: site.id, message: reader.write(site, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'],
+        kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'],
         facts: [], spoken: 'The old photos fill the disk. Delete the old photos?', pick: 1, why: 'Nobody has looked at them.', yes: 0, no: 1,
       })
       await tap()
