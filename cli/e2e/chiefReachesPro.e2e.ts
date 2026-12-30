@@ -137,6 +137,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
 
   for (const how of ['locked', 'asleep']) it(`the Mac is ${how}`, async () => {
     await sits()
+    // An alert lights a locked glass too, for a minute (pod_wake.h): what the first agent finished is on the Pro before the lock.
+    await until('what docs finished', () => pro.log.some((line) => line.includes(`"t":"summary","agentId":"${docs}"`)) || null, 20_000, 20)
     await world.lock(true)
     await until('a dark glass', () => pro.screen.dark || null, 10_000, 20)
     const at = await opens('poster')
