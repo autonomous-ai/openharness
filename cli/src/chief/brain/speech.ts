@@ -424,15 +424,23 @@ export function partOf(words: string, who: string): string {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
-function goesOut(words: string, tongue: Tongue): string {
+/** All of [words] stands in what they said themselves ([theirs], a line for each time), piece by piece as they said it. */
+export function saidIt(words: string, theirs: string): boolean {
+  const lines = theirs.split('\n').map((one) => ` ${plain(one)} `), pieces = words.split(/[.,;:!?…]+(?=\s|$)/u).map(plain).filter(Boolean)
+  return pieces.length > 0 && pieces.every((piece) => lines.some((line) => line.includes(` ${piece} `)))
+}
+/** The longest that is read back to them whole. */
+export const MOST_WHOLE = 260
+function goesOut(words: string, tongue: Tongue, isWhole = false): string {
   const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
-  if (all.length <= 90) return all
+  if (all.length <= 90 || isWhole) return all
   // At a comma, else at a word that does not hang.
   const cut = all.slice(0, 60), at = cut.lastIndexOf(', '), part = at > 25 ? cut.slice(0, at) : cut.replace(/\s+\S*$/u, '').replace(/(?:[\s,;:–-]+(?:and|or|then|but|the|a|an|to|of|in|on|for|with|my|và|hoặc|rồi|thì|của|cho|với|ở))+$/iu, '')
   return `${part}, ${tongue === 'vi' ? 'và phần còn lại như vừa nói' : 'and the rest as you said it'}`
 }
-/** Whether they want that told to [who], in their own words. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(partOf(words, who), tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+/** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
+ *  so of nothing that they never said. */
+export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */

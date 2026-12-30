@@ -25,7 +25,7 @@ import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, S
 import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
-import { bareOption, isUntold, offersToAsk, questionsIn, takesYes } from './speech.js'
+import { bareOption, isUntold, offersToAsk, questionsIn, saidIt, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { isAskedAnew, onItsScreen } from './still.js'
 import { wantsTime } from './time.js'
@@ -160,6 +160,8 @@ export interface Turn {
   isTapped?: true
   /** Told when what never arrived was to go again, and nobody has tapped for it. */
   onAgain?: (andYes: boolean) => void
+  /** All that they said themselves in this talk, a line for each time. */
+  theirs?: string
   /** What they said to this before their yes, that was more than a yes or a no. */
   last?: string
   /** Told when their yes was to a question that did not hold what would go: that is asked, with it. Nothing: what they had said last was not in it either. */
@@ -337,7 +339,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "Is that for Docs?": the question adds nothing to what they have just said, and that goes whole.
     if (turn.last !== undefined && plain(turn.last) === plain(goes.words) && content(asks).every((word) => content(`${turn.last} ${ours().join(' ')}`).includes(word))) return true
     // Of a long order the question says only how it begins, and that the rest is as they said it.
-    if (stands(goes.words, SAYS_REST.test(question) ? `${question} ${turn.earlier ?? ''} ${turn.last ?? ''}` : question, ours())) return true
+    if (SAYS_REST.test(question) ? saidIt(goes.words, turn.theirs ?? '') : stands(goes.words, question, ours())) return true
     turn.onAsked?.(goes)
     return false
   }

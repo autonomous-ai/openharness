@@ -18,7 +18,7 @@ import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
-import { aloud, asksMeaning, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, tellPromised, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
+import { aloud, asksMeaning, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, MOST_WHOLE, notPlain, offersToAsk, once, tellPromised, optionsSaid, plainest, questionsIn, SAID, saidIt, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
@@ -369,11 +369,13 @@ export function openByModel(talk: Talking): ByModel {
     // A promise cannot make their news an order. Only a plan checked against the agent's own words can do that (byCode.ts).
     const promise = (!acting && !maybe) || did() || turn.spoken || turn.sent.length || !reply.promised || questionsIn(reply.text) || isQuestion(heard) ? undefined : reply.promised
     const promisedTo = promise && mentioned(talk.reader.agents(), /^(?:it|them|him|her)$/.test(promise.who) ? `${promise.sentence} ${reply.text}` : promise.who)
-    if (promise && promisedTo?.length === 1) {
+    // What it adds to theirs is heard whole, or not offered: nobody says yes to words that they have not heard.
+    const isAdded = promise !== undefined && !saidIt(promise.words, turn.theirs ?? '')
+    if (promise && promisedTo?.length === 1 && !(isAdded && promise.words.length > MOST_WHOLE)) {
       const said = [...sentences(reply.text).filter((one) => one !== promise.sentence), promise.before].filter(Boolean).join(' ')
       const agent = promisedTo[0]!.agent.id, rest = few(said, FEW, turn.words)
       code.push(`it said it would tell ${talk.nameOf(agent)}, and nothing went: they are asked whether it is told`)
-      return await talk.finish(turn, [rest, tellSaid(talk.nameOf(agent), promise.words, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, offer: { agent, words: promise.words } })
+      return await talk.finish(turn, [rest, tellSaid(talk.nameOf(agent), promise.words, talk.tongue, isAdded)].filter(Boolean).join(' '), { heardBySession: true, offer: { agent, words: promise.words } })
     }
     const back = questionsIn(reply.text)
     if (!did() && only && !turn.spoken && back && mentioned(talk.reader.agents(), back).some((one) => one.agent.id === only.id)) {

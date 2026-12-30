@@ -96,9 +96,12 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     failure()
     story.brings.push({ when: 'The green label ', open: { kind: 'design', topic: 'Green label', question: 'Print the green label?', options: ['Yes, print it', 'No, wait with it'], spoken: 'The green label is ready. Print it?' } })
     const id = await opens('Tea', 'Say when the tea is done.', 'Nobody hears when the tea is done. Shall I have timer say it?')
+    const notes = await world.agent('notes')
     await world.says(timer, 'The green label is ready. Should I print it?')
     await until('both to wait', () => world.pro.rows.length === 2 || null, 60_000, 50)
     expect(world.pro.rows.map(({ topic }) => topic)).toEqual(['Green label', 'Tea'])
+    // While they are with timer they see its question there: they go on to another, which is at work until long after.
+    await world.works(notes)
     expect(await begins()).toMatch(/green label/i)
     expect(await says('Yes.')).toContain('Print it?')
     const heard = await says('Yes.')
