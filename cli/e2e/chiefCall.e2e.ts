@@ -16,7 +16,7 @@ import { said, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import { RealPro, type Clip } from './harness/realPro.js'
-import { isTheirs, ROOMS, withoutOthers } from './harness/room.js'
+import { isTheirs, ROOMS } from './harness/room.js'
 
 const [PART, PARTS] = (process.env.CALL_PART ?? '1/1').split('/').map(Number) as [number, number], TABLE = process.env.CALL_TABLE ?? 'AB'
 type Screen = 'light' | 'live'
@@ -81,7 +81,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
     await until('its first words to be over', () => (pro.heard.length > 0 && pro.screen.light !== 'speaks') || null, 40_000, 20)
     // As measured on the real ones, 30 December 2026: a last word is made out after 0.3 s, one word of the model's takes 0.35 s, its answer 1.6 s to the first word, a voice 0.35 s.
     world.backend.speechStream = { wordMs: 150, finalMs: 300 }
-    world.relay.throughs = (words) => (/[.?!]$/.test(words.trim()) ? 0.97 : 0.03)
+    world.relay.throughs = (words, silent) => (/[.?!]$/.test(words.trim()) || silent > 10 || (silent >= 3 && /[.?!] /.test(words)) ? 0.97 : 0.03)
     world.relay.throughMs = 350
     // A word that others say too is the person's where they are just saying it.
     world.relay.whom = (heard) => (isTheirs(heard) || (wordsOf(heard).length > 0 && wordsOf(heard).every((word) => wordsOf(world.backend.speech ?? '').includes(word))) ? 0.97 : 0.02)
@@ -137,7 +137,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
     }
     console.log(`ROW ${JSON.stringify({ ...cell, void: true })}`)
   }
-  const failed = (what: string): void => { console.log(`---- ${what}\n${pro.log.slice(-46).join('\n')}`) }
+  const failed = (what: string): void => { console.log(`---- ${what}\n${pro.log.slice(-Number(process.env.CALL_LOG ?? 46)).join('\n')}`) }
 
   /** `CALL_ONLY`: only the rows whose JSON has that. */
   const ONLY = process.env.CALL_ONLY ? new RegExp(process.env.CALL_ONLY) : undefined
@@ -234,7 +234,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
         await until('the talk to be over', () => !pro.screen.talk || null, 75_000, 5).catch(() => {})
         const over = pro.screen.talk ? null : Date.now() - last
         await sleep(1_500)
-        const all = reached(screen).slice(had).join(' '), others = wordsOf(all).length - wordsOf(withoutOthers(all)).length, more = clips().length - answered
+        const all = reached(screen).slice(had).join(' '), others = compared(wordsOf('How many boats came in this morning?'), wordsOf(all)).twice.length, more = clips().length - answered
         const isAmiss = over === null || over < 19_500 || over > (id === 'desk' ? 26_500 : 22_500) || more > 0 || others > 0
         return { row: { over, wait: clips()[heard]!.began - end, voices: more, others }, ...(isAmiss && { amiss: `over after ${over} ms, ${more} voices more, ${others} words of the room's reached somebody: “${all}”` }) }
       }
