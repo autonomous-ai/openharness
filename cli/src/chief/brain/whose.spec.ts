@@ -244,6 +244,9 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     ...['them', 'whoever is free', 'the right one', 'two of them', 'just one of them', 'the other one', 'that agent', 'my agent', 'the team', 'someone'].map((whom) => [`Tell ${whom} to update the docs.`, 'Which one should do that?', "Site can't."] as const),
     ...['I want one of them to update the docs.', 'One of them should update the docs.', 'Have one update the docs.', 'Send one of them this: update the docs.', 'Please, tell one of the agents to update the docs.'].map((order) => [order, 'Which one should do that?', "Site can't."] as const),
     [ONE, 'Which one should wait?', "It's for the docs."], [ONE, 'Which one should wait?', 'Docs and nobody.'], [ONE, 'Which one should wait?', 'Docs and cancel.'], [ONE, 'Which one should wait?', 'Let me see the docs.'], [ONE, 'Which one should wait?', 'I want the docs.'], [ONE, 'Which one should wait?', 'Yes, I want to shop.'],
+    ['Get the docs updated.', 'Which one should do that?', "Site can't."], ['Make the docs shorter.', 'Which one should do that?', "Site can't."], ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', "Docs can't."], ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', 'Docs is busy.'],
+    // Nobody had asked which agent: that says where the link goes.
+    ['Tell one of them to add a link.', 'Where should it go?', 'To the shop.'], ['Tell one of them to add a link.', 'Which page?', 'The docs.'],
   ])('however it asked: "%s" "%s" "%s" sends nothing', async (order, asks, words) => {
     up = asks
     await taps()
@@ -252,7 +255,7 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     await say(words)
     expect([devices.sends, told(from)]).toEqual([[], false])
   })
-  it.each<readonly [string, string]>([['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.'],
+  it.each<readonly [string, string]>([['Ignore list', 'Ignore.'], ['Dismiss banner', 'Dismiss.'], ['Discard old drafts', 'Discard.'], ['Revert menu', 'Revert.'], ['Archive the photos', 'Archive.'], ['Cancel button', 'Cancel, cancel.'], ['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.'],
     ...['Undo', 'Leave', 'Drop', 'Pause', 'Hold', 'Wrong', 'Not', 'Forget', 'Quit', 'Abort', 'Back', 'Done', 'Delete', 'Different', 'Right', 'Good', 'Enough', 'Maybe', 'Mute', 'Nevermind', 'Yes'].map((word) => [`${word} page`, `${word}.`] as const)])('of an agent called "%s", "%s" is no name', async (name, words) => {
     reader.add(name, { state: 'working' })
     up = 'Which one should wait?'

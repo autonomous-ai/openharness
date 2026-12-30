@@ -375,9 +375,17 @@ export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = 
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
   const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || isNo(one) || drops(one) || letsItBe(one)
   // "It's for the docs" says what the order is for.
-  if (said === '' || isNone(said) || each.some(isNone) || FOR_THING.test(plain(heard))) return false
+  if (said === '' || isNone(said) || each.some(isNone) || each.some((one) => beginsOne(agents, one)) || FOR_THING.test(plain(heard))) return false
   return (whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || each.every((one) => isName(agents, one))
 }
+/** One word that a longer name begins with: "Ignore." may be of the agent "Ignore list", and is what to do as well. "The ignore one" is that agent. */
+const beginsOne = (agents: ChiefAgent[], said: string): boolean => {
+  const [word, ...more] = new Set(said.split(' '))
+  return more.length === 0 && agents.some(({ name }) => plain(name).startsWith(`${word} `)) && !agents.some(({ name }) => plain(name) === word)
+}
+/** Whether [heard], to Chief's [question] about an order, leaves open whom that is for. [among]: `whomAsked`. A name is no answer to that where the
+ *  question named nobody and did not ask who: "Where should it go?" "To the shop." sent the order to Shop. */
+export const leavesWhom = (agents: ChiefAgent[], among: string[], question: string, heard: string): boolean => (among.length === 0 && !WHO.test(plain(question))) || !saysWhom(agents, heard, among)
 /** They think aloud: "Let me see, Docs." "Let me see the docs" asks for something. */
 const LET_ME = /\blet me (?:see|think)\s*[,.;:…–-]/giu
 const FOR_THING = /(?:^| )for the (?!.*(?:^| )(?:one|agent)(?= |$))/u
@@ -401,6 +409,8 @@ const addressOf = (order: string): string => {
   // Without a "to" it is in the first words: "have the docs one stop".
   return rest === undefined ? who : /^(.+?) (?:to|that|this|about|if|whether|not|when|rằng|là)(?= |$)/u.exec(rest)?.[1] ?? rest.split(' ').slice(0, 3).join(' ')
 }
+/** "Get the docs updated", "Make the docs shorter": that is done to them. "Have the docs one stop" is for one. */
+const OF_A_THING = new RegExp(`^${PLEASE}(?:have|get|let|make|i (?:want|need|d like|would like)) (?:the|my|our|this|that) (?!.*(?:^| )(?:one|agent|to)(?= |$))`, 'u')
 const WHO = /(?:^| )(?:who|whom|whose|(?:which|what) (?:one|agent|session|project|of (?:them|those|these))|which (?:do|did|should)|which$|ai|(?:agent|con|đứa|thằng|bên|cái) nào)(?= |$)/u
 /** "Which page?" is of a thing, and "the docs page" its answer. */
 const OF_THING = /(?:^| )(?:which|what) (?!(?:one|ones|agent|session|project|of|do|did|should|is|are|was)(?= |$))\p{L}/u
@@ -409,12 +419,12 @@ const OF_PLACE = /^(?:to|on|in|into|onto|from|at|under|above) /u
 /** Chief's [question] asks which agent an order of theirs is for: those that it names, none where it names nobody. An agent that [heard] names is an
  *  answer to that where the question names one too, or asks who, or where the order is for nobody yet: "Do you mean Docs?" "Docs can't." sent it the
  *  order. "What should it say?" "That the shop is open." is none. Undefined: it asks something else. */
-export function whomAsked(agents: ChiefAgent[], order: string, question: string, heard: string): string[] | undefined {
-  const among = namedIn(agents, question).map(({ id }) => id), asks = plain(question), to = addressOf(order), isIt = OF_IT.test(to), isNamed = !isIt && names(agents, to)
+export function whomAsked(agents: ChiefAgent[], said: string, question: string, heard: string): string[] | undefined {
+  const among = namedIn(agents, question).map(({ id }) => id), asks = plain(question), to = OF_A_THING.test(plain(said)) && order(said, agents) === undefined ? '' : addressOf(said), isIt = OF_IT.test(to), isNamed = !isIt && names(agents, to)
   if ((isIt || isNamed) && OF_PLACE.test(asks)) return undefined
-  // "Should I ask Site and Docs to publish it?" is of all that the order is for.
+  // "Should I ask Site and Docs to publish it?" is of all that the order is for, till they say something of one of them.
   const theirs = new Set(mentioned(agents, to).filter((one) => one.score >= NAMED).map(({ agent }) => agent.id))
-  if (among.length > 1 && !WHO.test(asks) && !/ (?:or|hay|hoặc) /u.test(asks) && among.every((id) => theirs.has(id))) return undefined
+  if (among.length > 1 && !WHO.test(asks) && !/ (?:or|hay|hoặc) /u.test(asks) && among.every((id) => theirs.has(id)) && !names(agents, heard)) return undefined
   if (among.length > 1) return among
   if (isNamed || (isIt && OF_THING.test(asks))) return undefined
   if (WHO.test(asks)) return names(agents, heard) || !isIt ? among : undefined

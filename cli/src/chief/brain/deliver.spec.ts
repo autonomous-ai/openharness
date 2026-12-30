@@ -199,6 +199,30 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     }
   })
 
+  describe('asked by two agents together', () => {
+    const joint = (options = ['Dollars', 'Euros'], question = 'Dollars or euros?'): Decision => {
+      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x' })
+      return decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', question).n }, `Site and Docs ask the same. ${question}`)!
+    }
+    it.each([['Dollars for Docs.', 'docs'], ['Docs: dollars.', 'docs'], ['Only for Docs, dollars.', 'docs'], ['Dollars for the docs one.', 'docs'], ['Dollars for Site.', 'site'], ['Dollars.', 'both'], ['Dollars for Site and Docs.', 'both'], ['Dollars for both.', 'both']])('"%s" goes to %s, and to nobody else', async (words, whom) => {
+      const d = joint(); devices.sends.length = 0
+      await delivery.choose(turn(words, { table: d.id }), 0)
+      expect(devices.sends.map((one) => one.agentId).sort()).toEqual({ docs: [docs.id], site: [site.id], both: [site.id, docs.id].sort() }[whom])
+      expect(decisions.open().filter((one) => one.spoken.includes('ollars')).map((one) => one.agent)).toEqual({ docs: [site.id], site: [docs.id], both: [] }[whom])
+    })
+    it.each(['Dollars, but not for Docs.', 'Dollars, except for Docs.', 'Dollars for Docs, euros for Site.', 'Dollars for Docs and euros for Site.'])('"%s" goes to nobody: they are asked', async (words) => {
+      const d = joint(); devices.sends.length = 0
+      expect(await delivery.choose(turn(words, { table: d.id }), 0)).toMatchObject({ ok: false })
+      expect(await delivery.decide(turn(words, { table: d.id }), { decision: d.id, words })).toMatchObject({ ok: false })
+      expect(devices.sends).toEqual([])
+    })
+    it('a name that is an answer says not whom it is for', async () => {
+      const d = joint(['The site first', 'The docs first'], 'The site or the docs first?'); devices.sends.length = 0
+      await delivery.choose(turn('The docs first.', { table: d.id }), 1)
+      expect(devices.sends.map((one) => one.agentId).sort()).toEqual([site.id, docs.id].sort())
+    })
+  })
+
   it('refuses with nobody talking, after a cut-in, and on words they did not say', async () => {
     const cut = new AbortController()
     cut.abort()

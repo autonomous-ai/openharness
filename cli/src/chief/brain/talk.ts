@@ -26,7 +26,7 @@ import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPict
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
-import { asksOwn, saysWhom, whomAsked } from './plain.js'
+import { asksOwn, leavesWhom, whomAsked } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isWait, hasNoTime, isBusy, isNear, newsAndSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { warningSaid } from './talk/warning.js'
@@ -325,7 +325,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** [heard] does not go on with the [order] that Chief asked back about with [last]. */
   const leavesIt = (order: string, heard: string, last: Exchange | undefined): boolean => {
     const agents = talk.reader.agents(), among = askedWhom(order, heard, last)
-    return among ? !saysWhom(agents, heard, among) : asksOwn(agents, heard)
+    return among ? leavesWhom(agents, among, questionsIn(last?.said ?? ''), heard) : asksOwn(agents, heard)
   }
   /** What they said last to what is before them now, [asked] or an order of theirs, where it was more than a yes or a no. */
   const lastReply = (asked: Decision | undefined): string | undefined => {

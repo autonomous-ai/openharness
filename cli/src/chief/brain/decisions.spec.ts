@@ -530,6 +530,32 @@ describe('one more agent that waits on the same answer', () => {
     expect(decisions.open().map((d) => [d.spoken, d.also ?? []]).sort()).toEqual([['Docs asks the same: blue too?', []], ['Lamps asks the same: blue too?', []]])
   })
 
+  it('and one asked again is not what its agent shows on its screen by now', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken: 'Blue, or white?' })
+    decisions.join(both.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Blue or white?').n }, 'Site and Docs ask the same. Blue, or white?')
+    reader.change(docs, { state: 'asking', question: { id: 'q9', text: 'Clear the cache?', options: ['Yes', 'No'] } })
+    expect(await decisions.parted(both.id)).toBe(true)
+    const its = decisions.open().find((d) => d.agent === docs.id)!
+    expect(its).toMatchObject({ question: 'Blue or white?' }); expect(its).not.toHaveProperty('screen')
+  })
+
+  it('of three where two did not get it, "again" is for each of them, also where there is no room to name both', async () => {
+    const long = `The banner for the spring fair is drawn in two ways, and the printer waits for one of them today. ${'Blue, or white, for the big one? '.trim()}`
+    for (const spoken of ['Blue, or white?', long.padStart(200, 'So. ')]) {
+      const names = ['Lamps for the garden', 'Letters for the season'].map((name) => reader.add(name)), all = ask(site, 'Blue or white?', { options: ['Blue', 'White'], spoken })
+      for (const agent of names) decisions.join(all.id, { agent: agent.id, message: reader.write(agent, 'agent', 'Blue or white?').n }, 'All ask the same. Blue, or white?')
+      decisions.called(all.id, { call: 0, words: 'blue', sent: [{ agent: site.id, ok: true }, ...names.map(({ id }) => ({ agent: id, ok: false }))] })
+      const left = decisions.open().filter((d) => names.some(({ id }) => id === d.agent))
+      expect(left.flatMap((d) => d.sent?.map(({ agent }) => agent) ?? []).sort()).toEqual(names.map(({ id }) => id).sort())
+      for (const d of left) decisions.close(d.id, 'moved_on')
+    }
+  })
+
+  it('keeps no key in what it asks of one alone', () => {
+    const key = `gh${'p_'}${'a1B2'.repeat(9)}`, d = ask(site, 'Use it?', { alone: `Use ${key}?`, also: [{ agent: docs.id, message: 1 }] })
+    expect(d.alone).toBeDefined(); expect(d.alone).not.toContain(key)
+  })
+
   it('does not change what they are answering now, or have answered', async () => {
     const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'] })
     const side = { agent: docs.id, message: reader.write(docs, 'agent', 'Which logo?').n }

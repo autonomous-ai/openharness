@@ -262,12 +262,12 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
 const BEFORE = 100
 /** What stands for something that the words do not show. */
 const UNSHOWN = /\[(?:image|a picture|pasted|file)\b/i
-/** All that was said from the person's last word up to message [n] of an agent's, that one too: what "there" and "that one" in it are of. Undefined where
+/** All that was said up to message [n] of an agent's, that one too: what "there" and "that one" in it are of, and the "ok" before it. Undefined where
  *  that goes further back than is read, or where not all of it is in the words: one that was shortened, or has a picture. */
 async function saidUpTo(reader: Desk['reader'], agent: string, n: number): Promise<string | undefined> {
-  const all = await reader.read(agent, { before: n + 1, limit: BEFORE }), from = all.findLastIndex((m) => m.from === 'person')
-  if (from < 0 && all[0]?.n !== 1) return undefined
-  const said = all.slice(Math.max(0, from)).filter((m) => m.from !== 'tool' && m.from !== 'harness')
+  const all = await reader.read(agent, { before: n + 1, limit: BEFORE })
+  if (all[0]?.n !== 1) return undefined
+  const said = all.filter((m) => m.from !== 'tool' && m.from !== 'harness')
   return said.some((m) => m.cut || UNSHOWN.test(m.text)) ? undefined : JSON.stringify(said.map((m) => [m.from, m.text.trim()]))
 }
 

@@ -400,8 +400,8 @@ export function openByCode(talk: Talking): ByCode {
     return !LIMITS.test(plain(next)) && order(next, talk.reader.agents())?.agents !== undefined
   }
   /** Their orders that wait, and those of them that they spoke of just now: said in the last exchange, or asked about in it. None where something of another is before them. */
-  const waitingNow = ({ asked, stands, before }: Answering): { waiting: Array<[string, NonNullable<Exchange['sent']>[number]]>; now: string[]; isOther: boolean } => {
-    const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.again)
+  const waitingNow = ({ asked, stands, before, unnamed }: Answering): { waiting: Array<[string, NonNullable<Exchange['sent']>[number]]>; now: string[]; isOther: boolean } => {
+    const waiting = [...talk.underWay].filter(([, one]) => one.asks), isOther = Boolean(stands.offer || stands.crowd || stands.which || stands.whom || stands.again || unnamed)
     const now = waiting.filter(([id, { agent }]) => talk.past.at(-1)?.sent?.some((one) => one.id === id) || [true, false].some((isBrought) => before.includes(waitsSaid([talk.nameOf(agent)], talk.tongue, isBrought))))
     return { waiting, now: !isOther && now.some(([, one]) => asked === undefined || asked.agent === one.agent) ? now.map(([id]) => id) : [], isOther }
   }

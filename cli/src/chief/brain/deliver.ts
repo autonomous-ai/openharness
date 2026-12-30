@@ -26,7 +26,7 @@ import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
 import { bareOption, isUntold, offersToAsk, questionsIn, takesYes } from './speech.js'
-import { saysWhom, whomAsked } from './plain.js'
+import { leavesWhom, whomAsked } from './plain.js'
 import { untraced } from './steps.js'
 import { isAskedAnew, onItsScreen } from './still.js'
 import { wantsTime } from './time.js'
@@ -256,6 +256,8 @@ export const isBareYes = (words: string): boolean => (isYes(words) && isYesOrNo(
 /** They were asked that a moment ago, and said neither yes nor no. */
 const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
+/** One of them is left out. */
+const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng|chưa)(?= |$)/u
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
@@ -461,10 +463,20 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** When they heard it: a yes to what was read back is to the question it was read back of, as they had heard that. */
   const heardAtOf = (turn: Turn, d: Decision): number | undefined => (turn.second?.key.startsWith(`${d.id}|`) ? turn.second.at : undefined) ?? (turn.table === d.id ? turn.tableAt : turn.putAt?.(d.id))
-  /** Every agent that waits on it, and that they heard of. */
+  /** Whom of the agents that ask it together their words name: "Dollars for Docs." is no answer for Site. Undefined: nobody of them alone. A name
+   *  that is in the question or its options is a part of the answer. */
+  const namesOf = (turn: Turn, d: Decision): string[] | undefined => {
+    if (!d.also?.length || isIdea(d)) return undefined
+    if (turn.second?.key.startsWith(`${d.id}|`)) return turn.second.agents
+    const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = [d, ...d.also].map(({ agent }) => agent)
+    const named = [...new Set(mentioned(reader.agents(), turn.whole ?? turn.heard).filter((one) => one.score >= NAMED && ids.includes(one.agent.id) && !` ${its} `.includes(` ${plain(one.heard)} `)).map(({ agent }) => agent.id))]
+    return named.length ? named : undefined
+  }
+  /** Every agent that waits on it, that they heard of, and that their answer is for. */
   const sidesOf = (turn: Turn, d: Decision): Array<Pick<Decision, 'agent' | 'message' | 'saw'>> => {
     const heardAt = heardAtOf(turn, d), heardOf = (side: { since?: string }): boolean => turn.table !== d.id || heardAt === undefined || side.since === undefined || Date.parse(side.since) <= heardAt
-    return [d, ...d.also?.filter(heardOf) ?? []]
+    const named = namesOf(turn, d)
+    return [d, ...d.also?.filter(heardOf) ?? []].filter(({ agent }) => named === undefined || named.includes(agent))
   }
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
    *  what they said that made it. */
@@ -473,6 +485,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!same && !isOver && !isAsked(turn, { agents: [d.agent], words: turn.isOffered && turn.earlier ? turn.earlier : first, decision: d.id }, d, picked)) return no(NOT_ASKED)
     // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
     const asked = turn.table === d.id, heardAt = heardAtOf(turn, d), sides = sidesOf(turn, d), its = sides.map(({ agent }) => agent)
+    // "Dollars, but not for Docs.", "Dollars for Docs, euros for Site.": which of it is whose is not for code to tell.
+    if (!same && !isOver && !turn.second && namesOf(turn, d) && (LIMIT_TO.test(plain(turn.heard)) || d.options.filter((option, at) => at !== picked && content(option).some((word) => content(turn.heard).includes(word) && !content(d.options[picked ?? -1] ?? '').includes(word))).length > (picked === null ? 1 : 0))) return no(`${d.id} is asked by more than one agent, and "${turn.heard}" does not say one answer for one of them. Nothing was sent. Ask which answer is for whom.`)
     // Nothing goes on trust: from now on it is the question that they are asked again.
     if (!isIdea(d) && decisions.marked(d.id)) {
       if (isOver) return no(`${d.id} is from before, and does not say which question of its agent's it is. Nothing was sent.`)
@@ -738,7 +752,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!said.turn.isOffered && saysThere(heard)) return no(`"${heard}" only says that they hear you, and is no order. Nothing was sent.`)
       if (said.turn.mayBeCall) return no('That may have been a call beside the Pro. Nothing was sent. If it was said to you, say back in one short question, in their language, what they want; else say nothing.')
       const among = earlier !== undefined && !said.turn.isOffered && !input.isSure ? whomAsked(reader.agents(), earlier, questionsIn(before), said.turn.whole ?? heard) : undefined
-      if (said.turn.unnamed || (among && !saysWhom(reader.agents(), said.turn.whole ?? heard, among))) return no(`"${heard}" does not plainly say which agent that order is for. Nothing was sent. Ask which one, with the names.`)
+      if (said.turn.unnamed || (among && leavesWhom(reader.agents(), among, questionsIn(before), said.turn.whole ?? heard))) return no(`"${heard}" does not plainly say which agent that order is for. Nothing was sent. Ask which one, with the names.`)
       const names = handles(reader.agents())
       const nameOf = (agent: ChiefAgent): string => names.get(agent.id) ?? 'that agent'
       const to: ChiefAgent[] = []

@@ -238,6 +238,11 @@ describe('bringing it', () => {
       const shown = told.map((m) => (m.n === 1 ? { ...m, text: `Get the demo ready, like this ${what}` } : m))
       expect([what, await it_(two(shown, shown))]).toEqual([what, false])
     }
+    // "OK." and "Go on." say nothing by themselves: what "there" is of was said before them.
+    for (const last of ['OK.', 'Go on.', 'Yes.', 'continue', 'Good, do that.']) {
+      const [here, there] = ['The menu goes left.', 'The menu goes right.'].map((text) => [said(1, 'person', text), said(2, 'agent', 'Noted.'), said(3, 'person', last), said(4, 'agent', all)])
+      expect([last, await it_(two(here!, there!)), await it_(two(here!, here!))]).toEqual([last, false, true])
+    }
     // Nor where the last word of the person's is not to be found.
     expect(await it_(two(told.slice(2), told.slice(2)))).toBe(false)
   })

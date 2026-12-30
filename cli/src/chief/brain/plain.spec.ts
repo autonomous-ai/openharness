@@ -324,6 +324,9 @@ describe('which agent an order is for, asked back about', () => {
   ])('"%s" "%s" "%s" is no answer to that', (order, asks, words) => { expect(whomAsked(agents, order, asks, words)).toBeUndefined() })
   it.each([
     ['Tell Shop to wait.', 'Do you mean Docs or Site?', "Docs can't.", ['Docs', 'Site']], ['Tell Docs or Site to wait.', 'Docs or Site?', 'Yes.', ['Docs', 'Site']], ['Tell them the docs are out.', 'Which one should know?', "Site can't.", []], ['Bảo tụi nó sửa Docs.', 'Con nào?', 'Site được đó.', []], ['Tell it to stop.', 'Do you mean Docs?', "Docs can't.", ['Docs']],
+    // "The docs" there is what the order is about, and who has "Should Site and Docs wait?" to answer says no to one of them.
+    ['Get the docs updated.', 'Which one should do that?', "Site can't.", []], ['Make the docs shorter.', 'Which one should do that?', "Site can't.", []], ['Have the shop closed.', 'Who should do it?', "Docs can't.", []],
+    ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', "Docs can't.", ['Site', 'Docs']], ['Tell Site and Docs to publish it.', 'Should I ask Site and Docs to publish it?', 'Docs is busy.', ['Site', 'Docs']],
   ])('"%s" "%s" "%s" is one', (order, asks, words, among) => { expect(whomAsked(agents, order, asks, words)).toEqual(among) })
   it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
     expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)

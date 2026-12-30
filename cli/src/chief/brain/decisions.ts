@@ -126,7 +126,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
   const source = (text: string) => told(text).slice(0, WORDS_CHARS)
   return {
     ...d,
-    question: told(d.question), ...(d.order !== undefined && { order: told(d.order) }), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }), ...(d.comes !== undefined && { comes: { ...d.comes, said: told(d.comes.said) } }),
+    question: told(d.question), ...(d.alone !== undefined && { alone: told(d.alone) }), ...(d.order !== undefined && { order: told(d.order) }), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }), ...(d.comes !== undefined && { comes: { ...d.comes, said: told(d.comes.said) } }),
     ...(d.warning && { warning: {
       against: source(d.warning.against), ...(d.warning.did && { did: source(d.warning.did) }),
       ...(d.warning.plan && { plan: source(d.warning.plan) }),
@@ -306,10 +306,11 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   /** [before]: one that was open before, asked again of those that still wait. What it does not know of its question is not taken from where
    *  its agent is now, and the question on that agent's screen is its own only if it is that very one. */
   const add = (decision: NewDecision, why?: string, before?: Pick<Decision, 'agent' | 'screen' | 'shows'>): Decision => {
-    const agent = reader.agent(decision.agent), known = before?.agent === decision.agent ? before : undefined
+    const agent = reader.agent(decision.agent)
     const question = agent?.state === 'asking' && agent.question && !isIdea(decision) && !agent.question.isLeave === !decision.isAtKeyboard ? agent.question : undefined
     const shows = question && wordsOf(question)
-    const isIts = question !== undefined && (decision.isAtKeyboard || decision.isShown || agent!.last <= decision.message || known?.shows === shows)
+    // One asked again is what is on the screen only where that shows its very words: "Clear the cache?" had been taken for it, and a yes to that closed it.
+    const isIts = question !== undefined && (decision.isAtKeyboard || (before ? before.shows === shows : decision.isShown || agent!.last <= decision.message))
     const conversationOf = (id: string): string | undefined => before ? '' : reader.agent(id)?.conversation
     const d = save({
       id: `d${++last}-${book.me.slice(0, 3)}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
@@ -353,19 +354,19 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
 
   /** Some of [d]'s agents have their answer. [others] still wait for theirs, on the same question. [said]: which option they had
    *  just chosen: they are asked in one breath whether it goes for this one too. */
-  const waitOn = (d: Decision, others: Side[], why: string, said?: Pick<Decision, 'call' | 'words'>): Decision | undefined => {
+  const waitOn = (d: Decision, others: Side[], why: string, said?: Pick<Decision, 'call' | 'words'>): Decision[] => {
     const [next, ...also] = others
-    if (!next) return undefined
+    if (!next) return []
     const alone = d.alone ?? d.spoken
     const all = also.length && typeof said?.call !== 'number' ? askedOfAll(others.map((side) => handles(reader.agents()).get(side.agent) ?? 'one agent'), alone) : undefined
-    if (also.length && !all) return others.map((side) => waitOn(d, [side], why, said))[0]
+    if (also.length && !all) return others.flatMap((side) => waitOn(d, [side], why, said))
     const names = handles(reader.agents()), [name, other] = [next.agent, d.agent].map((id) => names.get(id) ?? 'one agent')
     const isKnown = typeof said?.call === 'number' && d.options[said.call] !== undefined && name !== other
-    return add({
+    return [add({
       kind: d.kind, ...(d.order !== undefined && { order: d.order }), agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
       facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, alone) : all ?? alone, ...(all && { alone }),
       tone: d.tone, topic: d.topic, isPlan: d.isPlan, due: d.due, because: d.because, about: d.about, brought: d.brought, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
-    }, why, d)
+    }, why, d)]
   }
 
   const settled: Decisions['settled'] = (id, agent, how, more = {}, why) => {
@@ -562,14 +563,14 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       // Sent to it, and not taken: "again" sends the very same.
       const tried = sent.filter((one) => left.some((side) => side.agent === one.agent))
       const waits = waitOn(d, left, 'the other agent that asked the same has its answer; this one does not', tried.length ? undefined : answer)
-      if (waits && tried.length) save({ ...waits, ...answer, sent: tried })
+      if (tried.length) for (const one of waits) save({ ...one, ...answer, sent: tried.filter(({ agent }) => sides(one).some((side) => side.agent === agent)) })
       tell()
       return made
     },
     lost(id, agent) {
       const d = decisions.get(id), side = d && sides(d).find((one) => one.agent === agent)
       if (!d || d.how !== 'said' || !side || d.words === undefined) return undefined
-      const waits = waitOn(d, [side], 'the answer to it never reached its agent')
+      const [waits] = waitOn(d, [side], 'the answer to it never reached its agent')
       const again = waits && save({ ...waits, call: d.call ?? null, words: d.words, ...(d.reason && { reason: d.reason }), sent: [{ agent, ok: false }] })
       tell()
       return again
