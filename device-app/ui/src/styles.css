@@ -211,6 +211,12 @@ body {
   overflow-y: auto;
 }
 
+/* Taller than the window, its parts keep their height and the screen scrolls: shrunk, the intro's lines overlapped or
+   went (seen in the gallery, 2026-12-30). */
+.screen.chief > * {
+  flex-shrink: 0;
+}
+
 /* The form only groups each task's radios: it adds no box of its own. */
 .tasks {
   display: contents;
