@@ -71,6 +71,22 @@ describe('where others are about', () => {
     await ask('The poster is ready. Print it?'); await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
   })
+  it.each(['Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yes, Shop, print it.', 'Yes, Shop can print it.', 'Yeah, print it now, Shop.'])('"%s" is the yes, and no message', async (yes) => {
+    await ask('The poster is ready. Print it?'); await say(yes)
+    expect(sent()).toEqual(['Print it now'])
+  })
+  it.each(['Đúng rồi gửi cho shop đi', 'Ừ, để Shop làm đi em.', 'Ừ, Shop in đi.'])('"%s" is one too', async (yes) => {
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI); await say(yes)
+    expect(sent()).toEqual(['In luôn'])
+  })
+  it('it answers what was read back as well: their own words go', async () => {
+    await say('Tell Shop to delete the May photos.'); await say('Yep, that one is for Shop.')
+    expect(sent()).toEqual([expect.stringMatching(/delete the May photos/i)])
+  })
+  it('an order with a yes before it stays an order', async () => {
+    await ask('The poster is ready. Print it?'); await say('Yes, and tell Docs to wait for Mina.')
+    expect(sent().filter((one) => one !== 'Print it now')).toEqual([expect.stringMatching(/wait for Mina/i)])
+  })
   it('the question says whose it is', async () => {
     await ask('The poster is ready. Print it?')
     expect(devices.clips.at(-1)!.text).toBe('Shop asks: Print it?')
@@ -176,6 +192,10 @@ describe('a private one', () => {
   })
   describe('where others are about', () => {
     beforeEach(people)
+    it('the words Chief asked for read it with the name anywhere in them', async () => {
+      await ask(OUT, SECRET)
+      expect([await say('Ờ, Shop, đọc đi em.'), sent()]).toEqual([expect.stringContaining(OUT), []])
+    })
     it.each(['Yes, Shop.', 'Yes, Shop, read it.', 'Shop, read it to me.', 'Read it aloud, Shop.'])('"%s" reads it out at once, and answers nothing', async (yes) => {
       await ask(OUT, SECRET)
       expect([await say(yes), sent()]).toEqual([expect.stringContaining(OUT), []])

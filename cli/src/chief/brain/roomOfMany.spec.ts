@@ -197,7 +197,7 @@ describe('people beside the Pro', () => {
     expect(await say(words)).toBe('')
     expect(devices.sends).toEqual([])
   })
-  it.each([['Yes, print it now, please.', 1], ['Yes, Chief, print it now.', 1], ['Yes, Site, print it now.', 0], ['Print it now, please, thanks.', 1]])('“%s” calls nobody else: no judge is asked, alone in the room', async (words, sent) => {
+  it.each([['Yes, print it now, please.', 1], ['Yes, Chief, print it now.', 1], ['Yes, Site, print it now.', 1], ['Print it now, please, thanks.', 1]])('“%s” calls nobody else: no judge is asked, alone in the room', async (words, sent) => {
     await puts('poster'); overheard = []; odds = -5
     await say(words)
     expect(overheard).toEqual([])

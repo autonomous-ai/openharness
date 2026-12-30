@@ -1,5 +1,5 @@
 /** Which words are a yes with the agent's name, and which only have both in them. */
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { answerByName, isBareAnswer, nameCue, needsName, takeByName } from './byName.js'
 import { FakeReader } from './testing/fakes.js'
 import { isNo, isYes } from './heard.js'
@@ -41,4 +41,53 @@ it.each([[600, { heard: 'Yes.' }], [8_500, { heard: 'Yes.' }], [9_500, { heard: 
 })
 it('and behind a question with no cue in it, also where they come in early', () => {
   expect(takeByName('Yes, Shop.', 1_000, { ...cue(), hasCue: false }, reader.agents())).toEqual({ heard: 'Yes.' })
+})
+
+describe('the name need not stand right behind the yes', () => {
+  const [cau, nhan] = ['Cau', 'Nhãn'].map((name) => reader.add(name).id) as [string, string]
+  const OFFER = 'Should I ask Shop to print it?', OFFER_VI = 'Để hỏi Cau in luôn nhé?'
+  const taken = (heard: string, whom: string, text: string, isToRead = false): string | undefined => takeByName(heard, 3_000, { whom: [whom], text, over: 1_000, hasCue: false, ...(isToRead && { isToRead }) }, reader.agents())?.heard
+  it.each([
+    'Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yeah, go ahead with Shop.', 'Let Shop do it, yes.', "That's right, send it to Shop.", 'I agree, Shop may do that.', "Okay, that's fine for Shop.",
+    'Absolutely, please let Shop know.', 'Shop has my yes.', "Tell Shop it's a yes.", 'Yes. The Shop one.', 'Right, yes, give Shop the go-ahead.', 'You can tell Shop I said yes.', 'Yes to Shop, thanks.',
+  ])('"%s" is a yes, behind a question and behind an offer', (heard) => {
+    expect([taken(heard, shop, OFFER), taken(heard, shop, 'Shop asks: Print it?')]).toEqual(['Yes.', 'Yes.'])
+  })
+  it.each([
+    'Đúng rồi gửi cho cau đi', 'Ừ, cái đó cho Cau.', 'Được, để Cau làm đi.', 'Ok, nói với Cau đi em.', 'Cau làm luôn đi, được đó.', 'Vâng, bảo Cau làm vậy đi.', 'Duyệt cho Cau nhé.', 'Đồng ý với Cau.', 'Ờ đúng, việc của Cau đó.', 'Ừ thì Cau cứ làm đi.',
+    'Ờ, để Cau làm đi.', 'Phải rồi, nhắn cho Cau luôn nha.', 'Cau nhé, chốt.', 'Bảo Cau là được.',
+  ])('"%s" is one too', (heard) => {
+    expect([taken(heard, cau, OFFER_VI), taken(heard, cau, 'Cau hỏi: In luôn nhé?')]).toEqual(['Ừ.', 'Ừ.'])
+  })
+  it.each([['Send it to Shop.', shop, OFFER, 'Shop asks: Print it?', 'Yes.'], ['Please tell Shop.', shop, OFFER, 'Shop asks: Print it?', 'Yes.'], ['Gửi cho Cau đi.', cau, OFFER_VI, 'Cau hỏi: In luôn nhé?', 'Ừ.']])('"%s" is one where Chief offered just that', (heard, whom, offer, question, yes) => {
+    expect([taken(heard, whom, offer), taken(heard, whom, question)]).toEqual([yes, undefined])
+  })
+  it.each([
+    ['Yes, read me the one from Shop.', shop], ["Read Shop's, please.", shop], ['Shop, okay, let me hear it.', shop], ['Go on, read it out, Shop.', shop], ['Ờ, Nhãn, đọc đi em.', nhan], ['Đọc của Nhãn cho anh nghe đi.', nhan], ['Nhãn đọc lên đi em.', nhan], ['Ừ đọc cái của Nhãn đi.', nhan],
+  ])('"%s" reads a private one, and is no yes to another', (heard, whom) => {
+    expect(taken(heard, whom, 'This is private. Should I read it aloud?', true)).toMatch(/^(?:Yes|Ừ)\.$/)
+    expect(taken(heard, whom, 'Print it?')).toBeUndefined()
+  })
+  it.each([
+    'Yes, that one is for Docs.', 'Yes, and tell Shop to wait for Harbor.', 'Yes, tell Shop to wait.', 'Yeah, that one is for the shop on the corner.', 'Shop can go.', 'Yes, Shop can go home.', 'Yes, Shop, but not today.', "Yes, Shop, don't.", 'Yeah, I told Shop.',
+    'Yes, Shop did it.', 'Yeah, Shop has it.', 'Yes, send Shop the new list.', "Yes, that's all for the shop today.", 'Yeah, shop first.', 'Not Shop, no, yes.', 'Yes, tell Shop on Monday.', 'Is that one for Shop? Yes.', 'Yes, Shop later.', 'That one is for Shop.', 'Uh, Shop.', "Yes, I'll tell Shop.", 'Yes, let me ask Shop.', 'Yes, tell Shop to send it to me.', 'Yes, ask Shop what it costs.', 'Yes, Shop, send it.', 'Yes, she is at the shop.', 'Yes, Shop already.', 'Tell Shop to', 'Yes, tell Shop to', 'Yes, tell Shop thanks.', 'Can Shop do it', 'Is Shop okay', 'Yes, I want to shop.',
+  ])('"%s" is none', (heard) => {
+    expect([taken(heard, shop, OFFER), taken(heard, shop, 'Shop asks: Print it?')]).toEqual([undefined, undefined])
+  })
+  it.each([
+    'Ừ, gửi cho Cau lúc sáu giờ.', 'Đúng rồi, gửi cho Cau bản mới đi.', 'Ừ, Cau chưa làm.', 'Ừ, Cau không làm đâu.', 'Ừ, Cau làm rồi.', 'Đúng rồi, gửi cho Cau rồi.', 'Ừ, bảo Cau chờ Nhãn.', 'Ờ, Cau.', 'Ừ, để mai Cau làm.', 'Ừ, để anh nói với Cau.', 'Ừ, Cau có rồi.', 'Ừ, bảo Cau gửi đi.', 'Ừ, bảo Cau là', 'Bảo Cau cảm ơn nhé.', 'Cau làm được.', 'Đúng rồi, gửi cho Nhãn đi.',
+  ])('nor is "%s"', (heard) => {
+    expect([taken(heard, cau, OFFER_VI), taken(heard, cau, 'Cau hỏi: In luôn nhé?')]).toEqual([undefined, undefined])
+  })
+  it('what was asked, said again, is a yes with one before it, and else the order that it is', () => {
+    const does = 'Should I ask Shop to wait until tomorrow?', said = (heard: string): string | undefined => takeByName(heard, 3_000, { whom: [shop], text: does, does, over: 1_000, hasCue: false }, reader.agents())?.heard
+    expect(['Yes, tell Shop to wait until tomorrow.', 'Tell Shop to wait until tomorrow.', 'Yes, tell Shop to wait until Friday.', "Yes, tell Shop don't wait until tomorrow."].map(said)).toEqual(['Yes.', undefined, undefined, undefined])
+  })
+  it('a name that was heard a little wrong counts there too, and another word never as one', () => {
+    expect([taken('Yep, that one is for harbour.', harbor, 'Harbor asks: Print it?'), taken('Yep, that one is for the garden.', harbor, 'Harbor asks: Print it?')]).toEqual(['Yes.', undefined])
+  })
+  it('one called as an everyday word is goes by "agent One", and the word itself is none', () => {
+    const one = reader.add('One').id
+    expect([taken('Yes, that one is fine.', one, 'Print it?'), taken('Yep, that is for agent One.', one, 'Print it?')]).toEqual([undefined, 'Yes.'])
+  })
 })
