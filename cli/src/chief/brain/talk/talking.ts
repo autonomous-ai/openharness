@@ -62,6 +62,8 @@ export interface Answering extends Turn {
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
+  /** They asked for an idea, and there was none. */
+  wished?: true
   /** Nothing could be made of their words, and Chief only asks what they meant. */
   asksWhat?: true
   since: number

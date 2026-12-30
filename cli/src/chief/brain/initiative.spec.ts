@@ -14,14 +14,14 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** What the model does with its tools before it answers. */
 let meddles: (() => Promise<unknown>) | undefined, delivery: ReturnType<typeof openDelivery>
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>, when: number | undefined, wishes: number[]
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next() } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -53,6 +53,7 @@ beforeEach(async () => {
   agents = ['Timer', 'Docs', 'Shop', 'Mail'].map((name) => reader.add(name))
   mind = () => '<say>[calm] It is fine.</say>'
   next = async () => undefined
+  ;[when, wishes] = [undefined, []]
   meddles = undefined
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -366,6 +367,29 @@ describe('they ask for one', () => {
     expect(await say('Any ideas?')).toContain(SPOKEN)
     await say('Sure, go ahead.')
     expect(sent()).toHaveLength(1)
+  })
+  it.each([['Any ideas?', "Nothing good enough yet. I'll think again in 12 minutes, and come to you when I have one."], ['Có ý gì hay không?', 'Chưa có ý nào đủ hay. 12 phút nữa Chief nghĩ tiếp, có là báo ngay.']])('"%s", too soon after the last round: it says when it thinks again', async (words, answer) => {
+    when = Date.now() + 12 * MINUTE + 200
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say(words)).toBe(answer)
+  })
+  it.each(['Any ideas?', 'Any other ideas?'])('"%s", with Chief\'s own before them and no other: they hear that it comes with one, and that is kept', async (words) => {
+    const d = idea(); await put(d)
+    next = async () => d
+    expect(await say(words)).toContain("I'll come to you when I have one.")
+    expect(wishes).toHaveLength(1)
+  })
+  it('is kept with the talk where there was none, and so the computer that thinks hears of it from any other', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    await say('How is it going?')
+    expect(wishes).toEqual([])
+    await say('Any ideas?')
+    expect(wishes).toHaveLength(1)
+    // What another computer reads in the book is that very line.
+    const at = wishes[0]!
+    await talk.close(); wishes = []
+    await start()
+    expect(wishes).toEqual([at])
   })
   it('with an agent\'s question before them it is what Chief thinks of that', async () => {
     idea(); const other = asks('Docs', 'Page order', 'Topics on the page?')

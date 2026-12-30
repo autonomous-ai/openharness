@@ -9,12 +9,17 @@ import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
 import { hasNoTime } from './opening.js'
 import { backSaid, questionsIn } from './speech.js'
+import { whenSaid } from './when.js'
 import { holdsBack, led } from './words.js'
 
 /** What thinks them up. */
 export interface Ideas {
   /** The next that was checked, opened now; undefined where there is none. */
   next(): Promise<Decision | undefined>
+  /** Where that gave none, and it does not think at once: when it does (ms). */
+  when?(): number | undefined
+  /** They asked for one at [at] (ms) and had none, at this computer or another: whichever thinks comes with one. */
+  wish?(at: number): void
 }
 
 const whole = (some: string[], isYes = false): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', ...(isYes ? ['yes' as const] : [])])}(?:${some.join('|')})(?: (?:chief|then|now|today|please|thanks|thank you|really|nhé|nha|ạ|em|đi|vậy|hả|không|mà|đó))*$`, 'u')
@@ -137,6 +142,11 @@ export const IDEA_SAID = {
   /** Who has it, or who asked for it. */
   nobodys: { en: "[calm] Nobody has it yet: it's my own idea.", vi: '[calm] Chưa ai làm việc đó: đây là ý của Chief.' },
 } as const satisfies Record<string, Record<Tongue, string>>
+/** The same where it has only just thought: [at], when it thinks again. */
+export const ideaLater = (at: number, now: number, tongue: Tongue): string => {
+  const when = whenSaid(at, now, tongue)
+  return tongue === 'vi' ? `[calm] Chưa có ý nào đủ hay. ${when.charAt(0).toUpperCase()}${when.slice(1)} Chief nghĩ tiếp, có là báo ngay.` : `[calm] Nothing good enough yet. I'll think again ${when}, and come to you when I have one.`
+}
 /** To what is no clear yes and no clear no: "Do it, yes?" where it began as one, and else the idea's own question once more. */
 export function ideaBack(d: Pick<Decision, 'spoken' | 'options' | 'yes' | 'no'>, words: string, tongue: Tongue): { text: string; option?: number } {
   const [first = ''] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), option = isYes(first) || takesIt(first) || likesIdea(first) ? d.yes ?? 0 : isNo(first) ? d.no ?? 1 : undefined

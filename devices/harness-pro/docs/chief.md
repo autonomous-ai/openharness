@@ -447,10 +447,12 @@ Chief to devices:
   or that its agent would be asked for more than the person hears, and it is dropped. What was dropped is told to the next round, and does not come again.
   The best is opened as a decision of kind `idea`, with the `order` that its agent gets on a yes. One waits at a time, behind all that an
   agent waits for, and never urgent. The next comes two hours later at the earliest, after each no in a row after twice as long, up to
-  a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is. While it waits, or is ready, it is
+  a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is: at once, or as soon as a quarter of
+  an hour has gone by since the last round, half an hour where that had no answer. While it waits, or is ready, it is
   held against what was written since each half hour, and closed once somebody took it up. After a day it is over.
   A round is paid for: its time is kept before it begins, and what it wrote down before any of that is held. So one that a restart cuts
-  off is not begun again before the next is due, and what it had written down is held half an hour after it began.
+  off is not begun again before the next is due, or where they had asked for it a quarter of an hour after it began, and what it had written
+  down is held before that.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
   it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
@@ -615,8 +617,10 @@ Chief to devices:
   - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits
     Chief asks for a minute for it, once, and once more as they come back where nobody had answered. In a talk it comes when nothing else
     waits, one in a talk: "And I had an idea. …" After that it lies in DECISIONS.
-  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." With an agent's question
-    before them, "what would you suggest?" is of that.
+  - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." Where the last
+    round is too short a while ago it says when: "I'll think again in 12 minutes, and come to you when I have one." That they asked is kept with
+    the talk (`wished`), so the Chief that thinks begins with it wherever they said it, and so does one that comes to think only after that,
+    for two hours. With an agent's question before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
 - **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
@@ -718,7 +722,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
-| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
+| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
@@ -757,7 +761,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | What | How two copies join |
 |---|---|
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
-| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). |
+| `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
 | `page.md` | The newest. A Chief that thinks keeps its own. |

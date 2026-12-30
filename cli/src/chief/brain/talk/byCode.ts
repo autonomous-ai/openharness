@@ -12,7 +12,7 @@ import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project, troubles } from '../going.js'
 import { afterYes, answersIt, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
+import { asksForIdea, asksWhose, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, wantsIdea } from '../initiative.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
@@ -361,7 +361,11 @@ export function openByCode(talk: Talking): ByCode {
       return did('they ask for an idea: the one that is open, or the next that Chief has thought up and checked', async () => {
         const one = others[0] ?? await talk.ideas?.next().catch(() => undefined)
         if (turn.signal.aborted) return
-        if (!one || one.id === asked?.id) return await talk.finish(turn, IDEA_SAID.none[talk.tongue], asked ? { asks: asked.id } : {})
+        if (!one || one.id === asked?.id) {
+          const at = one ? undefined : talk.ideas?.when?.()
+          turn.wished = true
+          return await talk.finish(turn, at === undefined ? IDEA_SAID.none[talk.tongue] : ideaLater(at, talk.now(), talk.tongue), asked ? { asks: asked.id } : {})
+        }
         turn.spoken = true
         await talk.bring([one], IDEA_SAID.none[talk.tongue], { answers: turn.id, from: turn.step })
       })

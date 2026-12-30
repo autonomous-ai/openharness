@@ -144,21 +144,36 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     await world.reconnect()
     await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
     await sleep(2_000)
-    // That round was paid for: asked at once again, nothing thinks anew.
+    // That round was paid for: asked at once again, nothing thinks anew, and they hear when it does.
     const from = ideas.length
-    await asks()
+    expect(await asks()).toMatch(/^Nothing good enough yet\. I'll think again in 1[1-5] minutes, and come to you when I have one\.$/)
     world.pro.hangUp()
     await sleep(5_000)
     expect(ideas.length).toBe(from)
+    // Its clock is moved on, not its timers: it would think by itself only once that quarter of an hour has truly gone by.
     world.later(16 * 60_000)
     await sleep(4_000)
     await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
-    await asks()
+    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
     world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     await sleep(5_000)
     expect(world.decisions().filter((d) => d.kind === 'idea')).toHaveLength(1)
   })
+
+  story('two Pros: they ask at the computer that does not think, and the one that thinks does, at once', async ({ world, ideas, asks }) => {
+    const { pro, desk } = world, second = world.second!, other = await world.anotherPro()
+    await world.plug({ desk: second, pro: other })
+    await until('the second to think', () => second.daemon.log().includes('the Chief of this computer thinks') || null, 60_000, 100)
+    await sleep(3_000)
+    expect(ideas).toEqual([])
+    expect(await asks()).toBe("Nothing good enough yet. Let me think, I'll come to you when I have one.")
+    pro.hangUp()
+    await until('one to be there', () => world.decisions(second).find((d) => d.kind === 'idea') ?? null, 90_000, 100)
+    await until('the first to know of it', () => world.decisions(desk).find((d) => d.kind === 'idea') ?? null, 20_000, 100)
+    expect(world.files(desk).filter(({ path }) => path.endsWith('/ideas.json')), 'a round at the first').toEqual([])
+    expect(other.broken).toEqual([])
+  }, true)
 
   // One Chief of theirs thinks, the one whose Pro came last, and the third mind goes with it.
   story('the Pro goes to another computer of theirs in the middle of a round: that ends there, and the idea comes at the other, once, for an agent on the first', async ({ world, shop, ideas, asks, model }) => {
