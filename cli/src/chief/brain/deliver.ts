@@ -9,9 +9,9 @@ import { givesTo, ideaText, saysOfIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within } from './heard.js'
+import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
-import { asSaid } from './lead.js'
+import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -257,9 +257,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     || (isYesOrNo(turn.heard) && (turn.put?.option !== undefined || plain(turn.before).includes(plain(questionsIn(d.spoken) || d.spoken))))))
   /** An idea of Chief's own: a yes sends the job, whatever more they said with it. A no is told to nobody, and closes it. What is neither goes nowhere. */
   const ideaGoes = async (turn: Turn, d: Decision, picked: number | null, { said, words, why, same, isOver, to }: { said: string; words: string; why?: string; same?: Again[]; isOver?: true; to?: string }): Promise<Delivered> => {
-    const [yes, none] = [d.yes ?? 0, d.no ?? 1], says = saysOfIdea(said), first = /^[^,.;!?…–]+/u.exec(said)?.[0] ?? ''
-    // "Yes, but only for the shop" is a yes, with all they said. "Not today" is neither.
-    const call = isOver ? none : to !== undefined ? yes : picked === none && says !== 'later' ? none : says === 'no' ? none : says === 'yes' || (says === undefined && (picked === yes || isYes(first))) ? yes : undefined, reason = why ? theirWords(turn.heard, why) : undefined
+    const [yes, none] = [d.yes ?? 0, d.no ?? 1], says = saysOfIdea(bareWords(said))
+    // Only their own clear yes sends it, whatever the model makes of the rest: "yes, mum" and "yes, but nobody needs that" are asked back. "Right." to
+    // "Do it, yes?" is one too.
+    const isToBack = turn.put?.option === yes && turn.put.how !== 'view' && picked === yes && says === undefined && !isQuestion(said) && said.split(' ').length <= 3
+    const call = isOver ? none : to !== undefined || says === 'yes' || isToBack ? yes : says === 'no' || (picked === none && says === undefined) ? none : undefined, reason = why ? theirWords(turn.heard, why) : undefined
     if (call === undefined) {
       turn.onUnclear?.(d)
       return no(`"${said}" is neither a yes nor a no to ${d.id}, which is your own idea. Nothing was sent. ${says === 'later' ? 'They want it another time: put it off.' : 'Answer what they said, or ask whether you shall have it done.'}`)
@@ -270,7 +272,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       turn.onSent?.(words)
       return { ok: true, sent: [] }
     }
-    const all = to !== undefined && givesTo(said, reader.agents())?.isAll ? '' : said, whom = to ?? same?.[0]?.agent ?? d.agent
+    const all = to !== undefined && givesTo(said, reader.agents())?.isAll ? '' : said, whom = to ?? turn.put?.to ?? same?.[0]?.agent ?? d.agent
     const sent = await send(turn, whom, same?.find((one) => one.agent === whom)?.text ?? ideaText(d, all), { decision: d.id, name: true })
     const { name: _, text: __, decision: ___, id: ____, ...kept } = sent
     decisions.called(d.id, { call, words: said, ...(reason && { reason }), sent: [kept] })
@@ -446,7 +448,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
         const other = saysWhen(words) ? undefined : misheard(d.options, words)
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
-        const reads = saysWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
+        const reads = saysWhen(words) || yesAndWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
         if (other !== undefined || reads === undefined || (reads === 'maybe' && input.clear === false)) {
           // What the model took it for, or what it sounds like: never one that only code thinks of.
           const option = picked ?? other

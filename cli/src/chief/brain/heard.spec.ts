@@ -113,7 +113,7 @@ it('a question is one with its mark or without', () => all(isQuestion, ["what's 
   ['open it', 'do it', 'do the second one', 'yes', 'không', 'keep it closed', 'chưa', 'mở đi', 'vẫn chưa', 'sao cũng được', 'ai cũng được', 'cái nào cũng được', 'không có gì', 'không sao đâu', 'tôi nghĩ là không', 'khi nào xong thì báo tôi',
   // What they say, put off, leave to somebody or want on a condition has the same words in it.
   'mở đi chứ sao', 'mở luôn chứ còn gì nữa', 'mở luôn đi chứ gì nữa', 'được chứ sao không', 'để hôm nào đó', 'hôm nào đó đi', 'để lúc nào khác', 'khi nào xong hãy mở', 'khi nào có người thì mở', 'bao giờ xong thì gửi', 'Mia quyết thế nào thì vậy', 'tuỳ Mia thế nào', 'sao thì sao', 'sao cũng ok',
-  'tôi chưa', 'anh chưa', 'giờ thì chưa', 'hình như không', 'có gì đâu', 'có sao đâu']))
+  'tôi chưa', 'anh chưa', 'giờ thì chưa', 'hình như không', 'có gì đâu', 'có sao đâu', 'khỏi cần đâu', 'thôi khỏi đâu', 'không cần đâu em', 'có cần gì đâu', 'cần gì đâu', 'đừng làm đâu nhé']))
 it('and one with such words in it stays one', () => all(isQuestion, ['khi nào xong', 'bao giờ thì xong', 'Docs chưa', 'gửi chưa', 'tối nay được không', 'cái gì đó?', 'Mia quyết thế nào', 'sao vậy', 'có sao không', 'mở lúc nào', 'chắc chưa', 'vậy thì làm gì'], ['mở lúc chín giờ']))
 
 describe('what they ask for', () => {

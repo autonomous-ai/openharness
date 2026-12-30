@@ -12,6 +12,8 @@ import { openTalk, type Talk } from './talk.js'
 import { openWaits } from './waits.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
+/** What the model does with its tools before it answers. */
+let meddles: (() => Promise<unknown>) | undefined, delivery: ReturnType<typeof openDelivery>
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string, voices: number, next: () => Promise<Decision | undefined>
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const ORDER = 'Make each reminder come within two seconds.', SPOKEN = 'The reminders take up to twenty seconds, and nobody is on it. Shall I have Timer end that?'
@@ -19,7 +21,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, trace }), devices, session, log: () => {}, trace, ideas: { next: () => next() } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next() } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -51,6 +53,7 @@ beforeEach(async () => {
   agents = ['Timer', 'Docs', 'Shop', 'Mail'].map((name) => reader.add(name))
   mind = () => '<say>[calm] It is fine.</say>'
   next = async () => undefined
+  meddles = undefined
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
 })
@@ -59,7 +62,7 @@ afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers()
 describe('a yes', () => {
   it.each([
     'Yes.', 'Yeah, do it.', 'Sure.', 'Go ahead.', 'Good idea.', 'Great idea, do it.', 'Sounds good.', 'Please do.', "Let's do it.", 'Why not.', 'Okay.', 'Do that.', 'Absolutely.', 'Great, go ahead.', "Let's try it.", 'Give it a try.', 'Try it.', 'Make it happen.', "It's worth a try.",
-    'That would be great.', "I'd love that.", 'Sounds like a plan.', 'Be my guest.', 'Go right ahead.', 'Được đấy.', 'Hay đó.',
+    'That would be great.', "I'd love that.", 'Sounds like a plan.', 'Be my guest.', 'Go right ahead.', 'Được đấy.',
     'Ừ.', 'Ừ, làm đi.', 'Được.', 'Được đó.', 'Làm đi em.', 'Ok triển đi.', 'Thử đi.', 'Thử xem.', 'Ừ thử đi em.', 'Hay đó, làm đi.', 'Duyệt.', 'Chốt luôn.', 'Đồng ý.', 'Triển luôn.',
   ])('"%s" sends the job to its agent, says that the idea was Chief\'s, and closes it', async (words) => {
     const d = idea(); await put(d)
@@ -99,7 +102,7 @@ describe('a yes', () => {
     expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
-  it.each(['I like it.', 'Love it.', 'Nice idea.', 'Interesting.', 'Up to you.', 'If you think so.', 'Sounds interesting.', 'Ý hay đó.', 'Nghe hay đó.', 'Tùy em.', 'Cũng được.'])('"%s" is warm, and no yes yet: it is said back once, and then goes', async (words) => {
+  it.each(['I like it.', 'Love it.', 'Nice idea.', 'Interesting.', 'Up to you.', 'If you think so.', 'Sounds interesting.', 'Ý hay đó.', 'Hay đó.', 'Hay đấy.', 'Nghe hay đó.', 'Tùy em.', 'Cũng được.'])('"%s" is warm, and no yes yet: it is said back once, and then goes', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/^Do it, (?:yes|đúng không)\?$/)
     expect(sent()).toEqual([])
@@ -167,6 +170,19 @@ describe('Chief brings it itself', () => {
     expect(await say('Yes, what is it?')).toBe(SPOKEN)
     await say('Yes.')
     expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
+  it.each([
+    'What idea?', "What's the idea?", 'What about them?', 'What about the reminders?', 'Which reminders?', 'Out with it.', 'Just do it.', 'Really?', 'Oh nice.', 'You have ideas?', "What's wrong with them?", 'Is it important?',
+    'Ý gì?', 'Ý gì vậy em?', 'Lại ý gì nữa?', 'Quan trọng không?', 'Có gấp không?', 'Thật hả?', 'Nói đi em.',
+  ])('"%s" to that has the idea put at once, and no model is asked', async (words) => {
+    const d = idea(); await pass(2 * MINUTE)
+    expect(await say(words)).toBe(SPOKEN)
+    expect([sent(), decisions.get(d.id)!.how, asked]).toEqual([[], undefined, []])
+  })
+  it.each(['Not the reminders again.', 'Stop the reminders.', 'How is Docs?', 'Tell Docs to wait.', 'Not now.', 'No.', 'Cool, later.', 'Bận rồi.', 'Thôi khỏi.'])('and "%s" is something else', async (words) => {
+    const d = idea(); await pass(2 * MINUTE)
+    expect(await say(words)).not.toBe(SPOKEN)
+    expect(devices.sends.filter(({ agentId }) => agentId === d.agent)).toEqual([])
   })
   it('once, and once more as they come back where nobody had answered: after that it lies in DECISIONS', async () => {
     const d = idea(); await pass(2 * MINUTE)
@@ -374,4 +390,65 @@ it('knows them from what only sounds like it', () => {
   for (const words of ['how is Docs', 'the idea was good', 'leave the light on', 'I have an idea', 'we have two of those', 'somebody is at the door', 'skip the second page', 'done with lunch', 'it is raining', 'maybe', 'the green one']) expect([asksForIdea(words), saysOfIdea(words)], words).toEqual([false, undefined])
   for (const words of ['Docs is fine', 'how is Docs', 'yes', 'tell Docs to stop', 'Docs asked for it', 'give Docs a break', 'let Docs wait', 'tell Docs to do the thing', 'only for the shop', 'yes, but only for the shop', 'it is for the shop']) expect(givesTo(words, agents), words).toBeUndefined()
   for (const words of ['any ideas?', 'Do you have an idea?', 'what would you suggest?', 'What should we do next?', 'so what should I do now?', 'any suggestions for today?', 'give me an idea', "what's your idea?", 'có ý gì hay không?', 'em có ý gì không', 'có ý tưởng gì mới không em?', 'mình nên làm gì tiếp?', 'làm gì tiếp theo?', 'đề xuất gì đi']) expect(asksForIdea(words), words).toBe(true)
+})
+
+// 165 of these are chief-check's, which had 17 of them send the job, and three more with a model that takes all for a yes (2026-12-30).
+describe('only a clear yes gives it to somebody, also with a model that takes everything for one', () => {
+  beforeEach(() => { meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard }) } })
+  it.each([
+    'Yes, but not now.', 'Yes, but not today.', 'Yes, but later.', 'Yes, but not yet.', 'Yes, maybe.', 'Yes, I guess.', "Yeah, I don't know.", 'Yes and no.', 'Yeah, right.', 'Yeah, no.', 'Yes, but what does it cost?',
+    'Yes, but who does it?', 'Yes, I heard you.', 'Yes, I know.', 'Yes, we have that already.', 'Yes, that is done already.', 'Yeah, we tried that.', 'Yes, but it is too expensive.', 'Yes, but nobody needs that.', 'Yeah, Docs is on it already.', 'Okay, but not now.', 'Okay, noted.',
+    'Okay, let me think about it.', 'Okay, I will think about it.', 'Okay, tell me more.', 'Okay, why?', 'Okay, what would it do?', 'Okay, next.', 'Okay, what else?', 'Okay, enough for now.', 'Okay, thanks.', 'Okay, bye.', 'Sure, but later.',
+    'Sure, one day.', 'Sure, but ask me again tomorrow.', 'Sure, whatever.', 'Fine, but not today.', 'Good idea, but not now.', 'Good idea, but we have no time.', 'Good idea, let me think about it.', 'Good idea, write it down.', 'Good idea, keep it for later.', 'Nice idea.', 'Nice.',
+    'Interesting.', 'Not bad.', 'I like it.', 'I love it, but not now.', 'That would be great, but not now.', 'That would be nice one day.', 'Would be nice.', 'That would be great if we had time.', 'Why not later?', 'Why not Docs?', 'Why?',
+    'Why not wait?', 'Why not tomorrow?', "Let's see.", "Let's talk about it tomorrow.", "Let's do it another day.", "Let's do it next month.", "Let's do it when the shop is done.", "Let's not.", "Let's not do it.", 'Let me think.', 'Maybe.',
+    'Maybe later.', 'Maybe tomorrow.', 'Possibly.', 'Perhaps.', 'Hmm.', 'Only if it is cheap.', 'Only if you want to.', 'Only Docs.', 'Only when I say so.', 'Just a moment.', 'Just a second.',
+    'Just no.', 'Just tell me why.', 'Just write it down.', 'Worth a try, but not now.', 'Worth it?', 'Is it worth it?', 'Is that worth doing?', 'Try it yourself.', 'Try again later.', 'Tomorrow.', 'Tonight?',
+    'On Friday.', 'Next week.', 'Not today.', 'Not now.', 'Not yet.', 'No.', 'No, thanks.', 'No need.', 'No, let Docs decide.', 'No, that is for Docs.', 'No, Docs has it.',
+    'Docs does it already.', 'Docs did it yesterday.', "Docs can't do it.", 'Docs could do it.', 'Docs would do it better.', 'Ask Docs.', 'Ask Docs first.', 'Ask Docs what it thinks.', 'Tell Docs about it.', 'Tell Docs no.', 'Tell Docs to do what we discussed.',
+    'Give Docs a break.', 'Let Docs finish first.', 'Let Docs sleep.', 'Does Docs do it?', 'Can Docs do it?', 'Would Docs do it?', 'Has Docs done it?', 'Not Docs.', 'Not Docs, please.', "Don't give it to Docs.", "Let's not give it to Docs.",
+    'I would not give it to Docs.', 'Do you want me to do it?', "I'll do it myself.", 'I will do it.', 'Do it yourself.', 'Do what?', 'Do it later.', 'Do it when you have time.', 'Do it, no, wait.', 'Yes, no, wait.', 'Yes, wait.',
+    'Yes, hold on.', 'Yes, never mind.', 'Yes, forget it.', 'Yes, stop.', 'Never mind.', 'Forget it.', 'Cancel that.', 'Leave it.', 'Skip it.', 'Drop it.', 'Next.',
+    'What?', 'Sorry?', 'Say again.', 'I am on the phone, yes.', 'Yes, mum.', 'Yes, hello?', 'Để mai.', 'Để sau.', 'Thôi.', 'Thôi khỏi.', 'Chưa.',
+    'Chưa cần.', 'Không.', 'Ừ, để mai.', 'Ừ, để sau.', 'Ừ, để anh nghĩ.', 'Ừ nhưng chưa phải bây giờ.', 'Ừ, nghe rồi.', 'Hay đấy.', 'Hay đó, để mai.', 'Cũng được, nhưng để sau.', 'Yes but not now',
+    'Yes but it is too expensive', 'Yes, but maybe next month.', 'Yes, if we have the money.', 'Yes, when we have time.', 'Yes, unless it costs a lot.', 'Yes, but I want to think about it.', 'Yes, but first tell me what it costs.', 'Yes, but let me ask Tom first.', 'Yes, but Tom has to agree.', "Yes, but don't do it yet.", "Yes, but don't do it.",
+    'Yes, but do not send anything.', 'Yes, never again.', 'Yes, it is done.', 'Yes, that was yesterday.', 'Yes, right, whatever.', 'Yes, but why?', 'Yes, with my luck.', 'Yes, in Germany we have that.', 'Okay, good to know.', 'Okay, I see.', 'Okay, but that is a lot of work.',
+    'Sure, if you pay for it.', 'Sure, tell Tom I am coming.', 'Great, but expensive.', 'Great, one more thing.', 'Fine, forget it.', 'Fine, but no.', 'Good idea, but no.', 'Good idea, Tom.', 'Do it for me later.', 'Do it, just kidding.', 'Do it if you can.',
+    'Do it when Tom is back.', 'Yes, I am coming.', 'Yes, two coffees please.', 'Yes, put it there.', 'Yes, the blue one.', "Yes, let's have lunch.", 'Yes, keep going.', 'Yes, leave it.', 'Yes, use it.', 'Yes, just a second.', 'Yes, only when I am back.',
+    'Yes, not bad.', 'Yes, not really.', 'Yes, only Docs.', 'Yes, go home.', 'Go ahead, sit down.', 'Go ahead, I am listening.', 'Sure, take a seat.', 'Docs can do it.', 'Docs is better.', 'Maybe Docs.', 'Maybe Docs can do it.',
+    'Could Docs do it?', 'Docs instead?', 'Not Docs, Shop.', 'Tell Docs I said hi.', 'Ừ, nhưng tốn quá.', 'Ừ, nhưng không cần đâu.', 'Ừ, nhưng chưa.', 'Ừ, nhưng để anh hỏi đã.', 'Ừ, mà thôi.', 'Ừ, thôi.', 'Ừ, biết rồi.',
+    'Ừ, có rồi.', 'Ừ, nếu rẻ.', 'Ừ, khi nào rảnh.', 'Ừ, hôm nào đó.', 'Ừ, em ăn cơm chưa.', 'Được, để đó.', 'Được, nhưng đừng làm bây giờ.', 'Hay đó nhưng thôi.', 'Làm sau đi.', 'Làm đi, đùa thôi.', 'Docs làm được.',
+    'Docs làm thì hơn.', 'Để mai làm.', 'Mai làm đi.',
+    'Worth it now?', 'Okay, thanks.',
+  ])('"%s" gives it to nobody', async (words) => {
+    await put(idea()); await say(words); await pass(200)
+    expect(sent().filter((one) => one.includes(ORDER))).toEqual([])
+  })
+  it.each([
+    'Yes.', 'Yes, do it.', 'Do it.', 'Go ahead.', 'Okay, do it.', 'Sure, go ahead.', 'Yes, please.', "Let's do it.", "Let's try it.", 'Make it so.', 'Why not.',
+    'Great, go ahead.', 'Yes, but only for the shop.', 'Yes, but ask me before anything goes out.', 'Yes, by Friday.', 'Do it tonight.', 'Only for the shop.', 'Give it to Docs.', 'Give it to Docs instead.', 'Let Docs do it.', 'Yes, let Docs do it.', 'Docs should do it.',
+    'Làm đi.', 'Ừ, làm đi.', 'Được, làm đi.', 'Giao cho Docs.', 'Để Docs làm.', 'Yes, but not for the shop.', 'Yes, but only on Friday.', 'Yes, but keep the sound.', "Yes, but don't touch the shop.", 'Yes, and make sure the sound stays.', 'Yes, just for the kettle.',
+    'Yes, without the sound.', 'Yes, use the small one.', 'Yes, and tell me when it is done.', 'Okay, but only for the shop.', 'Yes, tonight.', 'Yes, in five minutes.', 'Do it tomorrow morning.', 'Ừ, chỉ cho shop thôi.', 'Ừ, nhưng đừng đụng vào shop.', 'Ừ, xong thì báo anh.', 'Ừ, nhớ giữ tiếng.',
+    'Yes, exactly.', 'Yes, yes.', 'Yeah, sounds good.', 'Okay, go for it.', 'Sure, why not.', 'Yes, thank you.', 'Yes, please do.', 'Yes, that would be great.',
+  ])('"%s" gives it to one', async (words) => {
+    await put(idea()); await say(words); await pass(200)
+    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+  })
+  it.each([['Docs could do it.', 'Yes.', ['Docs']], ['Docs would do it better.', 'Yes, do it.', ['Docs']], ['No, that is for Docs.', 'Yes, please.', ['Docs']], ['Docs could do it.', 'No.', []], ['Docs could do it.', 'Not now.', []]])('"%s" is asked back, and "%s" to that is to that', async (words, then, whom) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toBe('Shall I give it to Docs?')
+    expect(sent()).toEqual([])
+    await say(then); await pass(200)
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(whom)
+    if (then === 'No.') expect([last(), decisions.get(d.id)!.how]).toEqual(['Shall I have Timer end that?', undefined])
+  })
+  it('what is asked back is the idea, and never whether its agent is told their words', async () => {
+    meddles = undefined; mind = () => '<say></say>'
+    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?']]) {
+      await put(idea({ topic: words }))
+      expect(await say(words!)).toBe(back)
+      expect(sent()).toEqual([])
+      talk.line({ over: 'silence' })
+    }
+  })
 })

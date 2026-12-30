@@ -29,6 +29,8 @@ const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?questi
 const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
 const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
 /** "Did you update the page?" is said to Chief, and may be of their work all the same. */
+/** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
+const OF_DONE = /(?:^| )(?:sent|send|told|tell|said|say|asked|ask|pass|passed|gone|went|go|get|got|reach|reached|know|knows|hear|heard|answer|answered|reply|replied|did|done|has|have|had|news|happened|happening|gửi|nhắn|nói|bảo|báo|hỏi|nhận|xong|chưa|biết|tới|rồi)(?= |$)/u
 const DID_YOU = /(?:^| )(?:did|have) (?:you|we)(?= |$)/u
 /** Something still waits for them. */
 const WAITING = /\b(?:still|all|patiently)? ?(?:waits?|waiting|pending)\b|(?:^|\s)(?:đang|còn|vẫn) (?:chờ|đợi)(?=[\s,.!?]|$)/iu
@@ -122,7 +124,7 @@ export function openByModel(talk: Talking): ByModel {
     // What an agent will do is only so once it was sent something. "Docs will add the overview" was said to "the docs one, use
     // topics", and nothing went. To who asks what comes next it may be news.
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
-    const sentBefore = isQuestion(heard) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
+    const sentBefore = isQuestion(heard) && (OF_DONE.test(plain(heard)) || asksStatus(heard) || asksPicture(heard) || mentioned(talk.reader.agents(), heard).length > 0) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
@@ -164,6 +166,8 @@ export function openByModel(talk: Talking): ByModel {
     const begins = (soFar: string, besideTool: boolean): void => {
       // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
       if (turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      // Who only asked something has no tool behind the answer: one that claims to have sent or done something is heard to its end first, and none of it is said.
+      if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore }).claimed)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
@@ -248,6 +252,18 @@ export function openByModel(talk: Talking): ByModel {
     if (early && !await early.isTheirs) return
     if (turn.isPlain) {
       turn.isPlain = false
+      // "Sent. Site opens it now." to "is it really ready?": there was no tool to send with, so nothing of that is so. It is asked once more, and what is so stays.
+      if (reply.claimed && !did()) {
+        if (turn.spoken || turn.words) reply = { ...reply, claimed: false, text: turn.words ?? '' }
+        else {
+          code.push('they only asked something, and it says that something was sent or done: nothing of that is said, and it is asked once more')
+          reply = await askPlain(`Nothing was sent or done: they only asked you something, and none of that was heard. Answer what they asked, from what you were told, in one short sentence, and say nothing of sending or doing. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
+          if (reply.claimed || !reply.text) {
+            code.push('it claims that again, or says nothing: they hear that there is no answer')
+            reply = { ...reply, claimed: false, isMarked: true, text: SAID.noAnswer[talk.tongue] }
+          }
+        }
+      }
       // Only where nothing it was given tells that does it look, and they hear at once that it does.
       if (!turn.spoken && !turn.words && isOfWork && saysUnseen(sentences(reply.text)[0] ?? '')) {
         code.push('nothing that it was given tells that: it looks further')

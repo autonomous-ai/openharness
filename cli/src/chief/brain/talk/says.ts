@@ -8,12 +8,12 @@ import type { Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
 import { shorter } from '../bring.js'
 import { isIdea, isOpen, unspeakable } from '../check.js'
-import { ideaLead } from '../initiative.js'
+import { ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
 import { plain, saysNot, shares, tongueOf } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { leftSaid, thoseSaid } from '../picking.js'
-import { handles, namedIn } from '../names.js'
+import { handles, mentioned, namedIn } from '../names.js'
 import { asksToLeave } from '../sound.js'
 import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
@@ -177,10 +177,23 @@ export function openSays(talk: Talking): Says {
   /** The same for an idea of Chief's own: that it is one, unless they were asked for a minute for just that. */
   const asIdea = (d: Decision, isAfter = talk.before !== undefined): string => (talk.recent()?.opens?.includes(d.id) ? words(d) : `${ideaLead(isAfter, talk.tongue)} ${words(d)}`)
 
+  /** The idea of Chief's own that [offer] would pass their words on for. An order of its own, that names whom it is for, is none of it. */
+  const ideaOf = (turn: Answering, offer: Stands['offer']): Decision | undefined => {
+    const d = offer && talk.decisions.get(offer.decision ?? turn.asked?.id ?? '')
+    return d && isIdea(d) && isOpen(d) && (offer.decision === d.id || offer.agent === d.agent) && !mentioned(talk.reader.agents(), offer.words).some((one) => one.agent.id === offer.agent) ? d : undefined
+  }
+
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, told: gone = [], isTold = false, ends, busy, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
+    const bare = ideaOf(turn, stands.offer)
+    if (bare) {
+      const { offer: _, ...rest } = stands, back = ideaBack(bare, turn.whole ?? turn.heard, talk.tongue)
+      turn.code.push("it is an idea of Chief's own, and no agent waits for their words: the idea itself is asked back")
+      said_ = back.text
+      stands = { ...rest, asks: bare.id, ...(back.option !== undefined && { put: { option: back.option, how: 'back' } }) }
+    }
     // "I'm passing that on." was said a moment ago: an "Okay" after it says nothing.
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const on = turn.clip, became = outcome(turn)
