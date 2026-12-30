@@ -309,8 +309,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     }
   }, 150_000)
 
-  it('another tile pressed in the middle of a sentence: each gets its own words, nobody the other\'s, and only the one they are with speaks', async () => {
+  it.each([['', false], [', where the press is told before the end of what they said', true]] as const)('another tile pressed in the middle of a sentence%s: each gets its own words, nobody the other\'s, and only the one they are with speaks', async (_, isSlow) => {
     failure()
+    pro.isSlow = isSlow
+    onTestFinished(() => { pro.isSlow = false })
     const [atHarbor, atDocs] = [live.given(harbor).length, live.given(docs).length]
     await live.heardAll(harbor, docs)
     await live.picksUp(harbor)
@@ -353,7 +355,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     const ms = Date.now() - at
     expect(live.given(harbor).slice(had)).toEqual(['Count the boats, please.'])
     console.log(`by a press it had that after ${ms} ms`)
-    expect(ms).toBeLessThan(2_000)
+    expect(ms, 'as long as behind a pause').toBeLessThan(3_500)
     await live.green(harbor)
     await sleep(3_000)
     expect(saidSince(heard), 'said on a line that is over').toEqual([])
@@ -482,6 +484,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     pro.press()
     await sleep(600)
     await pro.lose()
+    await world.plug()
     await live.lines()
     pro.swipe('live')
     await sleep(3_000)
@@ -490,6 +493,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     const heard = pro.heard.length
     await pro.lose()
     await end('The gate is open.')
+    await world.plug()
     await live.lines()
     pro.swipe('live')
     await live.green(harbor)

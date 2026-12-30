@@ -51,6 +51,8 @@ const PAUSED_MS = Number(process.env.CHIEF_PAUSE ?? 0)
 const HUSH_MS = 450
 /** A green tile that was pressed is at rest again after so long with nothing said; and two taps on one so soon after each other are one. */
 const NEWS_MS = 10_000, TILE_TWICE_MS = 350
+/** A press on the open line's tile so soon after its agent's last word was on its way to stop that voice: it shuts nothing (POD_SPOKE_MS). */
+const SPOKE_MS = 700
 /** What was on its way as a line began, or ended, comes so long after that. */
 const LINE_LATE_MS = 1_500
 /** The most green tiles there are. */
@@ -311,21 +313,29 @@ export class ChiefPro {
     this.tiled = { agentId, at: now }
     this.seen()
     const isOn = this.line === agentId
+    if (isOn && this.isOpen && !this.mic!.isHeard && now - this.spokeAt < SPOKE_MS) return
     if (isOn && this.isOpen) return this.closes()
     // What it says now, or is about to say, they have heard enough of.
     const isNew = this.news.includes(agentId) && !(isOn && (this.clip !== null || this.thinking === 'touch'))
+    const tells = (): void => this.dial.send({ t: 'chief.control', op: isNew ? 'next' : 'talk', id: 0, to: agentId })
+    // On the board the last of what they said to the one before may still be on its way as the press is told.
+    const isBefore = this.isSlow && this.line !== null && this.mic !== null
+    if (isBefore) tells()
     if (this.talk) this.leaves()
     this.begins('tap', agentId)
+    if (!isBefore) tells()
     if (isNew) {
       this.thinks('touch')
-      this.dial.send({ t: 'chief.control', op: 'next', id: 0, to: agentId })
       const { talk } = this
       this.isNews = setTimeout(() => { if (this.talk === talk && !this.clip?.began) this.ends('silence') }, NEWS_MS)
       return
     }
-    this.dial.send({ t: 'chief.control', op: 'talk', id: 0, to: agentId })
     this.open(TALK_MS)
   }
+  /** A press on another tile is told before the end of the recording on the line that was open. */
+  isSlow = false
+  /** When the speaker said its last word. */
+  private spokeAt = 0
   /** They press the tile of the open line, or leave LIVE: what they have said goes at once, and the line is over with that. Their own ear may have missed a low yes, so
    *  that with nothing said is for the computer to tell. */
   private closes(): void {
@@ -997,6 +1007,7 @@ export class ChiefPro {
     this.hasSpoken = false
     this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), ...(clip.to !== undefined && { to: clip.to }), answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
+    this.spokeAt = Date.now()
     if (!this.isTalker || !this.talk) return
     if (clip.listen) this.goesOn(TALK_MS)
     else this.ends('end')
