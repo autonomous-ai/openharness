@@ -111,9 +111,9 @@ describe('people beside the Pro', () => {
     await others(...CHAT); odds = -5
     expect(await say(words, -26)).toBe('')
   })
-  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: an answer, and nothing goes', async (words) => {
+  it.each(['how was the soup', 'write it down'])('"%s", and no verdict in the middle of a talk while others are about: silence, and nothing goes', async (words) => {
     await others(...CHAT); odds = undefined
-    expect(await say(words, -26)).not.toBe('')
+    expect(await say(words, -26)).toBe('')
     expect(devices.sends).toEqual([])
   })
   it.each([['forget it', 'Yes.'], ["That's done already.", 'Yes.'], ['forget it', 'Right.'], ['xong rồi', 'Ừ.']])('"%s", and a "%s" to what is asked then closes it, and is no yes to the idea', async (words, yes) => {
@@ -134,13 +134,15 @@ describe('people beside the Pro', () => {
   it.each(['It is done.', 'never mind', 'forget it', 'xong rồi'])('"%s", and no verdict: it may be a colleague\'s, and closes no idea of Chief\'s', async (words) => {
     await others(...CHAT); const row = await puts('poster'); Object.assign(row, { kind: 'idea', order: 'Print the poster.' })
     await others('are you coming'); odds = undefined
-    expect(await say(words, -21)).not.toBe('')
+    await say(words, -21)
     expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [row.id]])
   })
   // With the agent's name it goes (byName.ts).
   it('nor does a yes with no name go without a verdict', async () => {
     await others(...CHAT); await puts('poster'); await others('are you coming'); odds = undefined
-    for (const words of ['Yes.', 'Yes, tomorrow at ten.']) await say(words, -21)
+    expect(await say('Yes.', -21)).toBe('To confirm, say “yes, Site.”')
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    await say('Yes, tomorrow at ten.', -21)
     expect(devices.sends).toEqual([])
     await say('Yes, Site.', -21)
     expect(devices.sends).toHaveLength(1)
@@ -185,6 +187,13 @@ describe('people beside the Pro', () => {
     await again(3 * DAY)
     await say('what is next')
     expect(overheard).toHaveLength(1)
+  })
+  it('nor does a Chief forget it that stopped in the middle of the talk: a bare yes sends nothing', async () => {
+    await others(...CHAT); await puts('label')
+    await again(14 * 3_600_000)
+    await puts('poster'); odds = -4; await say('Yes.')
+    expect(devices.sends).toEqual([])
+    expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
   })
   it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)

@@ -139,10 +139,15 @@ describe('a judge that is wrong as it can be', () => {
     const said = await say(words)
     expect(firsts()).toEqual([])
   })
-  it.each(['what?', 'say that again', 'on Friday', 'yes', 'no', 'yes, open it', 'no, wait', 'open it', 'not tonight', 'wait until Monday', 'okay, go ahead', 'why?', 'the first one', 'open it tomorrow', 'Chief, what is the weather', 'how is Shelf', 'be quiet', 'tell Shelf to stop'])('A2 "%s": nobody is asked, in a full office either', async (words) => {
+  it.each(['what?', 'say that again', 'yes', 'no', 'yes, open it', 'no, wait', 'open it', 'not tonight', 'wait until Monday', 'okay, go ahead', 'why?', 'open it tomorrow', 'Chief, what is the weather', 'how is Shelf', 'be quiet', 'tell Shelf to stop'])('A2 "%s": nobody is asked, in a full office either', async (words) => {
     await office(); await puts()
     const of = overheard.length, said = await say(words)
     expect(overheard.length - of).toBe(0); expect(said).not.toBe('')
+  })
+
+  it.each(['on Friday', 'the first one'])('A2 but of "%s", which says nothing of what was asked, the judge is', async (words) => {
+    await office(); await puts(); const of = overheard.length; odds = 3
+    expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(1)
   })
 
   const state = (): string => JSON.stringify([devices.sends.map((one) => one.text), decisions.get(beta?.id ?? '')?.how, decisions.get(beta?.id ?? '')?.until])
@@ -395,7 +400,7 @@ describe('a judge that is wrong as it can be', () => {
     await known(false); for (const _ of [1, 2]) { await puts(); expect(await say('Yes.', -34)).toMatch(/Sent|Done|have your/) }
   })
   // To a colleague beside the Pro they are as loud as to Chief: once their voice was known, "Are we going for lunch?" had an answer (chiefRoom.e2e.ts).
-  it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 1, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
+  it.each([['at home a near voice says nothing of whom it speaks to', false, -2.6, ''], ['in a full office it tells theirs from the others\'', true, 4, 'I see.']] as const)('N18 %s', async (_what, isFull, says, answer) => {
     await known(isFull); odds = says
     expect(await say('it should be blue all over', -20)).toBe(answer)
     if (isFull) expect(await say('it should be green all over', -30)).toBe('')
@@ -429,9 +434,9 @@ describe('a judge that is wrong as it can be', () => {
       if (!await say(words, -18)) lost.push(words)
     }
     expect([lost, sent]).toEqual([[], []])
-    // The model alone errs in 12 of theirs, and in 24 of the room's.
-    expect(silent).toBeLessThan(12)
-    expect(answered).toBeLessThan(40)
+    // The model alone errs in 12 of theirs, and in 24 of the room's. Where others are about it has to be surely theirs, and is said again otherwise.
+    expect(silent).toBeLessThan(rooms ? 40 : 12)
+    expect(answered).toBeLessThan(rooms ? 20 : 40)
   }, 60_000)
 })
 

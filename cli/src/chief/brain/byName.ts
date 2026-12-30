@@ -10,8 +10,8 @@ import { handles, mentioned, NAMED } from './names.js'
 import { namesSaid } from './second.js'
 import { asksToHear, isWayOfYes, WAY_WORDS } from './wayOfYes.js'
 
-/** The name is for the question it was said to: after 8 s of nothing it is asked for again. It takes them a second to say. */
-export const NAME_MS = 9_000
+/** The name is for the question it was said to: after 8 s of nothing it is asked for, but where it was already: only what is private is asked for again. It takes them a second to say. */
+const NAME_MS = 9_000
 /** What ends no later than this behind Chief's own "yes, Shop" is that, heard back by the microphone. */
 const ECHO_MS = 400
 /** More than so many are called all of them. */
@@ -116,6 +116,6 @@ export function takeByName(heard: string, at: number, asked: Asked | undefined, 
   // "No, Docs.", at home, is of another one.
   if (named === undefined || !asked || (!isAmong && isNo(named))) return isAmong && needsName(heard, asked?.text ?? '', agents) ? { needsName: true } : undefined
   if (asked.hasCue && (asked.over === undefined || at - asked.over < ECHO_MS)) return { isEcho: true }
-  const isVi = tongueOf(heard) === 'vi', isOver = asked.over !== undefined && at - asked.over > NAME_MS
+  const isVi = tongueOf(heard) === 'vi', isOver = (!asked.hasCue || asked.isToRead) && asked.over !== undefined && at - asked.over > NAME_MS
   return { heard: isNo(named) ? (isVi ? 'Không.' : 'No.') : isVi ? 'Ừ.' : 'Yes.', ...(isAmong && isOver && { needsName: true as const, isLate: true as const }) }
 }
