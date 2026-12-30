@@ -509,17 +509,27 @@ export function openByCode(talk: Talking): ByCode {
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
-    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet()) {
+    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet() && turn.quietAfter === undefined) {
       turn.hush ??= talk.hushed.until
       // "Send it.", once more of what is on its way, is none.
       turn.isOwed ??= whomTold(heard, talk.reader.agents()).length > 0
     }
-    const hush = turn.hush !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    const hush = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
       const isOrder_ = isOrder(rest) || whomTold(rest, talk.reader.agents()).length > 0 || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
       turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
+      // What they asked is answered as while it is quiet, nothing private aloud, and the quiet comes behind it.
+      if (rest && !isOrder_ && (isQuestion(rest) || asksChief(rest))) {
+        turn.code.push('they asked something, and want quiet: that is answered, and then it is quiet')
+        turn.quietAfter = until
+        turn.isOnQuiet = true
+        talk.hushed = { until }
+        // The model hears nothing of the quiet: that is done.
+        Object.assign(turn, { whole: undefined, heard: rest }, talk.looksLike(rest, asked, undefined), { forRoom: undefined })
+        return await byCode(turn)
+      }
       // From here on finish and speak (says.ts) let nothing through but what became of their word, and the quiet.
       turn.hush = until
       talk.hushed = { until }
