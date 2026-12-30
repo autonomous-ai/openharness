@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type Around, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, type Raised, restMs, wantsIt } from './opening.js'
+import { type Around, type Back, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, quietOverSaid, type Raised, restMs, wantsIt } from './opening.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
 let deadlines: Map<string, number>
-let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: Back }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
@@ -283,6 +283,26 @@ describe('Chief begins a talk', () => {
     opening.back(2)
     await pass(2_100)
     expect(said[2]).toEqual({ ids: [], back: { finished: 2 } })
+  })
+
+  // 14.4: nothing of its own while quiet, whatever came up; as it ends, once, what still needs them.
+  it('as quiet ends: at once, once, with all that waits, also what came up while it was quiet', async () => {
+    opens('a')
+    await pass(20_100)
+    expect(said).toEqual([{ ids: ['a'] }])
+    around = { ...around, quiet: true }
+    opening.poke()
+    opens('b')
+    await pass(HOUR)
+    expect([said, held.at(-1)]).toEqual([[{ ids: ['a'] }], 'b: the Pro is set quiet'])
+    around = { ...around, quiet: false }
+    opening.poke()
+    await pass(2_100)
+    expect(said.at(-1)).toEqual({ ids: ['a', 'b'], back: { finished: 0, isQuiet: true } })
+    // Once: after that, each as it would be anyway.
+    opening.poke()
+    await pass(HOUR)
+    expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
   })
 
   it('with what came of an order of theirs, under the same rules: gathered with what else came up, and not twice in ten minutes', async () => {
@@ -614,6 +634,16 @@ describe('the words it begins with', () => {
       expect(said).not.toBe(openingSaid(all, { times: times + 1, isBack, tongue }))
       expect(said).toMatch(/\?/)
     }
+  })
+
+  it('as quiet ends, are how many still need them, leave to run a command by its own sentence, and the first question itself', () => {
+    const LEAVE = 'On your MacBook, review the command Docs wants to run.', ASK = 'Should Shop delay the release?'
+    expect(quietOverSaid({ asks: 2, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`Two things still need your attention. ${ASK}`)
+    expect(quietOverSaid({ asks: 1, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`One thing still needs your attention. ${ASK}`)
+    expect(quietOverSaid({ asks: 1, first: ASK, leave: LEAVE, leaves: 1, tongue: 'en' })).toBe(`Two things still need your attention. ${LEAVE} ${ASK}`)
+    expect(quietOverSaid({ asks: 0, leave: LEAVE, leaves: 1, tongue: 'en' })).toBe(`One thing still needs your attention. ${LEAVE}`)
+    expect(quietOverSaid({ asks: 0, leave: '', leaves: 0, tongue: 'en' })).toBe('')
+    expect(quietOverSaid({ asks: 2, first: 'Shop có nên dời bản phát hành không?', leave: '', leaves: 0, tongue: 'vi' })).toBe('Vẫn còn hai việc cần quyết. Shop có nên dời bản phát hành không?')
   })
 
   it('are the news itself, and then what needs them', () => {

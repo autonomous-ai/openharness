@@ -229,6 +229,8 @@ export interface ChiefClip {
   /** The clip goes on: the next one under the same [id] adds to it, and each is spoken as it comes. The last has none, and
    *  may have no text. One `said` tells the end of them all. */
   more?: true
+  /** They told Chief to be quiet, and so it is until then at every computer of theirs, once this is said. */
+  quiet?: string
 }
 
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:

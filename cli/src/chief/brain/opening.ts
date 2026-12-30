@@ -92,6 +92,10 @@ export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>
 /** How long what Chief has begun with so often is let be. */
 export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 ** Math.max(0, times - 1))
 
+/** What a talk Chief begins comes after: they came back, and so many things they had asked for were finished meanwhile; or it was
+ *  quiet. */
+export interface Back { finished: number; isQuiet?: true }
+
 export interface Opening {
   /** What waits has changed. */
   changed(): void
@@ -126,14 +130,16 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
-  begin: (ids: string[], back?: { finished: number }) => Promise<string[] | undefined>
+  begin: (ids: string[], back?: Back) => Promise<string[] | undefined>
   /** A decision waits and no talk was begun with it, for this reason. */
   held: (id: string, why: string) => void
   now?: () => number
 }): Opening {
   /** What waits, since when. One that was put off, or never reached its agent, and waits again came up anew. */
   const came = new Map<string, number>(waits().map(({ id }) => [id, begun().raised.has(id) ? 0 : now()]))
-  let returned: { finished: number } | undefined
+  let returned: Back | undefined
+  /** It was to be quiet when last looked: once that ends, what still needs them is said in one sentence. */
+  let wasQuiet = around().quiet
   let timer: NodeJS.Timeout | undefined
   let isBeginning = false, isClosed = false, refused = 0
   /** Asked of an agent that works on: let be until something changes, or until this time, when it is looked at again. */
@@ -278,7 +284,12 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       returned = { finished }
       wait(BACK_MS)
     },
-    poke() { if (returned || waits().length) wait(BACK_MS) },
+    poke() {
+      const { quiet } = around()
+      if (wasQuiet && !quiet) returned = { finished: 0, isQuiet: true }
+      wasQuiet = quiet
+      if (returned || waits().length) wait(BACK_MS)
+    },
     close() { isClosed = true; clearTimeout(timer) },
   }
 }
@@ -318,6 +329,16 @@ export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, to
   }
   const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : ANSWERS, total = n || finished || 0
   return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
+}
+
+/** As quiet ends: how many things still need them, [asks] and [leaves] of them, leave to run a command by its own sentence [leave], and then the
+ *  first question itself, as Chief brings it [first]. Only what is open: nothing said where none is. */
+export function quietOverSaid({ asks, first, leave, leaves, tongue }: { asks: number; first?: string; leave: string; leaves: number; tongue: Tongue }): string {
+  const n = asks + leaves
+  if (!n) return ''
+  const head = tongue === 'vi' ? n === 1 ? 'Vẫn còn một việc cần quyết.' : `Vẫn còn ${count(n, tongue)} việc cần quyết.`
+    : n === 1 ? 'One thing still needs your attention.' : `${upper(count(n, tongue))} things still need your attention.`
+  return [head, leave, asks ? first : ''].filter(Boolean).join(' ')
 }
 
 /** What came of an order of theirs, [news], and then what of [all] needs them, if anything does. */

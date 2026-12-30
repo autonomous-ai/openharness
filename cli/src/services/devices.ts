@@ -1912,6 +1912,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     look: () => voiceWatch.look(),
     soon: () => chiefLine.warm(),
     volumes: { of: (pro) => chiefSharing.volumeOf(pro) ?? LEVEL_MAX, set: (pro, level) => chiefSharing.setVolume(pro, level) },
+    quiet: { isQuiet: () => chiefSharing.isQuiet(), held: (is) => chiefSharing.held(is), told: (until) => chiefSharing.told(until) },
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -1922,6 +1923,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
+    quiet: () => part.call('chief', () => chief.quieted()),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),

@@ -72,6 +72,7 @@ function deskOf() {
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
     voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
+    quiet: { isQuiet: () => false, held: vi.fn(), told: vi.fn() },
   })
   return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
@@ -153,14 +154,14 @@ describe('which boards are told of Chief', () => {
     expect(port.of('chief.')).toEqual([])
   })
 
-  it('each welcome says it again, and only a greeting anew starts from nothing', async () => {
+  // Whether Chief is quiet is the person's record, shared by their computers (chief/shared/share.ts), never what a Pro says of itself.
+  it('each welcome says it again, and what a Pro says of how it is set changes nothing', async () => {
     const { port, greet, states } = await plugged()
     await greet()
     port.say({ t: 'chief.control', op: 'quiet', id: 0 })
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
     await greet()
     expect(port.of('chief.ready')).toHaveLength(2)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
     await greet({ ...PRO, fw: '0.1.41' })
     expect(port.of('chief.ready')).toHaveLength(3)
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })

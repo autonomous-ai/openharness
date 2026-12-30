@@ -1,7 +1,7 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
- * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl` and `settings.jsonl` (how loud each Pro
- * speaks), a record a line, and `page.md`.
+ * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl`, `settings.jsonl` (how loud each Pro
+ * speaks) and `quiet.jsonl` (whether Chief is to be quiet), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
@@ -23,7 +23,7 @@ import { lockOwnerReused } from '../../lib/engineRuns.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 
-export const KINDS = ['decisions', 'talk', 'rules', 'settings'] as const
+export const KINDS = ['decisions', 'talk', 'rules', 'settings', 'quiet'] as const
 export type Kind = (typeof KINDS)[number]
 export interface Stamp { on: string; n: number; w: string }
 export type Line = Stamp & Record<string, unknown>
@@ -40,6 +40,7 @@ const NEW_LINE = 10
 const LOCK_MS = 5_000
 /** What stays of the folder when the person says forget. */
 const STAYS = /^(?:book\.json|(?:book|run)\.lock(?:\.reap)*)$/
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 const STAMP = /^\{"on":"([a-z0-9]{8})","n":([1-9]\d{0,14}),"w":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)"[,}]/
 
 /** Everything until then is forgotten: the first [have] lines of each computer, which is exact where a clock is not, and
@@ -50,7 +51,7 @@ interface Identity { me: string; forgot?: Forgot; isHalf?: true }
 
 const letters = (): string => Array.from(randomBytes(8), (byte) => 'abcdefghijkmnpqrstuvwxyz23456789'[byte % 32]).join('')
 /** Something of each kind. */
-const each = <T>(make: () => T): Record<Kind, T> => ({ decisions: make(), talk: make(), rules: make(), settings: make() })
+const each = <T>(make: () => T): Record<Kind, T> => ({ decisions: make(), talk: make(), rules: make(), settings: make(), quiet: make() })
 export const none = (): Have => each(() => ({}))
 export const empty = (): Lines => each(() => [])
 
@@ -168,6 +169,8 @@ function isOne(kind: Kind, line: string): boolean {
   if (kind === 'decisions') return typeof record.id === 'string' && /^[\w-]{1,40}$/.test(record.id) && ['t', 'agent', 'question', 'spoken', 'why'].every((key) => typeof record[key] === 'string') && Array.isArray(record.options) && Array.isArray(record.facts)
   if (kind === 'talk') return typeof record.t === 'string' && typeof record.heard === 'string' && typeof record.said === 'string'
   if (kind === 'rules') return typeof record.rule === 'string'
+  if (kind === 'quiet') return Number.isSafeInteger(record.q) && (record.q as number) > 0 && typeof record.is === 'boolean' && (record.by === 'hold' || record.by === 'said')
+    && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
   return typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume)
 }
 
@@ -320,7 +323,7 @@ export class Book {
     })
   }
 
-  /** Takes out talk that is over a month old. The last line of each computer stays, as it says how far that was had. */
+  /** Takes out talk and quiet that are over a month old. The last line of each computer stays, as it says how far that was had. */
   prune(): void {
     const oldest = new Date(this.now() - TALK_DAYS * DAY_MS).toISOString()
     const isOld = (line: string, last: Record<string, number>): boolean => {
@@ -328,15 +331,18 @@ export class Book {
       return !!stamp && stamp.w < oldest && last[stamp.on] !== stamp.n
     }
     this.readOn()
-    const { have, path } = this.logs.talk
-    const first = this.logs.talk.after({}, 1).lines[0]
-    if (first === undefined || !isOld(first, have)) return
-    this.locked(() => {
-      this.readOn()
-      const last = this.logs.talk.have
-      atomicWriteFile(path, readFileSync(path, 'utf8').split('\n').filter((line) => line && !isOld(line, last)).map((line) => `${line}\n`).join(''), 'trust')
-      this.readOn()
-    })
+    // Of quiet only the newest counts, and that is the last of the computer that wrote it.
+    for (const kind of ['talk', 'quiet'] as const) {
+      const { have, path } = this.logs[kind]
+      const first = this.logs[kind].after({}, 1).lines[0]
+      if (first === undefined || !isOld(first, have)) continue
+      this.locked(() => {
+        this.readOn()
+        const last = this.logs[kind].have
+        atomicWriteFile(path, readFileSync(path, 'utf8').split('\n').filter((line) => line && !isOld(line, last)).map((line) => `${line}\n`).join(''), 'trust')
+        this.readOn()
+      })
+    }
   }
 
   // ── The page ──────────────────────────────────────────────────────────────────────────────────────

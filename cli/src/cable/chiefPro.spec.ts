@@ -153,6 +153,8 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const heard = { open: true }
   const stopped = vi.fn()
   const levels = new Map<string, number>()
+  /** The record of quiet that every computer of the person's shares (chief/shared/share.ts), as this one holds it. */
+  const quiet = { is: false }
   const deps = {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
@@ -166,6 +168,11 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     talking: vi.fn<(is: boolean) => void>(),
     mayBegin: vi.fn<() => boolean>(() => true),
     volumes: { of: (pro: string) => levels.get(pro) ?? 10, set: (pro: string, level: number) => { levels.set(pro, level); desk.volumeHeard(pro) } },
+    quiet: {
+      isQuiet: () => quiet.is,
+      held: vi.fn((is: boolean) => { quiet.is = is; desk.quieted() }),
+      told: vi.fn((_until: string) => { quiet.is = true; desk.quieted() }),
+    },
     ...over,
   }
   const desk: ChiefDesk = new ChiefDesk(deps)
@@ -175,7 +182,9 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     fake.pro = desk.connect(fake.port)
     return fake
   }
-  return { desk, deps, lines, states, heard, stopped, plug, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
+  /** As another computer set it, or ended it. */
+  const setQuiet = (is: boolean): void => { quiet.is = is; desk.quieted() }
+  return { desk, deps, lines, states, heard, stopped, plug, setQuiet, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
 }
 const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', ...over })
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
@@ -290,38 +299,54 @@ describe('a Pro that says hello', () => {
     expect(deps.start).toHaveBeenCalledTimes(3)
   })
 
-  it('Chief hears whether one is awake, and quiet only when every one that is awake is', () => {
-    const { states, plug } = deskOf()
+  it('Chief hears whether one is awake, and whether it is to be quiet', () => {
+    const { states, plug, setQuiet } = deskOf()
     const one = plug()
     const two = plug()
-    one.control('quiet')
-    two.control('quiet')
-    two.control('voice')
-    two.pro.sleep(true)
+    setQuiet(true)
     two.pro.sleep(true)
     one.pro.sleep(true)
     two.pro.sleep(false)
-    two.pro.close()
+    setQuiet(false)
     two.pro.close()
     expect(states).toEqual([
-      { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: false },
-      { pro: true, quiet: true }, { pro: false, quiet: false }, { pro: true, quiet: false }, { pro: false, quiet: false },
+      { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
+      { pro: false, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
     ])
   })
 
-  it('one that starts again and does not say it is quiet is not; one that says so was never told otherwise', async () => {
-    const { states, plug } = deskOf()
+  // A Pro shows what was done at it alone, until a frame tells every Pro: the record is the person's, whatever one shows.
+  it('the record wins over what a Pro shows: held at one that shows loud, all stay quiet; ended elsewhere, one that shows quiet is spoken on', async () => {
+    const { desk, deps, states, plug, setQuiet } = deskOf()
+    const one = plug(), two = plug()
+    one.hold()
+    expect([vi.mocked(deps.quiet.held).mock.calls, states.at(-1)]).toEqual([[[true]], { pro: true, quiet: true }])
+    two.hold()
+    expect([vi.mocked(deps.quiet.held).mock.calls.at(-1), states.at(-1), desk.say(clip({ id: 1 }))]).toEqual([[true], { pro: true, quiet: true }, false])
+    // A Pro's word on how it is set, as it greets, is not the person's.
+    one.control('voice')
+    one.control('quiet')
+    expect([states.at(-1), desk.say(clip({ id: 2 }))]).toEqual([{ pro: true, quiet: true }, false])
+    setQuiet(false)
+    expect([one.quiet, two.quiet, states.at(-1)]).toEqual([true, true, { pro: true, quiet: false }])
+    // Offered: the Pro, which shows quiet still, refuses it as its firmware does until a frame tells it.
+    expect(desk.say(clip())).toBe(true)
+    await settled()
+    expect(two.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: false, ends: false }])
+  })
+
+  it('a Pro that starts again is as the record says, whatever it says of itself', async () => {
+    const { states, plug, setQuiet } = deskOf()
     const pro = plug()
-    pro.control('quiet')
+    setQuiet(true)
+    await pro.pro.ready()
+    pro.control('voice')
+    await pass(10_000)
+    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    setQuiet(false)
     await pro.pro.ready()
     pro.control('quiet')
     await pass(10_000)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
-    const before = states.length
-    await pro.pro.ready()
-    await pass(1_999)
-    expect(states).toHaveLength(before)
-    await pass(1)
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
   })
 })
@@ -575,7 +600,6 @@ describe('what the person does', () => {
 })
 
 describe('a hold of the light', () => {
-  const ON = "[calm] I'm quiet now. Hold again and I'll speak up.", OFF = "[cheerful] I'll speak up again."
   /** A Pro, and what its Chief's voice was asked to say. */
   const held = () => {
     const made = deskOf(), said: string[] = []
@@ -583,49 +607,43 @@ describe('a hold of the light', () => {
     return { ...made, said, pro: made.plug() }
   }
 
-  it('is answered at once, both ways, in words that begin no talk and open no microphone', async () => {
-    const { desk, lines, pro, said, states } = held()
-    pro.hold()
-    await settled()
-    expect([said, pro.sentOf('chief.say')]).toEqual([[ON], [{ t: 'chief.say', id: expect.any(Number), answer: false, ends: true }]])
-    expect([pro.spoken !== undefined, pro.listens, pro.pro.talks, states.at(-1)]).toEqual([true, false, false, { pro: true, quiet: true }])
-    pro.spoken = undefined
-    pro.hold()
-    await settled()
-    expect([said, pro.spoken !== undefined, pro.listens, pro.pro.talks, states.at(-1)]).toEqual([[ON, OFF], true, false, false, { pro: true, quiet: false }])
-    // Chief is told that it is quiet, and nothing of these: they are none of its words. It may begin again.
-    expect(lines).toEqual([])
+  // 14.4: quiet cuts at once, in the middle of a word, on every Pro, and Chief says nothing about it.
+  it('sets Chief quiet for every Pro with no word, cuts what another says, and held again ends it for all', async () => {
+    const { desk, deps, lines, plug, pro, said, states } = held()
+    const other = plug()
     expect(desk.say(clip())).toBe(true)
-  })
-
-  it('is answered in their language', async () => {
-    const { pro, said } = held()
-    pro.lang = 'vi'
+    await settled()
+    expect(other.sentOf('chief.say')).toHaveLength(1)
+    lines.length = 0
     pro.hold()
     await settled()
+    expect([vi.mocked(deps.quiet.held).mock.calls, other.frames.at(-1), lines, states.at(-1)])
+      .toEqual([[[true]], { t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: true }])
+    expect([said.length, pro.sentOf('chief.say'), pro.listens, desk.say(clip({ id: 8 }))]).toEqual([1, [], false, false])
     pro.hold()
     await settled()
-    expect(said).toEqual(['[calm] Em im lặng nhé. Giữ lần nữa là em nói lại.', '[cheerful] Em sẽ lại lên tiếng.'])
+    expect([vi.mocked(deps.quiet.held).mock.calls.at(-1), states.at(-1), pro.sentOf('chief.say')]).toEqual([[false], { pro: true, quiet: false }, []])
+    expect(desk.say(clip({ id: 9 }))).toBe(true)
   })
 
   // As it greets, and from firmware before 0.1.6424, which would refuse it.
   it('is none where a Pro only says how it is set', async () => {
-    const { pro, said } = held()
+    const { deps, pro, said } = held()
     for (const op of ['quiet', 'quiet', 'voice', 'quiet']) pro.control(op)
     await settled()
-    expect([said, pro.sentOf('chief.say')]).toEqual([[], []])
+    expect([said, pro.sentOf('chief.say'), vi.mocked(deps.quiet.held).mock.calls]).toEqual([[], [], []])
   })
 
   it('ends the talk that is on, whichever way, and what Chief says or thinks in it', async () => {
-    const { desk, lines, noted, pro, said } = held()
-    for (const [id, word] of [[7, ON], [8, OFF]] as const) {
+    const { desk, lines, noted, pro } = held()
+    for (const id of [7, 8]) {
       pro.control('talk')
       pro.note('How is api?')
       expect(desk.say(clip({ id, answers: noted(), text: 'It still runs.', more: true }))).toBe(true)
       await settled()
       pro.hold()
       await settled()
-      expect([said.at(-1), pro.pro.talks, pro.listens]).toEqual([word, false, false])
+      expect([pro.pro.talks, pro.listens]).toEqual([false, false])
       expect(lines.slice(-2)).toEqual([{ said: { id, ok: false } }, { over: 'lost' }])
       // The Pro says that this one is over, as of any that ends a talk.
       pro.control('over', { by: 'end' })
@@ -642,78 +660,56 @@ describe('a hold of the light', () => {
     expect(deps.here).toHaveBeenCalledOnce()
     expect(desk.say(clip())).toBe(true)
     await settled()
-    expect([pro.sentOf('chief.say').length, other.frames]).toEqual([2, []])
+    expect([pro.sentOf('chief.say').length, other.frames]).toEqual([1, []])
   })
 
-  // What waited is tried two seconds after the hold, and the sentence may take longer: refused for it, he came a minute later (2026-12-30).
-  it('what waited begins right behind its sentence', async () => {
-    const { desk, pro } = held()
-    pro.quiet = true
-    pro.plays = false
-    pro.hold()
-    await settled()
-    const [sentence] = pro.sentOf('chief.say'), begun = desk.begin(clip())
-    await settled()
-    expect(pro.sentOf('chief.say')).toEqual([sentence])
-    pro.plays = true
-    pro.say({ t: 'chief.played', id: sentence!.id, ok: true })
-    pro.clip = undefined
-    expect(await begun).toBe(true)
-    expect(pro.sentOf('chief.say').slice(1)).toEqual([expect.objectContaining({ id: clip().id, answer: false })])
-  })
-
-  it('held again while it says so, it says the other', async () => {
-    const { pro, said } = held()
-    pro.plays = false
-    pro.hold()
-    await settled()
-    expect([said, pro.began !== undefined]).toEqual([[ON], true])
-    pro.plays = true
-    pro.spoken = undefined
-    pro.hold()
-    await settled()
-    const [first, second] = pro.sentOf('chief.say').map(({ id }) => id)
-    expect([said, pro.spoken !== undefined, first === second]).toEqual([[ON, OFF], true, false])
-  })
-
-  // Its first word on it was over by itself as they held it again: what the Pro says of that one comes after the hold.
-  it.each([['before the next is offered', false], ['as the next sounds', true]] as const)('the end of the one before it, told %s, does not end the next', async (_when, sounds) => {
-    const { pro, said } = held()
-    pro.hold()
-    await settled()
-    const { id } = pro.sentOf('chief.say')[0]!
-    pro.plays = false
-    pro.spoken = undefined
-    pro.hold()
-    if (sounds) await settled()
-    pro.say({ t: 'chief.played', id, ok: true })
-    pro.control('over', { by: 'end' })
-    await settled()
-    const [, next] = pro.sentOf('chief.say')
-    expect([said, pro.spoken !== undefined, pro.pro.says]).toEqual([[ON, OFF], true, next?.id])
-  })
-
-  it('is answered with Chief away too, from the sound that is kept', async () => {
-    const { desk, pro, said } = held()
+  it('sets it with Chief away too, and nothing is said', async () => {
+    const { deps, desk, pro, said } = held()
     desk.isOut('model', true)
     await settled()
     pro.hold()
     await settled()
-    expect([said, pro.spoken !== undefined, pro.sentOf('chief.gone').length]).toEqual([[ON], true, 1])
+    expect([said, vi.mocked(deps.quiet.held).mock.calls, pro.sentOf('chief.gone').length]).toEqual([[], [[true]], 1])
+  })
+})
+
+describe('"be quiet"', () => {
+  it('is answered in full on its Pro, and then Chief is quiet until the time it carries', async () => {
+    const { desk, deps, noted, plug } = deskOf()
+    const pro = plug()
+    pro.control('talk')
+    pro.note('Be quiet.')
+    pro.plays = false
+    const until = '2026-12-30T10:10:00.000Z'
+    expect(desk.say(clip({ answers: noted(), text: 'Okay.', ends: true, quiet: until }))).toBe(true)
+    await pass(5_000)
+    expect(deps.quiet.told).not.toHaveBeenCalled()
+    pro.plays = true
+    pro.say({ t: 'chief.played', id: 7, ok: true })
+    await settled()
+    expect(vi.mocked(deps.quiet.told).mock.calls).toEqual([[until]])
+    expect(desk.say(clip({ id: 8 }))).toBe(false)
+  })
+
+  it('with no Pro to say it on, is quiet at once', async () => {
+    const { desk, deps } = deskOf()
+    expect(desk.say(clip({ text: 'Okay.', ends: true, quiet: '2026-12-30T10:10:00.000Z' }))).toBe(false)
+    await settled()
+    expect(deps.quiet.told).toHaveBeenCalledOnce()
   })
 })
 
 describe('which clips are taken', () => {
   it('Chief speaks first on a Pro that is awake, not quiet, not talked to and not speaking', async () => {
-    const { desk, plug } = deskOf()
+    const { desk, plug, setQuiet } = deskOf()
     expect(desk.say(clip({ id: 1 }))).toBe(false)
     const pro = plug()
     pro.talks = 'chief'
     expect(desk.say(clip({ id: 2 }))).toBe(false)
     pro.talks = undefined
-    pro.control('quiet')
+    setQuiet(true)
     expect(desk.say(clip({ id: 3 }))).toBe(false)
-    pro.control('voice')
+    setQuiet(false)
     pro.pro.sleep(true)
     expect(desk.say(clip({ id: 4 }))).toBe(false)
     pro.pro.sleep(false)
@@ -796,9 +792,9 @@ describe('which clips are taken', () => {
   })
 
   it('an answer is to what was said last, quiet or not', async () => {
-    const { desk, noted, plug } = deskOf()
+    const { desk, noted, plug, setQuiet } = deskOf()
     const pro = plug()
-    pro.control('quiet')
+    setQuiet(true)
     pro.note('What waits?')
     const older = noted()
     pro.note('No, wait.')
@@ -815,11 +811,11 @@ describe('which clips are taken', () => {
   })
 
   it('a row asks for words: they are said, quiet or not, on the Pro that was touched', async () => {
-    const { desk, plug } = deskOf()
+    const { desk, plug, setQuiet } = deskOf()
     const idle = plug()
     const touched = plug()
     touched.quiet = true
-    touched.control('quiet')
+    setQuiet(true)
     touched.control('next')
     expect(desk.say(clip())).toBe(true)
     await settled()
@@ -1282,9 +1278,9 @@ describe('a voice or a model that is out', () => {
     expect(lines).toEqual([{ seen: true }, { seen: true }, { seen: true }, { seen: true }])
     expect(deps.look).toHaveBeenCalledTimes(4)
     expect(pro.pro.talks).toBe(false)
-    // Its own switches stay its own.
-    pro.control('quiet')
-    expect(pro.pro.quiet).toBe(true)
+    // A hold is the person's all the same.
+    pro.hold()
+    expect(vi.mocked(deps.quiet.held).mock.calls).toEqual([[true]])
   })
 
   describe('is said by itself, from the sound this computer keeps', () => {
@@ -2381,17 +2377,17 @@ describe('a talk', () => {
     expect(desk.say(clip({ id: 8 }))).toBe(false)
   })
 
-  it.each<[string, (all: { pro: FakePro; desk: ChiefDesk }) => void]>([
+  it.each<[string, (all: { pro: FakePro; desk: ChiefDesk; setQuiet: (is: boolean) => void }) => void]>([
     ['the computer is locked', ({ pro }) => pro.pro.sleep(true)],
-    ['it is set quiet', ({ pro }) => pro.control('quiet')],
+    ['Chief is set quiet', ({ setQuiet }) => setQuiet(true)],
     ['it is unplugged', ({ pro }) => pro.pro.close()],
     ['Chief ends', ({ desk }) => desk.went()],
   ])('is lost as %s, and told once', async (_name, end) => {
-    const { desk, lines, noted, plug } = deskOf()
+    const { desk, lines, noted, plug, setQuiet } = deskOf()
     const pro = plug()
     pro.control('talk')
     pro.note('Yes?')
-    end({ pro, desk })
+    end({ pro, desk, setQuiet })
     await settled()
     expect(overs(lines)).toEqual(['lost'])
     expect(desk.say(clip({ answers: noted() }))).toBe(false)
@@ -2417,7 +2413,7 @@ describe('a talk', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('goes on over each keepalive, on a Pro set quiet too, which says so again every time', async () => {
+  it('goes on over each keepalive, on a Pro that shows quiet too, which says so again every time', async () => {
     const { desk, lines, plug } = deskOf()
     const pro = plug()
     pro.control('quiet')
@@ -2520,7 +2516,7 @@ describe('two Pros, one talk', () => {
   })
 
   it('Chief begins on the Pro they touched last and on no other, and only where they are', async () => {
-    const { desk, deps, plug } = deskOf()
+    const { desk, deps, plug, setQuiet } = deskOf()
     const [one, two] = [plug(), plug()]
     // The one that came last, until they touch one.
     desk.say(clip({ id: 1 }))
@@ -2532,9 +2528,9 @@ describe('two Pros, one talk', () => {
     one.control('over', { by: 'silence' })
     two.pro.here()
     expect(deps.here).toHaveBeenCalledTimes(2)
-    two.control('quiet')
+    setQuiet(true)
     expect(desk.say(clip({ id: 3 }))).toBe(false)
-    two.control('voice')
+    setQuiet(false)
     deps.mayBegin.mockReturnValue(false)
     expect(desk.say(clip({ id: 4 }))).toBe(false)
     expect([one, two].map((pro) => pro.sentOf('chief.say').map(({ id }) => id))).toEqual([[2], [1]])

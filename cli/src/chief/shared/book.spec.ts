@@ -115,7 +115,7 @@ describe('two copies', () => {
     give(a, b); give(b, a); give(a, b); give(b, a)
     for (const one of [a, b]) {
       expect(said(one).sort()).toEqual(['a1', 'b1'])
-      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {} })
+      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {}, quiet: {} })
     }
     const base = b.have()
     expect(b.take({ ...empty(), talk: file(a, 'talk').trim().split('\n') }, base)).toBe(0)

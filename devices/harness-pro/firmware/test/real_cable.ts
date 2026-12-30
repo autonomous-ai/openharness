@@ -160,6 +160,8 @@ export class World {
 
   // ── the computer ────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /** Whether Chief is to be quiet, as the person last said at any Pro. */
+  quiet = false
   /** Harness starts, and knows nothing of what was. */
   start(): void {
     this.note('= Harness starts')
@@ -173,6 +175,8 @@ export class World {
       } },
       voice: async () => this.speaker, start: () => ({ stop: () => {} }), connected: () => {}, left: () => {}, wakeDisplay: () => {}, look: async () => {}, soon: () => {}, here: () => {},
       talking: () => {}, mayBegin: () => true, volumes: { of: () => 10, set: () => {} },
+      // The record every computer of the person's shares: it outlives Harness.
+      quiet: { isQuiet: () => this.quiet, held: (is) => { this.quiet = is; this.desk.quieted() }, told: () => { this.quiet = true; this.desk.quieted() } },
     })
     this.session = new CableSession(this.host(), new DialLog(this.folder), this.open)
     this.desk.list(this.rows)

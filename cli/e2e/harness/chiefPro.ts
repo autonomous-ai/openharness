@@ -387,7 +387,7 @@ export class ChiefPro {
     this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard }) })
   }
 
-  /** They hold its light: quiet, or no more. A talk is over with it, and one sentence may come (firmware 0.1.6424). */
+  /** They hold its light: quiet, or no more, on every Pro of theirs. A talk is over with it, and nothing is said (firmware 0.1.6424). */
   holdLight(): void {
     this.quiet = !this.quiet
     this.ends('lost')
@@ -563,7 +563,7 @@ export class ChiefPro {
     // A note to Chief is over when its words are in: no text comes back, and no error.
     if (message.t === 'voice.error') this.broken.push(`voice.error ${JSON.stringify(message)}`)
     if (message.t === 'voice.transcript' && message.agentId === '@chief' && message.text) this.broken.push('voice.transcript carries what was said')
-    // The computer keeps nothing of it, so a quiet Pro says so to each session.
+    // As the firmware does: a Pro that shows quiet says so to each session. Only how it shows: the computer keeps the person's record.
     if (message.t === 'chief.ready' && this.quiet) this.dial.send({ t: 'chief.control', op: 'quiet', id: 0 })
     if (message.t === 'chief.ready' && this.early) {
       const isSoon = Date.now() - this.early < EARLY_MS

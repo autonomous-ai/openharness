@@ -22,6 +22,8 @@ class Computer {
   readonly folder = join(root, `c${++made}`)
   readonly told: ChiefLine[] = []
   readonly volumes: string[] = []
+  /** Whether Chief was to be quiet, each time it was told that changed. */
+  readonly quiets: boolean[] = []
   readonly lines: string[] = []
   isOn = true
   isOld = false
@@ -47,7 +49,7 @@ class Computer {
         try { return await body() } finally { if (ran) this.run() }
       },
       ask: (to, payload, timeoutMs) => ask(this, net.find(({ id }) => id === to)!, payload, timeoutMs),
-      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, volume: (pro, level) => { this.volumes.push(`${pro} ${level}`) }, over: () => { this.overs++ }, now: () => Date.now() + this.skew,
+      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, volume: (pro, level) => { this.volumes.push(`${pro} ${level}`) }, over: () => { this.overs++ }, quiet: () => { this.quiets.push(this.share.isQuiet) }, now: () => Date.now() + this.skew,
     })
   }
   /** A Pro is plugged in, and Chief comes up. */
@@ -299,6 +301,65 @@ describe('how loud a Pro speaks', () => {
     desk.share = desk.start()
     await desk.plug()
     expect(desk.volumes.at(-1)).toBe(`${pro} 3`)
+  })
+})
+
+describe('quiet', () => {
+  const MINUTE = 60_000
+  const at = (ms: number): string => new Date(Date.now() + ms).toISOString()
+  const lines = (computer: Computer): number => computer.file('quiet').split('\n').filter(Boolean).length
+
+  it('is the newest word of any computer, by its count and never by a clock, sent at once, and outlives a restart', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug(); await laptop.plug()
+    await desk.share.held(true)
+    // No wait for more to come with it: it cuts what the others say.
+    await quiet()
+    expect([desk.share.isQuiet, laptop.share.isQuiet, laptop.quiets.at(-1)]).toEqual([true, true, true])
+    // Its clock is ten minutes behind: what was said later is later all the same.
+    laptop.skew = -10 * MINUTE
+    await laptop.share.held(false)
+    await quiet()
+    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([false, false])
+    await desk.share.held(true)
+    await quiet()
+    desk.share.stop()
+    desk.share = desk.start()
+    await desk.plug()
+    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([true, true])
+  })
+
+  it('held after one said with an end, stays with none', async () => {
+    const desk = await new Computer('desk').plug()
+    await desk.share.told(at(10 * MINUTE))
+    await desk.share.held(true)
+    await pass(60 * MINUTE)
+    expect(desk.share.isQuiet).toBe(true)
+  })
+
+  it('said while a hold stands, or for less than what was said before, shortens nothing', async () => {
+    const desk = await new Computer('desk').plug()
+    await desk.share.held(true)
+    await desk.share.told(at(10 * MINUTE))
+    expect(lines(desk)).toBe(1)
+    await pass(11 * MINUTE)
+    expect(desk.share.isQuiet).toBe(true)
+    await desk.share.held(false)
+    await desk.share.told(at(60 * MINUTE))
+    await desk.share.told(at(10 * MINUTE))
+    expect(lines(desk)).toBe(3)
+    await pass(59 * MINUTE)
+    expect(desk.share.isQuiet).toBe(true)
+  })
+
+  it('said for a time ends by itself then, at every computer, and each is told', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug(); await laptop.plug()
+    await desk.share.told(at(10 * MINUTE))
+    await quiet()
+    expect([desk.quiets, laptop.quiets]).toEqual([[true], [true]])
+    await pass(10 * MINUTE)
+    expect([desk.quiets, laptop.quiets, desk.share.isQuiet]).toEqual([[true, false], [true, false], false])
   })
 })
 

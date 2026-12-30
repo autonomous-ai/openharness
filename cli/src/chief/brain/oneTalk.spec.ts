@@ -267,13 +267,15 @@ it.each([['ask me about the page order on Friday', 'later'], ['come back to me i
   expect(decisions.get(d!.id)!.how).toBe(how)
 })
 
-it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Noted.", the talk is over, nobody is sent anything, and what was asked waits', async (words) => {
+it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Noted.", the talk is over, it is quiet for ten minutes at every computer, nobody is sent anything, and what was asked waits', async (words) => {
   const [d] = await there('Beta')
   for (const isAsked of [false, true]) {
     talk.line({ touch: isAsked ? 'next' : 'talk', ...(isAsked && { decision: d!.id }) } as never); await pass(50)
     const from = asked.length
     expect(await say(words), `${isAsked}`).toMatch(/^(?:Noted|Ghi nhận rồi)/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    const until = Date.parse(devices.clips.at(-1)!.quiet!) - Date.now()
+    expect(until > 9 * 60_000 && until <= 10 * 60_000, `${until}`).toBe(true)
     expect([asked.length - from, devices.sends.length, decisions.get(d!.id)!.how]).toEqual([0, 0, undefined])
     talk.line({ over: 'end' })
   }

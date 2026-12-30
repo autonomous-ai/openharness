@@ -173,6 +173,31 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(other.broken).toEqual([])
   })
 
+  // A hold cuts what Chief says on every Pro of theirs at once, in the middle of a word, and nothing is said of it.
+  story('a hold for quiet at one computer cuts what Chief says at the other at once, and neither begins anything while quiet', async (world, second) => {
+    const { desk, pro } = world, other = await world.anotherPro()
+    const site = await world.agent('site', desk)
+    await world.plug({ desk: second, pro: other })
+    await other.light(0, 60_000)
+    await world.plug()
+    await pro.light(0, 60_000)
+    other.swipe('live')
+    const since = other.heard.length
+    await world.says(site, BETA, desk)
+    await other.says(since, 90_000, 'Chief to begin a talk')
+    const at = Date.now()
+    pro.holdLight()
+    await until('silence at the other computer', () => other.isSpeaking || other.talk ? null : true, 10_000, 10)
+    const ms = Date.now() - at
+    console.log(`quiet: from the hold to silence at the other computer, ${ms} ms`)
+    const heard = [pro.heard.length, other.heard.length]
+    await world.says(site, GUIDE, desk)
+    await new Promise((done) => setTimeout(done, 60_000))
+    expect([pro.heard.length, other.heard.length]).toEqual(heard)
+    expect(ms).toBeLessThan(2_000)
+    expect(other.broken).toEqual([])
+  })
+
   story('two Pros: what came of an order is told once, at the one they touched last', async (world, second, mind) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const shop = await world.agent('shop', desk)
