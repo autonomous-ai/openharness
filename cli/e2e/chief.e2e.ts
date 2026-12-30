@@ -242,8 +242,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
     tellIfFailed()
-    // A story before it tapped its talk shut: past the ten minutes Chief then begins nothing.
-    world.later(11 * 60_000)
+    // A story before it tapped its talk shut: past the ten minutes Chief then begins nothing. They are at their desk all the while,
+    // so that it is no coming back.
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {
@@ -292,7 +296,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // That cannot be taken back: it goes at their yes to the whole of it.
     since = world.pro.heard.length
     world.tell('Publish it')
-    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish the guide now\?$/i)
     expect(world.allGiven(docs)).toEqual([])
     world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)
