@@ -175,7 +175,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 
 Whether something was sent, is on its way, did not arrive or was taken back is said by code, from the delivery's own state at that
 moment (`sendingSaid` in `speech.ts`, with `toldSaid` and `notSentSaid` for the words themselves), and never by the model: such a
-sentence of its own is left out (`withoutClaims`). The table is `sending.spec.ts`.
+sentence of its own is left out (`withoutClaims`), wherever in
+the sentence it says so: “Done, I've passed that on.” What an agent did itself stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
 - **A no right after a sending** ("Don't.", "Later.", "Never mind.", also "Thôi.", "Để sau.") is looked up first. Its agent has it, or its
   own program holds it: they hear so, and are asked whether it should stop. It waited behind a question: it is taken back, and then

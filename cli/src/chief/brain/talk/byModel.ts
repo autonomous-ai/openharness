@@ -442,6 +442,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!reply.text) {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
+        const isSent = ({ isDone, isNoted }: typeof reply): boolean => isDone === true && !isNoted, saidSent = isSent(reply)
         reply = await askMore('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
           // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then. Where they answered what they
@@ -451,8 +452,9 @@ export function openByModel(talk: Talking): ByModel {
           if (acting && isMeant) reply.text = onlyQuestions(reply.text)
           if (!reply.text && await talk.askOwed(turn)) return
           if (!reply.text) code.push('still nothing was done, so they are told that')
-          // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
-          reply.text ||= acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID[!reply.isNoted ? 'cannot' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'notDone' : 'okay'][talk.tongue]
+          // What is neither an order nor an answer, and names no agent, is something that Chief cannot do. Where the model said that it had passed something on, they are
+          // asked who is to hear what.
+          reply.text ||= acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID[saidSent || isSent(reply) ? 'whom' : !reply.isNoted ? 'cannot' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'notDone' : 'okay'][talk.tongue]
         }
       }
     }
