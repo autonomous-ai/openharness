@@ -187,11 +187,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** They ended it, and began none since: words that are made out now belong to that one. */
   let isOver = false
-  const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
+  const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false, at = talk.now()): void => {
     isOver = false
     // A new talk of Chief's: what a lost one had left before them is no more, and a yes to its opening is none to that.
     if (began === 'chief' && !talk.talking) { const d = talk.onTable(); talk.forget(d ? { id: d.id, at: talk.now() } : talk.askedLast) }
-    talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
+    talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at }
     stayOn()
   }
   /** What they said last, what stood before them then, and whether they heard its answer to the end. */
@@ -537,7 +537,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const isSaid: Talking['isSaid'] = (turn, { ms, from, code }) => {
     // A Chief that started in the middle of a talk goes on with it. One that is over is not begun again: nobody would tell of its end.
-    if (!isOver) talkBegins('person', 'they spoke')
+    // With these words, and not a millisecond after them: they are the first of it (saidHere).
+    if (!isOver) talkBegins('person', 'they spoke', [], false, turn.since)
     stayOn()
     if (talk.talking) talk.talking.isFresh = talk.talking.isStopped = false
     isTouched = false

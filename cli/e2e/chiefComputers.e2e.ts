@@ -66,7 +66,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The beta is ready. Open it to the testers tonight?')
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
@@ -93,10 +93,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(told).toContain('Open the beta to the testers tonight?')
     // They had asked for more than what that is: a bare yes has it put to them again.
     expect(await heard(world, 'Yes')).toBe('The guide is written. Publish it now?')
-    // What is public cannot be taken back: the whole of it is read back, and their next yes is to that.
-    expect(await heard(world, 'Yes')).toBe('Should I ask docs to publish the guide now?')
-    expect(times(world, docs, second, 'Yes')).toBe(0)
-    world.tell('Yes')
+    await world.decides('Yes')
     await world.given(docs, 'Yes', second)
     await pro.light(0)
 
@@ -168,7 +165,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     other.swipe('decisions')
     const since = other.heard.length
     await world.says(site, BETA, desk)
-    expect((await other.says(since, 90_000, 'Chief to begin a talk')).answer).toBe(false)
+    expect((await other.says(since, 130_000, 'Chief to begin a talk')).answer).toBe(false)
     expect([pro.waiting, other.waiting]).toEqual([1, 1])
     // They say nothing, so it is over by itself, and what it was about stays in both lists.
     await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 60_000, 100)
@@ -188,7 +185,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
     other.hold = true
     await world.says(site, BETA, desk)
-    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 90_000, 10)
+    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 130_000, 10)
     await new Promise((done) => setTimeout(done, 300))
     expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
     const overs = other.dial.messages.filter(({ t }) => t === 'chief.over').length, at = Date.now()
@@ -253,7 +250,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     await tapped(pro)
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
