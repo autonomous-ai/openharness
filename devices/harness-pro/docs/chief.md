@@ -215,7 +215,9 @@ biggest feature"). `brain/opening.ts`:
   Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
-  recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
+  recent messages to that agent, their rules and their decisions for it, including any later permission. A row
+  from a plan names the subject as planned, with its time if known. The clock alone never changes it to done.
+  Ordinary plans
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
   time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
   talk is on, Chief waits until it can speak and checks that there is still time.

@@ -9,6 +9,8 @@ import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
 import { handles } from './names.js'
 import { stamp } from './page.js'
+import { tongueOf } from './heard.js'
+import { DOES_EN, DOES_VI } from './words.js'
 
 /** A time that has passed presses on for so long. */
 const LATE_MS = 60 * 60_000
@@ -46,6 +48,24 @@ export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decisi
   })
 }
 
+/** A topic can describe an outcome even while the agent only plans it. Keep the subject and reserve space for the time. */
+function rowTopic(d: Decision, agent: string): string {
+  const topic = topicFor(d, agent)
+  if (!(d.isPlan || d.warning) || d.warning?.did) return topic
+  const vi = tongueOf(topic, tongueOf(d.spoken)) === 'vi'
+  const time = d.due ? stamp(d.due).slice(-5) : ''
+  const tail = vi ? `: dự định${time ? ' ' + time : ''}` : ` planned${time ? ' for ' + time : ''}`
+  const words = topic.split(/\s+/u)
+  const end = words.findIndex((word) => {
+    const lower = word.toLowerCase()
+    return vi ? DOES_VI.has(lower) || /^(?:đã|xong|bật|tắt|hoàn tất|sẽ|dự|đang)$/u.test(lower)
+      : DOES_EN.has(lower) || /(?:ed|ing)$|^(?:live|done|sent|ready|complete|finished|on|off|up|out|now|was|is|will|has|already|went|gone|built|made|at|by|for)$/u.test(lower)
+  })
+  const head = words.slice(0, end < 0 ? words.length : end)
+  while (head.length && Buffer.byteLength(head.join(' ') + tail) > 48) head.pop()
+  return (head.join(' ') || (vi ? 'Công việc' : 'Action')) + tail
+}
+
 /** Those that wait, which are in their order already, as rows. [why]: why each stands where it does, for whoever watches. */
 export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number): Array<ChiefRow & { why: string }> {
   const names = handles(reader.agents())
@@ -54,6 +74,6 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

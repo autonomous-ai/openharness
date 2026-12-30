@@ -496,6 +496,26 @@ describe('Chief begins', () => {
       expect(text).toBe('Shop says, “' + did + '” You said, “' + against + '” What should I tell Shop?')
     })
 
+    it('speaks only the confirmed act, with the time of the report even if it had two clauses', () => {
+      const report = 'The new payment page is in and the gift cards are switched on in the real shop.'
+      const d = shop(undefined, report, { action: 'Shop turned on gift cards at 11:45.', instruction })
+      const said = warningSaid({ ...d, saw: { at: due(), text: 'message' } }, 'Shop', 'en')
+      expect(said).toBe('Shop turned on gift cards at 11:45. ' + instruction + ' What should I tell Shop?')
+    })
+
+    it('supplies a missing time from the confirmed report, even when the look omitted it', () => {
+      const report = 'The new payment page is in and the gift cards are switched on in the real shop.'
+      const d = shop(undefined, report, { action: 'Shop turned on gift cards.', instruction })
+      const said = warningSaid({ ...d, saw: { at: due(), text: 'message' } }, 'Shop', 'en')
+      expect(said).toBe('Shop turned on gift cards at 11:45. ' + instruction + ' What should I tell Shop?')
+    })
+
+    it('does not take the hour of a promise as the time of a later act', () => {
+      const d = shop(due(), did, { action: 'Shop switched the gift cards on at 11:45.', instruction })
+      const said = warningSaid({ ...d, saw: { at: new Date(Date.parse(due()) + 6 * 60_000).toISOString(), text: 'message' } }, 'Shop', 'en')
+      expect(said).not.toContain('11:45')
+    })
+
     it('speaks the two Vietnamese questions with the actual hour', () => {
       const d = shop(due())
       const before = warningSaid({ ...d, warning: {

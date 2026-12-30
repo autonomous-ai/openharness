@@ -312,7 +312,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       // What its agent wrote after it is another question's: "Yes" to an older one was picked for that (2026-12-30).
       ...(isIts && { screen: question.id, shows }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
-      ...(decision.warning && { warning: decision.warning }),
+      ...(decision.isPlan && { isPlan: true as const }), ...(decision.warning && { warning: decision.warning }),
       // A report has no choice to settle. Its delivery is recorded by the talk, even after the agent moves on.
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }), ...(decision.comes && { comes: decision.comes }),
       pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
@@ -356,7 +356,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return add({
       kind: d.kind, ...(d.order !== undefined && { order: d.order }), agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
       facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, d.spoken) : d.spoken,
-      tone: d.tone, topic: d.topic, due: d.due, because: d.because, about: d.about, brought: d.brought, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
+      tone: d.tone, topic: d.topic, isPlan: d.isPlan, due: d.due, because: d.because, about: d.about, brought: d.brought, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
     }, why, d)
   }
 
