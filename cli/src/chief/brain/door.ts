@@ -17,6 +17,7 @@ import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
+import type { LookAccess } from './reason.js'
 import { strays, wholeSoFar } from './speech.js'
 
 export interface Door { url: string; close(): Promise<void> }
@@ -154,6 +155,14 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, log, now = D
       server.closeAllConnections()
     }),
   }
+}
+
+/** Where Chief's own calls for [mind] go: the person's own model where they set one, with its key and nothing of ours in its place; else ours
+ *  (part 9). Whether words were for Chief, whether a yes is a yes, which option their words propose and whether an order can be taken back
+ *  are never asked here: they stay ours. */
+export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think'): LookAccess {
+  const its = ours.minds?.[mind]
+  return its?.isTheirs ? { baseUrl: its.baseUrl, model: its.model, key: its.key, isTheirs: true } : ours
 }
 
 /** The door to the model of Ideas, or of Think: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
