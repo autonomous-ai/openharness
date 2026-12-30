@@ -327,6 +327,9 @@ export interface Decision {
   by: string
   /** How sure their own model was of [pick], 0 to 1: only where that one picked. */
   sure?: number
+  /** It was as sure as of those that it had nine in ten right of, on calls it had never seen (training/score.py `alone`): as far as that goes, Chief may
+   *  take it alone (decide/auto.ts). By the model that picked: the one of the next night changes nothing here. */
+  enough?: true
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
   recalled?: number
   /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start, as it does a 'circle', one that went in
@@ -349,6 +352,8 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
+  /** How sure it is that they chose [call], where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
+  read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string
   n?: number
@@ -380,8 +385,9 @@ export interface ModelAccess {
   own?(): OwnAccess | undefined
 }
 
-/** The model of the person's own (decide/own.ts): its address, and a key of its own that opens this person's and no other. */
-export interface OwnAccess { url: string; key: string }
+/** The model of the person's own (decide/own.ts): its address, and a key of its own that opens this person's and no other. [pass]: the relay's key, where it
+ *  is the relay that leads there. */
+export interface OwnAccess { url: string; key: string; pass?: string }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

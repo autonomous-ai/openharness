@@ -57,6 +57,13 @@ it('their own model picks, and recalling has the why where it picks the same', a
   expect(title).toBe(`Chief would choose "White" for ${d.id}`)
   expect(code).toEqual(['The agent itself proposes "White".', 'Their own model would take "White", 83% sure.', 'With 16 of their own past calls beside the question Chief\'s model would take the same.', 'The look would have picked "Blue".', 'Why: The gate is white already. They hear it only when they ask.'])
 })
+it('says whether that was sure enough for Chief to take it alone', async () => {
+  const { d, code } = await picks({ own: { pick: 1, sure: 0.9, enough: true }, recalled: RECALLED(1) })
+  expect(d).toMatchObject({ pick: 1, by: 'own', enough: true })
+  expect(code[0]).toBe('Their own model would take "White", 90% sure: as sure as of those that it has nine in ten right of.')
+  expect((await picks({ own: { pick: 1, sure: 0.9 }, recalled: RECALLED(1) })).d).not.toHaveProperty('enough')
+  expect((await picks({ own: null, recalled: RECALLED(1) })).d).not.toHaveProperty('enough')
+})
 it('where nobody else picks the same there is no why, and the look has it where it did', async () => {
   const { d, code } = await picks({ own: { pick: 1, sure: 0.6 }, recalled: RECALLED(0) })
   expect(d).toMatchObject({ pick: 1, by: 'own', sure: 0.6, recalled: 0, why: '' })

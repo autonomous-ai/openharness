@@ -10,6 +10,7 @@
  * sessions run as everyone's will. Chief's own process asks the model too, many things at once, and holds its token in
  * memory (`ModelAccess.key`).
  */
+import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { accountHome } from '../lib/accountHome.js'
 import { AuthSessionManager } from '../lib/authRefresh.js'
@@ -157,13 +158,16 @@ function whyMissing(error: unknown, asked = 'the Harness server'): string {
   return `${asked} cannot be reached (${errorKind(error)})`
 }
 
-const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'
-/** The model that learned from this person's calls, as the file has it now. One that is not right is said once, and not asked: Chief has its own. */
+const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'
+/** The model that learns from this person's calls, by the file as it is now: at the relay, or where `own` says. Its key is made of the relay's, so nobody has to
+ *  be given one: the same on each computer of theirs, and it tells the card (training/serve.py) nothing of the relay's. An address that is not right is said once. */
 function ownModel(log: Log): OwnAccess | undefined {
-  let own: unknown
-  try { own = keyFile()?.own } catch { return undefined }
-  const found = own === undefined ? undefined : opens(own as { key: unknown; url: unknown })
-  if (own === undefined || found) said.delete('own')
+  let file: ReturnType<typeof keyFile>
+  try { file = keyFile() } catch { return undefined }
+  if (!file) return undefined
+  const { key: pass, url, own } = file, key = createHmac('sha256', pass).update('chief own model').digest('base64url')
+  const found = own === undefined ? { url: `${url}/own`, key, pass } : opens({ url: (own as { url: unknown } | null)?.url, key })
+  if (found) said.delete('own')
   else if (said.get('own') !== OWN_WRONG) { log(`[chief] no model of their own: ${OWN_WRONG}`); said.set('own', OWN_WRONG) }
   return found
 }

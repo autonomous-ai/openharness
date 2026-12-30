@@ -145,12 +145,12 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
         const ofLook_ = theirs.pick === ofLooks.pick ? ofLooks.why : ''
         const sure = Math.round(theirs.sure * 100) / 100
         const lines = (why: string, found?: Better): string[] => [
-          ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure.`,
+          ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure${theirs.enough ? ': as sure as of those that it has nine in ten right of' : ''}.`,
           ...(found ? [`With ${beside(found)} beside the question Chief's model would take ${found.pick === theirs.pick ? 'the same' : named(found.pick)}.`] : []), ofLook(theirs.pick),
           `${why ? `Why: ${why}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
         ]
         // At once: who answers within seconds is told by it too, which of the two was right.
-        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: ofLook_, beside: undefined })) return
+        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, enough: theirs.enough, why: ofLook_, beside: undefined })) return
         show(theirs.pick, lines(ofLook_))
         const found = await recalling
         if (!found || signal.aborted || !decisions.better(d.id, { recalled: found.pick })) return

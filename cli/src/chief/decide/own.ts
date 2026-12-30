@@ -12,28 +12,34 @@ import { prompt } from '../brain/prompts.js'
 import { likeliest, PICK_PROMPT, put } from './recall.js'
 
 export type { OwnAccess }
-export interface OwnPick { pick: number; /** Its share of all the options, 0 to 1. */ sure: number }
+export interface OwnPick { pick: number; /** Its share of all the options, 0 to 1. */ sure: number; /** As sure as Chief has to be to take one alone (`Decision.enough`). */ enough?: true }
 /** In all, with every order asked at once. */
 const OWN_MS = 5_000
 const LETTERS = 26
 
-interface Said { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
+/** `alone`: from how sure on it had nine in ten right, null where there is no such bar (training/serve.py). */
+interface Said { alone?: number | null; choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
+/** What opens it, for whatever is asked of it. */
+export const opening = ({ key, pass }: OwnAccess): Record<string, string> => ({ 'content-type': 'application/json', authorization: `Bearer ${key}`, ...(pass !== undefined && { 'xi-api-key': pass }) })
 
 export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length
   if (count < 2 || count > LETTERS) return undefined
-  const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])])
+  const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), bars: unknown[] = []
   const ask = async (order: number[]): Promise<number[]> => {
     const response = await fetch(`${own.url}/v1/chat/completions`, {
-      method: 'POST', redirect: 'error', signal: until, headers: { 'content-type': 'application/json', authorization: `Bearer ${own.key}` },
+      method: 'POST', redirect: 'error', signal: until, headers: opening(own),
       body: JSON.stringify({ max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: LETTERS, messages: [{ role: 'system', content: prompt(PICK_PROMPT) }, { role: 'user', content: put(d, [], undefined, order) }] }),
     })
     if (!response.ok) { await response.body?.cancel(); throw new Error('no answer') }
-    const top = ((await response.json()) as Said).choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
+    const said = await response.json() as Said, top = said.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
+    bars.push(said.alone)
     const by = order.map((_, place) => top.find(({ token }) => token === String.fromCharCode(65 + place))?.logprob), known = by.filter((one) => one !== undefined)
     if (!known.length) throw new Error('no letter')
     // One that is not among the likeliest is at most as likely as the last of those.
     return by.map((one) => one ?? Math.min(...known))
   }
-  return await likeliest(count, ask).catch(() => undefined)
+  const found = await likeliest(count, ask).catch(() => undefined)
+  // Each order's answer has to say so: a night that ends in between may have changed the model.
+  return found && { ...found, ...(bars.every((bar) => typeof bar === 'number' && found.sure >= bar) && { enough: true as const }) }
 }

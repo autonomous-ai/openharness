@@ -57,7 +57,7 @@ export interface Decisions {
   join(id: string, side: Side, spoken: string): Decision | undefined
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
-  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'recalled' | 'beside' | 'topic' | 'about' | 'brought'>>): Decision | undefined
+  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'enough' | 'recalled' | 'beside' | 'topic' | 'about' | 'brought'>>): Decision | undefined
   /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. With none: that talk is over. */
   put(id?: string): void
   /** They hear it or answer it now: it is not to be changed or taken back under them. [isSaid]: it is about to be said to them once more, so that

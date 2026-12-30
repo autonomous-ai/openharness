@@ -98,29 +98,32 @@ describe('with a key file', () => {
     expect(lines).toEqual([])
   })
 
-  it('says where the model of the person\'s own is, as the file has it just then, with a key of its own', async () => {
+  it('says where the model of the person\'s own is: at the relay, with a key that nobody had to give them', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
-    const access = (await modelAccess(log))!
-    expect(access.own!()).toBeUndefined()
-    // Trained last night, and there from now on.
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/', key: 'Kim_1' } }))
-    expect(access.own!()).toEqual({ url: 'https://own.example/kim', key: 'Kim_1' })
+    const access = (await modelAccess(log))!, key = 'NhywraWlFU_tGgfvuxV-ye1vElppFTOQgS3WU3UOKYU'
+    // The same on every computer of theirs, by what it is made of: the calls that one sent have to be found from the other.
+    expect(access.own!()).toEqual({ url: `${relay.url}/own`, key, pass: 'Pump_abc' })
+    // Somewhere else for now: the relay's key stays with the relay.
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/' } }))
+    expect(access.own!()).toEqual({ url: 'https://own.example/kim', key })
+    keyFile(JSON.stringify({ key: 'Pump_xyz', url: relay.url }))
+    expect(access.own!()!.key).not.toBe(key)
     rmSync(KEY_FILE)
     expect(access.own!()).toBeUndefined()
     expect(lines).toEqual([])
   })
 
-  it.each([['in the clear', { url: 'http://own.example', key: 'Kim_1' }], ['with no key', { url: 'https://own.example' }], ['with one that is no header', { url: 'https://own.example', key: 'Kim 1' }], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
-    const right = { url: 'https://own.example', key: 'Kim_1' }
+  it.each([['in the clear', { url: 'http://own.example' }], ['with no address', {}], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
+    const right = { url: 'https://own.example' }
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
     const access = (await modelAccess(log))!
-    expect(access.own!()).toEqual(right)
+    expect(access.own!()).toMatchObject(right)
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
     expect([access.own!(), access.own!(), await access.key()]).toEqual([undefined, undefined, 'Pump_abc'])
-    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'])
+    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'])
     // Put right, and wrong again: that is new.
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
-    expect(access.own!()).toEqual(right)
+    expect(access.own!()).toMatchObject(right)
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
     access.own!()
     expect(lines).toHaveLength(2)
