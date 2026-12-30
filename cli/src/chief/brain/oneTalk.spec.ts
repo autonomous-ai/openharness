@@ -1666,6 +1666,38 @@ describe('an order for an agent that asks something on its screen', () => {
     expect(said).toMatch(/^I've canceled your message\./)
     expect([said.match(/canceled/g)!.length, /pass your message/.test(said)]).toEqual([1, false])
   })
+  it('is said to wait no more once it is dropped, whatever was said in between, and what waits on is', async () => {
+    await asks()
+    await say('tell Docs to stop until tomorrow')
+    await say('did Docs get it?')
+    expect(await say('Never mind, say that again.')).toBe("I've canceled your message.")
+    talk.line({ over: 'silence' }); await pass(50)
+    devices.waiting_.clear()
+    let n = 10
+    devices.taking = async () => ({ ok: true, held: true, asks: true, id: `w${++n}` })
+    talk.line({ touch: 'talk' }); await pass(50)
+    await say('tell Site and Docs to stop until tomorrow')
+    if (!devices.waiting_.size) await say('yes')
+    expect(await say("Don't tell Docs, say that again.")).toBe("I've canceled your message. I'll pass your message to Site once the question on its screen closes.")
+    expect(await say('Never mind, say that again.')).toBe("I've canceled your message.")
+  })
+  it('is said to be there, not waiting, where it went before they want that said again', async () => {
+    await asks()
+    await say('tell Docs to stop until tomorrow')
+    await say('did Docs get it?')
+    talk.line({ sent: { id: 'w1', agentId: docs.id, ok: true } }); await pass(50)
+    expect(await say('Say that again.')).toMatch(/Docs has it/)
+  })
+  it.each(['Never mind, louder please.', 'Never mind.', 'Never mind, continue.', 'Never mind, say that again.'])('is said to go nowhere with the next answer where the Pro did not take the first: "%s"', async (words) => {
+    await asks()
+    await say('tell Docs to stop until tomorrow')
+    devices.takes = () => false
+    await say(words)
+    await pass(8_000)
+    devices.takes = () => true
+    expect(await say('How is Site?')).toMatch(/^I've canceled your message\./)
+    expect(await say('How is Site?')).not.toContain('canceled')
+  })
   it('is said to go nowhere with the next answer, where they spoke on before they heard it', async () => {
     await asks()
     await say('tell Docs to stop until tomorrow')

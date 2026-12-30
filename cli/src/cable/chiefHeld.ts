@@ -65,6 +65,8 @@ interface Held {
   isOlder?: true
   /** An order that has not gone: its agent asks something first. */
   first?: true
+  /** It was typed into a turn. */
+  isTyped?: true
   /** Since when it has rested without them. */
   rests?: number
   /** What came of it, not told yet. */
@@ -265,7 +267,10 @@ export class ChiefHeld {
       this.going.set(one.id, sending)
       const sent = await sending
       if (sent.ok ? !sent.asks : true) this.orders.delete(one.id)
-      if (sent.ok && sent.held && !sent.asks) return undefined
+      if (sent.ok && sent.held && !sent.asks) {
+        if (sent.isTyped) { one.isTyped = true; this.keep() }
+        return undefined
+      }
       if (!sent.ok && sent.unknown) return undefined
       if (sent.ok && !sent.asks) return { ok: true }
       // It did not get there. Whoever still waits in [drop] hears it from that.
@@ -288,7 +293,8 @@ export class ChiefHeld {
   private endBy(one: Held, { state, asked }: Seen): End | undefined {
     const now = Date.now(), mine = asked?.filter(({ ask }) => holds(one, ask))
     if (mine?.some(({ at }) => at !== undefined)) return { ok: true }
-    const lost = (reason: string): End => ({ ok: false, reason })
+    // One that was typed, and that nobody can look for, is called lost by nobody: it had gone a second time.
+    const lost = (reason: string): End => (reason === LOST.unknown && one.isTyped ? { ok: true } : { ok: false, reason })
     if (state === 'gone') return lost(LOST.gone)
     // With no time to it, it may be from before; and a conversation that cannot be read says nothing of what is in it.
     const isSure = mine?.length === 0

@@ -223,6 +223,14 @@ export function waitsSaid(who: string[], tongue: Tongue, isBrought = false): str
   if (tongue === 'vi') return who.length > 1 ? `Sẽ chuyển lời cho ${all} ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.` : `Sẽ chuyển lời cho ${all} khi câu hỏi ${isBrought ? 'này' : 'trên màn hình'} được trả lời hoặc đóng lại.`
   return `I'll pass your message to ${all} ${who.length > 1 ? "as each one's question closes" : isBrought ? 'once this question closes' : 'once the question on its screen closes'}.`
 }
+/** What was [said], as it is by now: of these [waits] alone that they wait. */
+export function waitsYet(said: string, waits: string[], tongue: Tongue): string {
+  return said.replace(/(?:I'll pass your message to|Sẽ chuyển lời cho) .*?\.(?= |$) ?/u, (one) => {
+    // "Docs, Site and 3 others" names not all of them.
+    const who = [...new Set(waits)].filter((name) => /\d (?:others|agent khác)/u.test(one) || one.includes(name))
+    return who.length ? `${waitsSaid(who, tongue, who.length === 1 && /once this question|khi câu hỏi này/u.test(one))} ` : ''
+  }).trim()
+}
 /** They want it no more. [asking]: whose question still waits for them. */
 export function canceledSaid(asking: string[], tongue: Tongue): string {
   if (tongue === 'vi') return ['Đã hủy lời nhắn.', asking.length ? `${some(asking, 'và', (n) => `${n} agent khác`)} vẫn đang chờ trả lời.` : ''].filter(Boolean).join(' ')

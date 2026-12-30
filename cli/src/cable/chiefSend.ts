@@ -16,8 +16,8 @@ import type { SaidOf } from './chiefHeld.js'
 import { OPTION_MAX } from './chiefQuestion.js'
 
 /** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
- *  gone, as its agent asks something on its screen first. */
-export type Sent = { ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
+ *  gone, as its agent asks something on its screen first. `isTyped`: one that waited stands in its running turn by now. */
+export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
 /** The same, from the computer the agent is on. [follow]: they went to it as a prompt, so its conversation shows whether they came, and what
  *  is told of them now. An answer to a question on its screen stands in none. */
 export type Became = Sent & { follow?: SaidOf; /** Its computer cannot be reached just now, and nothing left this one. */ isAway?: true }
@@ -159,7 +159,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
     if (sent.ok && !sent.held) deps.taken(words)
     // The person is told that they get there, or that nobody knows: what comes of them is told when it is known.
     // One that waited is followed on by who sends it: typed into a turn that ends, it was never read.
-    if (waited !== undefined && follow === 'taken') return { ok: true, held: true, id: waited }
+    if (waited !== undefined && follow === 'taken') return { ok: true, held: true, isTyped: true, id: waited }
     if (follow && waited === undefined) deps.follow({ ...words, id, machine }, { at, said: follow })
     return { ...sent, ...(follow && !(sent.ok && !sent.held) && { id: waited ?? id }) }
   }

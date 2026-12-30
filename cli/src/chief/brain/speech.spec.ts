@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims } from './speech.js'
+import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, waitsSaid, waitsYet } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -171,4 +171,12 @@ describe('a promise to tell an agent', () => {
 it('says leave to run a command on a computer it no longer knows as on another one', () => {
   expect(leaveSaid(['Shop'], undefined, 'en')).toBe("On another computer, review Shop's request to run a command.")
   expect(leaveSaid(['Shop', 'Docs'], undefined, 'en')).toBe('On another computer, review the commands Shop and Docs want to run.')
+})
+
+it('says of those alone that they wait which do by now', () => {
+  const said = `Hi. ${waitsSaid(['Docs', 'Site', 'Shop', 'Mail', 'Shelf'], 'en')} Fine.`
+  expect(waitsYet(said, ['Docs', 'Site', 'Shop', 'Mail', 'Shelf'], 'en')).toBe(said)
+  expect(waitsYet(said, ['Shelf', 'Shelf'], 'en')).toBe(`Hi. ${waitsSaid(['Shelf'], 'en')} Fine.`)
+  expect(waitsYet(said, [], 'en')).toBe('Hi. Fine.')
+  expect(waitsYet(waitsSaid(['Docs', 'Site'], 'vi'), ['Site'], 'vi')).toBe(waitsSaid(['Site'], 'vi'))
 })

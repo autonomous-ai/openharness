@@ -385,6 +385,21 @@ describe('an order for an agent that asks something on its screen', () => {
     const { held } = JSON.parse(readFileSync(all.deps.file, 'utf8')) as { held: Array<{ id: string }> }
     expect(held.map(({ id }) => id)).toEqual(ids)
   })
+  it('typed into a running turn is there where nobody can tell, and is lost where its conversation shows none of it', async () => {
+    for (const [asked, end] of [[[{ ask: 'Stop.' }], { ok: true }], [undefined, { ok: true }], [[], { ok: false, reason: LOST.rested }]] as const) {
+      const { agent, held, send, told } = setup()
+      agent.state = 'working'
+      const id = waits(held, STOP)
+      send.mockResolvedValueOnce({ ok: true, held: true, isTyped: true, id })
+      held.closed('a1')
+      await pass(0)
+      expect(told).toEqual([])
+      Object.assign(agent, { state: 'rests', asked })
+      await pass(120_000)
+      expect(told).toEqual([{ sent: { id, agentId: 'a1', ...end } }])
+      held.stop()
+    }
+  })
   it('is dropped on its way as far as it did not get there', async () => {
     const LATE = 2_000
     for (const [sent, is, isAfter, end] of [

@@ -154,7 +154,7 @@ describe('an order for an agent that asks something on its screen', () => {
   })
   it('is sent anew each time it is tried, waits on under the one id they were told, and has its end under that alone', async () => {
     const setups = ([ASKS, { ok: true, held: true, follow: 'held' }, { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }, SENT, { ok: true, held: false, follow: 'taken' }] as Became[]).map((became) => setup({ take: vi.fn(async () => became) }))
-    expect(await Promise.all(setups.map(({ send }) => send(TO, 'w0')))).toEqual([{ ok: true, held: true, asks: true, id: 'w0' }, { ok: true, held: true, id: 'w0' }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'w0' }, SENT, { ok: true, held: true, id: 'w0' }])
+    expect(await Promise.all(setups.map(({ send }) => send(TO, 'w0')))).toEqual([{ ok: true, held: true, asks: true, id: 'w0' }, { ok: true, held: true, id: 'w0' }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'w0' }, SENT, { ok: true, held: true, isTyped: true, id: 'w0' }])
     for (const { deps } of setups) expect([deps.take.mock.calls, deps.wait.mock.calls, deps.follow.mock.calls]).toEqual([[[{ ...TO, id: ID }]], [], []])
   })
 })
