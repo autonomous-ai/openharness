@@ -653,3 +653,9 @@ describe('what comes of it', () => {
     expect(sent()).toHaveLength(1)
   })
 })
+it.each([
+  ['Delete the production database?', 'The guide is ready. Publish it now?', /^The guide is ready\. Should I ask Docs to publish it now\?$/], ['Pay the printer?', 'Two are left. Delete the old drafts?', /^Should I ask Docs to delete the old drafts\?$/],
+  ['Delete the old drafts?', 'They are from May. Delete them?', /^Should I ask Docs to delete the old drafts\?$/],
+])('"%s" beside "%s": what they heard is read back, where the two are not of one thing', (question, spoken, whole) => {
+  expect(wholeSaid('Docs', { d: { question, spoken, options: ['Yes', 'No'] }, option: 0, heard: 'Yes' }, 'en')).toMatch(whole)
+})

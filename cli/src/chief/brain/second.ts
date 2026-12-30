@@ -21,7 +21,9 @@ const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').r
 const NO_ORDER = /^(?:the|a|an|my|our|your|all|some|is|are|was|were|which|what|who|whom|whose|when|where|how|why|it|this|that|these|those|there|he|she|they|we|you|i|ok|okay|if|does|do|did|would|has|have|had|mind)(?= |$)/u
 /** What the question asks for, as an order: "publish the guide" of "Shall I publish the guide, or wait?" */
 function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
-  const all = [...sentences(d.question), ...sentences(d.spoken)], byWords = all.filter((one) => lastingOf(one))
+  const short = sentences(d.question), heard = sentences(d.spoken), [its, theirs] = [short, heard.filter((one) => one.trim().endsWith('?'))].map((some) => some.map((one) => lastingOf(one)).find(Boolean))
+  // The short question may be of another thing than the one they heard: theirs is what their yes goes with.
+  const all = its && theirs && its !== theirs ? [...heard, ...short] : [...short, ...heard], byWords = all.filter((one) => lastingOf(one))
   // Where no word tells it (effect.ts), the question itself: "Shall I let them go?", "Clear the attic list?"
   for (const one of byWords.length ? byWords : all.filter((each) => each.trim().endsWith('?') && (LEADS.test(each.trim()) || ORDERS.test(each.trim()))).slice(-1)) {
     const asks = one.trim().replace(/[.!?…]+$/, '').replace(/, (?:or|hay|hoặc) .*$| (?:or|hay|hoặc) (?:not|wait|leave|keep|hold|skip|later|no|không|thôi|để|chờ|đợi)(?: .*)?$/iu, ''), turned = TURNED.exec(asks), lets = LETS.exec(asks)
