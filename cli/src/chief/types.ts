@@ -187,8 +187,8 @@ export type ChiefLine =
   /** They paused, and this may be all they say. It is thought about, and may be answered by its [id]: that is said once they
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
-   *  whose own hold. */
-  | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number } }
+   *  whose own hold. [to]: they say it on the line of that agent, and it goes there once it is over (docs/live-talk.md). */
+  | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number; to?: string } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. */

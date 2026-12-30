@@ -406,13 +406,13 @@ describe('what the person says to Chief', () => {
 
 // LIVE is a desk phone for agents (devices/harness-pro/docs/live-talk.md).
 describe('a recording on an agent\'s line', () => {
-  const LINES = { ...PRO, lines: 'v2' }
+  const LINES = { ...PRO, lines: 'v3' }
 
   it('a Pro that knows lines is told that this computer does too, and any other is told of none', async () => {
     const [old, before, pro] = [await plugged(), await plugged(), await plugged()]
     await old.greet()
-    // Its microphone opened by itself after each answer, for whoever spoke in the room.
-    await before.greet({ ...PRO, lines: 'v1' })
+    // Its line was over with each turn: it takes notes until it has the new image.
+    await before.greet({ ...PRO, lines: 'v2' })
     await pro.greet(LINES)
     for (const one of [old, before]) {
       expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
@@ -436,6 +436,26 @@ describe('a recording on an agent\'s line', () => {
     expect(voiceTerms).toHaveBeenCalledWith('a1')
     expect(transcribe.mock.calls[0]![4]).toMatchObject({ terms: ['roof'] })
     for (const never of ['sendTurn', 'route', 'routeInWindow', 'spoke', 'voiceRefusal'] as const) expect(host[never], never).not.toHaveBeenCalled()
+  })
+
+  it('is followed at once by the next: what was said in each goes, in order, also where the end of one was lost on the wire', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { port, greet, lines } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet(LINES)
+    const begins = (uploadId: string): void => {
+      port.say({ t: 'voice.begin', agentId: '@chief', to: 'a1', lang: 'en', sr: 16_000, uploadId })
+      port.pcm(spoken('one syllable', { rms: 2_400, room: 270 }))
+    }
+    begins('u1')
+    port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    begins('u2')
+    // Its end does not come.
+    begins('u3')
+    port.say({ t: 'voice.end', uploadId: 'u3', heard: true })
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    for (const [i, text] of [[2, 'And tall.'], [1, 'And wide.'], [0, 'Make it blue.']] as const) answers[i]!(says(text))
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'heard' in line ? [[line.heard.to, line.heard.text]] : [])).toEqual([['a1', 'Make it blue.'], ['a1', 'And wide.'], ['a1', 'And tall.']]))
+    expect(lines.filter((line) => 'touch' in line || 'over' in line)).toEqual([{ touch: 'talk', to: 'a1' }])
   })
 
   it('is that agent\'s though they are with another by the time its words are made out', async () => {

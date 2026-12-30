@@ -1042,7 +1042,7 @@ const CHIEF_RATE = 16_000
 
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
-interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; /** All that goes of it, where it shut by itself. */ upTo?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
+interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -2849,10 +2849,15 @@ export class CableSession {
         await this.ask(msg)
         return
       case 'voice.begin': {
-        this.chief?.here()
         const toChief = this.chief !== undefined && str('agentId') === CHIEF
         // On LIVE it is for the agent whose tile they pressed, whatever they press meanwhile (devices/harness-pro/docs/live-talk.md).
         const line = toChief ? str('to') : undefined
+        this.chief?.here(line)
+        // There the next recording begins as the last one ends: where that end was lost on the wire, this tells it. What they had said was gone else.
+        if (line !== undefined && this.voice?.line === line && str('uploadId') !== this.voiceUploadId) {
+          this.chief!.recorded(undefined)
+          this.finishVoice().catch((error: unknown) => this.fault(error))
+        }
         // In a talk Chief listens on by itself, right behind a note to an agent whose words are still being made out: each such
         // note was lost. One that is over goes on; one that is not is ended by it, as by any press.
         if (toChief && !this.voice && this.voiceRefusal?.generation !== this.voiceGeneration) this.voiceSegments = undefined
@@ -3180,7 +3185,7 @@ export class CableSession {
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
-      lines: msg.lines === 'v2',
+      lines: msg.lines === 'v3',
       focus: (agentId) => {
         this.desiredFocus = agentId
         this.appFocusUnsent = false
@@ -3849,8 +3854,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      const upTo = this.chief?.upTo(turn.bytes / turn.rate / 2 * 1_000)
-      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), ...(upTo !== undefined && { upTo }), over: new Promise((resolve) => { isOver = resolve }), before }
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3914,9 +3918,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      const upTo = note?.upTo
-      if (upTo !== undefined) this.log(`cable: voice shut by itself · ${upTo.length} of ${Math.max(words.length, upTo.length)} letters go`)
-      if (current()) chief?.heard(upTo ?? words, ms, note?.known, upTo === undefined ? unsure : undefined, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
