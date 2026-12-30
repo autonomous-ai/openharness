@@ -2942,6 +2942,19 @@ describe('cable session', () => {
 
     it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
 
+    // The tap on its tile that begins the note (LIVE, on a Pro with Chief): the window went on showing whatever stood there.
+    it('the agent they touch comes up in the window too, as the note to it begins', async () => {
+      const { host, say } = await board({ ...PRO, needs: 'v1' })
+      await say('a1')
+      expect(vi.mocked(host.focus).mock.calls).toEqual([['a1']])
+    })
+
+    it("a round dial's voice moves no window: it goes to the one in front", async () => {
+      const { host, say } = await board({})
+      await say('a1')
+      expect(host.focus).not.toHaveBeenCalled()
+    })
+
     it("a Pro's voice to an agent outside its ring goes to that agent", async () => {
       const { host, say } = await board({ ...PRO, needs: 'v1' })
       // An agent the registry knows, on no tile of the ring.

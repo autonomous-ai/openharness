@@ -2898,13 +2898,18 @@ export class CableSession {
         }
         // A round dial mirrors the window and can still name the previous pane while a focus frame is in flight, or
         // after the devices process restarted: its ordinary dictation belongs to the window's selection at capture
-        // start. A Pro or Max names the agent on its own screen (a Talk pick, an agent's room), which the window need not
-        // focus, so its words go to that agent (#4962). Quoted text, carried text, questions, cards and edits already
-        // have their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the
-        // dial's face, as with no window.
+        // start. A Pro or Max names the agent on its own screen (a tile of LIVE, an agent's room), which the window need not
+        // focus, so its words go to that agent (#4962), and the window goes to it as at a turn of the round dial. Quoted
+        // text, carried text, questions, cards and edits already have their own pinned targets. On an app's ring the host
+        // names no selection: the words go to the agent on the dial's face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = toChief ? undefined : reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
+        if (plain && this.swarmMembers && agentId) {
+          this.desiredFocus = agentId
+          this.appFocusUnsent = false
+          this.host.focus(agentId)
+        }
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
