@@ -342,7 +342,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       /** An agent that was told something has done nothing until it says so. */
       const since = (ids: string[], from: string): string => ids.map((id) => {
         const words = lastWords.get(id)
-        return words && words.at > from && !isBare ? `Since then ${nameOf(id)} said: "${words.text}"` : `${nameOf(id)} has it and has said nothing since.`
+        return words && words.at > from && !isBare ? `Since then ${nameOf(id)} said: "${words.text}"` : `Nothing from ${nameOf(id)} since.`
       }).join(' ')
       const became = (d: Decision): string => {
         if (d.how === 'later') return `Put off until ${stamp(d.until ?? at)}.`
