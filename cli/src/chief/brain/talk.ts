@@ -633,7 +633,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   talk.opening = openOpening({
     waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())], now: talk.now, isIdea: isAnIdea, toldOf: talk.toldOf, isNews: (id) => isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
-    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
+    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
       // "Give me a minute." was said: what comes after that is waited for.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
     begun: () => talk.begun,
@@ -682,7 +682,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.heldSteps.set(id, talk.write({ ...(step && { id: step }), kind: 'held', title: d ? `Chief began no talk with this yet: ${d.topic ?? d.question}` : `Chief has not told this yet: ${reportSaid([one!], handles(talk.reader.agents()), talk.tongue)}`, agent, ...(d && { decision: id }), code: [why] }))
     },
   })
-  talk.unfollow = talk.reader.followPresence(({ there, wentAt }) => {
+  /** Part 13a: whether they are here, and when they last did something Chief sees, for a pause in what they do. */
+  const hereNow = (): { isHere: boolean; didAt: number } => {
+    const { there, lastWord } = talk.reader.presence()
+    return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
+  }
+  // A prompt they send to an agent is a pause in what they do: what waits for one is looked at again.
+  const unfollowPrompts = talk.reader.follow(({ messages, older }) => { if (!older && messages.some((one) => one.from === 'person')) talk.opening.poke() })
+  const unfollowPresence = talk.reader.followPresence(({ there, wentAt }) => {
     if (!there) return
     if (!wentAt) return talk.opening.poke()
     void newSince(talk.reader, talk.decisions.all(), wentAt).then((since) => {
@@ -692,6 +699,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.opening.back(talk.finished.length)
     }).catch((error) => talk.log(`talk: what is new since they went was not read: ${errorKind(error)}`))
   })
+  talk.unfollow = () => { unfollowPrompts(); unfollowPresence() }
 
   return {
     line(line) {

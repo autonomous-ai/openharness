@@ -410,6 +410,19 @@ describe('Chief begins', () => {
     expect(await say('yes')).toBe(phone.spoken)
   })
 
+  // Part 13a: not while they work, and at the next prompt they send.
+  it('waits while they work, and begins as they send a prompt to an agent', async () => {
+    reader.is = { there: true, since: new Date().toISOString(), lastWord: new Date().toISOString() }
+    waits('Phone prices')
+    await pass(40_000)
+    expect(devices.clips).toHaveLength(0)
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they are at work: it waits for a pause'] })
+    reader.is = { ...reader.is, lastWord: new Date().toISOString() }
+    reader.write(agents[1]!, 'person', 'Run the tests again.')
+    await pass(2_100)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
   it('and when nobody answers it comes again: as they come back, else after an hour, and after two', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
@@ -423,9 +436,12 @@ describe('Chief begins', () => {
     talk.line({ over: 'silence' })
     // They work on something else at their desk.
     reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
-    await pass(2 * 60 * 60_000 - 60_000)
+    await pass(2 * 60 * 60_000 + 60_000)
+    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do (part 13a).
     expect(devices.clips).toHaveLength(2)
-    await pass(2 * 60_000)
+    const now = new Date().toISOString()
+    reader.goes({ there: true, since: now, lastWord: now })
+    await pass(2_100)
     expect(last()).toMatch(/^(?:Back to|About) (?:the )?phone prices/)
     expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ code: ['a decision still waited'] })
     expect(await say('yes')).toBe(phone.spoken)

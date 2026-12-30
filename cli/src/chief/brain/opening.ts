@@ -41,6 +41,10 @@ export const BACK_MS = 2_000
 /** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
  *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
 const NEAR_MS = 60 * 60_000
+/** A minute in which they did nothing Chief can see is a pause, where they are here (part 13a). That they type is not known. */
+export const PAUSE_MS = 60_000
+/** What is brought again within this of one that is due comes with it: of several, one opening, never one each. */
+const AGAIN_WITH_MS = 60 * 60_000
 /** The first reading is looked at again after this. */
 export const READING_MS = 3_000
 
@@ -53,6 +57,10 @@ export interface Around {
   locked: boolean
   /** They may hear it, as far as anyone can tell (isNear). */
   there: boolean
+  /** Here now: this computer is unlocked and they did something in the last ten minutes (Presence.there). */
+  isHere: boolean
+  /** When they last did something Chief sees: a prompt to an agent, a touch of a Pro, a word to Chief, an unlock. 0 for never. */
+  didAt: number
   /** A talk is on, or they are speaking. */
   isTalking: boolean
   /** When the last talk ended, 0 for never. */
@@ -162,6 +170,16 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
     if (at < before.at + APART_MS && !isPressing && !ids.some((id) => !isNews(id) && !raised(id) && !isLetBe)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
     return undefined
   }
+  /** Part 13a: what Chief says by itself waits for a pause in what they do: a prompt they send, a touch, their coming back, or
+   *  a minute with nothing while they are here. Undefined: it is one now; else until when, Infinity for their coming back. What
+   *  is urgent, leave to run a command, their own time and the first words go as before, and take the rest with them. */
+  const atWork = (ids: string[], at: number): number | undefined => {
+    if (returned || ids.some((id) => isUrgent(id) || isLeave(id) || isFirst(id) || raised(id)?.isTheirs)) return undefined
+    const { isHere, didAt } = around()
+    if (!isHere) return Infinity
+    const from = Math.min(...ids.map((id) => raised(id)?.due ?? came.get(id)!))
+    return didAt > from || at >= didAt + PAUSE_MS ? undefined : didAt + PAUSE_MS
+  }
   const wait = (ms: number): void => {
     clearTimeout(timer)
     if (!isClosed) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
@@ -176,11 +194,19 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = (
     }
     // With the first of them goes all that came up meanwhile.
     // Leave to run a command not as long as that: what is near it.
-    const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at)
+    // And with one that is brought again, those brought again within the hour.
+    const isAgain = (id: string): boolean => !isNews(id) && raised(id) !== undefined && !raised(id)!.isTheirs
+    const again = all.some((id) => isAgain(id) && dueAt(id) <= at)
+    const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at || (again && isAgain(id) && dueAt(id) <= at + AGAIN_WITH_MS))
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)
       return no.until === undefined ? undefined : wait(no.until - at)
+    }
+    const until = atWork(ids, at)
+    if (until !== undefined) {
+      for (const id of ids) held(id, until === Infinity ? 'they are not here: it waits for their coming back' : 'they are at work: it waits for a pause')
+      return until === Infinity ? undefined : wait(until - at)
     }
     isBeginning = true
     const told = await begin(ids, returned).catch(() => undefined)

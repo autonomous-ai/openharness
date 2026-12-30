@@ -168,9 +168,15 @@ biggest feature"). `brain/opening.ts`:
   come an hour later.
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
-- Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
-  "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes back by itself.
-  Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
+- At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
+  or after a minute in which they did nothing Chief sees, which counts only while they are here (unlocked, a sign of them in the
+  last ten minutes); otherwise it waits for their coming back. That they type is not known: a minute with no prompt is taken
+  for a pause. What is urgent, leave to run a command, a time they said and the first words go as before, and take the rest with
+  them. What came up meanwhile is in the same opening.
+- Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. With one that is
+  brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
+  "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
+  back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
 - "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
@@ -179,7 +185,8 @@ biggest feature"). `brain/opening.ts`:
   finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
   three seconds, then six, and so on up to a minute.
 - To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
-  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
+  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost. What waits
+  for a pause, though, waits for their next sign then (above).
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
   an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
   later waits for the end of a talk.

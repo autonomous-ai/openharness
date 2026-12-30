@@ -26,7 +26,7 @@ const answered = (id: string, more: Partial<Raised> = {}): void => { begun.raise
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
-  around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
+  around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
   begun = { raised: new Map(), at: 0, until: 0, times: 0, shutAt: 0 }
   urgent = new Set()
   news = new Set()
@@ -87,7 +87,8 @@ describe('Chief begins a talk', () => {
     await pass(20_100)
     expect(said).toEqual([{ ids: ['a'] }])
     await pass(59 * MINUTE)
-    expect(said).toEqual([{ ids: ['a'] }, { ids: ['b'] }])
+    // Brought again within the hour of each other: in one (part 13a).
+    expect(said).toEqual([{ ids: ['a'] }, { ids: ['a', 'b'] }])
   })
 
   it('not for one that was over before', async () => {
@@ -127,7 +128,7 @@ describe('Chief begins a talk', () => {
     await pass(20_100)
     expect(said).toEqual([])
     expect(held).toEqual([`a: ${why}`])
-    around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
+    around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
     opening.poke()
     // A moment, for it to be known that they came back.
     await pass(1_900)
@@ -201,9 +202,10 @@ describe('Chief begins a talk', () => {
     // The hour of the first is over.
     await pass(5 * MINUTE)
     expect(said).toHaveLength(2)
-    expect(held.at(-1)).toBe('a: Chief began a talk less than ten minutes ago')
+    expect(held).toContain('a: Chief began a talk less than ten minutes ago')
     await pass(5 * MINUTE)
-    expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b'], ['a']])
+    // With it what is brought again within the hour (part 13a).
+    expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b'], ['a', 'b']])
     begun.until = Date.now() + 30 * MINUTE
     opens('d')
     await pass(30 * MINUTE - 1_000)
@@ -221,7 +223,8 @@ describe('Chief begins a talk', () => {
     await pass(55 * MINUTE)
     opens('b')
     await pass(5 * MINUTE)
-    expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b'], ['a']])
+    // With it what is brought again within the hour (part 13a).
+    expect(said.map(({ ids }) => ids)).toEqual([['a'], ['b'], ['a', 'b']])
   })
 
   // A Pro takes nothing that Chief begins with while a finger is on it: a minute later nobody knew any more what had been touched.
@@ -321,6 +324,78 @@ describe('Chief begins a talk', () => {
     opening.back(0)
     await pass(3 * HOUR)
     expect(said.filter(({ ids }) => ids.includes('m'))).toHaveLength(1)
+  })
+
+  // Part 13a: a good moment. What they do tells a pause: a prompt sent, a touch of a Pro, their coming back, or a minute with nothing.
+  describe('at a pause in what they do', () => {
+    const does = (): void => { around = { ...around, didAt: Date.now() } }
+    it('not while they work: at the next prompt they send', async () => {
+      does()
+      opens('a')
+      await pass(40_000)
+      expect(said).toEqual([])
+      expect(held).toContain('a: they are at work: it waits for a pause')
+      does()
+      opening.poke()
+      await pass(2_100)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('a minute after the last thing they did, where no prompt comes', async () => {
+      does()
+      opens('a')
+      await pass(59_000)
+      expect(said).toEqual([])
+      await pass(1_100)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('with what came up meanwhile, in the same opening', async () => {
+      does()
+      opens('a')
+      await pass(30_000)
+      opens('b')
+      await pass(31_000)
+      expect(said).toEqual([{ ids: ['a', 'b'] }])
+    })
+    it('a minute with nothing is no pause where they are not here: it waits for their coming back', async () => {
+      around = { ...around, isHere: false, didAt: Date.now() - 20 * MINUTE }
+      opens('a')
+      await pass(30 * MINUTE)
+      expect(said).toEqual([])
+      around = { ...around, isHere: true, didAt: Date.now() }
+      opening.back(0)
+      await pass(2_100)
+      expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
+    })
+    it('what is urgent as before', async () => {
+      does()
+      urgent.add('a')
+      opens('a')
+      await pass(20_100)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('leave to run a command as before', async () => {
+      news.add('l')
+      leaves.add('l')
+      does()
+      opens('l')
+      await pass(2 * MINUTE + 100)
+      expect(said).toEqual([{ ids: ['l'] }])
+    })
+  })
+
+  // Of several that are brought again, one opening: never one each (part 13a, the leader's point 2).
+  it('again with all that are brought again within the hour, in one', async () => {
+    opens('a')
+    await pass(20_100)
+    answered('a')
+    await pass(30 * MINUTE)
+    opens('b')
+    await pass(20_100)
+    answered('b')
+    await pass(30 * MINUTE)
+    expect(said.slice(2)).toEqual([{ ids: ['a', 'b'] }])
+    await pass(3 * HOUR)
+    expect(said.filter(({ ids }) => ids.length === 1).length).toBe(2)
   })
 
   it('to somebody who did something at a computer of theirs within the hour, whatever else they do since', () => {
