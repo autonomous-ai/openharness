@@ -24,12 +24,15 @@ let delivery: Delivery
 let voices: number, whom: (() => Promise<number>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
+/** What each watch of it that is on is told: one while a talk is on, none else. */
+let mics: Set<(isHeld: boolean) => void>
+const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) told(is) }
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
+  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -63,6 +66,7 @@ beforeEach(async () => {
   voices = 0
   whom = undefined
   isMicHeld = false
+  mics = new Set()
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -511,6 +515,21 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(1)
   })
 
+  it.each([false, true])('starts with the decision that frees more agents, unless the other has a near deadline: %s', async (timed) => {
+    const [site, docs, shop, mail] = agents
+    const only = waits('Button edge', timed ? { due: new Date(Date.now() + 60_000).toISOString() } : {})
+    const both = waits('Phone prices', {
+      also: [shop, mail].map((agent) => ({ agent: agent.id, message: reader.write(agent, 'agent', 'Phone prices?').n })),
+    })
+    reader.change(mail, { state: 'working' })
+    await pass(21_000)
+    expect(last()).toMatch(timed ? /button edge/i : /phone prices/i)
+    await say('Yes, go ahead.')
+    expect(last()).toBe((timed ? only : both).spoken)
+    expect(reader.agent(site.id)?.state).toBe('idle')
+    expect(reader.agent(docs.id)?.state).toBe('idle')
+  })
+
   it('gathers two deadlines in one sentence, naming the earlier one first', async () => {
     for (const agent of agents.slice(0, 2)) reader.change(agent, { state: 'working' })
     waits('Button edges', { due: new Date(Date.now() + 45 * 60_000).toISOString() })
@@ -709,6 +728,50 @@ describe('Chief begins', () => {
     expect(await say('yes')).toMatch(WENT)
   })
 
+  // What they say now is for that app.
+  it('and one it began is over as another app takes the microphone: once that is free, what waited comes as after quiet', async () => {
+    const phone = waits('Phone prices')
+    await pass(20_100)
+    expect([devices.clips.length, mics.size]).toEqual([1, 1])
+    mic(false)
+    expect(devices.overs).toBe(0)
+    mic(true)
+    expect(devices.overs).toBe(1)
+    talk.line({ over: 'lost' })
+    expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ ended: 'lost', code: ["another app took the computer's microphone"] })
+    expect(mics.size).toBe(0)
+    await pass(30 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+    isMicHeld = false
+    await pass(60_000)
+    expect(last()).toBe(`One thing still needs your attention. ${phone.spoken}`)
+    expect(await say('yes')).toMatch(WENT)
+  })
+
+  it('and one they began beside a call goes on: it is over only as the microphone is taken in it', async () => {
+    isMicHeld = true
+    const phone = waits('Phone prices')
+    talk.line({ touch: 'next', decision: phone.id }); await pass(50)
+    mic(true)
+    expect(devices.overs).toBe(0)
+    mic(false); mic(true); mic(true)
+    expect(devices.overs).toBe(1)
+    talk.line({ over: 'lost' })
+    // The next talk begins with none taken.
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect([mics.size, devices.overs]).toEqual([1, 1])
+    talk.line({ over: 'silence' })
+    expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ ended: 'silence' })
+    expect(mics.size).toBe(0)
+  })
+
+  it('and no microphone is watched once Chief itself is over', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(mics.size).toBe(1)
+    await talk.close()
+    expect(mics.size).toBe(0)
+  })
+
   it('as they come back to something new, once', async () => {
     talk.line({ locked: true })
     const phone = waits('Phone prices')
@@ -730,6 +793,33 @@ describe('Chief begins', () => {
     await pass(20_100)
     expect(await say(words)).toBe(phone.spoken)
     expect(asked).toEqual([])
+  })
+
+  it('asks for the words again when the recognizer gave too many, and never takes a yes to that as an answer', async () => {
+    const d = waits('Phone prices')
+    await pass(20_100)
+    expect(await say('Yes, go ahead.')).toBe(d.spoken)
+    talk.line({ heard: { id: 'dropped', text: '', tooMany: true } })
+    await pass(50)
+    expect(last()).toBe('Say it once more?')
+    expect(devices.clips.at(-1)?.answers).toBe('dropped')
+    await say('Okay.')
+    expect(devices.sends).toEqual([])
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+  })
+
+  it('keeps quiet on a dropped recording where somebody else was heard lately, and on an ordinary silence', async () => {
+    waits('Phone prices')
+    await pass(20_100)
+    const before = devices.clips.length
+    talk.line({ heard: { id: 'silence', text: '' } })
+    await pass(50)
+    mind = () => '<say></say>'
+    await say('Over there. By the plants. That is')
+    talk.line({ heard: { id: 'room', text: '', tooMany: true } })
+    await pass(50)
+    expect(devices.clips).toHaveLength(before)
+    expect(devices.sends).toEqual([])
   })
 
   it('and what is for the room is no answer to it: the office talks, and a button speaks on that desk', async () => {
@@ -954,6 +1044,23 @@ describe('Chief reports back', () => {
     await pass(20 * 60_000)
     await back()
     expect(await say('yes')).toMatch(/^Docs has answered this: Fix the title of the first page\./)
+  })
+
+  it.each([['before', 'Welcome back. You have one answer. Want to hear?'], ['after', undefined]] as const)('and where they went %s it was done, with its question settled by its agent', async (when, said) => {
+    const [d] = await there('Phone prices'), site = reader.agent(d!.agent)!
+    talk.line({ over: 'silence' })
+    reader.write(site, 'person', 'Fix the prices.', { state: 'working' })
+    const before = new Date().toISOString()
+    await pass(1_000)
+    ends(site, 'The prices are settled. I merged them already.')
+    decisions.close(d!.id, 'moved_on')
+    await pass(1_000)
+    const wentAt = when === 'before' ? before : new Date().toISOString()
+    await pass(35 * 60_000)
+    const at = new Date().toISOString(), clips = devices.clips.length
+    reader.goes({ there: true, since: at, lastWord: at, wentAt })
+    await pass(5_000)
+    expect(devices.clips.slice(clips).map((clip) => clip.text)).toEqual(said ? [said] : [])
   })
 
   it('and "tell it to publish it" is then for the agent it told of', async () => {

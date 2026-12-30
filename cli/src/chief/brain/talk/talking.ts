@@ -23,6 +23,7 @@ import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
 import type { ByModel } from './byModel.js'
+import type { Standing } from './standing.js'
 import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
@@ -172,7 +173,7 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -217,6 +218,8 @@ export interface TalkOptions {
   heardThere?: (agent: string, at: string) => boolean
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
+  /** Tells that now and at each change, until it is stopped. */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   log: Log
   now?: () => number
   limits?: Limits
@@ -365,4 +368,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost, Self, Tooks {}
+export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks {}

@@ -831,6 +831,7 @@ describe('a note to Chief that is only the room', () => {
     all.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.logged.join('\n')).not.toContain('customers')
+    expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {

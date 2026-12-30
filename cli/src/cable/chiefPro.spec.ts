@@ -1081,6 +1081,21 @@ describe('a hold of the light', () => {
     expect(desk.say(clip({ id: 9 }))).toBe(true)
   })
 
+  // Another app took the computer's microphone: the same way, and Chief is not set quiet.
+  it('and a talk Chief ends for another app is cut the same way, on every Pro, and none is set quiet', async () => {
+    const { desk, deps, lines, pro, said, states } = held()
+    expect(desk.say(clip())).toBe(true)
+    await settled()
+    lines.length = 0
+    desk.ends()
+    await settled()
+    expect([pro.frames.at(-1), lines, states.at(-1), said.length]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false }, 1])
+    const { length } = pro.frames
+    desk.ends()
+    await settled()
+    expect([pro.frames.length, lines.length]).toEqual([length, 1])
+  })
+
   // As it greets, and from firmware before 0.1.6424, which would refuse it.
   it('is none where a Pro only says how it is set', async () => {
     const { deps, pro, said } = held()

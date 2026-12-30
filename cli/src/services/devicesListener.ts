@@ -1225,6 +1225,8 @@ export interface ChiefActs {
   through(id: string, chance: number): void
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
   end(renews: boolean, answers?: string): void
+  /** The talk that is on is over, on every Pro. */
+  over(): void
   keys(ids: string[]): void
   /** The agents with news for them: their tiles on LIVE are green. */
   news(ids: string[]): void
@@ -1310,7 +1312,8 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
     chiefEnd: {
       maxBytes: 256,
       perSecond,
-      handle: ({ renews, answers }) => {
+      handle: ({ renews, answers, over }) => {
+        if (over !== undefined) return over === true && renews === undefined && answers === undefined ? chief.over() : REFUSED
         if ((renews !== undefined && renews !== true) || (answers !== undefined && (typeof answers !== 'string' || answers === ''))) return REFUSED
         chief.end(renews === true, answers)
       },

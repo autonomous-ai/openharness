@@ -217,6 +217,7 @@ describe('what Chief sends', () => {
     await client.end()
     await client.end(true, 'v1')
     await client.through('v1', 0.25)
+    await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
@@ -227,6 +228,7 @@ describe('what Chief sends', () => {
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
       { type: 'chiefThrough', id: 'v1', chance: 0.25 },
+      { type: 'chiefEnd', over: true },
     ])
   })
 

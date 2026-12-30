@@ -1926,6 +1926,32 @@ describe('it begins to speak with its first sentence', () => {
     expect([...steps.values()].flatMap((step) => step.code ?? [])).toContain('Billing: something is broken.')
   })
 
+  // Part 6: nobody hears that all is well while an agent stands otherwise than the page tells; where nothing says otherwise it is fast.
+  it('from the page for the whole picture only while no agent failed or asks that the page does not tell of, in both languages', async () => {
+    const at = Date.now(), page = writeSection('', 'Shop', [`The new menu page is live (${stamp(at)})`], at)
+    if (!page.ok) throw new Error(page.why)
+    notes.writePage(withPassing(page.page, sectionsOf(page.page, at)[0]!, { en: [{ text: 'The shop\'s menu page is live.', at }], vi: [{ text: 'Trang thực đơn của Shop đã lên.', at }] }, at)!)
+    const taken = (): void => notes.writePage(notes.page(), takenIn(reader, notes.page()))
+    taken()
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('How is everything going?')).text).toBe('Nothing waits for you. The shop\'s menu page is live.')
+    expect((await say('Mọi thứ sao rồi?')).text).toMatch(/ Trang thực đơn của Shop đã lên\.$/)
+    expect(asked).toEqual([])
+    reader.change(site, { state: 'failed' })
+    expect((await say('How is everything going?')).text).toBe('Nothing needs you. The model said it.')
+    expect((await say('Mọi thứ sao rồi?')).text).toMatch(/\. The model said it\.$/)
+    reader.change(site, { state: 'idle' })
+    reader.change(docs, { state: 'asking' })
+    expect((await say('How is everything going?')).text).toBe('Nothing needs you. The model said it.')
+    // Its question is open: Chief knows it, and says it with the page.
+    open(docs, 'Publish the guide?')
+    taken()
+    asked = []
+    expect((await say('How is everything going?')).text).toBe('Nothing new since we last spoke. One thing still waits for you.')
+    expect(asked).toEqual([])
+  })
+
   it('with how many decisions wait, at once, when they ask for the whole picture', async () => {
     open(docs, 'Publish the guide?')
     const goOn = slow('Th', 'e shop went live this morning.')

@@ -197,7 +197,8 @@ biggest feature"). `brain/opening.ts`:
   sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
   for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
   run a command, a time they said and the first words go as before, and take the rest with them. What came up
-  meanwhile is in the same opening.
+  meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
+  the question that would free the most agents, counting only those that have stopped to wait. Ties keep list order.
 - Nothing of the agent they are talking with (part 5): the one they wrote to last, while they have been here since. Not its
   questions, its leave to run a command, its news or what is urgent of it: they see it in its own window. Only a deadline it named
   comes, once, at the last useful moment, and a time they said themselves. Leaving it is a prompt to another agent, going away, a
@@ -284,7 +285,9 @@ terminal to see.
   quiet is the record's, never what a Pro shows.
 - While another app has the computer's microphone, a call or dictation, Chief begins nothing by itself. It looks once as it
   would begin, and again a minute later, never more often; once the microphone is free, what waited comes as after quiet. An
-  answer to their own words is never held back. On a Mac CoreAudio tells it with no permission (`microphone.ts`, 0.11 s a look);
+  answer to their own words is never held back. Where an app takes it while a talk is on, that talk is over the way quiet ends
+  one: what they say now is for that app. A talk they began beside a call goes on.
+  On a Mac CoreAudio tells it with no permission (`microphone.ts`, 0.11 s a look, and every half second while a talk is on);
   the Pro's own microphone never shows there. On Windows and Linux it is not known yet, and nothing changes.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
@@ -398,6 +401,7 @@ Chief to devices:
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one. With it, 409 once the person said something newer. One that comes while the Pro hears a voice, theirs or the room's, waits for the end of that recording: it is said then where no word of it shows, and is over where one does. `id` from 1 to 2147483647. `quiet`, a time: they told Chief to be quiet until then; once the clip is said, it is so at every computer of theirs. |
 | `{"type":"chiefThrough","id":"<voice>","chance":0.04}` | How likely it is, from 0 to 1, that they were through with what that `perhaps` told: by that the microphone waits for the rest. Told once for the same words, and of none but the last `perhaps` does it count. Untold it is 0.5. |
 | `{"type":"chiefEnd","renews":true,"answers":"<voice>"}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. `answers`: the `heard` it ends. A word that was made out late may be ended while the light thinks about what they said after it: then nothing is told to the Pro. Left out, it ends whatever the light thinks about. |
+| `{"type":"chiefEnd","over":true}` | Another app took the computer's microphone: the talk that is on is over on every Pro (`chief.over`), what is said in it cut, and one `over` line, `lost`, tells it. With no talk on, nothing. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
 | `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
@@ -596,8 +600,10 @@ Chief to devices:
   and the agents of the project they name are known. Otherwise the model answers, with the page and what came after it: of
   eight agents at most, those that failed or ask first, the newest three messages each, as a model of others is given them
   (outward.ts), and the newer counts where they differ; the rest are named as not looked at yet, and it says it has not looked
-  at them, never that nothing is wrong. "Nothing is broken" is not told from the page alone either: where an agent has failed by
-  now, of a project the page's answer leaves out, the model answers, with its state. The page lags Think by a round,
+  at them, never that nothing is wrong. That all is well is not told from the page alone either (`fresh.ts` unknownStates): to
+  "is anything broken?" where an agent has failed by now and its project's lines tell no failure, and to "how is everything?"
+  also where one asks while its lines tell nothing that waits and no question of it is open, the model answers, with the
+  states; an agent of no project the page knows of is told by no line. Where nothing says otherwise the page's answer stands. The page lags Think by a round,
   and Think writes nothing while they talk: of 36 questions asked 5 s, a minute and five minutes after an agent failed or mended,
   19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
   mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
@@ -647,6 +653,16 @@ Chief to devices:
   sends it, or the same words again: of an answer to what Chief itself has just asked no reader is asked, or it would come back for
   ever. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
   `brain/testing/readsScore.ts`.
+- **A yes costs one question more at most.** Where their yes to a short question would only get the whole of it read back, the whole
+  is asked at once ("Should I ask Docs to publish the price page tonight?", and not "Put it up?" before it): `whole` in
+  `brain/deliver.ts` says which those are. Of an idea of Chief's own that is its whole order, as soon as the second reader takes their
+  words for the yes. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
+  does not know their answer, the second reader reads it against just that question, before the model that talks (`talk/standing.ts`): a yes
+  has the same question put once more, unchanged, or with whom they mean; a no or "later" is a no; something of their own is asked for
+  whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
+  reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
+  what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
+  asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -788,7 +804,8 @@ Chief to devices:
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
     no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
-    with any order.
+    with any order. The second reader calls such words a wish of their own, or the yes: both are that. Where it reads anything else in them,
+    whom they named stays in the question.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
     one up again." "Not yet", "not today" and "tomorrow" put it off, and "just a moment" is one. What is none of these ("no, the page order
     first") is the model's.
@@ -1328,10 +1345,12 @@ has it until a release.
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
   hardly over the room: under a third of the loudest, or three times the room, is no speech here.
-- **Too many letters for the loud speech count as silence.** Chief allows ten letters plus fifty per second of speech
+- **Too many letters for the loud speech.** Chief allows ten letters plus fifty per second of speech
   (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when no frame clears the bar. In one
   trial 32 letters in 320 ms exceeded the limit of 26, and 48 in 220 ms exceeded 21. Chief checks both the words
-  known at a pause and the final transcript, including a second recognizer's answer. A very quiet voice can be missed.
+  known at a pause and the final transcript, including a second recognizer's answer. The rejected words never reach
+  the talk. Chief asks “Say it once more?” unless someone else was heard lately. A yes to that cannot answer the old
+  question. An ordinary silence stays silent.
 - **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or
   this computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was
   told, their next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken
