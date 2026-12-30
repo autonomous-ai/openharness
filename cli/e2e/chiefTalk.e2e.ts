@@ -220,6 +220,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(6_000)
     await it.goesOn(shop, BUTTON.words)
     await it.pro.light(2)
+      // Beside Shop they would hear of Site alone.
+      await it.elsewhere()
     const heard = await it.pro.says(0, 110_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened, 'and for a pause of theirs').toBeLessThan(100_000)
@@ -844,6 +846,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
   })
 
+  /** So long they speak before they tap: within a second of opening it they had wanted nothing. */
+  const SPOKEN_MS = 1_200
   // In the noise of an office nothing but a tap ends their words: it sends them. With nothing said, or where it was for somebody else, it is the end.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
@@ -862,12 +866,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       it.backend.speech = 'How many orders came in?'
       const since = it.pro.heard.length
       it.pro.press(true)
-      await sleep(400)
+      await sleep(SPOKEN_MS)
       it.pro.touch()
       expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     }
     await until('it to listen', () => it.pro.isListening || null, 5_000, 20)
-    await sleep(700)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     await isDeaf(it)
     // And begins again as ever.
@@ -904,6 +908,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'Tell it to use the short title.'
     const since = it.pro.heard.length
     it.pro.press(true)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     expect((await it.pro.says(since)).text).toMatch(/\?$/)
     await until('it to listen', () => it.pro.isListening || null, 10_000, 20)
@@ -920,6 +925,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'How many orders?'
     const since = it.pro.heard.length
     it.pro.press()
+    await sleep(SPOKEN_MS)
     it.pro.swipe('live')
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ChiefAgent, Decision } from '../types.js'
 import { namesIn } from './could.js'
-import { COMMON, has, plain, type Tongue } from './heard.js'
+import { COMMON, has, plain, startsWithAction, type Tongue } from './heard.js'
 import { project } from './names.js'
 import { stamp } from './page.js'
 import type { News } from './report.js'
@@ -21,7 +21,12 @@ const LABEL = new Set(('blue green red white black button menu map poster new ol
 
 function namesSomeone(text: string, known: Set<string>): string[] {
   const words = text.normalize('NFC').replace(FILE, '')
-  const names = namesIn(words)
+  // A capital after a break can begin an action or name its subject.
+  const names = words.split(/[:.?]\s+/u).flatMap((clause, index) => {
+    const inside = namesIn(clause)
+    const first = index && /^(\p{Lu}[\p{L}\p{N}]+)/u.exec(clause)?.[1]
+    return first && !startsWithAction(clause) ? [first, ...inside] : inside
+  })
   const owner = /^\s*(\p{Lu}\p{L}+)[’']s\b/u.exec(words)?.[1]
   if (owner) names.push(owner)
   return names.filter(name => {

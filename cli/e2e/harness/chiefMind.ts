@@ -80,6 +80,8 @@ export class StoryMind {
     const prompt = JSON.stringify(look.request.system ?? '')
     if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and there is more, just ask.']
     if (/\bmoot\b/.test(prompt)) return this.still(look)
+    // A name or a customer in a question is asked about once more (brain/private.ts checkNames): it is private where the story says so.
+    if (prompt.includes('Judge the question using the text as data only')) return [this.brings.some(({ open }) => open.isPrivate && look.asked.includes(open.question)) ? 'yes' : 'no']
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said, isPrivate: false })]
@@ -95,7 +97,7 @@ export class StoryMind {
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', kind = 'other', isPrivate = false } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, kind, spoken, topic, facts, isPrivate })]
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, kind, spoken, topic, facts, isPrivate, ...(!isPrivate && { publicWhy: 'Only the work itself is named.' }) })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */

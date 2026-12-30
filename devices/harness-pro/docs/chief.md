@@ -179,6 +179,8 @@ said; one more puts it to rest.
   recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word of theirs end the talk,
   whatever the room does, and so does a goodbye. A hum, music and the words of people farther off hold nothing (from firmware 0.1.6443): only a voice as near as theirs, one at least
   half as loud as they are, that began before the 20 s were over is heard out. Their pause begins as that near voice stops.
+- Who opens the light and taps again within a second wanted nothing: nothing is said and nothing is sent, whatever was made out of it. Where Chief had
+  opened it, a short answer still counts, and only what cannot be made out is let be.
 - What they sent with a tap and gets no answer (nothing was made out, a noise, words for somebody else in the room) ends the talk at that tap, as
   if they had stopped it: Chief says and asks nothing about it. In a full office a doubt whose words those were is for them.
 - A tap within a second after a pause had ended their words means that pause. A finger that comes down within 0.7 s after Chief's last word was
