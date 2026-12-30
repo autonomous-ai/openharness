@@ -9,7 +9,7 @@ function Say($s) { Write-Output "---- $s" }
 function Screen($label) {
   $f = Join-Path $out "screen-$label.txt"
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
-  Say "screen $label"; Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_ -ne '' }
+  Say "screen $label"; if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_ -ne '' } } else { 'no screen (muse running: ' + [bool](Get-Process -Id $script:musePid -ErrorAction SilentlyContinue) + ')' }
 }
 function Vk($label, $do) {
   $r = Join-Path $out "vk-$label.result"
@@ -82,6 +82,11 @@ Say 'sandbox set up from the command line, so the TUI asks nothing'
 & $muse sandbox windows check 2>&1 | Select-Object -Last 5
 Start-Muse 'second'
 Screen 'opened'
+Vk 'trust-down' 'down'; Start-Sleep 2; Screen 'trust-after-down'
+Vk 'trust-up' 'up'; Start-Sleep 2; Screen 'trust-after-up'
+Keys 'trust-digit-1' '1' -Form A; Start-Sleep 2; Screen 'trust-after-1'
+Vk 'trust-enter' 'enter'; Start-Sleep 4; Screen 'trust-after-enter'
+Say "muse still running: $([bool](Get-Process -Id $script:musePid -ErrorAction SilentlyContinue))"
 Say 'sessions --json before any prompt'
 & $muse sessions --json 2>&1
 Say 'runtime session files'
@@ -91,6 +96,7 @@ function Box($label) {
   # The rows of the screen that hold the box: the last rows, with the cursor row.
   $f = Join-Path $out "screen-$label.txt"
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
+  if (-not (Test-Path -LiteralPath $f)) { Say "box $label :: no screen"; return }
   $all = @(Get-Content -LiteralPath $f -Encoding UTF8); Say "box $label :: $($all[0])"
   $all | Select-Object -Skip 1 | Where-Object { $_ -ne '' } | Select-Object -Last 6
 }

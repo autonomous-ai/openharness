@@ -63,7 +63,7 @@ $utf8 = New-Object Text.UTF8Encoding $false
 if ($Do -eq 'read') { $r = [Con]::Read([uint32]$TargetPid) }
 else {
   $text = if ($TextFile) { [IO.File]::ReadAllText($TextFile, $utf8) } else { '' }
-  $vk = switch ($Do) { 'down' { 0x28 } 'esc' { 0x1B } default { 0 } }
+  $vk = switch ($Do) { 'down' { 0x28 } 'up' { 0x26 } 'esc' { 0x1B } default { 0 } }
   $r = [Con]::Type([uint32]$TargetPid, $text, $Form, ($Do -eq 'typeenter' -or $Do -eq 'enter'), $EnterDelayMs, [uint16]$vk)
 }
 [IO.File]::WriteAllText($Out, $r, $utf8)
