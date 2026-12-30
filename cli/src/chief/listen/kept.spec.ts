@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { isFileName, Kept, KEPT_DAYS, type KeptLine } from './kept.js'
+import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine } from './kept.js'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-29T09:00:00.000Z')
@@ -75,6 +75,14 @@ describe('an agent\'s file', () => {
     expect(kept.read('m', 'a')).toEqual([{ n: 1, at: new Date(NOW).toISOString(), from: 'other', text: 'x', cut: true, program: true }])
   })
 
+  it('keeps how far its conversation was read in the message\'s line, and tells nobody', () => {
+    const kept = new Kept(folder), p = { s: 'talk', w: { f: 'file', at: 90 }, i: 1, k: 12 }
+    kept.append('m', 'a', [line('x', NOW, { p })])
+    expect(kept.find('m', 'a', () => true)).toEqual({ n: 1, ...line('x', NOW, { p }) })
+    expect(kept.read('m', 'a')).toEqual([{ n: 1, ...line('x') }])
+    expect(shared(kept.find('m', 'a', () => true)!)).toEqual({ n: 1, ...line('x') })
+  })
+
   it('says of a question that it was read off the screen, as its history may have it once more', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('Which roof?', NOW, { aside: true }), line('Which roof?', NOW)])
@@ -115,6 +123,19 @@ describe('an agent\'s file', () => {
   })
 })
 
+it('says the highest number of every computer\'s agents, and cuts nothing off another\'s file', () => {
+  const kept = new Kept(folder)
+  expect(kept.highest()).toBe(0)
+  kept.append('m', 'a', [line('one')], 40)
+  kept.append('other', 'b', [line('one'), line('two')], 90)
+  kept.append('m', 'c', [line('one')], 7)
+  // Another process is writing it now.
+  appendFileSync(kept.path('other', 'b'), '{"n":93,"at"')
+  const before = readFileSync(kept.path('other', 'b'), 'utf8')
+  expect(new Kept(folder).highest()).toBe(92)
+  expect(readFileSync(kept.path('other', 'b'), 'utf8')).toBe(before)
+})
+
 describe('what is taken out', () => {
   it('is what is over 30 days old, with the numbers of the rest as they were', async () => {
     const kept = new Kept(folder)
@@ -138,6 +159,31 @@ describe('what is taken out', () => {
     kept.append('m', 'a', [line('a year later', NOW + 365 * DAY)])
     await kept.prune(NOW + 365 * DAY)
     expect(texts(kept)).toEqual(['3 a year later'])
+  })
+
+  it('is of one computer alone where another process has the others\' files', async () => {
+    const kept = new Kept(folder)
+    for (const machine of ['m', 'other']) kept.append(machine, 'a', [line('old', NOW - 40 * DAY), line('new')])
+    await kept.prune(NOW, KEPT_BYTES, 'm')
+    expect(['m', 'other'].map((machine) => kept.read(machine, 'a').map(({ text }) => text))).toEqual([['new'], ['old', 'new']])
+  })
+
+  it('goes on past an agent that is deleted meanwhile', async () => {
+    const kept = new Kept(folder)
+    for (const agent of ['a', 'b', 'c']) kept.append('m', agent, [line('old', NOW - 40 * DAY), line('new')])
+    const pruning = kept.prune(NOW)
+    kept.forget('m', 'b')
+    await pruning
+    expect(['a', 'b', 'c'].map((agent) => kept.read('m', agent).map(({ text }) => text))).toEqual([['new'], [], ['new']])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is taken out of the others where one file cannot be read, and the failure is told', async () => {
+    const kept = new Kept(folder)
+    for (const agent of ['a', 'b', 'c']) kept.append('m', agent, [line('old', NOW - 40 * DAY), line('new')])
+    chmodSync(kept.path('m', 'b'), 0)
+    await expect(kept.prune(NOW)).rejects.toThrow('EACCES')
+    chmodSync(kept.path('m', 'b'), 0o600)
+    expect(['a', 'b', 'c'].map((agent) => kept.read('m', agent).map(({ text }) => text))).toEqual([['new'], ['old', 'new'], ['new']])
   })
 
   it('is the oldest first when there is too much', async () => {
@@ -175,4 +221,101 @@ it('makes nothing again of a folder the person had forgotten', () => {
 it('takes no id for a file\'s name that could be another path', () => {
   for (const id of ['a1b2', 'cloud_1-2']) expect(isFileName(id)).toBe(true)
   for (const id of ['', '..', '../a', 'a/b', 'a\\b', 'a.b', 'a b', 'x'.repeat(129)]) expect(isFileName(id)).toBe(false)
+})
+
+describe('for another computer', () => {
+  it('writes what came with the numbers it came with, and nothing twice', () => {
+    const kept = new Kept(folder)
+    const came = [9_000, 9_004, 9_010].map((n) => ({ n, ...line(`m${n}`) }))
+    expect(kept.take('m', 'a', came.slice(0, 2))).toBe(2)
+    expect(kept.take('m', 'a', came)).toBe(1)
+    expect(kept.take('m', 'a', came)).toBe(0)
+    // Nor by the next process, which finds a line that a crash cut.
+    appendFileSync(kept.path('m', 'a'), '{"n":9011,"at"')
+    expect(new Kept(folder).take('m', 'a', [...came, { n: 9_011, ...line('m9011') }])).toBe(1)
+    expect(texts(kept)).toEqual(['9000 m9000', '9004 m9004', '9010 m9010', '9011 m9011'])
+  })
+
+  it('finds each agent\'s newest number as its file grows, and leaves a line alone that is still being written', () => {
+    const kept = new Kept(folder), writer = new Kept(folder)
+    expect(kept.newest('m')).toEqual(new Map())
+    writer.append('m', 'a', [line('one'), line('đã xong 😀'.repeat(9_000))], 100)
+    writer.append('m', 'b', [line('two')], 200)
+    writer.append('other', 'c', [line('three')], 300)
+    expect(kept.newest('m')).toEqual(new Map([['a', { n: 102, at: line('').at }], ['b', { n: 201, at: line('').at }]]))
+    // Whole but for its end: another process is at it, or a crash cut it, and then its number goes to other words.
+    const half = JSON.stringify({ n: 103, ...line('half') })
+    appendFileSync(kept.path('m', 'a'), half)
+    expect(kept.newest('m').get('a')!.n).toBe(102)
+    expect([...kept.marks('m', 'a')].map(({ n }) => n)).toEqual([102, 101])
+    expect(readFileSync(kept.path('m', 'a'), 'utf8').endsWith(half)).toBe(true)
+    appendFileSync(kept.path('m', 'a'), '\n')
+    expect(kept.newest('m').get('a')!.n).toBe(103)
+    writer.forget('m', 'b')
+    expect([...kept.newest('m').keys()]).toEqual(['a'])
+    appendFileSync(kept.path('m', 'new'), '{"n":1')
+    expect(kept.newest('m').get('new')!.n).toBe(0)
+  })
+
+  it('gives the lines by where they stand, over many blocks', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', Array.from({ length: 3_000 }, (_, i) => line(`message ${i + 1} ${'á'.repeat(i % 90)}`, NOW + i, { cut: true })))
+    const marks = [...kept.marks('m', 'a')]
+    expect(marks).toHaveLength(3_000)
+    expect(marks[0]).toMatchObject({ n: 3_000, at: new Date(NOW + 2_999).toISOString() })
+    const some = [marks[2_989]!, marks[1_500]!, marks[0]!]
+    expect(some.map(({ n }) => n)).toEqual([11, 1_500, 3_000])
+    expect(kept.lines('m', 'a', some)).toEqual([11, 1_500, 3_000].map((n) => ({ n, ...line(`message ${n} ${'á'.repeat((n - 1) % 90)}`, NOW + n - 1, { cut: true }) })))
+    expect([...kept.marks('m', 'nobody')]).toEqual([])
+  })
+
+  it('finds a line that is not written as usual, and leaves out what is none', () => {
+    const kept = new Kept(folder), at = new Date(NOW).toISOString()
+    kept.append('m', 'a', [line('one')])
+    appendFileSync(kept.path('m', 'a'), `not a line\n\n{"at":"${at}","n":2,"from":"agent","text":"two"}\n`)
+    expect([...kept.marks('m', 'a')].map(({ n, at }) => [n, at])).toEqual([[2, at], [1, at]])
+    expect(kept.newest('m').get('a')!.n).toBe(2)
+    // One that a disk broke after its start would hold up all that comes after it.
+    appendFileSync(kept.path('m', 'a'), `{"n":3,"at":"${at}","from\n`)
+    kept.take('m', 'a', [{ n: 4, ...line('four') }])
+    expect(kept.lines('m', 'a', [...kept.marks('m', 'a')].reverse()).map(({ n }) => n)).toEqual([1, 2, 4])
+  })
+
+  it('gives no other line where the file was written anew meanwhile', async () => {
+    const kept = new Kept(folder), writer = new Kept(folder)
+    writer.append('m', 'a', [line('old', NOW - 40 * DAY), line('one'), line('two')])
+    const marks = [...kept.marks('m', 'a')]
+    await writer.prune(NOW)
+    expect(() => kept.lines('m', 'a', marks.slice(0, 2))).toThrow('MOVED')
+    expect(kept.lines('m', 'a', [...kept.marks('m', 'a')]).map(({ text }) => text)).toEqual(['two', 'one'])
+  })
+
+  it('has them on the disk when it says so, and one that is gone needs none', async () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('one')])
+    await kept.keep('m', ['a', 'nobody'])
+    expect(texts(kept)).toEqual(['1 one'])
+  })
+
+  it('goes on where one file cannot be read, and tells whose', () => {
+    const kept = new Kept(folder), failed: string[] = []
+    kept.append('m', 'a', [line('one')])
+    mkdirSync(kept.path('m', 'bad'))
+    expect([...kept.newest('m', (agent, error) => { failed.push(`${agent} ${(error as NodeJS.ErrnoException).code}`) }).keys()]).toEqual(['a'])
+    expect(failed).toEqual(['bad EISDIR'])
+    expect(() => kept.newest('m')).toThrow('EISDIR')
+  })
+
+  it('takes out what was said until a time, and the file with its last line', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('one'), line('two', NOW + 1), line('three', NOW + 2)])
+    kept.dropUntil('m', 'a', new Date(NOW - 1).toISOString())
+    expect(texts(kept)).toEqual(['1 one', '2 two', '3 three'])
+    kept.dropUntil('m', 'a', new Date(NOW + 1).toISOString())
+    expect(texts(kept)).toEqual(['3 three'])
+    kept.append('m', 'a', [line('four', NOW + 3)])
+    expect(texts(kept)).toEqual(['3 three', '4 four'])
+    kept.dropUntil('m', 'a', new Date(NOW + 3).toISOString())
+    expect(kept.files()).toEqual([])
+  })
 })
