@@ -4,6 +4,7 @@ import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
 import { FakeDevices, FakeReader, folder } from '../testing/fakes.js'
 import { openLine, type Line, type LineOptions } from './line.js'
+import { isPlain, saysNothingYet } from './says.js'
 
 let reader: FakeReader, devices: FakeDevices, line: Line, site: ChiefAgent, docs: ChiefAgent, dir: string, notes: number, open: Decision[], talking: boolean, odds: number | undefined
 /** What the model was given, and what it makes of it. */
@@ -239,6 +240,16 @@ describe('what it needs of them', () => {
     await says(site, 'Whatever Tom likes.')
     expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
   })
+  it('its tile is green once the question is known, and not for what it wrote on the way there', async () => {
+    has(site, 'Paint the door.')
+    reader.write(site, 'agent', 'Considering the door.', { state: 'asking' })
+    await pass()
+    expect(devices.green.flat()).toEqual([])
+    await asks(site, 'Which colour?', ['Blue', 'Green'])
+    expect(devices.green.at(-1)).toEqual([site.id])
+    await take({ touch: 'next', to: site.id })
+    expect(last()!.text).toBe('Which colour? Blue, or Green?')
+  })
   it('leave to do something is given at the computer: nothing of it is read out', async () => {
     await press(site)
     await says(site, 'Go on.')
@@ -431,6 +442,13 @@ it('of a Pro that knows no lines: the answer to a note is told with its name, an
   expect(last()).toMatchObject({ text: 'Site: It is closed.' })
   await take({ over: 'silence' })
   expect(line.takes({ heard: { id: 'n3', text: 'what is new?' } })).toBe(false)
+})
+
+describe('what a message sounds like', () => {
+  it.each(['Let me look at the tests first.', "I'll check the oven page.", 'Okay, let me read the plan.', "I'm looking into it.", 'Looking at the menu now…', 'On it.', 'Got it! Let me start by reading the recipe.', 'First, let me see what is there.', 'Để em xem.', 'Đang kiểm tra.', "I'll go through the list and then run it."])('nothing yet: %s', (text) => expect(saysNothingYet(text)).toBe(true))
+  it.each(["I'll wait for your word.", "I'll leave it as it is, then.", 'I will print it tomorrow at nine.', 'Done.', 'It works.', 'Let me know which one you want.', 'The door is blue.', 'I checked it: all is well.', 'Looking good: all three are there.', 'Let me look first. The door is broken, by the way.', 'Xong rồi.', 'Which one?'])('something: %s', (text) => expect(saysNothingYet(text)).toBe(false))
+  it.each(['It is done.', 'Two of three are there, and the last comes at nine.'])('as it stands: %s', (text) => expect(isPlain(text)).toBe(true))
+  it.each(['Fixed in `src/oven.ts`.', '- one\n- two', '# Done\nIt works.', 'See https://example.com/x', 'Pushed 81fe2c0a.', 'x'.repeat(201)])('for the model: %s', (text) => expect(isPlain(text)).toBe(false))
 })
 
 it('each agent has a voice of its own, the least used first, and keeps it', async () => {

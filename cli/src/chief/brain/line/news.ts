@@ -48,7 +48,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
     if (!agent || agent.state === 'gone') return undefined
-    if (agent.state === 'asking' && agent.question) return isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: agent.question.text, n: agent.last, of: 'screen' } : undefined
+    // Its screen is read a moment after it stopped: until then nobody knows what it asks, and what it had written before that is not it.
+    if (agent.state === 'asking') return agent.question && isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: agent.question.text, n: agent.last, of: 'screen' } : undefined
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
     if (agent.state === 'failed' && agent.person > 0 && agent.answered === agent.person) {
@@ -63,7 +64,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   /** Its turn is over, and the last word to it was theirs: what it ended with is for them. */
   const ended = (agent: ChiefAgent): void => {
     const message = latest.get(agent.id)
-    if (message && agent.state !== 'working' && agent.person > 0 && agent.answered === agent.person && message.n > agent.person) theirs.set(agent.id, message)
+    if (message && agent.state !== 'working' && agent.state !== 'asking' && agent.person > 0 && agent.answered === agent.person && message.n > agent.person) theirs.set(agent.id, message)
   }
   return {
     of: (id) => of(id),
