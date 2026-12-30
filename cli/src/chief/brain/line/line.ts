@@ -28,6 +28,9 @@ const AT_IT_MS = 10 * 60_000
 const CUT_MS = 1_500
 /** What is new grows old with nobody writing anything. */
 const LOOK_MS = 60_000
+/** An agent at work is read anew so often, while they wait on its line for its answer, and where its tile is green: they may have written to it since, which
+ *  stands in its conversation before its turn is over. So many times, for each thing that is new of it. */
+const AT_WORK_MS = 1_500, READS = 5
 /** What agents write together is looked at together. */
 const SOON_MS = 5
 /** A line that nobody closed, as its Pro is gone without a word. */
@@ -262,7 +265,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       const from = was.p ?? (ended ? was.n : Infinity), its = messages.filter((one) => one.from === 'agent' && one.n > from && one.text.trim() !== '')
       const first = was.first === undefined ? its.find((one) => !saysNothingYet(one.text)) : undefined
       const item = (one: { n: number; at: string; text: string }): New => ({ agent: agent.id, at: one.at, text: one.text, n: one.n, of: 'message' })
-      if (first) { was.first = first.n; news.answers(agent.id, first.n) }
+      if (first) { was.first = first.n; news.answers(agent.id, first) }
       const newest = ended ? news.last(agent.id) : undefined, end = newest && newest.n > from && newest.n !== was.first && !saysNothingYet(newest.text) ? newest : undefined
       // What it needs of them comes first, and what it stopped on. Else what it ends with is its answer: a word in passing that came with it is not said as well.
       const needs = agent.state === 'asking' || agent.state === 'failed' ? news.of(agent.id) : undefined, one = needs ?? (end ?? first)
@@ -275,6 +278,21 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const unfollow = reader.follow(changed), looking = setInterval(() => { if (on && now() - Math.max(touchedAt, on.last?.at ?? 0) > LEFT_MS) closes(); else look() }, LOOK_MS)
   read()
   going(news.begin().then(look))
+  /** How often each was read anew, and for what. */
+  const reads = new Map<string, { of: string; n: number }>()
+  const atWork = setInterval(() => {
+    const ids = new Set(green.split(',').filter(Boolean))
+    if (on && asked.has(on.to)) ids.add(on.to)
+    for (const id of ids) {
+      if (reader.agent(id)?.state !== 'working') continue
+      const of = on?.to === id ? `line ${told.get(id)?.at}` : `tile ${news.of(id)?.n}`, was = reads.get(id), n = was?.of === of ? was.n + 1 : 1
+      // On the line it goes on for as long as they are there.
+      if (n > READS && on?.to !== id) continue
+      reads.set(id, { of, n })
+      // Reading it tells of what is new: that comes as any change of its does.
+      going(reader.read(id, { limit: 1 }))
+    }
+  }, AT_WORK_MS)
 
   return {
     takes(line) {
@@ -353,6 +371,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       stop.abort()
       unfollow()
       clearInterval(looking)
+      clearInterval(atWork)
       clearTimeout(looks)
       hold?.()
       hold = undefined

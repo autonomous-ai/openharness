@@ -365,6 +365,27 @@ describe('what is news', () => {
     while (done.length) { done.shift()!(); made++; await pass() }
     expect([most <= 2, made >= 12, made < 20]).toEqual([true, true, true])
   })
+  it('stays so while its agent works on something of another since', async () => {
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'It is painted.')
+    reader.write(docs, 'other', 'Another agent asks this.', { state: 'working' })
+    reader.write(docs, 'agent', 'I look at what the other wants.', { state: 'working' })
+    await pass()
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    await take({ touch: 'next', to: docs.id })
+    expect(last()!.text).toBe('It is painted.')
+  })
+  it('one at work is read anew for a few seconds, as they may have written to it since', async () => {
+    has(docs, 'Paint it.')
+    await writesTo(docs, 'It is painted.')
+    const read = vi.spyOn(reader, 'read')
+    reader.change(docs, { state: 'working' })
+    await pass(30_000)
+    const all = read.mock.calls.filter(([id]) => id === docs.id).length
+    expect(all).toBeGreaterThanOrEqual(3)
+    await pass(60_000)
+    expect(read.mock.calls.filter(([id]) => id === docs.id)).toHaveLength(all)
+  })
   it('what tells them nothing is none, by its words or by the model\'s', async () => {
     writes = () => '-'
     has(docs, 'Paint it.')
