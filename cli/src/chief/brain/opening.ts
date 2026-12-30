@@ -155,7 +155,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const end = deadline(id)
     if (end === undefined) return Infinity
     const from = came.get(id)!
-    return end - Math.min(NOTICE_MS, (end - from) / 2)
+    return end - from < NOTICE_MS ? from + (end - from) / 2 : end - NOTICE_MS
   }
   const pressing = (id: string): boolean => isUrgent(id) || warning(id) <= now()
   /** From when on Chief may begin with it. */
@@ -189,7 +189,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
-    if (at < before.shutAt + SHUT_MS && !isPressing && !ids.some((id) => isBack(id) && !raised(id))) return { why: 'they tapped the last talk shut', until: before.shutAt + SHUT_MS }
+    const shutUntil = before.shutAt + SHUT_MS
+    if (at < shutUntil && !ids.some((id) => {
+      const end = deadline(id)
+      return end === undefined ? returned !== undefined || isUrgent(id) || raised(id)?.isTheirs || (isBack(id) && !raised(id)) : end <= shutUntil
+    })) return { why: 'they tapped the last talk shut', until: shutUntil }
     // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
     // for half an hour it had been twenty times "Got a minute?".
     const isLetBe = waits().some(({ id }) => { const was = raised(id); return !isNews(id) && was?.isMissed === true && was.at >= before.at })

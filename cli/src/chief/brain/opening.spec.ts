@@ -455,6 +455,24 @@ describe('Chief begins a talk', () => {
       expect(said).toHaveLength(1)
     })
 
+    it.each([[8, 4], [20, 10]] as const)('after a tap shut, a deadline in %i minutes is told at minute %i', async (minutes, heard) => {
+      begun.shutAt = Date.now()
+      around.endedAt = Date.now()
+      due('a', minutes)
+      await pass(heard * MINUTE - 1)
+      expect(said).toEqual([])
+      await pass(1)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+
+    it('gives the full fifteen minutes when the agent gave twenty minutes notice', async () => {
+      due('a', 20)
+      await pass(5 * MINUTE - 1)
+      expect(said).toEqual([])
+      await pass(1)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+
     it('gathers deadlines within fifteen minutes of each other, with fifteen minutes to act on the first', async () => {
       due('a', 30)
       due('b', 45)
