@@ -13,6 +13,7 @@ vi.mock('node:perf_hooks', async (original) => {
   return { ...real, monitorEventLoopDelay: (...args: Parameters<typeof real.monitorEventLoopDelay>) => { loopMonitors.started++; return real.monitorEventLoopDelay(...args) } }
 })
 import type { MasterChannel } from '../harnessd/coreLink.js'
+import { inChild } from '../testing/inChild.js'
 import { heldOffFile, hostServices, LEAVE_GRACE_MS, REFUSED, runServiceProcess, serviceFaults, type ServiceHostOptions, type ServiceProcessOptions } from './process.js'
 
 /** A socket that records what it is sent, and is told what the core says. */
@@ -107,6 +108,27 @@ describe('the process the services run in', () => {
     // The bound it had set on the stop is gone with it.
     await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS)
     expect(exits).toEqual([0])
+  })
+
+  // A shutdown signals every process at once, and the master sends its own SIGTERM a moment later (#6462).
+  it.skipIf(process.platform === 'win32').each(['SIGTERM', 'SIGHUP', 'SIGINT'])('finishes its stop when %s is followed by more signals', (first) => {
+    const run = inChild(`
+      const { hostServices } = await src('services/process.ts')
+      const channel = { on() {}, once() {} }
+      const running = hostServices({ name: 'edge', services: [], channel, env: {} })
+      let stops = 0
+      running.add({ stop: async () => {
+        stops++
+        for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT', args[0]]) {
+          process.kill(process.pid, signal)
+          await new Promise((done) => setImmediate(done))
+        }
+        say({ finished: true, stops })
+      } })
+      process.kill(process.pid, args[0])
+      await new Promise((done) => setTimeout(done, 10_000))
+      say('never left')`, [first])
+    expect(run).toEqual({ ended: true, said: { finished: true, stops: 1 }, stderr: '' })
   })
 
   it('stops what it runs when the master asks it to leave (Windows has no SIGTERM to send)', async () => {
@@ -212,22 +234,24 @@ describe('the process the services run in', () => {
     expect(exits).toEqual([1, 1, 0])
   })
 
-  it('runs on this process by default: its channel, its signal, its exit', async () => {
+  it('runs on this process by default: its channel, its signals, its exit', async () => {
     // No beat may reach the test runner's own channel: this process's `send` is set aside.
     const send = process.send
     ;(process as { send?: unknown }).send = undefined
-    const on = vi.spyOn(process, 'once').mockImplementation(() => process)
+    const once = vi.spyOn(process, 'once').mockImplementation(() => process)
+    const on = vi.spyOn(process, 'on').mockImplementation(() => process)
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
     try {
       hostServices({ name: 'search', services: ['search'] })
-      expect(on).toHaveBeenCalledWith('disconnect', expect.any(Function))
-      expect(on).toHaveBeenCalledWith('SIGTERM', expect.any(Function))
-      const leave = on.mock.calls.find(([event]) => event === 'disconnect')![1] as () => void
+      expect(once).toHaveBeenCalledWith('disconnect', expect.any(Function))
+      for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT']) expect(on).toHaveBeenCalledWith(signal, expect.any(Function))
+      const leave = once.mock.calls.find(([event]) => event === 'disconnect')![1] as () => void
       leave()
       await vi.advanceTimersByTimeAsync(0)
       expect(exit).toHaveBeenCalledWith(0)
     } finally {
       ;(process as { send?: unknown }).send = send
+      once.mockRestore()
       on.mockRestore()
       exit.mockRestore()
     }
@@ -236,18 +260,20 @@ describe('the process the services run in', () => {
   it('ends this process by SIGKILL by default, for a service that asks it', async () => {
     const send = process.send
     ;(process as { send?: unknown }).send = undefined
-    const on = vi.spyOn(process, 'once').mockImplementation(() => process)
+    const once = vi.spyOn(process, 'once').mockImplementation(() => process)
+    const on = vi.spyOn(process, 'on').mockImplementation(() => process)
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
     try {
       hostServices({ name: 'viewers', services: ['viewers'] }).add({ stop: vi.fn(), exitsByKill: true })
-      const leave = on.mock.calls.find(([event]) => event === 'disconnect')![1] as () => void
+      const leave = once.mock.calls.find(([event]) => event === 'disconnect')![1] as () => void
       leave()
       await vi.advanceTimersByTimeAsync(0)
       expect(kill).toHaveBeenCalledWith(process.pid, 'SIGKILL')
       expect(exit).not.toHaveBeenCalled()
     } finally {
       ;(process as { send?: unknown }).send = send
+      once.mockRestore()
       on.mockRestore()
       kill.mockRestore()
       exit.mockRestore()

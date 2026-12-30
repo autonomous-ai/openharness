@@ -456,7 +456,13 @@ Earlier releases wrote the clean exit asynchronously and their process exited fi
 stop`, updates, sign-in and sign-out restarts, service installs and OS logouts all counted as
 `health_cli_unclean_restart` (69, then 170 on 2026-10-16, production counters). Compare that counter
 by release across this change; now it counts a process that ended without stopping (a crash, a kill,
-power loss, a stop that outlasted its five-second grace).
+power loss, a gateway stuck before its stop could write, for the 1.5 seconds the master gives it).
+
+Until #6462 it also counted a stop that signals every process at once, and a Ctrl-C on `harness start -f`: the
+master's own signal, a moment later, cut the gateway off in the middle of its stop, or the Ctrl-C ended it before
+one. A computer that shuts down or restarts is expected to signal so where neither launchd nor systemd runs the
+daemon. So the counter's meaning changes at the first release with it: compare by release across it, never as
+one line. On Windows nothing tells the daemon of a shutdown, and each still counts.
 
 `health_cli_report_rejected` counts unsuccessful delivery attempts, including retries; it is not
 a count of lost reports. A report that names a counter this backend does not know yet (a client a
