@@ -15,8 +15,11 @@ export interface OwnPick { pick: number; /** Its share of all the options, and o
 /** Longer than it takes over any network that people have, and shorter than anybody waits for Chief's view. */
 const OWN_MS = 5_000
 
-/** For each order asked how likely it holds A to Z, as logs, and from how sure on it had nine in ten right: null where there is no such bar (training/serve.py). */
-interface Said { letters?: number[][]; alone?: number | null }
+/**
+ * For each order asked how likely it holds A to Z, as logs, and from how sure on nine in ten hold: null where there is no such bar (training/serve.py). There
+ * are two models: the one that learned from all picks, and [judged] is the one that the bar was found with, as how sure a model is differs from one training to the next.
+ */
+interface Said { letters?: number[][]; judged?: number[][]; alone?: number | null }
 
 /** The one after the other: one card answers everybody, and with several of one person's at once its server refuses them. */
 export function openOwn(decide: DecideAccess): (d: Parameters<typeof put>[0], signal: AbortSignal) => Promise<OwnPick | undefined> {
@@ -33,9 +36,14 @@ export async function ownPick(d: Parameters<typeof put>[0], decide: DecideAccess
   if (options < 2 || options > MOST_OPTIONS) return undefined
   const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), system = prompt(PICK_PROMPT), all = orders(count)
   const said = await decide('pick', { asked: all.map((order) => [{ role: 'system', content: system }, { role: 'user', content: put(d, [], undefined, order) }]) }, until).catch(() => undefined) as Said | undefined
-  const logs = said?.letters?.map((one) => one.slice(0, count))
-  if (logs?.length !== all.length || !logs.every((one) => one.length === count && one.every(Number.isFinite))) return undefined
-  // Only what is there to take is picked, and its share is of all: where they will most likely go a way of their own nothing reaches the bar, and it is brought to them.
-  const mean = meanOf(count, logs).slice(0, options), best = Math.max(...mean), sure = Math.exp(best)
-  return { pick: mean.indexOf(best), sure, ...(typeof said!.alone === 'number' && sure >= said!.alone && { enough: true as const }) }
+  const likeliest = (rows: unknown): { pick: number; sure: number } | undefined => {
+    const logs = Array.isArray(rows) ? rows.map((one: unknown) => (Array.isArray(one) ? one.slice(0, count) as number[] : [])) : []
+    if (logs.length !== all.length || !logs.every((one) => one.length === count && one.every(Number.isFinite))) return undefined
+    // Only what is there to take is picked, and its share is of all: where they will most likely go a way of their own nothing reaches the bar, and it is brought to them.
+    const mean = meanOf(count, logs).slice(0, options), best = Math.max(...mean)
+    return { pick: mean.indexOf(best), sure: Math.exp(best) }
+  }
+  const its = likeliest(said?.letters), judged = likeliest(said?.judged)
+  if (!its) return undefined
+  return { ...its, ...(typeof said!.alone === 'number' && judged?.pick === its.pick && judged.sure >= said!.alone && { enough: true as const }) }
 }

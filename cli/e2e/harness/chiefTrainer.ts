@@ -5,7 +5,7 @@
  *
  *     GET  state   {"ready", "learning"}, and after a night when it was, what it learned from, and how often it had their call
  *     PUT  calls   {"zone", "knew", "calls"}: 202, and it learns. How many Chief knew it says back
- *     POST pick    {"asked"}, the question once for each order of its options: {"letters", "alone"}; 409 where no model is used
+ *     POST pick    {"asked"}, the question once for each order of its options: {"letters", "judged", "alone"}, where there is no bar without `judged`; 409 where no model is used
  *     DELETE forget   all that was learned of them is gone, and what it learns from now
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -84,7 +84,7 @@ export class ChiefTrainer {
     await new Promise((done) => setTimeout(done, this.answerMs))
     if (this.says === 'a page') { res.writeHead(200, { 'content-type': 'text/html' }).end('<html>Welcome</html>'); return }
     if (this.says === 'half of it') { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '4000' }); res.write('{"letters":[['); setTimeout(() => res.destroy(), 100); return }
-    say(200, { ...(this.says !== 'no letters' && { letters }), alone: this.alone })
+    say(200, { ...(this.says !== 'no letters' && { letters, ...(this.alone !== null && { judged: letters }) }), alone: this.alone })
   }
 
   private state(): object { return { ready: this.isReady, learning: this.isLearning, ...this.last, ...this.numbers } }
