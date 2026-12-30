@@ -2,15 +2,21 @@
 import { accountMachines, isLinked } from '../../accounts/computers.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { openInBrowser } from '../../lib/openInBrowser.js'
-import { findChief, watchElsewhere, whereOf, type Found } from './remote.js'
+import { errorKind } from '../../lib/log.js'
+import { dropElsewhere, findChief, watchElsewhere, whereOf, type Found } from './remote.js'
+import { dropSteps, keepSteps } from './store.js'
 import { keptAddress, openAt } from './address.js'
 import { doorOf, isServed, serve, urlOf, type Address } from './serve.js'
 import { openWatcher } from './watcher.js'
 
 export const WATCH_USAGE = `Usage: harness chief watch
+       harness chief watch off
 
 Opens a page that shows Chief's brain at work: what went in, what it thought, what it decided, live and back seven days.
-It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.`
+It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.
+
+Chief keeps this log only once you have watched it, from then on, for seven days. off ends that and deletes the log, on each
+of your computers that is on.`
 
 export interface WatchDeps {
   folder: () => string | null
@@ -55,12 +61,22 @@ const until = (signal: AbortSignal): Promise<void> => new Promise((done) => {
 
 export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder'>): Promise<number> {
   const { out, err, open, found, folder: find } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
-  if (args.length) {
+  const isOff = args.length === 1 && args[0] === 'off'
+  if (args.length && !isOff) {
     out(WATCH_USAGE)
     return 2
   }
   const folder = find()
   if (!folder) { err('Not signed in. Run `harness login`.'); return 1 }
+  if (isOff) {
+    dropSteps(folder)
+    try {
+      const missed = await dropElsewhere(found)
+      if (!missed.length) { out('Chief keeps no log of its steps any more, here and on your computers that are on. What there was is deleted.'); return 0 }
+      err(`Deleted here. ${missed.join(', ')} did not answer: say it again once ${missed.length === 1 ? 'it is' : 'they are'} on.`)
+    } catch (error) { err(`Deleted here. Your other computers could not be asked: ${errorKind(error)}`) }
+    return 1
+  }
   let { signal } = deps
   if (!signal) {
     const over = new AbortController()
@@ -74,7 +90,9 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
   // One page a computer: the one that runs is opened.
   const kept = keptAddress(folder)
   if (kept && await isServed(kept)) { said(kept, 'It runs already, in another terminal.'); return 0 }
-  const there = await findChief(await whereOf(folder), found, err)
+  const here = await whereOf(folder)
+  keepSteps(folder)
+  const there = await findChief(here, found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
     if (there) err(`Chief runs on ${there.name}.`)
