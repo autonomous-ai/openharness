@@ -4,17 +4,18 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OPENCLAW_STATES } from '../../../engines/openclaw/contract.js'
 import type { AgentRow } from '../../shared/words.js'
 import { LEAVE } from '../computer.js'
 import { FakeComputer, type FakeAgent } from '../testing/fakeHarness.js'
-import { openOwn, type OwnNews, type OwnStanding, type Stands } from './own.js'
+import { openOwn, type Added, type Own, type OwnNews, type OwnStanding, type Stands } from './own.js'
 import { openStates, type States, type StatesNews, type StatesOptions } from './states.js'
 
 const NOW = Date.parse('2026-12-30T09:00:00.000Z'), MINUTE = 60_000, HOUR = 60 * MINUTE
 let computer: FakeComputer, states: States | undefined, news: StatesNews[], logged: string[]
 /** What the registry says, and Own in the place of the real one. */
 let registry: { guests: Set<string>; unknown: Set<string>; changed: () => void }
-let own: { standing: Map<string, OwnStanding>; reads: Array<{ agent: string; how: Stands }>; until?: Promise<void>; forgot: string[]; canForget: boolean; tell(agent: string): void }
+let own: { standing: Map<string, OwnStanding>; reads: Array<{ agent: string; how: Stands }>; until?: Promise<void>; forgot: string[]; canForget: boolean; added: Array<Added & { agent: string }>; canAdd: boolean; tell(agent: string, more?: Partial<OwnNews>): void }
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
@@ -24,7 +25,7 @@ beforeEach(() => {
   news = []
   logged = []
   registry = { guests: new Set(), unknown: new Set(), changed: () => {} }
-  own = { standing: new Map(), reads: [], forgot: [], canForget: true, tell: () => {} }
+  own = { standing: new Map(), reads: [], forgot: [], canForget: true, added: [], canAdd: true, tell: () => {} }
 })
 afterEach(() => {
   states?.close()
@@ -40,9 +41,10 @@ async function start(more: Partial<StatesOptions> = {}): Promise<void> {
   states = openStates({
     open: (asked) => computer.open(asked),
     own: {
-      follow: (told) => { own.tell = (agent) => told({ agent, messages: [] } satisfies OwnNews); return () => { own.tell = () => {} } },
+      follow: (told) => { own.tell = (agent, more) => told({ agent, messages: [], ...more } satisfies OwnNews); return () => { own.tell = () => {} } },
       standing: (agent) => own.standing.get(agent),
       stands: async (agent, how) => { own.reads.push({ agent, how }); await own.until },
+      add: (agent, lines) => { if (own.canAdd) own.added.push(...lines.map((one) => ({ agent, ...one }))); return own.canAdd },
       forget: (agent) => { if (!own.canForget) throw new Error('held: SECRET'); own.forgot.push(agent) },
     },
     roster: (changed) => { registry.changed = changed; return { knows: (agent) => !registry.unknown.has(agent), isGuest: (agent) => registry.guests.has(agent), close: () => {} } },
@@ -306,6 +308,17 @@ describe('the words before a state', () => {
     expect(own.reads.at(-1)).toEqual({ agent: agent.id, how: 'rest' })
   })
 
+  it('are waited for no longer once it is closed', async () => {
+    computer.agent('shed')
+    own.until = new Promise(() => {})
+    await start()
+    states!.close()
+    expect(vi.getTimerCount()).toBe(0)
+    await pass(6_000)
+    // And nothing is told.
+    expect(news).toEqual([])
+  })
+
   it('hold it up for 5 s at most', async () => {
     const agent = computer.agent('shed')
     await start()
@@ -315,6 +328,195 @@ describe('the words before a state', () => {
     expect(row(agent)!.state).toBe('idle')
     await pass(200)
     expect(row(agent)!.state).toBe('working')
+  })
+})
+
+describe('what stands in no conversation', () => {
+  const asked = (): number => computer.asked('agent_messages').length
+  const added = (agent: FakeAgent): string[] => own.added.filter((one) => one.agent === agent.id).map(({ text }) => text.split('\n').at(-1)!)
+  const at = (when: number): string => new Date(when).toISOString()
+  /** Another agent's message, given to [agent] now at a call of its. */
+  const hand = (agent: FakeAgent, text: string, fyi?: boolean): void => { computer.now = Date.now(); computer.hand(agent, 'web', text, fyi) }
+
+  it('is what another agent told it at a call, asked for as its command ran and as its turn ended', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), other = computer.agent('door')
+    hand(agent, 'long ago')
+    ;(computer.messages[0].statuses as Array<{ at: number }>)[0].at = NOW - 25 * HOUR
+    await start()
+    await pass(6_000)
+    expect(own.added).toEqual([])
+    hand(agent, 'The new button is there.')
+    hand(agent, 'Paint it.', false)
+    hand(other, 'not its own')
+    computer.messages.push({ ...computer.messages.at(-1)!, id: 'mtyped00', statuses: [{ agentId: agent.id, state: 'delivered', via: 'prompt', at: Date.now() }] })
+    own.tell(agent.id, { hasCalled: true })
+    await pass()
+    expect(own.added).toEqual([
+      { agent: agent.id, at: at(NOW + 6_000), from: 'other', text: '[m0000001 from web · Claude Code · Mac · FYI]\nThe new button is there.', program: true },
+      { agent: agent.id, at: at(NOW + 6_000), from: 'other', text: '[m0000002 from web · Claude Code · Mac]\nPaint it.' },
+    ])
+    hand(agent, 'as it ended')
+    // They are listed by when they were sent, not by when they were given.
+    hand(agent, 'after that')
+    computer.messages.push(...computer.messages.splice(-2).reverse())
+    ;(computer.messages.at(-2)!.statuses as Array<{ at: number }>)[0].at += 1
+    end(agent)
+    await pass(50)
+    // The messages service notes one up to 2 s after it was given.
+    hand(agent, 'and just after')
+    await pass(3_000)
+    expect(added(agent)).toEqual(['The new button is there.', 'Paint it.', 'as it ended', 'after that', 'and just after'])
+    expect(told(agent).at(-1)).toBe('idle')
+  })
+
+  it('is told before the state is', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    const order: string[] = [], { answer } = computer
+    states!.follow((one) => { if ('row' in one) order.push(one.row.state) })
+    let go = (): void => {}
+    computer.answer = async (type, payload) => { if (type === 'agent_messages') await new Promise<void>((done) => { go = done }); return answer.call(computer, type, payload) }
+    hand(agent, 'The last of it')
+    end(agent)
+    await pass(1_000)
+    expect(order).toEqual([])
+    go()
+    await pass()
+    expect([added(agent), order]).toEqual([['The last of it'], ['idle']])
+    go()
+  })
+
+  it('is not given on of one that is deleted meanwhile', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), { answer } = computer
+    await start()
+    let go = (): void => {}
+    const isOpen = new Promise<void>((done) => { go = done })
+    computer.answer = async (type, payload) => { if (type === 'agent_messages') await isOpen; return answer.call(computer, type, payload) }
+    hand(agent, 'The last of it')
+    end(agent)
+    await pass(1_000)
+    registry.guests.add(agent.id)
+    registry.changed()
+    await pass(1_000)
+    expect(own.forgot).toEqual([agent.id])
+    go()
+    await pass()
+    expect(own.added).toEqual([])
+  })
+
+  it('is one ask in 5 s for all that work, and one for all there are at the start', async () => {
+    const all = Array.from({ length: 30 }, (_, i) => computer.agent(`a${i}`, { activity: { state: 'working' } }))
+    await start()
+    expect(asked()).toBe(1)
+    for (let i = 0; i < 100; i++) { for (const agent of all) own.tell(agent.id, { hasCalled: true }); await pass(100) }
+    expect(asked()).toBeLessThanOrEqual(3)
+    hand(all[3], 'news')
+    await pass(5_000)
+    own.tell(all[3].id, { hasCalled: true })
+    await pass()
+    expect(own.added).toHaveLength(1)
+  })
+
+  it('is found also where it was sent long before, and many after it', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), other = computer.agent('door')
+    await start()
+    await pass(10_000)
+    hand(agent, 'sent early')
+    const [status] = computer.messages[0].statuses as Array<{ at: number; state: string }>
+    status.state = 'queued'
+    for (let i = 0; i < 150; i++) { await pass(100); hand(other, `news ${i}`) }
+    own.tell(agent.id, { hasCalled: true })
+    await pass()
+    expect(own.added).toEqual([])
+    Object.assign(status, { state: 'delivered', at: Date.now() })
+    end(agent)
+    await pass()
+    expect(added(agent)).toEqual(['sent early'])
+  })
+
+  it('is asked for once the line is back, and of a daemon that pushes nothing as the list says the turn is over', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    computer.drop()
+    hand(agent, 'meanwhile')
+    await pass(1_100)
+    expect(added(agent)).toEqual(['meanwhile'])
+    computer.watches = false
+    computer.drop()
+    await pass(1_100)
+    await pass(10_000)
+    hand(agent, 'at the end')
+    agent.row.activity = { state: 'idle' }
+    await pass(30_100)
+    expect(added(agent)).toEqual(['meanwhile', 'at the end'])
+  })
+
+  it('is given on once its words can be written, and asked for again where the messages service failed', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), { answer } = computer
+    await start()
+    hand(agent, 'news')
+    own.canAdd = false
+    end(agent)
+    await pass(5_000)
+    expect(row(agent)!.state).toBe('idle')
+    own.canAdd = true
+    own.tell(agent.id, { messages: [{ n: 1, at: at(NOW), from: 'agent', text: 'one' }] })
+    await pass()
+    expect(added(agent)).toEqual(['news'])
+    computer.answer = async (type, payload) => (type === 'agent_messages' ? { error: 'MESSAGES_UNAVAILABLE' } : answer.call(computer, type, payload))
+    hand(agent, 'more news')
+    askOnScreen(agent, 'p1', PERMISSION)
+    end(agent)
+    await pass(5_000)
+    expect(added(agent)).toEqual(['news', LEAVE])
+    expect(logged.filter((line) => /told an agent|was told/.test(line))).toHaveLength(1)
+    computer.answer = answer
+    end(agent)
+    await pass()
+    expect(added(agent)).toEqual(['news', LEAVE, 'more news'])
+  })
+
+  it('is what it asks on its screen alone, once each, and never what its conversation asks', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    askOnScreen(agent, 'p1', PERMISSION)
+    await pass()
+    registry.changed()
+    await pass(500)
+    expect(own.added).toEqual([{ agent: agent.id, at: at(NOW), from: 'agent', text: LEAVE }])
+    closeOnScreen(agent, 'p1')
+    askOnScreen(agent, 'r1', COLOUR)
+    await pass()
+    expect(own.added.slice(1).map(({ text }) => text)).toEqual(['Which colour?\n- Red\n- Blue'])
+    closeOnScreen(agent, 'r1')
+    own.standing.set(agent.id, { id: 'q1', asked: { words: 'Which wall?', options: [], text: 'Which wall?' } })
+    askOnScreen(agent, 'r2', { questions: [{ key: 'wall', q: 'Which wall?', options: [] }] })
+    await pass()
+    askOnScreen(agent, 'p2', PERMISSION)
+    await pass()
+    expect(own.added.slice(2).map(({ text }) => text)).toEqual([LEAVE])
+    askOnScreen(agent, 'r2', { questions: [{ key: 'wall', q: 'Which wall?', options: [] }] })
+    await pass()
+    // Its answer is read before its screen is told of.
+    own.standing.delete(agent.id)
+    stand(agent, 'idle')
+    await pass()
+    askOnScreen(agent, 'r3', { questions: [] })
+    await pass()
+    expect(row(agent)!.question!.text).toBe('It waits on you.')
+    expect(own.added).toHaveLength(3)
+  })
+
+  it('is why it is held, once each time it is', async () => {
+    const agent = computer.agent('shed'), sentence = OPENCLAW_STATES.approval
+    await start()
+    const hold = async (is: string | undefined): Promise<void> => { agent.row.namedState = is; computer.push(agent, 'agent_synced'); await pass(500) }
+    await hold(sentence)
+    await hold(sentence)
+    const held = own.added.length
+    await hold(undefined)
+    await hold(sentence)
+    expect([held, own.added.length, own.added[0]?.from]).toEqual([1, 2, 'harness'])
   })
 })
 
@@ -548,8 +750,9 @@ it('has an agent\'s last words written before it is told done, and no command of
   const write = (): void => { appendFileSync(path, `${agent.lines.splice(0).join('\n')}\n`) }
   writeFileSync(path, '')
   write()
-  const real = openOwn({ folder, data: work, machine: 'computer-1', source: { list: async () => [{ agent: agent.id, engine: 'claude', session: agent.sessionId, path }], follow: () => () => {} }, stores: () => ({ follow: () => {}, caughtUp: async () => {}, leave: () => {}, close: async () => {} }), log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => undefined })
+  const opened = (): Own => openOwn({ folder, data: work, machine: 'computer-1', source: { list: async () => [{ agent: agent.id, engine: 'claude', session: agent.sessionId, path }], follow: () => () => {} }, stores: () => ({ follow: () => {}, caughtUp: async () => {}, leave: () => {}, close: async () => {} }), log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => undefined })
   const order: string[] = [], pages: OwnNews[] = []
+  let real = opened()
   real.follow((one) => { pages.push(one); order.push(...one.messages.map(({ text }) => text)) })
   try {
     await real.settled()
@@ -564,9 +767,22 @@ it('has an agent\'s last words written before it is told done, and no command of
     closeOnScreen(agent, 'p1')
     computer.say(agent, 'All is painted.')
     write()
+    computer.now = Date.now()
+    computer.hand(agent, 'web', 'The door is dry.')
     computer.push(agent, 'turn_ended', { state: 'idle' })
     await vi.waitFor(() => expect(order.at(-1)).toBe('idle'))
-    expect(order.slice(-2)).toEqual(['All is painted.', 'idle'])
+    const told = '[m0000000 from web · Claude Code · Mac · FYI] The door is dry.'
+    expect(order.slice(-3)).toEqual(['All is painted.', told, 'idle'])
+    // Asked for again after a restart, and there once.
+    states!.close()
+    await real.close()
+    real = opened()
+    await real.settled()
+    const before = computer.asked('agent_messages').length
+    await start({ own: real })
+    await vi.waitFor(() => expect(row(agent)?.state).toBe('idle'))
+    expect(computer.asked('agent_messages').length).toBeGreaterThan(before)
+    expect(readFileSync(join(folder, 'events', 'computer-1', `${agent.id}.jsonl`), 'utf8').split(told)).toHaveLength(2)
     const files = (readdirSync(folder, { recursive: true, withFileTypes: true })).filter((one) => one.isFile()).map((one) => readFileSync(join(one.parentPath, one.name), 'utf8'))
     expect(files.length).toBeGreaterThan(1)
     expect(JSON.stringify([files, pages, news, logged])).not.toContain('rm -rf')

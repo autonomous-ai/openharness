@@ -755,6 +755,8 @@ describe('7. an answer another agent pressed', () => {
     const read = own.stands('agent-a', 'work').then(() => { isRead = true })
     await until(() => expect(waitingFor(1_000)).toBe(1))
     expect(isRead).toBe(false)
+    // Nor does what it asks on its screen by then come before the answer.
+    expect(own.add('agent-a', [{ at: new Date(NOW).toISOString(), from: 'agent', text: 'And which wall?' }])).toBe(false)
     come(1_000)
     await read
     expect(whose()).toEqual(['agent', 'person'])
