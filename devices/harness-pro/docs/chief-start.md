@@ -31,6 +31,7 @@ where you need it. It is the contract: a change of behavior changes it in the sa
 | Think | `cli/src/chief/brain/think.ts`, `look.ts`, `check.ts`, `waits.ts` | keeps the notes, on our own Qwen4. Three looks at a message, two have to agree before it is brought |
 | Talk | `cli/src/chief/brain/talk.ts`, `brief.ts`, `heard.ts`, `deliver.ts`, `door.ts` | the only one that speaks to the person. DeepSeek, with Qwen4 in its place where it is down |
 | Ideas | `cli/src/chief/brain/ideas.ts`, `initiative.ts` | thinks up something new every two hours, from the notes alone |
+| Live | `cli/src/chief/brain/line/`, `cli/src/chief/voices.ts` | a desk phone: each agent a line, each with a voice of its own, no model between them and the person ([live-talk.md](live-talk.md)) |
 | When it speaks up | `cli/src/chief/brain/opening.ts` | what is worth it, when, and when never |
 | What the model is told | `cli/src/chief/brain/prompts/` | plain text, one file each |
 | The Pro | `devices/harness-pro/firmware/main/pod/` | the light, the lists, microphone and speaker |
@@ -62,14 +63,15 @@ and keys of anybody never go into the repository.
 ## The decision model is not yours
 
 Chief's own pick is made with what a person chose before: by their past calls beside the question, and by a model of their own that is trained on
-them ([training](../training/README.md)). That model, its training and its server stay with those who began it. The border is small. Please
-tell them before you change one of these:
+them. All of it is in two folders, `cli/src/chief/decide/` and `devices/harness-pro/training/`, with a page of its own, [decision-model.md](decision-model.md): the
+model and its server, how it builds itself from old sessions, and the three modes at the top of DECISIONS (Advice, Auto, Ask). They stay with those who
+began it. The border is small. Please tell them before you change one of these:
 
-- `cli/src/chief/decide/own.ts` asks it as a decision opens, and `better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
-  the pick by past calls (`recall.ts`) stands. It proposes, it never sends.
+- `decide/own.ts` asks it as a decision opens, and `brain/better.ts` takes its pick. Nobody waits for it: with no answer within five seconds
+  the pick by past calls (`decide/recall.ts`) stands. In Advice it only proposes. In Auto `decide/auto.ts` sends, by rules that code holds.
 - `decisions.jsonl` is what it learns from: the question, the options, the facts, what the agent proposed, what they chose and said, and what came
   of it (`Decision` in `cli/src/chief/types.ts`). A field that changes its meaning teaches it something wrong.
-- `past.ts` and `listen/past.ts` read what the person answered their agents before Chief was there.
+- `decide/collect.ts`, `read.ts` and `past.ts` read what the person answered their agents before Chief was there.
 
 ## What is open
 

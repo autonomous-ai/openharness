@@ -143,7 +143,7 @@ interface Followed {
   /** When it was first heard of since. */
   heardAt: number | null
   /** The question open on its screen, as its computer told it. */
-  onScreen: { id: string; asked: Asked } | null
+  onScreen: { id: string; asked: Asked; isPermission?: true } | null
   /** The one it stands at by its own history. */
   inHistory: { id: string; asked: Asked } | null
   /** On another computer, whose screens are not told: its screen waits on the person, for a dialog when it says which. */
@@ -567,7 +567,7 @@ export class Computer {
     if (!f.frame) return
     const question = f.onScreen ?? f.inHistory, state = stateIn(f.frame)
     f.agent.state = question && state !== 'stopped' ? 'asking' : state
-    if (question && state !== 'stopped') f.agent.question = { id: question.id, text: question.asked.words, options: question.asked.options }
+    if (question && state !== 'stopped') f.agent.question = { id: question.id, text: question.asked.words, options: question.asked.options, ...(f.onScreen?.isPermission && { isPermission: true }) }
     else delete f.agent.question
   }
 
@@ -690,7 +690,7 @@ export class Computer {
       const command = string((payload.permission as { command?: unknown } | undefined)?.command)
       const asked = questionIn(payload) ?? questionIn({ question: string(payload.line) })
       if (!asked) continue
-      f.onScreen = { id, asked: command && !asked.words.includes(command) ? { ...asked, words: `${asked.words}\n${command}`, text: asked.text.replace(asked.words, `${asked.words}\n${command}`) } : asked }
+      f.onScreen = { id, asked: command && !asked.words.includes(command) ? { ...asked, words: `${asked.words}\n${command}`, text: asked.text.replace(asked.words, `${asked.words}\n${command}`) } : asked, ...(payload.permission !== undefined && { isPermission: true }) }
       f.isDue = true
       this.setState(f)
       this.read(f)

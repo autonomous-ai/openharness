@@ -315,8 +315,8 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, itself
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 /** What the newest version brings, for who asks after "The new version is on.": a thing or two that they see or hear. Set anew with each release (chief.md, "A new version"). */
 const WHATS_NEW: Record<Tongue, string> = {
-  en: '[cheerful] I think up ideas of my own now, and bring you the best one. And I answer about twice as fast.',
-  vi: '[cheerful] Giờ Chief biết tự nghĩ ra ý tưởng, cái nào hay nhất thì mang tới. Và trả lời nhanh gấp đôi.',
+  en: '[cheerful] You can call your agents now. Swipe to them, press one and talk, and it answers in its own voice. Green means it has news.',
+  vi: '[cheerful] Giờ gọi thẳng cho từng agent được rồi. Vuốt sang, chạm một agent rồi nói, nó trả lời bằng giọng riêng. Ô xanh là có tin mới.',
 }
 const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   new: WHATS_NEW,

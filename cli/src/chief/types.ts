@@ -37,8 +37,8 @@ export interface ChiefAgent {
   engine: string
   folder: string
   state: ChiefState
-  /** The question open on its screen, while `asking`. */
-  question?: { id: string; text: string; options: string[] }
+  /** The question open on its screen, while `asking`. [isPermission]: it wants leave to do something, which is given at the computer alone. */
+  question?: { id: string; text: string; options: string[]; isPermission?: true }
   /** The agent that started it, by name. */
   startedBy?: string
   /** Its newest message's number, 0 for none. */
