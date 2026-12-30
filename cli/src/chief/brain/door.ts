@@ -3,12 +3,19 @@
  * with no tool to choose. With tools to choose from this model writes what it thinks first, in 29 of 45 answers, and its first whole
  * sentence is there after four to six seconds; with none it began with the answer in 45 of 45, whole after 0.9 s (2026-12-30). Claude Code
  * has no word for that.
+ *
+ * And no key goes through it: what was kept before the mask knew a key's form still has it, and this model may not be on our own servers
+ * (model.ts).
+ *
+ * Where that one does not answer, ours does ([instead]), and the person hears nothing of it: a talk that hangs on a service of others would
+ * be silent whenever that is.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
+import { redact } from '../listen/redact.js'
 import type { Log } from '../types.js'
 
 export interface Door { url: string; close(): Promise<void> }
@@ -20,8 +27,27 @@ const OWN = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'c
 const passed = (all: Iterable<[string, string | string[] | undefined]>): Record<string, string> =>
   Object.fromEntries([...all].flatMap(([name, value]) => (value === undefined || OWN.has(name.toLowerCase()) ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]])))
 
-/** [isPlain]: whether what is asked now is to be answered with no tool. */
-export async function openDoor({ baseUrl, isPlain, log }: { baseUrl: string; isPlain: () => boolean; log: Log }): Promise<Door> {
+/** What names a thing in the request, and has to stay as it is. */
+const NAMES = new Set(['id', 'tool_use_id', 'user_id', 'signature', 'model', 'type', 'role'])
+/** What was masked once is the same the next time: a conversation is sent whole with every turn. */
+const MASKED = 4_000
+
+/** The first piece of an answer is there after one second or two. */
+const LATE_MS = 5_000
+/** One that did not answer is asked again after this: until then no turn waits for it. */
+const REST_MS = 60_000
+
+/** [isPlain]: whether what is asked now is to be answered with no tool. [instead]: who answers where the model at [baseUrl] does not. */
+export async function openDoor({ baseUrl, instead, isPlain, log, now = Date.now, lateMs = LATE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; log: Log; now?: () => number; lateMs?: number }): Promise<Door> {
+  /** Since when it does not answer. */
+  let downAt = -Infinity
+  const masked = new Map<string, string>()
+  const mask = (text: string): string => {
+    const known = masked.get(text) ?? redact(text)
+    if (masked.size >= MASKED) masked.clear()
+    masked.set(text, known)
+    return known
+  }
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     // A page in a browser may reach 127.0.0.1 under a name of its own: only this address is answered.
     if (request.headers.host !== host) return void response.writeHead(403).end()
@@ -36,8 +62,32 @@ export async function openDoor({ baseUrl, isPlain, log }: { baseUrl: string; isP
       parts.push(part)
     }
     let body = Buffer.concat(parts)
-    if (isPlain() && /^\/v1\/messages(?:\?|$)/.test(request.url ?? '')) body = Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), tool_choice: { type: 'none' } }))
-    const answer = await fetch(`${baseUrl}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal: over.signal, ...(body.length && { body }) })
+    if (/^\/v1\/messages\b/.test(request.url ?? '')) {
+      const asked = JSON.parse(body.toString('utf8'), (name, value: unknown) => (typeof value === 'string' && !NAMES.has(name) ? mask(value) : value)) as object
+      body = Buffer.from(JSON.stringify({ ...asked, ...(isPlain() && /^\/v1\/messages(?:\?|$)/.test(request.url!) && { tool_choice: { type: 'none' } }) }))
+    }
+    const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, ...(sent.length && { body: sent }) })
+    const other = instead && body.length ? () => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), over.signal) : undefined
+    const first = async (): Promise<Response> => {
+      if (!other) return ask(baseUrl, body, over.signal)
+      if (now() - downAt < REST_MS) return other()
+      const late = new AbortController(), timer = setTimeout(() => late.abort(), lateMs)
+      let why: string
+      try {
+        const its = await ask(baseUrl, body, AbortSignal.any([over.signal, late.signal]))
+        // 400: the request itself is wrong, and as wrong for the other one.
+        if (its.ok || its.status === 400) return its
+        why = String(its.status)
+        void its.body?.cancel()
+      } catch (error) {
+        if (over.signal.aborted) throw error
+        why = late.signal.aborted ? 'no word in time' : errorKind(error)
+      } finally { clearTimeout(timer) }
+      downAt = now()
+      log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
+      return other()
+    }
+    const answer = await first()
     response.writeHead(answer.status, passed(answer.headers))
     if (answer.body) await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), response)
     else response.end()

@@ -67,15 +67,15 @@ const isSaid = (m: ChiefMessage): boolean => m.from === 'agent' || m.from === 'p
 const textOf = (m: ChiefMessage): string => (m.from === 'person' ? m.text : withoutOrders(m.text))
 const keyOf = (project: string, line: string): string => `${plain(project)}\n${line}`
 
-/** What was said from [after] on that is most like [line], oldest first. A word tells more the fewer messages have it, and one of a long
+/** What was said from [after] on that is most like [line], [most] of it, oldest first. A word tells more the fewer messages have it, and one of a long
  *  message, which has many, tells less. */
-export function nearest(line: string, after: number, all: readonly Said[]): Said[] {
+export function nearest(line: string, after: number, all: readonly Said[], most = SHOWN): Said[] {
   const count = new Map<string, number>()
   for (const { words } of all) for (const word of words) count.set(word, (count.get(word) ?? 0) + 1)
   const own = [...new Set(content(bare(line)))]
   const alike = ({ words }: Said): number => own.reduce((sum, word) => sum + (words.has(word) ? Math.log((1 + all.length) / count.get(word)!) : 0), 0) / (0.5 + words.size / 60)
   return all.filter((one) => one.at >= after).map((one) => ({ one, like: alike(one) })).filter(({ like }) => like > 0)
-    .sort((a, b) => b.like - a.like).slice(0, SHOWN).map(({ one }) => one).sort((a, b) => a.at - b.at)
+    .sort((a, b) => b.like - a.like).slice(0, most).map(({ one }) => one).sort((a, b) => a.at - b.at)
 }
 
 export function openHolds({ reader, notes, ask, waits, nameOf, of, found, trace, log, signal, now = Date.now }: HoldsOptions): Holds {

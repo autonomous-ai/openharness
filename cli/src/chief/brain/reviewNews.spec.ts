@@ -35,7 +35,7 @@ const start = (): void => {
       for (const [n, answer] of all) if (answer) onAnswer?.(answer, n)
       return { answers: all.flatMap(([, answer]) => answer ?? []), failed: all.flatMap(([, answer]) => (answer ? [] : ['model' as const])), runs: [] }
     }, check: none, still: none, say: none, about: none, unlike: none, passing: none, borne: async () => 6,
-    nears: async (text) => ({ text: JSON.stringify({ message: 1, over: ends(text) }), ms: 1 }), ends: async (text) => ({ text: JSON.stringify({ over: ends(text) }), ms: 1 }) },
+    nears: async (text) => ({ text: JSON.stringify({ message: 1, over: ends(text) }), ms: 1 }), ends: async (text) => ({ text: JSON.stringify({ over: ends(text) }), ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
   })
 }
 const pass = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * MINUTE)

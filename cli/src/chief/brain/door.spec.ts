@@ -38,6 +38,15 @@ describe('between Talk and the model', () => {
     expect(got[1].body).toBe(JSON.stringify(asked))
   })
 
+  it('lets no key through, and leaves what names a thing as it is', async () => {
+    const key = `shop_${'a1b2c3d4'.repeat(4)}`, id = `toolu_${'a1b2c3d4'.repeat(4)}`, said = (text: string) => ({
+      ...asked, system: [{ type: 'text', text: `The notes say: ${text}` }],
+      messages: [{ role: 'user', content: `use ${text}, "please"` }, { role: 'assistant', content: [{ type: 'tool_use', id, name: 'tell', input: { words: `it is ${text}` } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] }],
+    })
+    for (const path of ['/v1/messages', '/v1/messages', '/v1/messages/count_tokens']) await (await ask(path, { body: JSON.stringify(said(key)) })).text()
+    expect(got.map(({ body }) => JSON.parse(body) as unknown)).toEqual([said('[secret]'), said('[secret]'), said('[secret]')])
+  })
+
   it('gives on each piece of an answer as it comes', async () => {
     let more = (): void => {}
     answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write('data: one\n\n'); more = () => response.end('data: two\n\n') }
@@ -72,5 +81,61 @@ describe('between Talk and the model', () => {
     const { request } = await import('node:http')
     const status = await new Promise((done) => request(`${door.url}/v1/messages`, { method: 'POST', headers: { host: 'a-page.example' } }, (response) => { response.resume(); done(response.statusCode) }).end('{}'))
     expect([status, got]).toEqual([403, []])
+  })
+
+  describe('with ours to answer where that one does not', () => {
+    let ours: Server, asks: string[], time: number, two: Door
+    const say = async (): Promise<unknown> => (await fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    beforeEach(async () => {
+      asks = []; time = 0
+      ours = createServer(async (request, response) => {
+        let body = ''
+        for await (const part of request) body += part
+        asks.push(body)
+        response.writeHead(200).end('ours')
+      })
+      await new Promise<void>((done) => ours.listen(0, '127.0.0.1', done))
+      const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      two = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => isPlain, log: (line) => logged.push(line), now: () => time, lateMs: 200 })
+      answers = (_, response) => { response.writeHead(200).end('theirs') }
+    })
+    afterEach(async () => { await two.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done)) })
+
+    it('asks only the first while that answers, also where the request itself is wrong', async () => {
+      expect(await say()).toBe('theirs')
+      answers = (_, response) => { response.writeHead(400).end('too long') }
+      expect(await say()).toBe('too long')
+      expect([asks, logged]).toEqual([[], []])
+    })
+
+    it.each<[string, () => void, string]>([
+      ['refuses', () => { answers = (_, response) => { response.writeHead(402).end('no money') } }, '402'],
+      ['is broken', () => { answers = (_, response) => { response.writeHead(524).end() } }, '524'],
+      ['hangs up', () => { answers = (_, response) => { response.destroy() } }, 'TypeError'],
+      ['says nothing in time', () => { answers = () => {} }, 'no word in time'],
+    ])('lets ours answer the very same where it %s, and asks it again after a minute', async (_, breaks, why) => {
+      isPlain = true
+      breaks()
+      expect(await say()).toBe('ours')
+      expect(JSON.parse(asks[0]!)).toEqual({ ...asked, model: 'our own', tool_choice: { type: 'none' } })
+      expect(logged).toEqual([expect.stringContaining(`does not answer (${why}`)])
+      // Nobody waits for it again in the next turns.
+      answers = (_, response) => { response.writeHead(200).end('theirs') }
+      time += 59_000
+      expect(await say()).toBe('ours')
+      expect(got).toHaveLength(1)
+      time += 1_000
+      expect(await say()).toBe('theirs')
+    })
+
+    it('asks nobody else where Claude Code itself stopped the turn', async () => {
+      const over = new AbortController(), came = new Promise<void>((done) => { answers = () => done() })
+      const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
+      await came
+      over.abort()
+      expect(await stopped).toBe('stopped')
+      await two.close()
+      expect(asks).toEqual([])
+    })
   })
 })

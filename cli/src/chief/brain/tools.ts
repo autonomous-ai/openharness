@@ -1,5 +1,5 @@
 /**
- * The only way either session reads, writes or sends: an MCP server on 127.0.0.1, with a token for each session that
+ * The only way any of Chief's sessions reads, writes or sends: an MCP server on 127.0.0.1, with a token for each session that
  * opens that session's own tools and no other. What code decides and never the model is decided behind them: deliver.ts
  * (what is sent), check.ts (what is opened and closed), decisions.ts (what waits).
  *
@@ -15,6 +15,7 @@ import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from '
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, plain, takesBack, theirWords } from './heard.js'
+import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
 import { around } from './beside.js'
 import { withoutOrders } from './describe.js'
@@ -22,13 +23,16 @@ import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 import { untraced } from './steps.js'
+import type { Mind } from './session.js'
 import { putsOff, timeIn } from './when.js'
 import { tellsUndone } from './undone.js'
 
 export interface ToolAccess { url: string; token: string }
 
 export interface ToolServer {
-  access(session: 'think' | 'talk'): ToolAccess
+  access(session: Mind): ToolAccess
+  /** So often may a round of ideas look something up from now on: not at all while it thinks freely. */
+  looks(most: number): void
   close(): Promise<void>
 }
 
@@ -51,7 +55,7 @@ class Refused extends Error {}
 
 const BODY_BYTES = 1024 * 1024
 /** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
-const LETTERS = { think: 14_000, talk: 6_000 }
+const LETTERS: Record<Mind, number> = { think: 14_000, talk: 6_000, ideas: 6_000 }
 const MESSAGE_LETTERS = 1_800
 const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
@@ -74,7 +78,7 @@ export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE
 }
 
 /** So many found lines are one answer. */
-const FOUND = { think: 12, talk: 8 }
+const FOUND: Record<Mind, number> = { think: 12, talk: 8, ideas: 8 }
 /** Beside so many that have every word, what has only some of them is not shown. */
 const ENOUGH = 3
 
@@ -96,7 +100,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const nameOf = (agent: ChiefAgent): string => handles(reader.agents()).get(agent.id) ?? agent.name
   const world = () => ({ reader, decisions: decisions.all(), now: now() })
 
-  const reading = (session: 'think' | 'talk'): Tool[] => [
+  const reading = (session: Mind): Tool[] => [
     {
       name: 'read_agent',
       description: 'What was said in one agent\'s conversation, oldest first: the newest messages, or those before a number. Use it before you answer about an agent beyond its one line.',
@@ -342,16 +346,18 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
   })
 
-  const sets = { think: [...reading('think'), ...think], talk: [...reading('talk').map(forAnswer), ...talking] }
+  const sets: Record<Mind, Tool[]> = { think: [...reading('think'), ...think], talk: [...reading('talk').map(forAnswer), ...talking], ideas: reading('ideas') }
   const digest = (token: string): Buffer => createHash('sha256').update(token).digest()
-  const keys = (['think', 'talk'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
+  const keys = (['think', 'talk', 'ideas'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
   const digests = keys.map(({ session, token }) => ({ session, digest: digest(token) }))
-  const sessionOf = (request: IncomingMessage): 'think' | 'talk' | undefined => {
+  const sessionOf = (request: IncomingMessage): Mind | undefined => {
     const given = digest(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '')
     return digests.find((one) => timingSafeEqual(one.digest, given))?.session
   }
 
-  const call = async (session: 'think' | 'talk', params: Input): Promise<unknown> => {
+  /** What the round of ideas has left. */
+  let looks = 0, isFree = true
+  const call = async (session: Mind, params: Input): Promise<unknown> => {
     const tool = sets[session].find((one) => one.name === params.name)
     const since = Date.now()
     const say = (words: string, isError = false) => {
@@ -360,13 +366,15 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     }
     // The model has none for a question (door.ts). Of one that calls one all the same, or a server between that does not hold to it, nothing comes.
     if (session === 'talk' && talk?.turn()?.isPlain) return say(`They only asked something, and nothing is done for that. ${ANSWER_NOW}`, true)
+    if (session === 'ideas' && looks-- < 1) return say(isFree ? 'Not yet. Write down your ten ideas first, from the notes alone: nothing is looked up in step one.' : 'That was the last look. Write down what stands by what you have seen.', true)
     if (!tool) return say(`No tool is called that. There are: ${sets[session].map((one) => one.name).join(', ')}.`, true)
     const input = asMeant(tool, params.arguments)
     // A project with no lines is one taken off the page: there, and only there, nothing is something.
     const lacking = tool.required.filter((name) => input[name] === undefined || input[name] === null || (input[name] === '' && tool.name !== 'write_page'))
     if (lacking.length) return say(`${lacking.join(', ')} ${lacking.length === 1 ? 'is' : 'are'} missing. Nothing was done.`, true)
     try {
-      return say(await tool.run(input))
+      // What was kept before the mask knew a key's form still has it, and not every mind's model is on our own servers.
+      return say(redact(await tool.run(input)))
     } catch (error) {
       if (error instanceof Refused) return say(error.message, true)
       log(`tools: ${tool.name} failed: ${errorKind(error)}`)
@@ -374,7 +382,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     }
   }
 
-  const answer = async (session: 'think' | 'talk', message: Input): Promise<unknown> => {
+  const answer = async (session: Mind, message: Input): Promise<unknown> => {
     const params = (message.params ?? {}) as Input
     if (message.method === 'initialize') return { result: { protocolVersion: text(params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'chief', version: '1' } } }
     if (message.method === 'ping') return { result: {} }
@@ -427,6 +435,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`
 
   return {
+    looks: (most) => { looks = most; isFree = most === 0 },
     access: (session) => ({ url: `http://${host}/`, token: keys.find((one) => one.session === session)!.token }),
     close: () => new Promise<void>((done) => {
       server.close(() => done())

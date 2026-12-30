@@ -188,6 +188,8 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
   ideas?: Ideas
+  /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
+  isElsewhere?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log

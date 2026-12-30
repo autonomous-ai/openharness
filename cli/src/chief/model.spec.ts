@@ -87,7 +87,10 @@ describe('with a key file', () => {
   it('goes straight to the relay it names, and asks the Harness server for nothing', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: `${relay.url}/root/` }))
     const access = (await modelAccess(log))!
-    expect(access).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function) })
+    expect(access).toEqual({
+      baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function),
+      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash' }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro' } },
+    })
     expect(await access.key()).toBe('Pump_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
     expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()

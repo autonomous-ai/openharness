@@ -315,10 +315,10 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, itself
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 /** What the newest version brings, for who asks after "The new version is on.": a thing or two that they see or hear. Set anew with each release (chief.md, "A new version"). */
 const WHATS_NEW: Record<Tongue, string> = {
-  en: '[cheerful] One light for both of us now: it swells with whoever talks. And what I suggest goes by what you decided before.',
-  vi: '[cheerful] Giờ hai bên chung một đèn: ai nói thì đèn sáng theo giọng người đó. Còn gợi ý thì dựa vào những gì mình đã quyết trước đây.',
+  en: '[cheerful] I think up ideas of my own now, and bring you the best one. And I answer about twice as fast.',
+  vi: '[cheerful] Giờ Chief biết tự nghĩ ra ý tưởng, cái nào hay nhất thì mang tới. Và trả lời nhanh gấp đôi.',
 }
-const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
+const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   new: WHATS_NEW,
   there: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   test: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
@@ -331,9 +331,11 @@ const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
   near: { en: '[calm] I do, while the light is bright. My answers are out loud, so whoever is near hears those.', vi: '[calm] Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.' },
   kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
+  // And where the model that answers is not on our own servers (model.ts).
+  out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
   hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
-export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]
+export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
 /** All of that, without its feelings. */
 export const OF_ITSELF_SAID: readonly string[] = Object.values(ITS_OWN).flatMap((one) => Object.values(one)).map((one) => one.replace(/\[\w+\] /g, ''))
 const SAYS_ITSELF = new Set(OF_ITSELF_SAID.map(plain))

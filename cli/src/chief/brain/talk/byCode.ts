@@ -556,7 +556,7 @@ export function openByCode(talk: Talking): ByCode {
     const itself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard) ?? (asksWhatsNew(heard, asked !== undefined, lastSaid) ? 'new' : undefined)
     const ofItself = (itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, asked && [asked.question, asked.spoken, asked.topic ?? '', ...asked.options, ...asked.facts].join(' '), turn.before) ? undefined : itself
     const isTest = ofItself === 'there' || ofItself === 'test'
-    if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask what Chief is, how to use it, or whether and when it listens', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
+    if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask what Chief is, how to use it, or whether and when it listens', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself === 'kept' && talk.isElsewhere ? 'out' : ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
     if (intro) {
       const open = talk.decisions.open()

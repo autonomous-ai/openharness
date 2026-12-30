@@ -5,8 +5,10 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
 import type { ChiefList, OpenBrain, Trace } from '../types.js'
+import { isIdea } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
 import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
@@ -63,7 +65,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
-  let think: { think: Think; session: Session; past: Past } | undefined
+  let think: { think: Think; session: Session; past: Past; ideas: IdeaMind } | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
     probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
@@ -80,8 +82,9 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => talk?.turn()?.isPlain === true, log })
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: { ...model, baseUrl: door.url }, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
+  const spoken = { ...model, ...model.minds?.talk }
+  const door = await openDoor({ baseUrl: spoken.baseUrl, ...(model.minds?.talk && { instead: { baseUrl: model.baseUrl, model: model.model } }), isPlain: () => talk?.turn()?.isPlain === true, log })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: { ...spoken, baseUrl: door.url }, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
@@ -98,7 +101,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => took(is) })
@@ -116,6 +119,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           },
         }),
         past: openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace }),
+        // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
+        ideas: openIdeas({
+          folder, reader, decisions, notes, ask: asking(model), log, trace, tongues: () => talk?.tongues() ?? [],
+          looks: tools.looks,
+          open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: { ...model, ...model.minds?.ideas }, folder, log, thinks: IDEAS_THINKS, trace }),
+        }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }
@@ -123,7 +132,10 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
 
   talk = openTalk({
     book, reader, decisions, notes, delivery, devices, session, log, trace, about: last,
-    still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(true),
+    // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
+    still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
+    ideas: { next: async () => think?.ideas.next() },
+    isElsewhere: model.minds?.talk !== undefined,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),

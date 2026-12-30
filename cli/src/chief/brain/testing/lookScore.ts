@@ -56,7 +56,7 @@ export async function lookText(c: Case, agent: string): Promise<string> {
   const kept = scene(c)
   const name = handles(kept.agents).get(caseId(agent))
   const texts: string[] = []
-  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }) }
+  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }), idea: async () => ({ text: '', ms: 0 }) }
   await rehearse({ kept, start: startOf(c), times: timesOf(c), rules: c.rules, model: { baseUrl: '', model: '', keyHelper: '', key: async () => '' }, log: () => {}, session: silent, ask })
   const text = texts.findLast((one) => one.includes(`=== ${name} ·`))
   if (!text) throw new Error(`No look is taken at ${agent} in "${c.name}".`)
@@ -114,6 +114,7 @@ export function limited(ask: Asking, calls: number): Asking {
     borne: ask.borne,
     nears: ask.nears,
     ends: ask.ends,
+    idea: ask.idea,
     async look(text, options) {
       if (free > 0) free--
       else await new Promise<void>((go) => waiting.push(go))

@@ -38,7 +38,7 @@ describe('the score of the looks alone', () => {
   it('takes one look, which is three calls, beside a check with four at once, and two with seven', async () => {
     for (const [calls, looks] of [[4, 1], [7, 2], [1, 1]] as const) {
       let now = 0, most = 0
-      const ask = limited({ by: '', look: async () => { most = Math.max(most, ++now); await new Promise((next) => setTimeout(next, 1)); now--; return {} as Looks }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }) }, calls)
+      const ask = limited({ by: '', look: async () => { most = Math.max(most, ++now); await new Promise((next) => setTimeout(next, 1)); now--; return {} as Looks }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), about: async () => ({ text: '', ms: 0 }), unlike: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }), borne: async () => 6, nears: async () => ({ text: '', ms: 0 }), ends: async () => ({ text: '', ms: 0 }), idea: async () => ({ text: '', ms: 0 }) }, calls)
       await Promise.all(Array.from({ length: 5 }, () => ask.look('', {})))
       expect(most).toBe(looks)
     }
