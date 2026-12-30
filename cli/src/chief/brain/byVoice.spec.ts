@@ -44,12 +44,12 @@ describe('nothing that Chief says asks for a hand', () => {
 
 describe('what the model writes itself', () => {
   it.each(['Tap the light and tell me.', 'Just tap the light when you want more.', 'To send it, press the button.', 'Swipe right for the rest.', 'One tap, and it is gone.', 'You can see the rest on your screen.', 'Look at it on the computer first.', 'Check the screen for the details.',
-    'Open Shop to read it.', 'It is on your screen now.', 'The rest is on your screen.', 'Three more wait on your screen.', "On your MacBook, review Shop's request.", 'You need to approve that at the keyboard.', 'Hold the light to keep me quiet.', 'Want to look at it on your screen?', 'Could you tap the light?',
+    'Open Shop to read it.', 'Private · Tap to see', 'Private · Tap to review before 11:45', 'Riêng tư · Chạm để xem', 'It is on your screen now.', 'The rest is on your screen.', 'Three more wait on your screen.', "On your MacBook, review Shop's request.", 'You need to approve that at the keyboard.', 'Hold the light to keep me quiet.', 'Want to look at it on your screen?', 'Could you tap the light?',
     'Chạm vào đèn rồi nói nhé.', 'Xem trên màn hình nhé.', 'Vuốt sang để xem tiếp.', 'Mở Shop để xem.', 'Giữ đèn là Chief im.', 'Việc đó vẫn ở trên màn hình.', 'Trên MacBook, hãy xem lệnh đó.'])('leaves out "%s"', (one) => {
     expect(byVoice(`Shop has the prices. ${one}`)).toEqual({ text: 'Shop has the prices.', out: [one] })
   })
   it.each(['The login screen is done.', 'Shop moved the button to the top of the screen.', 'Docs wants you to tap Allow on the phone.', 'Should Shop open the page on the phone?', 'Should I ask Docs to check the screen sizes?', 'Tap water is safe there.', 'Press coverage was good.', 'The light on the shop sign is fixed.',
-    'It taps the button twice in the test.', 'The keyboard test is green.', 'Shop needs permission to run a command on your MacBook.', 'I listen while the light is bright.', 'Open the shop on Friday?', "It's on your list.", 'Hold the launch until Friday?', 'Hold the project until Friday.', 'Three more are waiting.',
+    'It taps the button twice in the test.', 'The keyboard test is green.', 'Shop needs permission to run a command on your MacBook.', 'I listen while the light is bright.', 'Open the shop on Friday?', "It's on your list.", 'Hold the launch until Friday?', 'Hold the project until Friday.', 'Three more are waiting.', 'Private · before 11:45', 'Riêng tư · trước 11:45',
     'Màn hình đăng nhập xong rồi.', 'Shop đã sửa nút trên màn hình đăng nhập.', 'Bảo Docs mở trang đó nhé?', 'Mở bán thứ Sáu nhé?', 'Còn ba việc đang chờ.', 'Chief nghe khi đèn sáng.'])('keeps "%s"', (one) => {
     expect(byVoice(`Shop has the prices. ${one}`)).toEqual({ text: `Shop has the prices. ${one}`, out: [] })
   })
