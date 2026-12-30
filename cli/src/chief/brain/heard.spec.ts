@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, typePut, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -436,4 +436,16 @@ describe('a goodbye, with what people say around it', () => {
 describe('they want it said again, or said', () => {
   it.each(['Say it again.', 'Say that once more please.', 'Can you say that again slowly?', 'Could you say it slower for me?', 'Say it for me one more time.', 'Repeat that for me please.', 'Repeat it.', 'Once more please.', 'Pardon me?', 'Nói lại xem nào.', 'Nhắc lại đi em.'])('"%s": again', (words) => { expect(asksAgain(words)).toBe(true) })
   it.each(['Say it.', 'Say that.', 'Say it, please.', 'Say it for me.', 'Please say that.', 'Nói đi.'])('"%s" does not ask for it again', (words) => { expect(asksAgain(words)).toBe(false) })
+})
+
+describe('what wants an answer, and nothing done', () => {
+  it.each([
+    'how is the shop doing', 'tell me about the shop', 'tell me more', "what's going on", 'can you tell me about the shop?', 'could you please explain that to me?', 'give me an update on the new site', 'what did Docs say?',
+    'did you fix the label?', 'so what can you do?', 'what would you do?', 'why?', 'what is it about?', 'who is stuck', 'explain it', 'can we open it tonight?', 'show me what Docs did', 'how do I turn you off?',
+    'Docs làm tới đâu rồi?', 'kể cho anh nghe về trang mới', 'em làm được gì?',
+  ])('"%s"', (words) => { expect(wantsAnswer(words)).toBe(true) })
+  it.each([
+    'can you stop it?', 'could you remind me at four?', 'will you tell Docs to wait?', 'remind me in ten minutes', 'okay chief can you ask Docs for the plan?', 'tell me when it is done', 'let me know once Docs is through', 'check on Docs',
+    'yes', 'open it', 'put that off until tomorrow', 'remember that I like short answers', 'tell Docs to stop', 'wake me at six', 'hello', 'bảo Docs dừng được không?', 'nói với Docs dừng lại', 'nhắc anh lúc bốn giờ', 'báo anh khi nào xong nhé',
+  ])('but not "%s"', (words) => { expect(wantsAnswer(words)).toBe(false) })
 })

@@ -28,6 +28,7 @@ import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
+import { openDoor } from './door.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -79,7 +80,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
+  const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => talk?.turn()?.isPlain === true, log })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: { ...model, baseUrl: door.url }, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
@@ -174,7 +176,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)
-      await tools.close()
+      await Promise.all([tools.close(), door.close()])
     },
   }
 }

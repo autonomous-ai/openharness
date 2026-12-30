@@ -70,7 +70,9 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
   let now = at
   const upTo = new Map<string, number>()
   const count = (id: string) => { const said = messages.get(id) ?? []; let n = upTo.get(id) ?? 0; while (n < said.length && time(said[n]!) <= now) n++; return n }
-  const move = () => { for (const a of agents) upTo.set(a.id, count(a.id)) }
+  /** How each agent stands now, worked out once: with a hundred of them and a real store it took more than a second of every answer. */
+  let there: ChiefAgent[] | undefined
+  const move = () => { there = undefined; for (const a of agents) upTo.set(a.id, count(a.id)) }
   move()
   const known = (id: string) => (messages.get(id) ?? []).slice(0, upTo.get(id) ?? 0)
   const newest = (said: ChiefMessage[], is: (m: ChiefMessage) => boolean) => said.findLast(is)?.n ?? 0
@@ -91,7 +93,7 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
     }
   }
   // An agent is there from its first message on.
-  const standing = () => agents.filter((a) => upTo.get(a.id)).map(stand)
+  const standing = () => there ??= agents.filter((a) => upTo.get(a.id)).map(stand)
 
   const followers = new Set<(change: ChiefChange) => void>()
   const reader: Reader = {

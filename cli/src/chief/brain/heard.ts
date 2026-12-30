@@ -852,6 +852,18 @@ const BUILDERS = /\b(?:specs?|unit tests?|e2e|test suites?|branch(?:es)?|commits
 /** The words of [text] that only those who build it say, but for those the person says themselves. */
 export const buildersWords = (text: string, heard: string): string[] => { const theirs = new Set(plain(heard).split(' ')); return [...new Set(text.match(BUILDERS) ?? [])].filter((word) => !plain(word).split(' ').some((one) => theirs.has(one))) }
 
+/** "Tell me about the shop", with or without "can you" before it. */
+const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:can|could|will|would) you (?:(?:please|just|quickly|also) )*)?(?:(?:tell|give|show|read|explain)(?: (?:it|that|this))?(?: to)? (?:me|us)|explain|describe|summari[sz]e|compare|(?:kể|giải thích|tóm tắt|nói)(?: cho)? (?:tôi|anh|em|chị|mình) (?:nghe|biết|hiểu)|cho (?:tôi|anh|em|chị|mình) (?:biết|nghe))(?= |$)`, 'u')
+/** Something is to be done for it: now, or as soon as something else has happened. */
+const WANTS_DONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:can|could|will|would) you(?= |$)|(?:^| )(?:được|giúp)(?: (?:không|hông))?$`, 'u')
+const ONCE = /(?:^| )(?:(?:tell|let) (?:me|us) (?:know )?(?:when|once|if|whenever|as soon as)|(?:remind|wake|call|warn) (?:me|us)|(?:báo|nhắc|gọi) (?:tôi|anh|em|chị|mình)|khi nào \p{L}.* thì)(?= |$)/u
+/** They want to be told something, and nothing done: a question, or "tell me about the shop". */
+export function wantsAnswer(text: string): boolean {
+  const said = plain(text)
+  if (ONCE.test(said)) return false
+  return TELLS_ME.test(said) || (!WANTS_DONE.test(said) && (isQuestion(text) || asksStatus(text) || asksPicture(text) || wantsMore(text) || asksBackground(text)))
+}
+
 const BACKGROUND = whole([
   '(?:sorry )?what (?:are you|is this|s this|is it|s it|was this) (?:talking about|on about|asking about|all about|about|for)', '(?:sorry )?what(?: s| is) this(?: again| now)?', 'what do you mean(?: by that| exactly)?', '(?:what s |what is |give me |tell me |i need )?(?:some |more |the |a bit of )?(?:context|background)(?: please)?',
   'who(?: s| is) (?:this|that|asking|it)(?: for| from| about)?', 'why (?:are you|do you|is it|are they|does it|is this) (?:asking|ask|asks|coming)(?: me| to me)?(?: this| that)?', 'why me',

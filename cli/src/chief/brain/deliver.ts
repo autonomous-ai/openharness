@@ -49,6 +49,8 @@ export interface Turn {
   isOffered?: boolean
   /** They were asked about these very words, and said them again. */
   saidTwice?: true
+  /** It is answered from what stands before the model, with no tool (door.ts): nothing can be sent. */
+  isPlain?: boolean
   /** The decision Chief had just put to them. */
   /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
   isFar?: true
