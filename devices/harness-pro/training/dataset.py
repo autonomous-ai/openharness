@@ -23,7 +23,7 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported", "order")
+            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "imported", "read", "order")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -49,6 +49,10 @@ class Question:
     """What Chief picked with their past calls beside the question, also where a model of their own picked in the end; None
     where it did not."""
     recalled: int | None = None
+    """Something in it cannot be taken back, or nobody has said that nothing is: Chief never decides one like it alone."""
+    final: bool = True
+    """How sure the reading of an old session was that their words say this call. What they told Chief itself says it."""
+    read: float = 1.0
 
 
 def moment(text):
@@ -87,8 +91,8 @@ AT_ONCE = timedelta(seconds=1)
 
 
 def answered(history):
-    """The first line with anything of an answer on it."""
-    return next((record for record in history if record.get("call") is not None or record.get("how") in ("said", "typed")), None)
+    """The first line with anything of an answer of theirs on it."""
+    return next((record for record in history if record.get("how") != "auto" and (record.get("call") is not None or record.get("how") in ("said", "typed"))), None)
 
 
 def given_again(histories):
@@ -121,7 +125,7 @@ def understood(text):
             for time in ("t", "called", "w"):
                 moment(record.get(time) or record["t"])
             histories.setdefault(record["id"], []).append(record)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             aside["not a decision"] += 1
 
     questions = []
@@ -136,6 +140,9 @@ def understood(text):
             aside[how.replace("_", " ")] += 1
         elif how is None and call is None:
             aside["waiting"] += 1
+        elif how == "auto":
+            # Learned from, a model would be told that it was right by itself.
+            aside["decided for them"] += 1
         elif first.get("kind") == "idea":
             # Chief thought of it, and its pick is always that: what they say to it is no call between two ways.
             aside["an idea of Chief's"] += 1
@@ -155,6 +162,8 @@ def understood(text):
                 imported=bool(last.get("imported")),
                 words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
                 recalled=recalled if is_option(recalled, options) else None,
+                final=first.get("final") is not False,
+                read=last["read"] if isinstance(last.get("read"), (int, float)) else 1.0,
             ))
     return sorted(questions, key=lambda question: (question.at, question.id)), aside
 

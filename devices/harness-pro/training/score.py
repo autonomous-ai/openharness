@@ -7,13 +7,22 @@
 import argparse
 import json
 from collections import Counter
-from math import comb, sqrt
+from itertools import groupby
+from math import comb, floor, sqrt
 from pathlib import Path
 
 from dataset import is_option, known, messages, moment, nearest, read, split
 
 # Below this a share says nothing: 14 right of 20 may be anything from 48% to 85%.
 ENOUGH = 20
+# What Chief decides alone has to be their own call so often, on calls it has never seen, and on so many of them.
+ALONE = 0.9
+MANY = 50
+# How sure the reading of an old session has to be, to judge by it. Of one person's calls that were read less surely, the model
+# had 77 of 136 right below 0.8 and 137 of 174 up to here, against 558 of 653 above: many a miss there is the reading's own.
+# With all of them the share that one night found did not hold for the calls after it (82% in place of 90%), with these it
+# did: 114 of 128, and the other way round 144 of 158 (2026-12-30).
+READ = 0.95
 
 
 def interval(right, asked, z=1.96):
@@ -88,10 +97,26 @@ def table(held, picks):
     return "\n".join([*lines, "which calls each had right, oldest first:", *(f"  {name:<{wide}} {each[name]}" for name in picks)])
 
 
-def numbers(held, picks):
-    """The same for another script: how many each had right, and which."""
+def alone(held, said):
+    """How sure a model has to be for Chief to decide alone: of what it then takes, nine in ten were their call. `said`: its
+    option for each, and how sure it was. Taken is only what the agent itself proposes, and nothing that cannot be undone.
+    With `share`, how many of all calls that is, and `right`, how many of those were theirs. None where nothing reaches it."""
+    surely = [(question, option, sure) for question, (option, sure) in zip(held, said, strict=True) if question.read >= READ]
+    free = [(sure, option == question.call) for question, option, sure in surely if option == question.asked["proposed"] and not question.final]
+    found, taken, right = None, 0, 0
+    # Those that are as sure as each other are all taken, or none.
+    for sure, same in groupby(sorted(free, reverse=True), key=lambda one: one[0]):
+        same = [is_theirs for _, is_theirs in same]
+        taken, right = taken + len(same), right + sum(same)
+        if taken >= MANY and right >= ALONE * taken:
+            found = {"sure": floor(sure * 1000) / 1000, "share": round(taken / len(surely), 2), "right": round(right / taken, 2)}
+    return found
+
+
+def numbers(held, picks, may=None):
+    """The same for another script: how many each had right, and which. `may`: from where on Chief may decide by an adapter."""
     each = {name: marks(held, answers) for name, answers in picks.items()}
-    return json.dumps({"held": len(held), "marks": each, "right": {name: mark.count("1") for name, mark in each.items()}})
+    return json.dumps({"held": len(held), "marks": each, "right": {name: mark.count("1") for name, mark in each.items()}, "alone": may or {}})
 
 
 def seen(adapter):
@@ -117,21 +142,25 @@ def main():
     train, held = split(read(given.decisions)[0], given.newest)
     trained = [seen(adapter) for adapter in given.adapter]
     held = unseen(held, trained)
-    picks = without_a_model(train, held)
+    picks, may = without_a_model(train, held), {}
     if given.adapter:
         import model  # PyTorch: seconds to load, and Chief's own share needs none of it
 
         for adapter, one in zip(given.adapter, trained):
             learned, tokenizer = model.load(one["base"], adapter)
-            picks[adapter] = model.answers(learned, tokenizer, held, given.zone)
+            said = model.answers(learned, tokenizer, held, given.zone)
+            picks[adapter], may[adapter] = [option for option, _ in said], alone(held, said)
             with learned.disable_adapter():
                 if given.before:
-                    picks[f"{adapter} before"] = model.answers(learned, tokenizer, held, given.zone)
+                    picks[f"{adapter} before"] = [option for option, _ in model.answers(learned, tokenizer, held, given.zone)]
                 if given.recalled and RECALLED not in picks:
                     asked = [(messages(one.asked, given.zone, past=nearest(one, known(one, train), given.zone)), len(one.asked["options"])) for one in held if one.recalled is None]
                     here = iter(model.likeliest(learned, tokenizer, asked))
                     picks[RECALLED] = [next(here) if one.recalled is None else one.recalled for one in held]
-    print(numbers(held, picks) if given.json else table(held, picks))
+    print(numbers(held, picks, may) if given.json else table(held, picks))
+    if not given.json:
+        for adapter, one in may.items():
+            print(f"{Path(adapter).name} may decide alone: " + (f"{one['share']:.0%} of them, {one['right']:.0%} right, from {one['sure']} sure on" if one else "nothing yet"))
 
 
 if __name__ == "__main__":

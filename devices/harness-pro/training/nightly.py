@@ -1,8 +1,9 @@
 """One person's night: learn from their decisions, and say what Chief's pick is to be made with: recalled, by their past calls
 beside the question, or trained, where that is better on the newest calls, which neither has seen. What is used is then
-trained the same way on all of them.
+trained the same way on all of them, as what it learned is worth most right after: of one person's calls that had been read
+surely, it had 90% in the first week and 83% after two (2026-12-30).
 
-    nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl
+    nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl      as serve.py does it, once they are sent
 
 The folder is that person's alone. It keeps `adapter`, the newest that is used, and `runs.jsonl`, a line for each run. The
 decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends. It prints
@@ -14,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -24,15 +26,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dataset import read, split
-from score import CHIEF, ENOUGH, RECALLED, beside, luck
+from score import CHIEF, ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
 MINUTES = 300
-# How many of their calls judge what learned from the older ones. A gain of 3 in 100, as one person's own model had, the test
-# below sees 4 times in 5 with 1,000 of them, and with 500 every other time.
+# How many of their calls judge what learned from the older ones. Better by 3 in 100, as one person's own model was, it has
+# more of 400 right than recalling 19 times in 20, and of 200 nine times in ten.
 HELD = 0.4
-# How sure the paired test has to be that trained is better: what is used now needs no server and is always up to date.
-SURE = 0.05
 FREE_GB = 5
 
 
@@ -64,17 +64,20 @@ def script(name, *arguments, work):
     with subprocess.Popen(
         [sys.executable, HERE / name, *map(str, arguments)],
         stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
         env=inside(work),
     ) as child:
         try:
-            out, _ = child.communicate()
+            out, told = child.communicate()
         except BaseException:
             os.killpg(child.pid, signal.SIGKILL)
             raise
     if child.returncode:
-        raise Stopped(f"{name} failed")
+        # The error's name alone: the rest of it may hold their words.
+        error = re.match(r"[\w.]+", (told.strip().splitlines() or [""])[-1])
+        raise Stopped(f"{name} failed" + (f", {error[0]}" if error else ""))
     return out
 
 
@@ -93,12 +96,6 @@ def use(new, folder):
     for old in folder.glob("adapter-*"):
         if old != kept:
             shutil.rmtree(old)
-
-
-def is_better(ours, theirs):
-    """By the calls that only one of them had right."""
-    only_ours, only_theirs = (sum(pair == kind for pair in zip(ours, theirs)) for kind in (("1", "0"), ("0", "1")))
-    return only_ours > only_theirs and luck(only_ours, only_theirs) <= SURE
 
 
 def learn(folder, zone, base, run=script):
@@ -120,17 +117,18 @@ def learn(folder, zone, base, run=script):
     new, whole = work / "new", work / "whole"
     options = ["--base", base] if base else []
     run("train.py", decisions, "--zone", zone, "--newest", newest, *options, "--out", new, work=work)
-    marks = json.loads(run("score.py", decisions, "--zone", zone, "--newest", newest, "--recalled", "--json", "--adapter", new, work=work).splitlines()[-1])["marks"]
-    marks = {"trained": marks.pop(str(new)), **marks}
+    told = json.loads(run("score.py", decisions, "--zone", zone, "--newest", newest, "--recalled", "--json", "--adapter", new, work=work).splitlines()[-1])
+    marks = {"trained": told["marks"].pop(str(new)), **told["marks"]}
     right = {name: mark.count("1") for name, mark in marks.items()}
-    # What the agent proposes, the first and the most common option need no model at all.
-    is_used = is_better(marks["trained"], marks[RECALLED]) and right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF, RECALLED))
+    # Better than recalling, and than what the agent proposes, the first and the most common option, which need no model at all.
+    is_used = right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF))
     if is_used:
         # The one that was judged has not seen the newest calls, which say most of what they are like now.
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
         use(whole, folder)
     compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(held)} calls ({beside(marks['trained'], marks[RECALLED])})"
-    return {**did, "did": compared, "right": right, "used": "trained" if is_used else RECALLED}
+    # Where on Chief may decide alone was found with the one that was judged, and holds for the one that is used.
+    return {**did, "did": compared, "right": right, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
 
 
 def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, run=script):
