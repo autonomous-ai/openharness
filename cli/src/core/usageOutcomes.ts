@@ -48,6 +48,7 @@ const code = (value: unknown): string | true | undefined =>
 function requestOf(type: string, payload: unknown, from: { local: boolean; tool: boolean; role: string | null }): UsageRequest {
   const p = isRecord(payload) ? payload : {}
   const creationId = short(p.creationId, 96), engine = short(p.engine, 32), agentId = short(p.agentId, 256)
+  const mode = type === 'agent_close' ? short(p.mode, 16) : undefined
   return {
     type, local: from.local, tool: from.tool, role: from.role,
     ...(p.usageSurface === 'phone' ? { phone: true as const } : {}),
@@ -57,6 +58,7 @@ function requestOf(type: string, payload: unknown, from: { local: boolean; tool:
     ...(p.startedBy === 'agent' ? { agentStarted: true as const } : {}),
     ...(p.usageIntent === 'interactive' ? { interactive: true as const } : {}),
     ...(agentId !== undefined ? { agentId } : {}),
+    ...(mode !== undefined ? { mode } : {}),
   }
 }
 

@@ -74,6 +74,8 @@ export interface Heard {
 /** A row of DECISIONS. */
 export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean }
 export type Over = 'silence' | 'tap' | 'end'
+/** Every Pro that a story has. `real` is the firmware's own, built for this computer (devices/harness-pro/firmware/test/pro_sim.c). */
+export const MACS = { first: 'e2:e0:00:00:00:0c', another: 'e2:e0:00:00:00:0d', updated: 'e2:e0:00:00:00:0e', real: '02:00:00:00:00:01' }
 /** A talk, from its first moment: who began it, and what ended it, when. */
 export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
 
@@ -172,7 +174,7 @@ export class ChiefPro {
   /** `chief: null` is a Pro of before Chief. `fw`: the release it runs, and so it takes updates. */
   static async open(options: { mac?: string; chief?: string | null; fw?: string } = {}): Promise<ChiefPro> {
     const { chief, ...board } = PRO
-    const pro = new ChiefPro(options.mac ?? 'e2:e0:00:00:00:0c', {
+    const pro = new ChiefPro(options.mac ?? MACS.first, {
       ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief }),
       ...(options.fw ? { fw: options.fw, hw: 'harness-pro', ota: 'v1' } : {}),
     })

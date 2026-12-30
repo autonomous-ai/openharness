@@ -12,14 +12,16 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rena
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
+import { digestOf } from '../../src/cable/chiefVolume.js'
 import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
+import { proAges } from '../../src/chief/brain/private.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
 import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
-import { ChiefPro } from './chiefPro.js'
+import { ChiefPro, MACS } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
 import { LocalClient, type Frame } from './client.js'
 import { CLI_ROOT, until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
@@ -56,6 +58,8 @@ export interface WorldOptions {
   before?(daemon: IsolatedDaemon): Promise<void> | void
   /** Nobody has ever spoken with Chief here: its folder is empty, and it says first who it is. */
   isNew?: true
+  /** The Pro came today: for a week others may hear it, and what is private is only on its screen (brain/private.ts). */
+  isNewPro?: true
 }
 
 /** They spoke with Chief two days ago. */
@@ -63,6 +67,13 @@ function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: 
   const folder = chiefFolder(machineId, daemon.dataDir)!
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
+}
+
+/** Every Pro of a story has been on their desk for eight days, but in one that says `isNewPro`. */
+function knowsPros({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+  const folder = chiefFolder(machineId, daemon.dataDir)!
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  proAges(folder, () => Date.now() - 8 * 24 * 60 * 60_000, (line) => { throw new Error(line) })(Object.values(MACS).map(digestOf))
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
@@ -139,6 +150,7 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       if (!options.isNew) desks.forEach(knowsChief)
+      if (!options.isNewPro) desks.forEach(knowsPros)
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
@@ -175,7 +187,7 @@ export class ChiefWorld {
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
-    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d' })
+    const pro = await ChiefPro.open({ mac: MACS.another })
     this.more.push(pro)
     return pro
   }

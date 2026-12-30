@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { StoryMind } from './harness/chiefMind.js'
-import { ChiefPro } from './harness/chiefPro.js'
+import { ChiefPro, MACS } from './harness/chiefPro.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { CLI_ROOT, until } from './harness/daemon.js'
 import { atVersion, sha } from './harness/release.js'
@@ -96,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
     } })
     world.relay.mind = story.mind
     for (const name of ['shop', 'site', 'docs']) ids.push(await world.agent(name))
-    pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0e', fw: '0.1.6418' })
+    pro = await ChiefPro.open({ mac: MACS.updated, fw: '0.1.6418' })
     pro.flash.sliceMs = 60
   }, 300_000)
   afterAll(async () => {
