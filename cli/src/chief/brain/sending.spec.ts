@@ -5,7 +5,7 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { asksWhole, sendingSaid, toldSaid, notSentSaid, withoutClaims, type Sending } from './speech.js'
+import { asksWhole, sendingSaid, toldSaid, notSentSaid, type Sending } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
@@ -183,16 +183,6 @@ it.each([['en', 'did you send it?', "I can't tell whether Docs got it."], ['vi',
   devices.taking = async () => ({ ok: false, unknown: true, id: 'h1' })
   await say(ORDER[tongue])
   expect(await say(asks)).toBe(is)
-})
-
-it.each([
-  "I won't send that to Docs.", "I didn't send it.", "I haven't sent anything yet.", 'Nothing was sent.', "It hasn't been sent.", "I'll hold it for now.", "I'll hold off on that.", 'I asked Shop to look.', "Okay, I won't tell Docs.",
-  'Chưa gửi gì cả.', 'Em chưa gửi đâu.', 'Sẽ không gửi câu đó cho Docs.', 'Mình không nhắn Docs nữa.', 'Để đó đã.', 'Đã bảo Docs rồi.', 'Đã nhắn Shop.',
-])('the model never says it: "%s" is taken out', (claim) => {
-  expect(withoutClaims(`${claim} The page is ready.`).text).toBe('The page is ready.')
-})
-it.each(["Docs won't send letters on a Friday.", 'The invite was not sent by Mail yet.', 'Mail has not sent the invites.', 'Docs chưa gửi thư mời.', "It won't start without the key.", 'I hold no opinion on that.'])('and "%s" is of the agents\' own work: it stays', (told) => {
-  expect(withoutClaims(told).text).toBe(told)
 })
 
 describe.each(['en', 'vi'] as const)('what they ask of it later is answered from what went, and from what became of it (%s)', (tongue) => {

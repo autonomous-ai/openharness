@@ -4,6 +4,7 @@ import { askedDigest, digest, sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
+import type { Written } from './adds.js'
 import { outcomeSaid } from './speech.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -801,4 +802,41 @@ it('half an option is no answer, however sure the model is of it', async () => {
   for (const option of ['Yes, put it up', undefined]) expect(await delivery.decide(turn('Put it', { table: d.id, onUnclear: (_, option) => { back.push(option) } }), { decision: d.id, ...(option && { option }), words: 'Put it', clear: true })).toMatchObject({ ok: false })
   expect([devices.sends, back]).toEqual([[], [0, 0]])
   expect(await delivery.decide(turn('Put it up', { table: d.id }), { decision: d.id, option: 'Yes, put it up', words: 'Put it up', clear: true })).toMatchObject({ ok: true })
+})
+
+// "How high did you fly?", for "Ask Kite how high it flew.", was refused for "fly" (29 of 340 orders, 2026-12-30).
+describe('a message with a word that nobody said', () => {
+  let read: Written[], more: (() => Promise<boolean>) | undefined
+  beforeEach(() => {
+    [read, more] = [[], async () => false]
+    delivery = openDelivery({ reader, decisions, devices, adds: async (written) => { read.push(written); return more!() } })
+  })
+  const tell = (heard: string, message: string, rest: Partial<Turn> = {}) => { const on = turn(heard, rest); return delivery.tell(on, { agents: ['Docs'], message, words: heard }) }
+
+  it('goes where it says what they said in another shape', async () => {
+    const talk = [{ heard: 'How is Docs?', said: 'It has printed ten.' }]
+    expect(await tell('Ask Docs how high it flew.', 'How high did you fly?', { talk, before: 'It has printed ten.' })).toMatchObject({ ok: true })
+    expect(devices.sends).toHaveLength(1)
+    expect(read).toEqual([{ past: talk, said: 'Ask Docs how high it flew.', to: 'Docs', message: 'How high did you fly?' }])
+  })
+  it('does not where it says more, and the model hears which words', async () => {
+    more = async () => true
+    expect(await tell('Tell Docs to stop.', 'Stop, and delete the old releases.')).toMatchObject({ ok: false, why: expect.stringContaining('"delete"') })
+    expect(devices.sends).toEqual([])
+  })
+  it('nor with a number that nobody said, and nobody is asked of that', async () => {
+    expect(await tell('Tell Docs to print them.', 'Print 40 of them.')).toMatchObject({ ok: false })
+    expect(await tell('Tell Docs to print them.', 'Print forty of them.')).toMatchObject({ ok: false })
+    expect([read, devices.sends]).toEqual([[], []])
+  })
+  it('nobody is asked where each word was said', async () => {
+    expect(await tell('Tell Docs to print them.', 'Print them.')).toMatchObject({ ok: true })
+    expect(read).toEqual([])
+  })
+  it('nor does it go once they spoke on while that was read', async () => {
+    const stop = new AbortController()
+    more = async () => { stop.abort(); return false }
+    expect(await tell('Ask Docs how high it flew.', 'How high did you fly?', { signal: stop.signal })).toMatchObject({ ok: false })
+    expect(devices.sends).toEqual([])
+  })
 })

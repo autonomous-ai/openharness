@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -8,33 +8,6 @@ it('a yes answers a question that asks one thing, and none that asks what, which
 })
 
 describe('what an agent took is said by code alone', () => {
-  const always = ["I'm sending PM the go-ahead.", "I'll let the team know.", 'Got it, sending it now.', 'Will do.', 'Consider it done.', 'I am telling Docs now.', "Sure, I'll tell them.", "I'll stop it now.",
-    'Đang báo cho Docs.', 'Vâng, sẽ nhắn cho Site.', 'Để em gửi cho Site.']
-  const unlessSent = ['Sent.', 'Sent!', 'Done, they have it.', 'On its way.', 'Done, it is with Docs.', 'Xong, bên đó nhận rồi.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "It's on its way.", 'Done.', 'Done!', 'All done.', 'Your answer has been sent.', 'That is sent.',
-    'Site has been told.', 'Site now has your answer.', 'I just forwarded it.', 'Recorded.', 'Your answer went to Site.', 'Site has your answer.', 'I gave Site the go-ahead.', 'Docs knows your decision.',
-    'Đã gửi.', 'Em đã gửi cho Site rồi.', 'Gửi rồi.', 'Xong.', 'Được rồi, đã báo Site.']
-  const acting = ['Okay, opening it now.', 'Approved.', 'All set.', 'Ok, mở luôn tối nay.', 'Đã duyệt.', 'Đã dừng việc dọn dẹp đến mai.', 'The cleaning is stopped until tomorrow.', 'Opening it now.', 'Okay.', 'Sure thing.', 'All right.', 'Được rồi.', 'Site is on it.', 'Docs is starting it now.']
-  const clean = { text: 'The site is live.', claimed: true }
-
-  it.each([...always, ...unlessSent])('takes out "%s"', (claim) => {
-    expect(withoutClaims(`${claim} The site is live.`)).toMatchObject(clean)
-  })
-  it.each([...always, ...unlessSent, ...acting])('takes out "%s" after an order or an answer', (claim) => {
-    expect(withoutClaims(`${claim} The site is live.`, { acting: true })).toMatchObject(clean)
-  })
-  it('leaves what was sent before when that is what they ask, and never what is to come', () => {
-    expect(withoutClaims('I told Site at ten. It has said nothing since.', { sentBefore: true })).toMatchObject({ text: 'I told Site at ten. It has said nothing since.', claimed: false })
-    for (const claim of always) expect(withoutClaims(claim, { sentBefore: true }).text, claim).toBe('')
-  })
-
-  it.each([
-    'I told you this morning: the beta is ready.', 'Site sent the invoice to the client yesterday.', 'The docs agent finished the page.', 'It says the tests pass.', 'They told the customer on Monday.',
-    'Nobody has said yet.', 'Two things need you.', 'Site is done with the sign-in.', 'The deploy is not done yet.', 'Do you want it sent to Site?', 'Opening it tonight is a risk: euros are untested.', 'I would keep it closed.',
-    'Bản beta xong rồi, đang chờ quyết định.', 'Xong rồi, bản beta đã lên.', 'Site báo là test đã qua.', 'Chưa ai nói gì.', 'Đang sửa trang giá.', 'Got it, nothing on Fridays.', 'Site has your logo on the new page.', 'I have two things for you.',
-  ])('leaves "%s"', (fact) => {
-    expect(withoutClaims(fact)).toMatchObject({ text: fact, claimed: false })
-  })
-
   // "Never mind." after an order for "Site map" took the one for Site back as well.
   it.each(['en', 'vi'] as const)('a name in a longer name is not that one (%s)', (tongue) => {
     for (const [who, other] of [['Site map', 'Site'], ['Website', 'site'], ['My Docs', 'Docs'], ['Docs 2', 'Docs']] as const) {
@@ -170,12 +143,6 @@ it('a reason of its own is said once, with nothing beside it, and never a second
   expect(whySaid(d, true, 'en', viewSaid(d, 'en'))).toBeUndefined()
   // Nothing was written of why it is theirs: the model says it, and no fact in its place.
   expect(whySaid(d, false, 'en')).toBeUndefined()
-})
-
-// A promise after a clause is one too: no model sends (design part 5, rule 3).
-describe('a promise to tell an agent', () => {
-  it.each(["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", "I'll tell Docs to keep the old video.", 'The demo moved, and we will let Shop know that it is Friday now.'])('"%s" is never so', (text) => expect(withoutClaims(text).claimed).toBe(true))
-  it('nor in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
 })
 
 // An agent whose computer is no longer known is no reason to say "your another computer".

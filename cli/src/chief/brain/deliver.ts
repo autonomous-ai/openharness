@@ -25,6 +25,7 @@ import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
+import type { Written } from './adds.js'
 import { figures } from './when.js'
 import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
 import { bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
@@ -197,11 +198,12 @@ export interface Turn {
 }
 
 /** The words of [message] that mean something, and its numbers, that nobody said in [talk]. */
-function unsaidIn(message: string, talk: string): string[] {
+const unsaidIn = (message: string, talk: string): string[] => unsaid(message, talk).map(({ word }) => word)
+function unsaid(message: string, talk: string): ReturnType<typeof figures> {
   const known = [...new Set(content(talk))], counted = new Set(figures(talk).map(({ is }) => is))
   // "Takes" and "take" are one, whatever their stems are.
   const isKnown = (one: string): boolean => known.some((word) => word === one || (Math.min(word.length, one.length) > 2 && (word.startsWith(one) || one.startsWith(word))))
-  return figures(message).filter(({ word, is }) => !(is !== undefined && counted.has(is)) && (/\d/.test(word) || !content(word).every(isKnown))).map(({ word }) => word)
+  return figures(message).filter(({ word, is }) => !(is !== undefined && counted.has(is)) && (/\d/.test(word) || !content(word).every(isKnown)))
 }
 const TO_WHOM = new Set('tell ask have get let remind message the my our agent one please to that it him her them bảo nhắn nói hỏi với là cho nó con thằng đứa bên'.split(' '))
 /** It says more than whom it is for: "Docs." and "Tell Docs." are no order. */
@@ -308,7 +310,7 @@ const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
 const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
-export function openDelivery({ reader, decisions, devices, trace = untraced, lasts }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts }): Delivery {
+export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, adds = async () => true }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Whether a message with a word that nobody said says more than they did (adds.ts). Left out, each does. */ adds?: (written: Written, signal: AbortSignal) => Promise<boolean> }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
     const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text })
@@ -842,7 +844,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       if (!to.length) return no('Say which agent. Nothing was sent.')
       if (to.length > MOST_OF_ALL) return no(`At most ${MOST_OF_ALL} agents at a time. Nothing was sent.`)
-      // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and lets none through
+      // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and lets nothing through
       // that nobody said in this talk ("...and delete the old releases"), nor one that turns theirs round. Then the model hears why, and may say it again.
       const message = input.message.trim(), lines = said.turn.talk ?? []
       const ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard), saysWhom = mentioned(reader.agents(), heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
@@ -857,8 +859,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const aloud = aloudOf(earlier ?? given, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       if (!isOffered) {
         const said_ = [...lines.flatMap((one) => [one.heard, one.said]), before, earlier, heard, ...(asked ? [asked.spoken, asked.question, ...asked.options, ...asked.facts] : []), ...to.flatMap((agent) => [agent.name, nameOf(agent)])].filter(Boolean).join(' ')
-        const strange = unsaidIn(message, said_)
-        if (strange.length) return no(`${strange.slice(0, 6).map((word) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
+        // A number that nobody said is one too many. Another word may be theirs in another shape: that is read.
+        const strange = unsaid(message, said_), isMore = strange.some(({ word, is }) => is !== undefined || /\d/.test(word))
+          || (strange.length > 0 && await adds({ past: before && lines.at(-1)?.said !== before ? [...lines, { heard: '', said: before }] : lines, said: now, to: to.map(nameOf).join(', '), message }, said.turn.signal))
+        if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
+        if (isMore) return no(`${strange.slice(0, 6).map(({ word }) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
         // What Chief itself had just said is theirs once they take it up.
         if (!isSaidNow && given === undefined && (isElse || unsaidIn(message, before).length)) return no(`"${message}" is nothing that they say now: "${heard}". Nothing was sent. An order from before goes once they answer what you asked about it. Else answer what they say.`)
         if (!tellsMore(message, [...named, ...to.flatMap((agent) => [agent.name, nameOf(agent)]), input.who ?? ''])) return no(`"${message}" says no more than to whom. Nothing was sent. Write what they want it to do, or ask them that.`)

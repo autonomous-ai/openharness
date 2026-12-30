@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { unclaimed, type Claimed } from './claims.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 describe('whether a sentence claims that an order went', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -22,13 +23,13 @@ describe('whether a sentence claims that an order went', () => {
     })
   })
   afterEach(() => { vi.unstubAllGlobals() })
-  const ask = (...sentences: string[]) => unclaimed({ ordered: 'paint the fence blue', sentences }, model, new AbortController().signal)
+  const ask = (...sentences: string[]) => unclaimed({ said: 'paint the fence blue', sentences }, model, new AbortController().signal)
 
-  it('gives the model their order and one sentence, and asks for one word', async () => {
+  it('gives the model what they said and one sentence, and asks for one word', async () => {
     await ask('The fence is still red.')
     expect(sent).toHaveLength(1)
     expect(sent[0]!.max_tokens).toBe(1)
-    expect(sent[0]!.messages[1]!.content).toBe('They ordered: "paint the fence blue"\nChief wants to say: "The fence is still red."')
+    expect(sent[0]!.messages[1]!.content).toBe('They said: "paint the fence blue"\nChief wants to say: "The fence is still red."')
   })
   it('keeps what claims nothing, each by itself, in its order', async () => {
     word = (one) => one.startsWith('Blue') ? ['sent', 0.9] : ['open', 0.9]
@@ -73,7 +74,7 @@ describe('an order that nothing was sent of', () => {
   it('says that its agent has done it already, once the model was asked again and sends nothing', async () => {
     says = ['Harbor map already put the pier on the map at ten to eight.']
     expect(await say('tell Harbor map to add the pier')).toBe('Harbor map already put the pier on the map at ten to eight.')
-    expect(judged).toEqual([{ ordered: 'tell Harbor map to add the pier', sentences: ['Harbor map already put the pier on the map at ten to eight.'] }])
+    expect(judged).toEqual([{ said: 'tell Harbor map to add the pier', sentences: ['Harbor map already put the pier on the map at ten to eight.'] }])
     expect(devices.sends).toEqual([])
   })
   it('and nothing that sounds as if it went', async () => {
@@ -82,5 +83,107 @@ describe('an order that nothing was sent of', () => {
     says = ['Blue it is. The title is red so far.']
     expect(await say('tell Docs to make the title blue')).toBe('The title is red so far.')
     expect(devices.sends).toEqual([])
+  })
+})
+
+// It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
+describe('what it says went, and did not', () => {
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>
+  /** What it does with the nth request: it may write in pieces, and call its tool. */
+  let mind: Array<(more: { onText(soFar: string): void }) => Promise<string>>
+  const says = (text: string) => async ({ onText }: { onText(soFar: string): void }): Promise<string> => { onText(`<say>${text}`); return `<say>${text}</say>` }
+  const tells = (who: string, message: string) => async (): Promise<string> => {
+    await delivery.tell(talk.turn(), { agents: [who], message, words: talk.turn()!.heard })
+    return '<say></say>'
+  }
+  beforeEach(async () => {
+    const book = new Book(folder()), reader = new FakeReader()
+    devices = new FakeDevices()
+    for (const name of ['Kho hàng', 'Kite', 'Site']) reader.add(name)
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+    delivery = openDelivery({ reader, decisions, devices, adds: async () => false })
+    asked = []
+    const goes = readsSent((one) => one.startsWith("I've asked"))
+    reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0
+    const session: Session = { ask: async (text, options) => { asked.push(text); return { text: await mind[Math.min(asked.length, mind.length) - 1]!({ onText: (soFar) => options?.onText?.(soFar, false) }), tokens: 1 } }, close: async () => {} }
+    talk = openTalk({
+      book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => 4,
+      claims: async ({ sentences }) => { const open = await Promise.all(sentences.map(reads)); return sentences.filter((_, i) => open[i]) },
+    })
+    talk.line({ touch: 'talk' })
+  })
+  afterEach(async () => { await talk.close(); decisions.stop() })
+  /** All that they hear to [text]. */
+  const say = async (text: string): Promise<string> => {
+    const from = devices.pieces.length, ends = devices.ends + devices.missed
+    asked = []
+    talk.line({ heard: { id: `v${from}`, text } })
+    await devices.until(() => devices.pieces.length > from || devices.ends + devices.missed > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.pieces.slice(from).map((one) => one.text).filter(Boolean).join(' ')
+  }
+  const went = (): string[] => devices.sends.map(({ agentId, text }) => `${agentId.replace(/-0000.*/, '')}: ${text.split('\n')[0]}`)
+
+  it.each([
+    ['Hỏi Kho hàng còn bao nhiêu.', 'Đã hỏi Kho hàng rồi.', 'Kho hàng', 'Còn bao nhiêu?'], ['Ask Kite how high it flew.', "I've asked Kite. It flies well.", 'Kite', 'How high did you fly?'],
+  ])('"%s", "%s": that is not heard, and it is asked once more, with its tools', async (heard, claim, who, message) => {
+    mind = [says(claim), tells(who, message)]
+    const said = await say(heard)
+    expect([said, went().map((one) => one.split(': ')[1]), asked.length]).toEqual([expect.stringContaining(who), [message], 2])
+    expect(said).not.toMatch(/Đã hỏi|asked|flies/)
+  })
+  it('nor where something went to somebody else before', async () => {
+    mind = [tells('Site', 'Stop.')]
+    await say('Tell Site to stop.')
+    mind = [says('Đã hỏi Kho hàng rồi.'), tells('Kho hàng', 'Còn bao nhiêu?')]
+    expect(await say('Hỏi Kho hàng còn bao nhiêu.')).not.toMatch(/Đã hỏi/)
+    expect(went()).toHaveLength(2)
+  })
+  it('what did go before is heard, once it was asked again', async () => {
+    mind = [tells('Site', 'Stop.')]
+    await say('Tell Site to stop.')
+    mind = [says('I told Site at ten.')]
+    expect(await say('How is Site doing with the roof?')).toBe('I told Site at ten.')
+    expect(asked).toHaveLength(2)
+    expect(went()).toHaveLength(1)
+  })
+  it('an answer begins with its first sentence, before the rest is there', async () => {
+    let goOn = (): void => {}
+    const rest = new Promise<void>((done) => { goOn = done })
+    mind = [async ({ onText }) => { onText('<say>Site wrote at ten that the gate is dry. It'); await rest; return '<say>Site wrote at ten that the gate is dry. It paints now.</say>' }]
+    const heard = say('How is the gate?')
+    await devices.until(() => devices.pieces.length > 0)
+    expect(devices.pieces.map((one) => one.text)).toEqual(['Site wrote at ten that the gate is dry.'])
+    goOn()
+    expect(await heard).toBe('Site wrote at ten that the gate is dry. It paints now.')
+    expect(asked).toHaveLength(1)
+  })
+  it('and where the word is slow it begins once, and is whole', async () => {
+    let tell = (): void => {}
+    const word = new Promise<boolean>((done) => { tell = () => done(true) })
+    reads = async () => word
+    let isWritten = false
+    mind = [async ({ onText }) => { for (const soFar of ['Site wrote', 'Site wrote that the gate is dry. It', 'Site wrote that the gate is dry. It paints now. ']) onText(`<say>${soFar}`); isWritten = true; return '<say>Site wrote that the gate is dry. It paints now.</say>' }]
+    const heard = say('How is the gate?')
+    while (!isWritten) await new Promise((done) => setImmediate(done))
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    expect(devices.pieces).toEqual([])
+    tell()
+    expect(await heard).toBe('Site wrote that the gate is dry. It paints now.')
+    expect(asked).toHaveLength(1)
+  })
+  it('with no word at all they still get an answer', async () => {
+    reads = async () => false
+    mind = [says('Site wrote at ten that the gate is dry.')]
+    expect(await say('How is the gate?')).toBe('I have no answer to that.')
+    expect(asked).toHaveLength(2)
+    expect(went()).toEqual([])
+  })
+  it('what claims it behind a sentence that has begun is not heard: that is done then', async () => {
+    mind = [says('Chuyến sáng đã tới lúc mười giờ. Đã hỏi Kho hàng rồi. '), tells('Kho hàng', 'Còn bao nhiêu?')]
+    const said = await say('Hỏi Kho hàng còn bao nhiêu.')
+    expect(said).toMatch(/^Chuyến sáng đã tới lúc mười giờ\. .*Kho hàng/)
+    expect(said).not.toMatch(/Đã hỏi/)
+    expect(went().map((one) => one.split(': ')[1])).toEqual(['Còn bao nhiêu?'])
   })
 })

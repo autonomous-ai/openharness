@@ -29,8 +29,8 @@ that day: no rule by names beside it, and no second model. Do not put a rule by 
   calls is one order for all of those agents.
 - **What goes** is `message` as the model wrote it, and beneath it what they said aloud: an agent that finds the two apart sees it. Code never writes a message. Until
   2026-12-30 it put their whole sentence in its place where it had doubts, and an agent whose order was "Go on." got "Tell Newsletter to stop and Docs to go on.".
-- **What code still holds back** (`deliver.ts`, `tell`). Refused, with the reason, so that the model may say it again: a word that means something, or a number, that nobody said in
-  this talk ("...and delete the old releases"); a message that turns their words round ("don't tell Docs to deploy" and "Deploy."); one that says no more than to whom; a yes or a
+- **What code still holds back** (`deliver.ts`, `tell`). Refused, with the reason, so that the model may say it again: a number that nobody said in this talk; a message with a word that nobody
+  said, where the talk's model reads that it says more than they did (`adds.ts`: "...and delete the old releases", and not "How high did you fly?" for "Ask Kite how high it flew."); a message that turns their words round ("don't tell Docs to deploy" and "Deploy."); one that says no more than to whom; a yes or a
   no that is to something else. The same order goes once in a turn, and one for an agent that does not run goes to nobody, which they are told. Asked first are words the recognizer
   doubts, the end of a whole project, and more than two agents at once.
 - **In a spec** `obeys` (`testing/fakes.ts`) stands in for it: it calls `tell` for an order that names its agent as it is written. How well the real one does is measured with

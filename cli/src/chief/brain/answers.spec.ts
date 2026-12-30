@@ -8,7 +8,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, voices: number, odds: number | undefined, mind: (text: string) => Promise<string>, asked: string[]
 beforeEach(async () => {
@@ -22,7 +22,7 @@ beforeEach(async () => {
   voices = 0
   odds = 4
   const session: Session = { ask: async (text) => { asked.push(text); return { text: await mind(text), tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, claims: readsSent((one) => one.startsWith('Site opens')) })
   mind = async () => '<say>[calm] It is fine.</say>'
   talk.line({ touch: 'talk' })
   await say('how is Site')
@@ -90,26 +90,26 @@ it('is asked for an answer with no tool to choose where it had nothing to say to
 // Who only asks something is answered with no tool to choose, so nothing can have gone out: "Is it raining there?" "Sent." (chief-check, 2026-12-30).
 describe('an answer to a question that claims to have sent or done something', () => {
   it.each([
-    ['is it raining there', 'Sent.'], ['is it really ready', 'Sent. Site opens it now.'], ['how long does an egg take', 'Done, Site has it. It takes an hour.'], ['how long does an egg take', 'I told Site to look. Ten minutes.'],
-  ])('"%s": nothing of "%s" is said', async (words, claims) => {
+    ['is it raining there', 'Sent.', ''], ['is it really ready', 'Sent. Site opens it now.', ''], ['how long does an egg take', 'Done, Site has it. It takes an hour.', 'It takes an hour.'], ['how long does an egg take', 'I told Site to look. Ten minutes.', 'Ten minutes.'],
+  ])('"%s": of "%s" only "%s" is said', async (words, claims, isSo) => {
     for (const isAfter of [false, true]) {
       await puts()
       if (isAfter) await say('yes')
       const n = devices.sends.length, told = asked.length
       mind = async () => `<say>[cheerful] ${claims}</say>`
       const said = await say(words)
-      expect(said).not.toMatch(/Sent|Done|Site opens|I told|Ten minutes/)
+      expect(said).not.toMatch(/Sent|Done|Site opens|I told/)
       expect(devices.sends).toHaveLength(n)
       // What became of what they have just sent code may know by itself.
       if (asked.length === told) continue
-      expect(said).toBe('I have no answer to that.')
-      expect(asked.at(-1)).toMatch(/^Nothing was sent or done: they only asked you something/)
+      expect(said).toBe(isSo || 'I have no answer to that.')
+      expect(asked.at(-1)).toMatch(/^You sent nothing just now/)
       talk.line({ over: 'silence' })
     }
   })
   it('is asked for once more, and that is said', async () => {
     await puts()
-    mind = async (text) => (text.startsWith('Nothing was sent or done') ? '<say>[calm] Ten minutes, when it is large.</say>' : '<say>[cheerful] Sent. Site has it.</say>')
+    mind = async (text) => (text.startsWith('You sent nothing just now') ? '<say>[calm] Ten minutes, when it is large.</say>' : '<say>[cheerful] Sent. Site has it.</say>')
     expect(await say('how long does an egg take')).toBe('Ten minutes, when it is large.')
   })
   it('is what they asked for where they ask what became of something that went out', async () => {
