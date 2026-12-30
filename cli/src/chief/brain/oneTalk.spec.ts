@@ -3043,7 +3043,7 @@ describe('the talk', () => {
       it.each([['yes, but', 'until six'], ['được, nhưng', 'đến sáu giờ'], ['okay, and', 'by Friday']])('"%s" to the first, and "%s" to the second', async (half, rest) => {
         const [first, second] = await two()
         await opens(first)
-        expect(await say(half)).toBe('')
+        expect(await breaksOff(half)).toBe('')
         await later(4_000)
         talk.line({ over: 'tap' })
         await opens(second)
@@ -3054,7 +3054,7 @@ describe('the talk', () => {
       it('nor where they went to the other at once', async () => {
         const [first, second] = await two()
         await opens(first)
-        await say('yes, but')
+        await breaksOff('yes, but')
         await opens(second)
         expect(await later(9_000)).not.toMatch(/But what/)
         expect(await say('until six')).not.toMatch(/yes, but/i)
@@ -3063,11 +3063,11 @@ describe('the talk', () => {
       it('an answer broken off to the second is asked for as that', async () => {
         const [first, second] = await two()
         await opens(first)
-        await say('yes, but')
+        await breaksOff('yes, but')
         await later(4_000)
         talk.line({ over: 'tap' })
         await opens(second)
-        expect(await say('okay, and')).toBe('')
+        expect(await breaksOff('okay, and')).toBe('')
         expect(await later(4_000)).toMatch(/^And what\? /)
         expect(devices.sends).toEqual([])
       })

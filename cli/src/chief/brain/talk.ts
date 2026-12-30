@@ -470,8 +470,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }) }, turn.signal)
   }
   const pause = openPause(talk.through, talk.devices)
+  /** Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six". */
+  const saidTo = (): string => `${talk.talking?.step} ${talk.before?.step}`
+  const begunHere = (): Talking['short'] => (talk.short && talk.now() - talk.short.at < JOIN_MS && talk.short.to === saidTo() ? talk.short : undefined)
   /** What they had begun a moment ago, and [said] behind it. */
-  const withBegun = (said: string): string => (talk.short && talk.now() - talk.short.at < JOIN_MS ? `${talk.short.said} ${said}` : said)
+  const withBegun = (said: string): string => { const begun = begunHere(); return begun ? `${begun.said} ${said}` : said }
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
   const ages = proAges(book.folder, now, log)
@@ -1180,9 +1183,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard) || isAnother
           // "Yes, but", and then "okay, and": they begin their answer anew.
           || breaksOff(heard) !== undefined
-        // Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six".
-        const to = `${talk.talking?.step} ${talk.before?.step}`
-        const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole && to === talk.short.to ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all = cutOff ? `${cutOff.said} ${said}` : said
+        const to = saidTo(), cutOff = isWhole ? undefined : begunHere(), whole = cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all = cutOff ? `${cutOff.said} ${said}` : said
         // What they had begun waits for its rest while another Chief speaks.
         if (!isAnother) talk.short = undefined
         if (!talk.talking?.isSent && !isHum(heard) && !isNoise(heard) && isHalf && !isRooms(whole) && !isAnother) {
