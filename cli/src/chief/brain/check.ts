@@ -5,7 +5,8 @@
 import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
-import { content, isSameWay, plain, tongueOf } from './heard.js'
+import { asksOpenly, content, isSameWay, plain, tongueOf } from './heard.js'
+import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { deadline, plan } from './still.js'
@@ -55,7 +56,7 @@ export interface CloseInput {
 
 /** The decisions as they stand, one of each, and the time it is. [between]: Think's session opens it, so it must lie between
  *  two agents. */
-export interface World { reader: Reader; decisions: Decision[]; now: number; between?: true }
+export interface World { reader: Reader; decisions: Decision[]; now: number; between?: true; sentByUs?: (agent: string, message: ChiefMessage) => boolean }
 
 /**
  * [why] is for the model. [because] is for code that opens one itself: `over`, nobody waits for it any more; `own`, the
@@ -178,7 +179,7 @@ export function unspeakable(spoken: string): string | undefined {
  *  where they were counted from one, or where the words speak against them: "Drop the label?" is not answered yes by "Keep the label
  *  in". Turned round, every yes to it would be a no; with neither it is asked back. */
 export function yesAndNo(said: { yes?: unknown; no?: unknown }, spoken: string, options: string[]): Pick<Decision, 'yes' | 'no'> {
-  if (namesTwoWays(spoken) || said.yes === said.no || [said.yes, said.no].includes(options.length)) return {}
+  if (namesTwoWays(spoken) || asksOpenly(spoken) || said.yes === said.no || [said.yes, said.no].includes(options.length)) return {}
   const [yes, never] = [said.yes, said.no].map((n) => (Number.isInteger(n) && options[n as number] !== undefined ? n as number : undefined))
   // What it asks to do: the first of its words that an option has.
   const asks = questionOf(spoken) || spoken, own = options.map(content), does = content(asks).find((word) => own.some((words) => words.includes(word)))
@@ -265,6 +266,13 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const unknown = invented(spoken, [...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names])
   if (unknown) return no(`spoken says ${unknown}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
 
+  // The answer goes to each, so each is named. What cannot be taken back is asked for one agent at a time.
+  if (also.length && lastingIn({ kind: input.kind as DecisionKind, question, spoken, options })) return no(`That cannot be taken back, so no one answer goes to ${names.join(' and ')} together. What each of them asks is brought by itself.`)
+  const missing = names.filter((name) => !plain(spoken).includes(plain(name)))
+  const onScreen = [agent.id, ...also.map((side) => side.agent)].map((id) => world.reader.agent(id)).find((one) => one?.state === 'asking')
+  if (also.length && onScreen) return no(`${onScreen.name} has a question on its screen, which takes one of its own answers. That is brought by itself.`)
+  if (also.length && missing.length) return no(`spoken does not name ${missing.join(' and ')}. The answer goes to ${names.join(' and ')}, so the person hears each of their names.`, 'words')
+
   // The same choice is never brought twice. What only looks the same is the model's to tell apart, once it is told.
   const despite = new Set((Array.isArray(input.despite) ? input.despite : []).map((id) => line(id, 20)))
   const sides = new Set([agent.id, ...also.map((a) => a.agent)])
@@ -302,7 +310,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, ...(typeof input.isPrivate === 'boolean' && { isPrivate: input.isPrivate }), tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, ...(typeof input.isPrivate === 'boolean' && { isPrivate: input.isPrivate }), tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
 function reversed(d: Decision, text: string): boolean {
@@ -339,6 +347,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
     if (d.agent !== agent.id || n <= d.message || message.from !== 'agent' || !reversed(d, message.text)) return no('The report stays until that agent confirms it undid the act.')
     return { ok: true, id: d.id, how: 'moved_on', settled: { outcome: line(message.text, 500) } }
   }
+  if (message.from === 'person' && world.sentByUs?.(agent.id, message)) return no('Chief sent that message. It is no answer at the keyboard.')
   if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')

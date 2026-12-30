@@ -35,6 +35,7 @@ import { atomicWriteFile, atomicWriteFileAsync, jsonObject, probeState, requireS
 import { MESSAGE_MAX } from '../listen/history.js'
 import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine, type Mark, type Newest } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
+import { BACK_MOST } from '../listen/theirs.js'
 import type { ChiefAgent, ChiefMessage, ChiefState } from '../types.js'
 import { ProTime } from './proTime.js'
 
@@ -133,14 +134,17 @@ function rowIn(value: unknown, now: number): AgentRow | null {
 /** As it is kept here, where `shared` makes `onScreen` of `aside` again; `update` last, as a search looks for it there. One
  *  said later than [now], by a clock that is ahead, was said now. */
 function messageIn(value: unknown, now: number): KeptLine | null {
-  const { n, at, from, text, cut, update, program, onScreen } = object(value), time = timeIn(at, now)
+  const { n, at, from, text, cut, update, program, onScreen, b } = object(value), time = timeIn(at, now)
   if (!isCount(n) || time === null || !FROM.has(from) || typeof text !== 'string' || !text || text.length > TEXT_MOST) return null
   // The other computer may run an older mask.
   return {
     n, at: time, from: from as ChiefMessage['from'], text: redact(text), ...(cut === true && { cut }), ...(program === true && { program }),
-    ...(onScreen === true && from === 'agent' && { aside: true as const }), ...(update === true && { update }),
+    ...(onScreen === true && from === 'agent' && { aside: true as const }), ...(isBefore(b, n) && { b }), ...(update === true && { update }),
   }
 }
+
+/** Whether [b] is what a line numbered [n] may tell of: numbers of lines before it, no more than it can name. */
+const isBefore = (b: unknown, n: number): b is number[] => Array.isArray(b) && b.length > 0 && b.length <= BACK_MOST && b.every((one) => isCount(one) && one < n)
 
 /** How far a computer has another's words: the last number and the letters of its count; and of its agents' states the last
  *  change (`rev`) since that one started (`on`). */
@@ -305,8 +309,9 @@ export interface WordsDeps {
   states(): AgentRow[]
   /** Until when the person had everything forgotten, as Chief's notes have it (book.ts `Forgot.w`). */
   forgotten(): string | undefined
-  /** Another computer's words came in, or all that is new of how its agents stand. */
-  changed(machine: string): void
+  /** Another computer's words came in, or all that is new of how its agents stand. [tookBack]: the numbers of lines that were
+   *  here as the person's and are not. */
+  changed(machine: string, tookBack?: number[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean): void
   log(line: string): void
@@ -717,7 +722,7 @@ export class Words {
         const lines = await this.spare(self, agent, async () => {
           // Written anew since: where the lines stand is to be found again.
           peer.behind = undefined
-          const found = kept.lines(self, agent, its.filter((mark) => mark.agent === agent)).map(shared)
+          const found = kept.lines(self, agent, its.filter((mark) => mark.agent === agent)).map((line) => ({ ...shared(line), ...(line.b && { b: line.b }) }))
           peer.behind = behind
           await kept.keep(self, [agent])
           return found
@@ -827,6 +832,7 @@ export class Words {
 
   /** Takes what the other gave to [store], and tells whether this computer has more of it now. */
   private async hear(peer: Peer, said: Said, store: Store): Promise<boolean> {
+    const tookBack: number[] = []
     const { isMore, isNews } = await this.alone(async () => {
       if (this.isOver(store)) throw coded('CHANGED')
       peer.isHeard = true
@@ -839,14 +845,19 @@ export class Words {
         peer.left = undefined
       }
       await this.carry(store, said.forgotten)
-      return this.take(peer, said, store)
+      return this.take(peer, said, store, tookBack)
+    }).catch((error: unknown) => {
+      // They are right here all the same, and are not found so again when the page comes once more.
+      if (tookBack.length) this.deps.changed(peer.id, tookBack)
+      throw error
     })
-    if (isNews) this.deps.changed(peer.id)
+    if (isNews) this.deps.changed(peer.id, tookBack.length ? tookBack : undefined)
     return isMore
   }
 
-  /** By the id the request came from: what a payload names is an agent of that computer, never of another. */
-  private async take(peer: Peer, said: Said, store: Store): Promise<{ isMore: boolean; isNews: boolean }> {
+  /** By the id the request came from: what a payload names is an agent of that computer, never of another. The lines that were
+   *  put right are added to [tookBack] as they are, whatever fails after. */
+  private async take(peer: Peer, said: Said, store: Store, tookBack: number[]): Promise<{ isMore: boolean; isNews: boolean }> {
     const { kept } = store, now = this.now()
     const opened = said.pack === undefined ? {} : object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
     const words = Object.entries(object(opened.words)), gone = list(opened.gone), rows = list(opened.states)
@@ -892,7 +903,9 @@ export class Words {
             isFuller ||= last === 0
             // What is there has numbers of the count before, and these would stand among them.
             if (before && last === before.n && lines[0]!.n <= last) kept.forget(peer.id, agent)
-            return kept.take(peer.id, agent, lines)
+            const taken = kept.take(peer.id, agent, lines)
+            tookBack.push(...taken.tookBack)
+            return taken.fresh
           }, 0)
           if (before) next.before!.agents.set(agent, { ...before, n: 0 })
           // Also one with nothing new: a process that was killed may not have come to this.

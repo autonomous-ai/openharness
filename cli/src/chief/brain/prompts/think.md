@@ -35,7 +35,8 @@ A project is what the person would call it. Several agents and folders can be on
 agent is its name as it stands after ===. message is the number after # of the agent's own message that shows the choice. also names the other agent, with its own message that shows it.
 question is the choice in one question. options are two to four, a few words each, each something the agent can act on. When spoken is a plain yes or no question they begin with Yes and No: "Yes, keep both", "No, only the new one". When spoken names the ways, with an "or" between them, they are those ways in the same order, without Yes or No. Never "decide later": they can always put it off.
 spoken is what the person hears, out of nowhere, with their mind on something else. One or two short sentences, 25 words at most: which work, the one fact that decides it, and the choice as a question. Say what a thing is, not what the code calls it. No ids, branches, file names, test counts or engineering words. Never what you would do.
-  Good: Two agents are rebuilding the sign-in page, each their own way. Keep the simple one, or the one made for phones?
+  Name both agents: the answer goes to each.
+  Good: Shop and Docs are rebuilding the sign-in page, each their own way. Keep the simple one, or the one made for phones?
   Bad: checkout-2 finished PR 412 on feat/checkout-v2, 212 specs green, tsc clean. Merge?
 facts are up to 8 things the person would ask next, each with its answer from the messages, close to their words: "Can it be undone? No, there is no backup."
 pick and why are what you would do and why. They go on record, and the person hears them only when they ask.

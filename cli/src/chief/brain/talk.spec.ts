@@ -124,6 +124,35 @@ describe('a fact told to Chief alone', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  // "No word of it later by Chief itself": the model has the page and the talk before it, and could ask again.
+  it.each([
+    ['How is Site?', 'Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?'], ['How is Site?', 'It plans the demo for Wednesday. Shall I tell Site that the demo moved to Friday?'],
+    ['Thanks.', 'Of course. Shall I let Site know about Friday?'], ['Site có gì mới không?', 'Site vẫn định demo thứ tư. Báo Site là demo chuyển sang thứ sáu nhé?'],
+  ])('and not again, later in that talk or in another: "%s"', async (words, again) => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await ask('No')
+    mind = () => again
+    const same = (await ask(words)) ?? ''
+    talk.line({ over: 'silence' }); await answered()
+    talk.line({ touch: 'talk' }); await answered()
+    const next = (await ask(words)) ?? ''
+    expect([same, next].filter((said) => said.includes('?'))).toEqual([])
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
+  it.each([
+    ['Can you find out how the demo pages are?', 'Shall I ask Site how the demo pages are?'],
+    ['What about the demo?', 'Do you mean the demo that Site makes, or the one in Docs?'], ['Does Site know about Friday?', 'Not yet. Tell Site about Friday?'], ['What about the demo?', 'Site wants to know which photo goes first in the demo. The blue one?'], ['Yes, do tell Site after all.', 'Tell Site the demo has moved to Friday?'],
+  ])('but what is no offer to pass it on, or what they ask about themselves, is still asked: "%s"', async (words, asks) => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await ask('No')
+    mind = () => asks
+    expect((await ask(words)) ?? '').toContain('?')
+  })
+
   it('says both days in Vietnamese and tells the agent in their words', async () => {
     reader.write(site, 'agent', 'Tôi đang lên lịch demo vào thứ tư.')
     const words = 'Buổi demo chuyển sang thứ sáu.'
@@ -795,8 +824,22 @@ describe('a decision', () => {
     ['This deletes the old orders for good. Delete them?', 'This deletes the old orders for good. Delete them?'],
     ['The sheet is cleaned up. It cannot be undone. Wipe the old rows?', 'It cannot be undone. Wipe the old rows?'],
     ['Đã dọn xong bảng. Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?', 'Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?'],
-  ])('on a tap keeps what says it cannot be taken back: "%s"', async (spoken, said) => {
+    // Nor to one whose reason they do not hear.
+    ['Sixty recordings have no consent, and a child is heard. What should happen to them?', 'Sixty recordings have no consent, and a child is heard. What should happen to them?'],
+    ['The photos are sorted. Two show guests who never agreed. Post them?', 'Two show guests who never agreed. Post them?'], ["The app is built. You've said no ads. Put them in?", "You've said no ads. Put them in?"], ["The app is built. You didn't want ads. Put them in?", "You didn't want ads. Put them in?"],
+    ["The app is built. You don't want ads. Put them in?", "You don't want ads. Put them in?"], ['The menu is done. One guest is allergic to nuts. Print it?', 'One guest is allergic to nuts. Print it?'], ["The list is done. It holds customers' home addresses. Publish it?", "It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Anh dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
+    ['The app is built. You said no ads before the fair. Put the ads in?', 'You said no ads before the fair. Put the ads in?'],
+    ['Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?', 'Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?'],
+  ])('on a tap keeps what says it cannot be taken back, or why they are asked: "%s"', async (spoken, said) => {
     open(site, 'Delete them?', { spoken })
+    expect(await tap()).toMatchObject({ text: said })
+  })
+
+  it.each([
+    ["The personal trainer's page is done. Publish it?", 'Publish it?'], ['Everyone agreed on the colour. Print it?', 'Print it?'], ['The private room page is done. Publish it?', 'Publish it?'], ['The court booking page is done. Publish it?', 'Publish it?'], ["The children's menu is done. Print it?", 'Print it?'], ['Trang phụ kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'],
+    ['Trang điều kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'], ['Bản đồ đại lộ xong rồi. In luôn nhé?', 'In luôn nhé?'],
+  ])('and nothing that is no reason: "%s"', async (spoken, said) => {
+    open(site, 'Do it?', { spoken })
     expect(await tap()).toMatchObject({ text: said })
   })
 

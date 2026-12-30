@@ -12,6 +12,7 @@ import { appendFile, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Exchange } from './brain/brief.js'
 import { outweighs } from './brain/decisions.js'
+import { isNew } from './brain/ideas.js'
 import { parsed, type Forgot } from './shared/book.js'
 import { readOpened, type Opened } from './opened.js'
 import { isToLookAt, keptSends, SEND_MARK, sendsSaid, type KeptSend, type TalkRow } from './sends.js'
@@ -107,17 +108,21 @@ async function readBook(folder: string, window: Window, forgot?: Forgot) {
 type BookRows = Awaited<ReturnType<typeof readBook>>
 function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
   const calls = { said: 0, typed: 0, auto: 0, later: 0, moved_on: 0 }
-  const ideas = { raised: 0, yes: 0, no: 0 }
+  const none = () => ({ raised: 0, yes: 0, no: 0 }), ideas = { ...none(), new: none(), overlooked: none() }
+  const idea = (d: Decision, what: 'raised' | 'yes' | 'no') => {
+    ideas[what]++
+    if (d.tone) ideas[isNew(d) ? 'new' : 'overlooked'][what]++
+  }
   const sends = { attempts: 0, taken: 0, failed: 0, lost: 0, pending: 0, unknown: 0 }
   const notices: Notice[] = [], openings: Turn[] = []
-  const asked = new Set<string>(), raised = new Set<string>()
+  const asked = new Set<string>(), raised = new Set<string>(), aloud = new Set<string>()
   let invitations = 0, questions = 0, repeats = 0, readbacks = 0, confirmations = 0, retryOffers = 0, reminders = 0
   for (const d of decisions.values()) {
     if (!d.how || !inWindow(window, time(d.called))) continue
     if (d.kind !== 'idea') calls[d.how]++
     if (d.kind === 'idea' && d.how === 'said' && d.call != null) {
-      if (d.call === d.yes) ideas.yes++
-      if (d.call === d.no) ideas.no++
+      if (d.call === d.yes) idea(d, 'yes')
+      if (d.call === d.no) idea(d, 'no')
     }
   }
   for (const turn of turns) {
@@ -137,7 +142,12 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
     for (const id of ids) {
       const d = decisions.get(id)
       if (!d) continue
-      if (d.kind === 'idea') { ideas.raised++; continue }
+      if (d.kind === 'idea') {
+        // How many ideas, and not how often they were told of.
+        if (!aloud.has(id)) idea(d, 'raised')
+        aloud.add(id)
+        continue
+      }
       if (began && raised.has(id) && d.brought === 'them') reminders++
       if (began) raised.add(id)
       notices.push({ id, agent: d.agent, at: turn.at, ...(began && { opening: turn }) })
@@ -161,7 +171,7 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
       repeats: number(repeats, seen), reminders: number(reminders, seen && known), readbacks: number(readbacks, seen),
       confirmations: number(confirmations, seen), retryOffers: number(retryOffers, seen),
       calls: known ? { said: calls.said, typed: calls.typed, auto: calls.auto, later: calls.later, movedOn: calls.moved_on } : unknown,
-      ideas: known && seen ? { ...ideas, new: unknown, overlooked: unknown } : unknown,
+      ideas: known && seen ? ideas : unknown,
       sends: seen ? sends : unknown,
     },
   }

@@ -46,6 +46,8 @@ class Computer {
   skew = 0
   readonly lines: string[] = []
   readonly changes: string[] = []
+  /** The numbers of the lines its followers were told were not the person's. */
+  readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
   rows: AgentRow[] = []
   words: Words
@@ -71,7 +73,7 @@ class Computer {
       computers: () => net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })),
       ask: (to, payload) => ask(this, net.find(({ id }) => id === to)!, payload),
       forgotten: () => this.forgotten,
-      states: () => this.rows, changed: (machine) => { this.changes.push(machine) }, turned: (isOn) => { this.turns.push(isOn) },
+      states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
   }
@@ -309,12 +311,14 @@ describe('words', () => {
   })
 
   it('come whole and once with both computers starting again at any request, lost on its way there or back', async () => {
+    // Three pages each way, in four requests: one with nothing yet, one with states and words, two with words alone.
+    const COUNT = 100, texts = Array.from({ length: COUNT }, (_, i) => `${i} ${drawn(i, 900)}`)
     let requests = Infinity
     for (let at = 1; at <= requests; at++) for (const isTaken of [true, false]) {
       net = []; sent = []; cut = new Set(['desklaptop'])
       const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
       await desk.plug(); await laptop.plug()
-      for (let i = 0; i < 160; i++) { desk.write(`agent-${i % 3}`, [`d${i} ${drawn(i, 900)}`]); laptop.write(`agent-${i % 4}`, [`l${i} ${drawn(i, 900)}`]) }
+      for (const [i, text] of texts.entries()) { desk.write(`agent-${i % 3}`, [`d${text}`]); laptop.write(`agent-${i % 4}`, [`l${text}`]) }
       cut.clear(); sent = []
       fault = async (request, deliver) => {
         if (request !== at) return
@@ -330,7 +334,7 @@ describe('words', () => {
       laptop.say('agent-0', 'after'); desk.say('agent-9', 'after')
       await pass(GATHER_MS + RETRY_MS)
       same(desk, laptop); same(laptop, desk)
-      expect(laptop.texts('desk')).toHaveLength(161)
+      expect(laptop.texts('desk')).toHaveLength(COUNT + 1)
       for (const one of net) { one.words.stop(); rmSync(one.folder, { recursive: true, force: true }) }
     }
     expect(requests).toBeGreaterThan(3)
@@ -466,6 +470,102 @@ describe('Listen writes while its words are read', () => {
     expect(desk.texts('laptop')).toHaveLength(360)
     expect(sent.length).toBeGreaterThan(4)
   }, 30_000)
+})
+
+describe('lines that were not the person\'s', () => {
+  const person = { from: 'person' } as const, PROGRAM = { from: 'other', program: true }
+  const numbers = (computer: Computer, agent = 'agent-a'): number[] => computer.has('laptop')[agent]!.map(({ n }) => n)
+  const tells = (laptop: Computer, b: number[]): void => {
+    laptop.write('agent-a', ['three'], { ...PROGRAM, b } as Partial<KeptLine>)
+    laptop.words.wrote('words')
+  }
+
+  it('are put right there too, whether they come in one page or came before, and its followers hear which', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('agent-a', ['one', 'two'], person)
+    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    expect(desk.has('laptop')['agent-a']!.map(({ from }) => from)).toEqual(['person', 'person'])
+    tells(laptop, both)
+    await pass(GATHER_MS)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+    expect(desk.tookBack).toEqual([both])
+    same(laptop, desk)
+    const late = new Computer('mini')
+    await late.plug()
+    await pass(MINUTE)
+    same(laptop, late)
+    expect(late.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+  })
+
+  it('are once where the page comes twice, and numbers that are not there are passed over', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('agent-a', ['one', 'two'], person)
+    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    fault = async (_, deliver) => { fault = null; await deliver() }
+    tells(laptop, [both[0]! - 7, ...both])
+    await pass(MINUTE)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+    expect(numbers(desk)).toHaveLength(3)
+    expect(desk.tookBack).toEqual([both])
+    same(laptop, desk)
+  })
+
+  it('are told of once where how far it has them can\'t be written down at first', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('agent-a', ['one', 'two'], person)
+    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    const saving = vi.spyOn(Words.prototype as unknown as { keep(): Promise<void> }, 'keep').mockRejectedValueOnce(Object.assign(new Error('held'), { code: 'EBUSY' }))
+    tells(laptop, both)
+    await pass(GATHER_MS)
+    expect(saving).toHaveBeenCalled()
+    await pass(MINUTE, RETRY_MS)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+    expect(desk.tookBack).toEqual([both])
+    same(laptop, desk)
+  })
+
+  it.each<[string, (both: number[]) => unknown]>([
+    ['more than 20', (both) => [...both, ...Array.from({ length: 19 }, (_, i) => i + 1)]], ['one that is no number', ([one]) => [one, 'x']],
+    ['its own number', ([one, two]) => [one, two! + 1]], ['a later one', ([one, two]) => [one, two! + 50]], ['no list', () => 7],
+  ])('are left as they are by a line that names %s, and it is taken', async (_, b) => {
+    const [desk, laptop] = await pair()
+    laptop.write('agent-a', ['one', 'two'], person)
+    const both = laptop.listen.read('laptop', 'agent-a').map(({ n }) => n)
+    laptop.write('agent-a', ['three'], PROGRAM as Partial<KeptLine>)
+    // As no Listen writes it.
+    const file = laptop.file('laptop', 'agent-a')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"from":"other"', `"from":"other","b":${JSON.stringify(b(both))}`))
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    expect(desk.has('laptop')['agent-a']!.map(({ from, text }) => `${from}: ${text}`)).toEqual(['person: one', 'person: two', 'other: three'])
+    expect(desk.tookBack).toEqual([])
+  })
+
+  it('have none lost where they are put right between being found and being given', async () => {
+    const [desk, laptop] = await pair(), long = 'Look at the shed and its doors. '.repeat(20)
+    laptop.write('agent-a', [long], person)
+    const [n] = laptop.listen.read('laptop', 'agent-a').map((one) => one.n)
+    laptop.write('agent-a', ['two'], PROGRAM as Partial<KeptLine>)
+    const lines = Kept.prototype.lines
+    const reading = vi.spyOn(Kept.prototype, 'lines').mockImplementationOnce(function (this: Kept, ...asked) {
+      reading.mockRestore()
+      laptop.write('agent-a', ['three'], { ...PROGRAM, b: [n!] } as Partial<KeptLine>)
+      return lines.apply(this, asked)
+    })
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    await pass(RETRY_MS)
+    laptop.words.wrote('words')
+    await pass(GATHER_MS)
+    expect(desk.has('laptop')['agent-a']).toMatchObject([PROGRAM, PROGRAM, PROGRAM])
+    same(laptop, desk)
+  })
 })
 
 describe('a computer far behind', () => {
@@ -678,12 +778,14 @@ describe('how the agents stand', () => {
   it('is bounded in number and length, and fits the relay with the words', async () => {
     const [desk, laptop] = await pair()
     for (let i = 0; i < 200; i++) laptop.write('agent-w', [drawn(i, 900)])
-    laptop.stand(...Array.from({ length: 700 }, (_, i) => row(`agent-${i}`, { name: 'n'.repeat(900), state: 'asking', question: { id: 'q', text: drawn(i, 3_000), options: Array.from({ length: 50 }, (_, o) => drawn(i * 50 + o, 200)) } })))
+    // The long questions fill some pages; the others only count.
+    const asks = (i: number): Partial<AgentRow> => ({ state: 'asking', question: { id: 'q', text: drawn(i, 3_000), options: Array.from({ length: 50 }, (_, o) => drawn(i * 50 + o, 200)) } })
+    laptop.stand(...Array.from({ length: 700 }, (_, i) => row(`agent-${i}`, { name: 'n'.repeat(900), ...(i < 100 && asks(i)) })))
     await quiet()
     const rows = desk.words.states('laptop')
     expect(rows).toHaveLength(700)
     expect([rows[0]!.name.length, rows[0]!.question!.options.length]).toEqual([200, 20])
-    expect(Math.max(...rows.map(({ question }) => question!.text.length))).toBeLessThanOrEqual(8_000)
+    expect(Math.max(...rows.map(({ question }) => question?.text.length ?? 0))).toBeLessThanOrEqual(8_000)
     expect(Math.max(...sent.map(({ bytes }) => bytes)) * 4 / 3).toBeLessThan(250 * 1024)
     same(laptop, desk)
   }, 60_000)
@@ -1301,9 +1403,8 @@ describe('the files of one far behind', () => {
 describe('a file that cannot be read or written', () => {
   it('is left out where it is given, said once, and the others go on', async () => {
     const [desk, laptop] = await pair()
-    laptop.write('agent-a', ['a1'])
-    // A folder by a file's name: it opens, and cannot be read.
-    mkdirSync(join(laptop.folder, 'events', 'laptop', 'agent-bad.jsonl'))
+    laptop.write('agent-a', ['a1']); laptop.write('agent-bad', ['x1'])
+    held.add(laptop.file('laptop', 'agent-bad'))
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     await pass(70 * RETRY_MS, RETRY_MS)
@@ -1317,12 +1418,12 @@ describe('a file that cannot be read or written', () => {
 
   it('is left out where it is taken, and the others\' are had', async () => {
     const [desk, laptop] = await pair()
-    mkdirSync(join(desk.folder, 'events', 'laptop', 'agent-bad.jsonl'), { recursive: true })
+    held.add(desk.file('laptop', 'agent-bad'))
     laptop.write('agent-bad', ['x1']); laptop.write('agent-a', ['a1'])
     laptop.words.wrote('words')
     await pass(GATHER_MS)
     await pass(70 * RETRY_MS, RETRY_MS)
-    rmSync(join(desk.folder, 'events', 'laptop', 'agent-bad.jsonl'), { recursive: true })
+    held.clear()
     laptop.say('agent-a', 'a2')
     await pass(GATHER_MS)
     expect(desk.texts('laptop')).toEqual(['a1', 'a2'])

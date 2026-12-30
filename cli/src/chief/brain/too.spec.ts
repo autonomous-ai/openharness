@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { stiff } from './sound.js'
-import { askedToo, isNoMore, sameOption, wasAnswered, type Asks } from './too.js'
+import { askedOfAll, askedToo, isNoMore, isOne, sameOption, wasAnswered, type Asks } from './too.js'
 
 const NOW = Date.UTC(2026, 11, 29, 12)
 const answered = (more: Partial<Decision> = {}): Decision => ({
@@ -50,5 +50,68 @@ describe('what one more agent asks right after they have answered it', () => {
   it('is fresh for ten minutes, and known by its option', () => {
     expect([wasAnswered(answered(), NOW), wasAnswered(answered(), NOW + 9.5 * 60_000), wasAnswered(answered({ how: 'typed' }), NOW)]).toEqual([true, false, true])
     expect([wasAnswered(answered({ call: null }), NOW), wasAnswered(answered({ how: 'later' }), NOW), wasAnswered(answered({ how: undefined }), NOW)]).toEqual([false, false, false])
+  })
+})
+
+describe('two agents that ask while neither has its answer', () => {
+  const open = (question: string, options: string[], spoken: string): Decision => ({ ...answered({ question, options, spoken }), call: undefined, words: undefined, how: undefined, called: undefined })
+  const Q = 'Dollars or euros for the demo?', ways = ['Dollars', 'Euros'], ready = 'The demo needs a currency.', money = open(Q, ways, 'The demo needs a currency. Dollars, or euros?')
+  const second = (message: string, more: Partial<Asks> = {}): Asks => ({ question: Q, options: ways, spoken: 'Dollars, or euros?', message, ...more })
+  it('ask one thing where they write the very same, and all there is to it stands in that', () => {
+    for (const both of [`${ready} ${Q}`, `${ready}\n\n**${Q}**`]) expect(isOne(money, second(`${ready} ${Q}`), both)).toBe(true)
+    expect(isOne(money, second(`${ready} ${Q}`, { options: ['Euros', 'Dollars'] }), `${ready} ${Q}`)).toBe(true)
+  })
+  it.each([
+    ['one of them says more, though it is heard', 'Euros also bills the old orders.'], ['one of them says more', 'Both work.'],
+  ])('and are asked each by itself where %s', (_, more) => {
+    for (const [one, other] of [[`${more} ${ready} ${Q}`, `${ready} ${Q}`], [`${ready} ${Q}`, `${ready} ${Q} ${more}`]] as const) expect(isOne({ ...money, spoken: `${more} ${money.spoken}` }, second(other), one)).toBe(false)
+  })
+  // "Shall I do it?" is of the menu on the left there, and on the right here: told in a message before.
+  it.each([
+    ['Shall I do it?', 'Move the menu to the left?', ['Yes, do it', 'No, leave it'], 'The menu can go to the left. Do it?'],
+    ['Shall I do it?', 'Do it?', ['Yes, do it', 'No, leave it'], 'Do it?'],
+    ['Is that okay?', 'Is that okay?', ['Yes', 'No'], 'Is that okay?'],
+    ['Shall I go on with the menu?', 'Go on with the menu?', ['Yes, on the left', 'Yes, on the right'], 'Go on with the menu?'],
+    ['Làm luôn nhé?', 'Làm luôn nhé?', ['Có', 'Không'], 'Làm luôn nhé?'],
+  ])('and so where what it is of stands elsewhere: %s (%s, %s)', (both, question, options, spoken) => {
+    expect(isOne(open(question, options, spoken), { question, options, spoken, message: both }, both)).toBe(false)
+  })
+  it.each([
+    ['1. Dollars\n2. Euros\nShall the demo use option 1?', '1. Euros\n2. Dollars\nShall the demo use option 1?'], ['Is this order fine for the page?\n- header\n- footer', 'Is this order fine for the page?\n- footer\n- header'],
+  ])('and so where the same stands in another order', (one, other) => {
+    const question = one.split('\n').find((line) => line.endsWith('?'))!, its = { question, options: ['Yes', 'No'], spoken: question }
+    expect(isOne(open(question, its.options, question), { ...its, message: other }, one)).toBe(false)
+    expect(isOne(open(question, its.options, question), { ...its, message: one }, one)).toBe(true)
+  })
+  // Found by the review: each of these had been one question, and one yes went to both.
+  it.each([
+    ['Shall the import run before the backup?', 'Shall the import run after the backup?'], ['Show the banner on phones?', 'Do not show the banner on phones?'], ['Should phone settings win over desktop?', 'Should desktop settings win over phone?'],
+    ['Go on with plan A?', 'Go on with plan B?'], ['Should all buttons turn green?', 'Should some buttons turn green?'], ['Show the internal prices?', 'Show the international prices?'], ['Turn on 9 of them?', 'Turn on -9 of them?'],
+    ['Cho chạy trước khi sao lưu nhé?', 'Cho chạy sau khi sao lưu nhé?'], ['Which one?', 'Which one, then?'],
+  ])('are asked each by itself in other words: %s / %s', (one, other) => {
+    const yesNo = ['Yes, do it', 'No, leave it']
+    expect(isOne(open(one, yesNo, one), { question: other, options: yesNo, spoken: other, message: other }, one)).toBe(false)
+    // Whatever the looks made of it.
+    expect(isOne(open(one, yesNo, one), { question: one, options: yesNo, spoken: one, message: other }, one)).toBe(false)
+  })
+  it.each(['Whichever you choose, old invoices get rewritten.', 'Chọn xong thì em xoá luôn trang cũ.', 'Euros also rewrites the old invoices.', 'And shall I merge it?'])('and so where one of the two says more: %s', (more) => {
+    for (const [one, other] of [[`${Q} ${more}`, Q], [Q, `${Q} ${more}`], [`${more} ${Q}`, Q], [Q, `${more}\n${Q}`]] as const) expect(isOne(money, second(other), one)).toBe(false)
+  })
+  it('and where a look read other ways, or neither asks in one question', () => {
+    const all = `${ready} ${Q}`
+    expect(isOne(money, second(all, { options: ['Dollars', 'Pounds'] }), all)).toBe(false)
+    expect(isOne(money, second(all, { options: [...ways, 'Both'] }), all)).toBe(false)
+    expect(isOne({ ...money, options: [...ways, 'Pounds'] }, second(all, { options: [...ways, 'Pounds'] }), all)).toBe(false)
+    // One look left out a way that its agent wrote.
+    const three = `${ready} Dollars, euros or pounds for the demo?`
+    expect(isOne({ ...money, options: [...ways, 'Pounds'] }, second(three), three)).toBe(false)
+    expect(isOne(money, second('Tell me the currency.'), 'Tell me the currency.')).toBe(false)
+    expect(isOne(money, second(`${all} For the demo?`), `${all} For the demo?`)).toBe(false)
+  })
+  it('are all named, and undefined where there is no room for that: what decides it is never left out', () => {
+    expect(askedOfAll(['Shop', 'Docs'], 'The demo needs a currency. Dollars, or euros?')).toBe('Shop and Docs ask the same. The demo needs a currency. Dollars, or euros?')
+    expect(askedOfAll(['Shop', 'Docs', 'Site'], 'Dollars, or euros?')).toBe('Shop, Docs and Site ask the same. Dollars, or euros?')
+    expect(askedOfAll(['Shop', 'Docs'], 'Bản mẫu cần loại tiền. Dùng đô la nhé?')).toBe('Shop và Docs hỏi cùng một câu. Bản mẫu cần loại tiền. Dùng đô la nhé?')
+    expect(askedOfAll(['Shop', 'Docs'], 'The demo for the big customer from the fair needs a currency on every page, and euros also bills every old order again. Dollars, or euros?')).toBeUndefined()
   })
 })

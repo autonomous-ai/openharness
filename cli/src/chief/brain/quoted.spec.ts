@@ -135,24 +135,6 @@ describe('of two questions the last is what a yes is to, and it is read back fir
   })
 })
 
-describe('in a place with people', () => {
-  it.each([[EN[0]!, 'Yes.'], [EN[5]!, 'Do that.'], [EN[2]!, 'Go ahead.']])('neither a yes nor the tap gives it to another: %s', async ([wrote, asks, told], yes) => {
-    reader.write(of('Docs'), 'agent', wrote); await people(); mind = ['Shall I tell Mail to use the blue cover?', 'I see.']
-    // It is one: Chief's own offer waits for the tap there.
-    await say('what could be better'); expect(await say('Yes.')).toMatch(/tap/i); expect(sent()).toEqual([])
-    talk.line({ over: 'end' }); mind = [told, 'I see.']
-    // Something else was said since: a tap is no yes any more to what was read back before it.
-    await say(asks); await tapped()
-    expect(sent()).toEqual([])
-    mind = [told, 'I see.']
-    await say(asks)
-    expect([await say(yes), sent()]).toEqual([expect.stringMatching(/^Tell Docs yes: .*[Tt]ap/), []])
-    await tapped()
-    if (!sent().length) await say('Yes.')
-    expect(sent()).toEqual([expect.stringMatching(/^Docs: Yes: /)])
-  })
-})
-
 describe('Chief\'s own offer', () => {
   it.each([['Shop could use the blue cover. Shall I tell Shop to use the blue cover?', 'Shop: Use the blue cover.', 'Yes.'], ['Bảo Shop dùng bìa xanh nhé?', 'Shop: Dùng bìa xanh.', 'Ừ.']])('goes with one yes: "%s"', async (told, went, yes) => {
     reader.write(of('Docs'), 'agent', 'The summer guide is ready.'); mind = [told]

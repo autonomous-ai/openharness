@@ -12,6 +12,7 @@ import { mentioned } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
 import { nearTo } from '../near.js'
+import { isTold } from '../toldChief.js'
 import { isSame, mostly } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isGreeting } from '../opening.js'
@@ -28,6 +29,10 @@ import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
+/** They speak themselves of who knows a thing. */
+const OF_TELLING = /\b(?:knows?|tell|told|hears?|heard|aware|informed|let|pass)\b|(?:^|[^\p{L}])(?:biết|báo|nói|nghe|nhắn|kể|dặn)(?=$|[^\p{L}])/iu
+/** A question of Chief's that would have something passed on: "Shall I let Docs know that the demo moved?" */
+const OFFERS = /\b(?:tell|let|pass|mention|inform|update|send|share|remind|warn)\b|\b(?:should|shall)\b[^?]*\b(?:know|hear)\b|(?:^|[^\p{L}])(?:nhắn|báo|nói|chuyển|kể|dặn|cho [^?]* biết)(?=$|[^\p{L}])/iu
 /** A confirmation refers to the sentence immediately before it. Keep the two
  * together after claims about delivery have been taken out. */
 const CONFIRMS = /^(?:is (?:that|this) (?:right|correct|what you mean)|did i get that right|đúng không|phải không|đúng vậy không)$/u
@@ -156,6 +161,19 @@ export function openByModel(talk: Talking): ByModel {
     // topics", and nothing went. To who asks what comes next it may be news.
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
     const isFact = isStated && !asked && !acting && !maybe && !wishesForWork(heard)
+    /** They want something passed on themselves. */
+    const isOwnWish = acting || maybe || isOrder(heard) || wishesForWork(heard) || passesOn(heard)
+    /** What they told Chief goes to an agent only where they were asked at once: a question about that, to an agent, is none that Chief asks later. */
+    const offersAgain = (said: string): boolean => {
+      // "Shall I ask Site how the demo pages are?" passes nothing on, and "Does Site know that?" is of theirs.
+      const theirs = OF_TELLING.test(heard.normalize('NFC')) ? mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id) : []
+      const to = said.endsWith('?') && OFFERS.test(said) ? mentioned(talk.reader.agents(), said).map(({ agent }) => agent.id).filter((id) => !theirs.includes(id)) : [], its = new Set(content(said))
+      return to.length > 0 && talk.past.some((one) => {
+        const offer = one.stands?.offer
+        if (offer?.fact !== undefined) return to.includes(offer.agent) && content(offer.words).some((word) => its.has(word))
+        return Date.parse(one.t) < talk.endedAt && isTold(one) && !isOrder(one.heard) && content(one.heard).filter((word) => its.has(word)).length > 1
+      })
+    }
     const sentBefore = isQuestion(heard) && (OF_DONE.test(plain(heard)) || asksStatus(heard) || asksPicture(heard) || mentioned(talk.reader.agents(), heard).length > 0) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     // Of two orders in one breath the first has gone by then, and is none of this.
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
@@ -250,7 +268,9 @@ export function openByModel(talk: Talking): ByModel {
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         // A question of the model's own cannot turn news into an instruction.
         const line = isFact && !did() ? sentences(said.text).filter((one) => !offersToAsk(one)).join(' ') : said.text
-        const bare = /^[\s.–—-]*$/.test(line) ? '' : line, then = bare ? ofThen(bare) : bare, text = then ?? ''
+        const once_ = isOwnWish ? line : sentences(line).filter((one) => !offersAgain(one)).join(' ')
+        if (once_ !== line) code.push('it offers once more to tell an agent what they had told Chief: that was asked in its talk, and never again by Chief itself')
+        const bare = /^[\s.–—-]*$/.test(once_) ? '' : once_, then = bare ? ofThen(bare) : bare, text = then ?? ''
         if (then !== bare) code.push(then === undefined ? 'it told what was with no day, or as if it were so now: none of that is said' : 'it told what was: the day is said with it, by code')
         // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.
         return { claimed: said.claimed, isDone: said.isDone, text, isUndated: then === undefined, isMarked: heardOf !== undefined && (text !== '' || then === undefined || said.claimed || line !== said.text || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed, promised }

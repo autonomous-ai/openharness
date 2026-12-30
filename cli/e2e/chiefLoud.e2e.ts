@@ -16,8 +16,6 @@ const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.
 const WANTED: Array<[string, string]> = [
   ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
 ]
-/** With people about, what would go is read back, to be tapped for. */
-const TO_TAP = /(?:To send it, tap once|Muốn gửi thì chạm một lần)\.$/u
 const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
 describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
@@ -49,18 +47,6 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     const { pro } = world, since = pro.heard.length, ends = pro.ended
     if (isShut) { world.backend.speech = words; pro.press(false, 1); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
     await until(`an end to “${words}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 12_000, 20).catch(() => {})
-    await sleep(900)
-    return pro.heard.slice(since).map(({ text }) => text).join(' | ')
-  }
-  /** They tap for what was read back, once its talk is over (chief.md 20: from half a second to 8 s after its last word). What they hear, where it [says] something. */
-  const taps = async (says = true): Promise<string> => {
-    const { pro } = world
-    if (says) await until('the talk to end with the read-back', () => pro.talk === null || null, 5_000, 20)
-    else pro.hangUp()
-    await sleep(700)
-    const since = pro.heard.length
-    pro.touch()
-    if (says) await until('an answer to the tap', () => (pro.heard.length > since && pro.thinking === null && !pro.speaking) || null, 12_000, 20).catch(() => {})
     await sleep(900)
     return pro.heard.slice(since).map(({ text }) => text).join(' | ')
   }

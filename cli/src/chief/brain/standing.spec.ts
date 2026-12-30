@@ -279,7 +279,7 @@ describe('what the second reader has said already', () => {
   })
   it('a yes to "say the whole thing again" is to nothing, whatever the model makes of it', async () => {
     await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
-    mind = () => '<say>[curious] Shall I tell Shop to put the price page up?</say>'
+    mind = () => '<say>[curious] Shall I tell Shop to bring the frame?</say>'
     await say('Shop has the frame for it')
     takes['Docs started that, it can go on'] = 'own'
     expect(await say('Docs started that, it can go on')).toMatch(/^I only got part of that\./)

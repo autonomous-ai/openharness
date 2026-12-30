@@ -351,7 +351,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     return undefined
   }
-  /** Their order that Chief asked back about, when these words answer that. */
+  /** Their order that Chief asked back about, when these words may answer that. */
   const unfinished = (): string | undefined => {
     const said: string[] = []
     let from = talk.now()

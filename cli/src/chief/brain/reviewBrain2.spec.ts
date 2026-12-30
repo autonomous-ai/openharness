@@ -54,3 +54,81 @@ it('9: one of two agents did not take the answer: it still waits', async () => {
   expect(decisions.get(d.id)!.how).toBe('said')
   expect(decisions.open().map((o) => o.agent)).toEqual([docs.id])
 })
+
+/** Two that asked the same, as they stand once they are put together. */
+const both = () => {
+  const d = ask(site)
+  decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', 'Shall I run the cleanup?').n }, 'Site and Docs ask the same. Run the cleanup?')
+  return decisions.get(d.id)!
+}
+it('two agents, one question: both are named, and each has its answer', async () => {
+  both()
+  await tap()
+  expect(devices.clips.at(-1)!.text).toContain('Site and Docs ask the same. Run the cleanup?')
+  await say('yes')
+  expect(devices.sends.map((s) => s.agentId).sort()).toEqual([site.id, docs.id].sort())
+  expect(decisions.open()).toEqual([])
+})
+it('two agents, one question: the one that did not get it is named, and "again" sends it to that one alone', async () => {
+  both()
+  devices.taking = async ({ agentId }) => ({ ok: agentId === site.id })
+  await tap(); await say('yes')
+  expect(devices.clips.at(-1)!.text).toMatch(/Site[^]*did not reach Docs/)
+  devices.sends.length = 0
+  devices.taking = async () => ({ ok: true })
+  await say('yes, send it again')
+  expect(devices.sends.map((s) => s.agentId)).toEqual([docs.id])
+  expect(decisions.open()).toEqual([])
+})
+it.each([
+  ['has its answer from the keyboard', () => reader.write(docs, 'person', 'hold on, look at the logs first')],
+  ['asks something else by now', () => reader.write(docs, 'agent', 'The logs are full. Shall I empty the archive as well?')],
+  ['has another question on its screen', () => reader.change(docs, { state: 'asking', question: { id: 'q9', text: 'Empty the archive?', options: ['Yes', 'No'] } } as never)],
+  ['asks the same with more behind it', () => reader.write(docs, 'agent', 'I looked again: it also empties the archive. Shall I run the cleanup?')],
+  ['says what else it does', () => reader.write(docs, 'agent', 'The cleanup also empties the archive.')],
+  ['had an order through Chief', () => { decisions.sending(docs.id, 'Leave the logs.'); reader.write(docs, 'person', 'Leave the logs.') }],
+  ['is gone', () => reader.change(docs, { state: 'gone' })],
+  ['says that it needs none', () => reader.write(docs, 'agent', 'I no longer need the answer.')],
+])('two agents, one question, and one of them %s: a yes goes to neither, and what still waits is asked anew', async (_, changes) => {
+  const d = both()
+  await tap()
+  changes()
+  await say('yes')
+  expect(devices.sends).toEqual([])
+  expect(devices.clips.at(-1)!.text).toMatch(/has changed/)
+  expect(decisions.get(d.id)!.how).toBe('moved_on')
+  expect(decisions.open().map((one) => [one.agent, one.spoken, one.also ?? []])).toContainEqual([site.id, 'Run the cleanup?', []])
+  // The yes to both was none to the one that is left.
+  expect(decisions.open().every((one) => one.call === undefined)).toBe(true)
+})
+
+it('two agents, one question, and one has its answer while the other computers are asked: a yes goes to neither', async () => {
+  both()
+  await tap()
+  const take = devices.take.bind(devices)
+  devices.take = async (id) => { const is = await take(id); reader.write(docs, 'person', 'no, leave it'); return is }
+  await say('yes')
+  expect(devices.sends).toEqual([])
+  expect(devices.clips.at(-1)!.text).toMatch(/has changed/)
+})
+it('two agents, one question, and one has its answer while it is looked at: a yes goes to neither', async () => {
+  both()
+  await tap()
+  const read = reader.read.bind(reader)
+  devices.take = async () => { reader.read = async (...args) => { const is = await read(...args); if (args[0] === docs.id) { reader.read = read; reader.write(docs, 'person', 'no, leave it') } return is }; return true }
+  await say('yes')
+  expect(devices.sends).toEqual([])
+})
+it('two agents, one question: a note of a program, a step of its work, or the very same once more refuses no yes', async () => {
+  both()
+  Object.assign(reader.write(docs, 'other', 'Build 12 is done.'), { program: true })
+  reader.write(docs, 'tool', 'Bash: ls')
+  reader.write(docs, 'agent', 'Shall I run the cleanup?')
+  await tap(); await say('yes')
+  expect(devices.sends.map((s) => s.agentId).sort()).toEqual([site.id, docs.id].sort())
+})
+it('two agents, one question, and what one of them wrote is not read here: a yes goes to neither', async () => {
+  ask(site, { spoken: 'Site and Docs ask the same. Run the cleanup?', also: [{ agent: docs.id, message: 0 }] })
+  await tap(); await say('yes')
+  expect(devices.sends).toEqual([])
+})

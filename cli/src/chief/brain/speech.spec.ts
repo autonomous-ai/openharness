@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -34,6 +34,14 @@ describe('what an agent took is said by code alone', () => {
     expect(withoutClaims(fact)).toMatchObject({ text: fact, claimed: false })
   })
 
+  // "Never mind." after an order for "Site map" took the one for Site back as well.
+  it.each(['en', 'vi'] as const)('a name in a longer name is not that one (%s)', (tongue) => {
+    for (const [who, other] of [['Site map', 'Site'], ['Website', 'site'], ['My Docs', 'Docs'], ['Docs 2', 'Docs']] as const) {
+      for (const said of [waitsSaid([who], tongue), waitsSaid([who, 'Mail'], tongue), waitsSaid(['Mail', who], tongue), waitsSaid([who], tongue, true), waitsSaid([who], tongue, false, 'Sent to Mail!')]) {
+        expect([said, saysWaits(said, who), saysWaits(said, other), waitsYet(said, [other], tongue)]).toEqual([said, true, false, ''])
+      }
+    }
+  })
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
     expect(outcomeSaid([site], 'en')).toBe('Sent to Site!')
@@ -47,8 +55,16 @@ describe('what an agent took is said by code alone', () => {
     }
     expect(outcomeSaid([{ ...site, held: true }], 'en')).toBe('[reassuring] Site is busy, and gets it when it finishes.')
     const waits = [{ ...site, held: true, asks: true as const }], both = [...waits, { ...waits[0]!, who: 'Docs' }]
-    expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "I'll pass your message to Site once the question on its screen closes.", "I'll pass your message to Site and Docs as each one's question closes."])
-    expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site khi câu hỏi trên màn hình được trả lời hoặc đóng lại.', 'Sẽ chuyển lời cho Site và Docs ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.'])
+    expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "Site has a question open. I'll pass your message along when it closes.", "Site and Docs each have a question open. I'll pass your message along as each closes."])
+    expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này đóng lại.', 'Site đang có câu hỏi mở. Khi câu hỏi đóng lại sẽ chuyển lời.', 'Site và Docs đều đang có câu hỏi mở. Câu nào đóng lại thì chuyển lời cho bên đó.'])
+    // What is said ahead of it says that there is a message, and maybe that one's.
+    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid([], tongue, ['Docs'])
+    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell if Docs got your message. I'll pass it to Site when its question closes."])
+    expect([outcomeSaid(waits, 'vi', 0, false, off('vi')), outcomeSaid([lost, ...waits], 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi bên đó đóng lại.', '[concerned] Không rõ Docs đã nhận lời nhắn chưa. Sẽ chuyển cho Site khi câu hỏi bên đó đóng lại.'])
+    for (const tongue of ['en', 'vi'] as const) for (const [all, before] of [[waits, ''], [waits, off(tongue)], [both, ''], [[lost, ...waits], '']] as const) {
+      const said = `${before} ${outcomeSaid([...all], tongue, 0, false, before)} What else?`.trim()
+      expect([said, saysWaits(said, 'Site'), waitsYet(said, ['Site', 'Docs'], tongue), /open|mở|closes|đóng/.test(waitsYet(said, [], tongue))]).toEqual([said, true, said, false])
+    }
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
