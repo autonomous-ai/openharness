@@ -3,7 +3,7 @@
 // Pro runs (ht_run_t.pro_kind >= POD_KIND_BASE) that ht_pro_raster hands to pod_draw_raster.
 #include "pod_types.h"
 
-enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE, POD_BOARD, POD_KEPT, POD_GLOW };
+enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE, POD_OWN };
 
 // A dial pet frame at (x, y). zoom is in eighths (8 = 1x, 16 = an exact 2x nearest-neighbour scale, 9..15 and 17..24 an area-resampled upscale, >24 clamps to 1x, 0 draws nothing); the frame pointer
 // and zoom live in the run so a new frame changes the picture's bytes.
@@ -42,20 +42,7 @@ void pod_veil(ht_scene_t *s, int x, int y, int w, int h, int edge, bool inside_l
 // What is drawn in the rect, mixed toward `color` (native RGB565): wholly at its solid edge row (the top row when
 // solid_top, else the bottom row), not at all past the other, linear between. One run. The letter's fades.
 void pod_fade(ht_scene_t *s, int x, int y, int w, int h, bool solid_top, uint16_t color);
-// A colour (0 .. 255 each) as the panel's 5, 6 and 5 bits, with a grain of 4 x 4 points: a soft gradient would lie on it in bands.
-static inline uint16_t pod_grain(float r, float g, float b, int x, int y)
-{
-    static const uint8_t GRAIN[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-    const float more = (GRAIN[(y & 3) * 4 + (x & 3)] + .5f) / 16.f;
-    const int red = (int)(r * (31.f / 255.f) + more), green = (int)(g * (63.f / 255.f) + more), blue = (int)(b * (31.f / 255.f) + more);
-    return (uint16_t)((red > 31 ? 31 : red) << 11 | (green > 63 ? 63 : green) << 5 | (blue > 31 ? 31 : blue));
-}
-// Live's board, which its keys stand in: the rows y .. y + h of a dark gradient that is as large as the glass. It hides what is under it.
-void pod_board(ht_scene_t *s, int y, int h);
-// A picture that was worked out once and is kept in PSRAM (pod_key.c), laid over what is there: alpha says how much of it, 255 all of it and so from solid[row].from to .to.
-typedef struct { int16_t from, to; } pod_solid_t;
-typedef struct { uint16_t w, h; uint16_t *px; uint8_t *alpha; const pod_solid_t *solid; } pod_kept_t;
-bool pod_kept(ht_scene_t *s, int x, int y, const pod_kept_t *);
-// A light on what is there: what each of its colours has more than `night`, the least of them all, is added to those under it.
-bool pod_glow(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *, uint16_t night);
+// A run that draws itself, `of` being its bitmap.asset; without one it is empty and keeps the place of those after it. NULL if the scene is full.
+typedef struct { void (*raster)(const ht_run_t *, ht_rect_t clip, uint16_t *out); } pod_own_t;
+ht_run_t *pod_own(ht_scene_t *s, int x, int y, int w, int h, const pod_own_t *of);
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out);

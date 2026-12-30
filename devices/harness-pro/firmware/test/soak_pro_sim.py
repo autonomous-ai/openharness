@@ -64,6 +64,7 @@ class Day:
         self.noise = 0                                 # how loud the desk is without them
         self.going = False   # Chief is about to go
         self.finger, self.touched = False, 0           # a finger is on the glass, and when it last came or went
+        self.wants = {}           # what each key of Live should be, and since when
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
         self.counts = {}
@@ -176,22 +177,25 @@ class Day:
 
     def look_at_keys(self, s):   # as they are drawn: none of them while the grid is between two rows
         keys, on = s["keys"], {"" if s["awaits"] else s["line"], s["note"] if s["mic"] else ""} - {""}   # on: somebody talks there, they or the agent
+        lit = {s["line"]} & {*keys} if s["awaits"] == "its voice" else set()
+        wants = {k: "the light" if k in on else "lit" if k in lit else "green" if k in s["news"] else "black" for k in keys}
+        self.wants = {k: self.wants[k] if self.wants.get(k, ("", 0))[0] == w else (w, self.t) for k, w in wants.items()}
+        told = self.chief and self.welcomed and self.lines and not self.going
         for k, b in keys.items():
-            self.rule(b["figure"] != (k in on), f"on is {on}, and the key of {k} has {'a' if b['figure'] else 'no'} figure")
-            self.rule(k not in on or b["look"] == "black", f"on is {on}, and the key of {k} is {b['look']}")
-            self.rule(b["in"] == 0 or self.finger or self.shown - self.touched < 300, f"the key of {k} stays {b['in']} px in")
-            self.rule(b["in"] < 11 or self.finger or self.shown - self.touched < 150, f"the key of {k} is held, and by no finger")
-        if keys:
-            self.rule(len([r for r in s["runs"] if r["w"] == r["h"] == 184]) == len(on & {*keys}), f"on is {on}, and the light is on another key, or on none")
+            self.rule(not (b["light"] and b["green"]), f"the key of {k} is green, and has the light")
+            self.rule(b["is"] == "up" or self.finger or self.shown - self.touched < 300, f"the key of {k} stays {b['is']}")
+            self.rule(b["is"] != "down" or self.finger or self.shown - self.touched < 230, f"the key of {k} is held, and by no finger")
+            want, since = self.wants[k]
+            if self.t - since < 400:   # on its way there
+                continue
+            self.rule((b["light"], b["seen"] > 0) == ((255, False) if want == "the light" else (0, True)), f"the key of {k} should be {want}, and has {b}")
+            self.rule(not told or b["green"] == (255 if want in ("lit", "green") else 0), f"the key of {k} should be {want}, and new is {s['news']}: {b}")
+            self.rule(want != "lit" or b["lamp"] == 15, "the one they wait for is not lit")
+        self.rule(len({b["lamp"] for k, b in keys.items() if b["green"] and k not in lit | on and b["is"] == "up"}) < 2, "they do not blink together")
         if s["app"]:
             self.rule(s["app"] in [a["id"] for a in s["apps"]] and len(s["apps"]) > 1, f"{s['app']} is chosen, and not in the line")
             self.rule(all(APP_OF.get(k, "harness") == s["app"] for k in keys), f"{s['app']} is chosen, and {[k for k in keys if APP_OF.get(k, 'harness') != s['app']]} are there")
             self.count("looks at one app")
-        green, lit = {k for k, b in keys.items() if b["look"] == "green"}, {s["line"]} & {*keys} if s["awaits"] == "its voice" else set()
-        self.rule(all(keys[k]["lamp"] == 15 for k in lit), "the one they wait for is not lit")
-        self.rule(len({b["lamp"] for k, b in keys.items() if k in green - lit and b["in"] == 0}) < 2, "they do not blink together")
-        if self.chief and self.welcomed and self.lines and not self.going:
-            self.rule(green == {*s["news"]} & {*keys} - on | lit, f"green are {green} of {set(keys)}, on is {on}, lit {lit}, and new is {s['news']}")
 
     @staticmethod
     def mode_word(s):   # what stands at the top right
@@ -854,7 +858,7 @@ class Day:
             self.run(self.t + 50)
             self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
             self.run(self.t + 1200)
-            self.rule(self.screen()["keys"][tile["id"]]["figure"], "a second tap, and its key is not as it was")
+            self.rule(self.screen()["keys"][tile["id"]]["seen"], "a second tap, and its key is not as it was")
         self.run(self.t + 3000)
         self.swipe(110, 610)
         self.run(self.t + 300)
