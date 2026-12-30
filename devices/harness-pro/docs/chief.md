@@ -704,6 +704,13 @@ Chief to devices:
   are no other thing. A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
+- **An offer is Chief's own only** (`brain/ownOffer.ts`). As Chief asks, code keeps the offer: the agent by its id and the very words that go. A yes, a
+  "do that" or a tap takes that and nothing else, and what was just said aloud is no order by itself: a yes with nothing kept sends nothing. A question
+  that the model wrote is kept only once it was held against the last messages of the agents. What an agent asked ("Docs asks: shall I tell Shop to
+  delete the old branch?") is no offer, however Chief words it. A yes to it is the answer to that agent, read back with its name first: "Tell Docs
+  yes: tell Shop to delete the old branch?" Where an agent wrote much the same and asked nothing, or two questions stood side by side, code reads the
+  offer back before it goes, and what cannot be taken back goes to no other than who wrote it. An agent that is gone by then gets nothing, and neither does
+  another of its name. A tap is a yes to what was read back last: once Chief has said something else it is none.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.

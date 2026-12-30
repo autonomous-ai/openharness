@@ -185,7 +185,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, which, things, again, leaves }: Stands = {}): boolean => [offer, crowd, which, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -280,7 +280,7 @@ export interface State {
   before?: Before
   /** What was read back in a place with people and waits for their tap, over the end of the talk. [from]: when they had heard all of it. [was]: the question
    *  it answers, as it stood. [andYes]: the tap has it before them again, and their yes sends it. */
-  tap?: { before: Before; table?: string; from?: number; was?: string; andYes?: true }
+  tap?: { /** The turn that read it back. */ by: Answering; before: Before; table?: string; from?: number; was?: string; andYes?: true }
   /** They tapped for that at [at], and a yes is still to come. */
   tapped?: number
   /** What they picked and has not come yet: it goes on with the next by itself. */
