@@ -52,6 +52,8 @@ export interface Turn {
   saidTwice?: true
   /** It is answered from what stands before the model, with no tool (door.ts): nothing can be sent. */
   isPlain?: boolean
+  /** The model has begun to write: the door says so before the first of it is given on. */
+  isWriting?: boolean
   /** The decision Chief had just put to them. */
   /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
   isFar?: true

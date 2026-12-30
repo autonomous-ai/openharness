@@ -62,7 +62,7 @@ export interface Answering extends Turn {
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
-  /** They asked for an idea, and there was none. */
+  /** They asked for an idea, and there was no other. */
   wished?: true
   /** Nothing could be made of their words, and Chief only asks what they meant. */
   asksWhat?: true
@@ -90,8 +90,6 @@ export interface Answering extends Turn {
   held?: string
   /** That is "I'm passing that on." alone, for a word of theirs that is on its way. */
   isGot?: true
-  /** The model has begun to write. */
-  isWriting?: boolean
   /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */
   refused?: Stands['offer']
   /** They are being asked what a second reader was not sure of. */
