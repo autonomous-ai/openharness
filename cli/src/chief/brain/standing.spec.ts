@@ -4,12 +4,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
-import { tellAsked } from './speech.js'
+import { tellAsked, tellSaid } from './speech.js'
 import type { Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
+import { leavesOut, wholeSaid } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -356,5 +357,28 @@ describe('words that broke off', () => {
     await say('tell Docs to send the letter to all guests')
     expect(await say(words)).not.toContain('I only heard')
   })
+})
+
+it.each([['Gửi đi, đừng kèm ảnh nhóm.', 'Bảo Docs gửi bản tin mà không kèm ảnh nhóm, đúng không?', false], ['Send it, but don\'t add the photo.', 'Should I ask Docs to send it without the photo, and not add it?', false], ["No. Cancel tomorrow's mailing too.", 'Shall I tell Docs to cancel it and keep it in drafts?', false],
+  ['Đừng.', 'Bảo Docs gửi bản tin, đúng không?', true], ['Gửi đi, đừng kèm ảnh nhóm.', 'Bảo Docs gửi bản tin, đúng không?', true], ['Gửi đi, đừng kèm ảnh nhóm.', 'Bảo Docs gửi bản tin kèm ảnh nhóm, đúng không?', true], ["Don't send it.", 'Should I ask Docs to send it?', true], ['No.', 'Should I ask Docs to send it?', true]])('what they held back, "%s", is not in "%s": %s', (last, question, is) => {
+  expect(leavesOut(last, question, ['Docs'])).toBe(is)
+})
+
+it.each([['tell Kite to give the sales team access to the draft., Go ahead and let them in', 'Shall I tell Kite: give the sales team access to the draft, go ahead and let them in?', 'Should I ask Kite to give the sales team access to the draft, go ahead and let them in?'],
+  ['please ask Kite to print it.', 'Shall I tell Kite: print it?', 'Should I ask Kite to print it?'], ['tell Shop to print it.', 'Shall I tell Kite: tell Shop to print it?', 'Should I ask Kite to tell Shop to print it?']])('whom it is for is said once, though their words say it as well: "%s"', (words, told, whole) => {
+  const plainly = (text: string): string => text.replace(/^\[\w+\] /, '')
+  expect([plainly(tellSaid('Kite', words, 'en')), plainly(wholeSaid('Kite', { heard: words }, 'en'))]).toEqual([told, whole])
+})
+it('in Vietnamese too', () => {
+  expect(tellSaid('Mây', 'bảo Mây đăng cả mười hai trang., Hình như còn', 'vi')).toBe('[curious] Nói Mây: đăng cả mười hai trang, hình như còn nhé?')
+  expect(wholeSaid('Mây', { heard: 'Bảo Mây đăng cả mười hai trang.' }, 'vi')).toBe('Bảo Mây đăng cả mười hai trang, đúng không?')
+})
+
+it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, khỏi phân bì.', 'Ừ.', 'Dùng tiêu đề ngắn.']])('"%s": a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message) => {
+  expect(await say(order)).toBe(question)
+  mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs', 'Shop', 'Mail'], message, words: talk.turn()!.heard }); return '<say></say>' }
+  expect(await say(words)).toBe(question)
+  await say(yes)
+  expect(sent().sort()).toEqual(['Docs', 'Mail', 'Shop'].map((name) => `${name}: ${message}`))
 })
 

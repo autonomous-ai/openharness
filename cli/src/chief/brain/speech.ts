@@ -396,6 +396,11 @@ export function leaveSaid(who: string[], machine: string | undefined, tongue: To
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
  *  what they were to say yes to (2026-12-29). */
+/** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
+export function partOf(words: string, who: string): string {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
+  return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
+}
 function goesOut(words: string, tongue: Tongue): string {
   const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
   if (all.length <= 90) return all
@@ -404,7 +409,7 @@ function goesOut(words: string, tongue: Tongue): string {
   return `${part}, ${tongue === 'vi' ? 'và phần còn lại như vừa nói' : 'and the rest as you said it'}`
 }
 /** Whether they want that told to [who], in their own words. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(partOf(words, who), tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
