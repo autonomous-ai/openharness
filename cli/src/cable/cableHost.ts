@@ -27,6 +27,7 @@ import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
 import { DeviceLine } from './deviceLine.js'
+import type { DialHeard } from './dialHeard.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter, when } from '../services/fleetRouter.js'
 import type { ForkResult, RuntimeChange } from '../core/api.js'
@@ -230,6 +231,9 @@ export interface CableHostWiring {
   scrolled?: (phase: 'down' | 'move' | 'up', dy: number, velocity: number) => void
   /** The dial came, went, or started taking an update — see CableSession's onDialStatus. */
   dialStatus?: (status: DialStatus) => void
+  /** For the counts of why a dial disconnected — see CableHost's onDialHeard and onSlept. */
+  dialHeard?: (heard: DialHeard) => void
+  slept?: (from: number, to: number) => void
   appFocus?: CableHost['appFocus']
   /** Offer a spoken task to the desktop window's palette. Omitted when there is no window plumbing. */
   routeInWindow?: (text: string, cmd?: string) => Promise<WindowRoute>
@@ -649,6 +653,10 @@ export class DaemonCableHost implements CableHost {
     this.dialStatusNow = status
     this.wiring.dialStatus?.(status)
   }
+
+  onDialHeard(heard: DialHeard): void { this.wiring.dialHeard?.(heard) }
+
+  onSlept(from: number, to: number): void { this.wiring.slept?.(from, to) }
 
   pets(): PetStore | null {
     return this.wiring.pets?.() ?? null

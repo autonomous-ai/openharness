@@ -135,7 +135,7 @@ const { SETTINGS_REFUSED, FAR_REFUSED } = vi.hoisted(() => ({
 
 const seen = vi.hoisted(() => ({
   host: null as unknown as CableHostWiring,
-  dial: null as unknown as { onDialStatus(status: unknown): void },
+  dial: null as unknown as { onDialStatus(status: unknown): void; onDialHeard(heard: unknown): void; onSlept(from: number, to: number): void },
   cable: null as unknown as { args: unknown[]; calls: Array<[string, unknown[]]>; setSettings: (id: string, patch: unknown) => Promise<{ ok: boolean; error?: string }> },
   bridges: {} as Record<string, { wiring: Record<string, (...args: unknown[]) => unknown>; calls: Array<[string, unknown[]]> }>,
   fleet: null as null | { deps: FleetDeps; events: ((event: FleetEvent) => void) | null; fail: boolean; calls: Array<[string, unknown[]]>; answers: Record<string, (...args: never[]) => unknown> },
@@ -27287,6 +27287,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       const { port, plug } = desk()
       plug()
       expect((await day(port)).system).toBe('other')
+    })
+
+    it('counts why the dial disconnected, by its own log and the computer\'s sleep', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      const says = (heard: object) => on(() => { seen.dial.onDialHeard(heard) })
+      plug(); await says({ up: 600_000 })
+      const away = async (ms: number) => { unplug(); vi.setSystemTime(Date.now() + ms); plug(); await says({ up: 2_321, reset: 'power' }) }
+      await away(3_000)
+      seen.dial.onSlept(Date.now() - 70_000, Date.now())
+      await away(3_000)
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 2, disconnected_power: 1, disconnected_sleep: 1 })
     })
 
     it('keeps the newest permissions alone: the oldest\'s answer is neither allowed nor denied', async () => {

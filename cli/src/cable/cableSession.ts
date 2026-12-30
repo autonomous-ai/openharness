@@ -23,6 +23,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 //      why rule 2 has to exist at all.
 
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
+import { dialHeard, type DialHeard } from './dialHeard.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
@@ -811,6 +812,10 @@ export interface CableHost {
    * nobody can afford. What is NOT here: anything a hand did (that is `focused`/`opened`/`scrolled`).
    */
   onDialStatus?(status: DialStatus): void
+  /** What a line of the dial's log says of its start, for the counts: never the line. */
+  onDialHeard?(heard: DialHeard): void
+  /** The computer slept between these two wall-clock times, or this process stood still as long. */
+  onSlept?(from: number, to: number): void
   log(line: string): void
 }
 
@@ -1984,7 +1989,10 @@ export class CableSession {
       if (frame.type === CableType.Log) {
         // The dial's console. It shares its one USB port with this protocol, so these frames are the only
         // way its log survives at all while the daemon holds the port.
-        if (this.dialLog.device(Buffer.from(frame.payload).toString('utf8'))) this.logTxAtAlive()
+        const line = Buffer.from(frame.payload).toString('utf8')
+        if (this.dialLog.device(line)) this.logTxAtAlive()
+        const heard = dialHeard(line)
+        if (heard) this.host.onDialHeard?.(heard)
         return
       }
       if (frame.type === CableType.Pcm) {

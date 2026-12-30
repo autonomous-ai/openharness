@@ -2029,6 +2029,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       sayStatus(status)
       core.clients.devicesChanged({ status, revision })
     },
+    dialHeard: (heard) => part.call('dialUsage', () => accountUsage.heard(cable.dialNow(), heard)),
+    slept: (from, to) => part.call('dialUsage', () => accountUsage.slept(from, to)),
     // Words spoken on the overview belong to whichever agent the window's palette picks.
     routeInWindow: (text, cmd) => windowRouter.ask(text, cmd),
     selectPassage: (command) => windowSelection.command(command),
