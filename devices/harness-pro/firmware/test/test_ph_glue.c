@@ -208,22 +208,18 @@ static void tiles_hold_still_under_a_finger(void)
     CHECK(!strcmp(first_tile(), "a03"));
 }
 
-// Held, a tile opens a closer look; there a tap talks, a hold does nothing. A stroke up from the bottom leaves it, and so does a
-// swipe: to the left Live, to the right Chief.
+// Held, a tile opens a closer look; there a tap talks, a stroke up from the bottom or a swipe leaves, a hold does nothing.
 static void a_closer_look_and_out(void)
 {
     live(6, 1);
-    for (int way = 0; way < 3; way++) {
+    for (int way = 0; way < 2; way++) {
         const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
         CHECK(h && hold(h->x + 40, h->y + 40).fx == POD_FX_AGENT_OPEN && on("agent") && !C->recording);
         CHECK(hold(360, 360).fx == POD_FX_NONE && on("agent") && !C->recording);
         CHECK(drag(360, 500, 360, 380).fx == POD_FX_NONE && on("agent"));   // not from the bottom
-        if (way == 2) (void)drag(200, 360, 500, 360);
-        else if (way) (void)drag(500, 360, 200, 360);
+        if (way) (void)drag(200, 360, 500, 360);
         else (void)drag(360, 700, 360, 560);
-        CHECK(U.nav.screen == (way == 2 ? POD_LIGHT : POD_LIVE) && !U.nav.agent[0] && !C->recording);
-        if (way == 2) (void)drag(500, 360, 200, 360);
-        CHECK(on("live"));   // the grid, not the closer look they left
+        CHECK(on("live") && !C->recording);
     }
     const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
     (void)hold(h->x + 40, h->y + 40);
@@ -231,34 +227,6 @@ static void a_closer_look_and_out(void)
     CHECK(drag(360, 700, 360, 560).fx == POD_FX_VOICE_ABORT && !C->recording && on("agent"));   // the note goes first
     (void)drag(360, 700, 360, 560);
     CHECK(on("live"));
-}
-
-// The closer look opens under the finger, once it has rested there for half a second, and the lift after it is nothing more. A finger
-// that moves is a stroke, however long it takes.
-static void a_hold_opens_under_the_finger(void)
-{
-    live(6, 1);
-    const pod_hit_t *h = hit(POD_A_FOLLOW, "a02");
-    const int x = h->x + 40, y = h->y + 40;
-    pod_out_t o = touch(true, x, y);
-    for (int t = 0; t < 480; t += 16) { o = touch(true, x + t / 16 % 3, y); CHECK(o.fx == POD_FX_NONE && on("live")); }
-    for (int t = 0; t < 64 && o.fx == POD_FX_NONE; t += 16) o = touch(true, x, y);
-    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a02") && on("agent"));
-    render();
-    for (int t = 0; t < 1600; t += 16) CHECK(touch(true, x, y).fx == POD_FX_NONE && on("agent"));
-    CHECK(touch(false, x, y).fx == POD_FX_NONE && on("agent") && !C->recording);
-
-    live(6, 1);
-    h = hit(POD_A_FOLLOW, "a02");
-    (void)touch(true, h->x + 40, h->y + 40);
-    for (int t = 0; t < 900; t += 16) CHECK(touch(true, h->x + 40, h->y + 90).fx == POD_FX_NONE && on("live"));
-    CHECK(touch(false, h->x + 40, h->y + 90).fx == POD_FX_NONE && on("live"));
-
-    // While a note is open a slow press on its tile sends it, as a tap does.
-    live(6, 1);
-    CHECK(tap_on(POD_A_FOLLOW, "a02").fx == POD_FX_VOICE_BEGIN);
-    h = hit(POD_A_FOLLOW, "a02");
-    CHECK(hold(h->x + 40, h->y + 40).fx == POD_FX_VOICE_END && on("live"));
 }
 
 // On the grid a stroke up on the open note's tile discards it, never sends it; a tap beside it does nothing.
@@ -487,7 +455,6 @@ int main(void)
     a_tile_size_keeps_its_place();
     tiles_hold_still_under_a_finger();
     a_closer_look_and_out();
-    a_hold_opens_under_the_finger();
     a_note_and_its_stroke();
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();

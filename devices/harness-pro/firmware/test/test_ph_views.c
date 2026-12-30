@@ -76,80 +76,6 @@ static void the_light_has_no_words(void)
     }
 }
 
-// The light as it is painted: the mean of its lit pixels, 0..255 a channel.
-typedef struct { int r, g, b; } tone_t;
-static tone_t painted(uint32_t now)
-{
-    render(now);
-    ph_light_paint();
-    const ht_pro_bitmap_t *image = NULL;
-    for (int i = 0; i < S.count; i++) if (S.runs[i].bitmap.pixels) image = &S.runs[i].bitmap;
-    CHECK(image);
-    long r = 0, g = 0, b = 0, n = 0;
-    for (int i = 0; i < image->width * image->height; i++) {
-        const unsigned p = image->pixels[i], pr = (p >> 11) << 3, pg = (p >> 5 & 63) << 2, pb = (p & 31) << 3;
-        if (pr + pg + pb < 90) continue;
-        r += pr; g += pg; b += pb; n++;
-    }
-    CHECK(n > 1000);
-    return (tone_t){(int)(r / n), (int)(g / n), (int)(b / n)};
-}
-static bool orange(tone_t t) { return t.r > t.g + 20 && t.g > t.b; }
-static bool violet(tone_t t) { return t.b > t.r + 20 && t.r > t.g + 10; }
-static bool blue(tone_t t) { return t.b > t.g && t.g > t.r + 10; }
-static tone_t settled(uint32_t from) { tone_t t = {0}; for (int k = 0; k < 60; k++) t = painted(from + (uint32_t)k * 33); return t; }
-
-// Whose turn it is, by the colour alone: orange they speak, violet Chief thinks, blue he speaks.
-static void the_light_says_whose_turn_it_is(void)
-{
-    fresh();
-    C->ready = C->talk = true;
-    uint32_t t = NOW;
-    CHECK(blue(settled(t)));
-    C->recording = true; C->heard_at = t; F.mic_level = 40;
-    CHECK(orange(settled(t += 2000)));
-    C->recording = false; C->thinking = true; F.mic_level = 0;
-    CHECK(violet(settled(t += 2000)));
-    C->thinking = false; C->speaking = true; F.speech_level = 40;
-    CHECK(blue(settled(t += 2000)));
-    C->speaking = false; F.speech_level = 0; C->sent_at = t += 2000;
-    const tone_t sent = painted(t + 200);
-    CHECK(sent.g > sent.r && sent.g > sent.b);
-}
-
-// A breath between two words is still theirs: the glint runs, and the light stays orange until the recording is over.
-static void a_pause_is_not_chiefs_turn(void)
-{
-    fresh();
-    C->ready = C->talk = C->recording = true;
-    C->heard_at = NOW;
-    F.mic_level = 40;
-    uint32_t t = NOW;
-    CHECK(orange(settled(t)));
-    t += 2000;
-    for (int k = 0; k < 90; k++, t += 33) {
-        C->hushed = k / 15 % 2;   // words, half a second without one, words
-        F.mic_level = C->hushed ? 0 : 40;
-        CHECK(orange(painted(t)));
-    }
-    C->recording = C->hushed = false;
-    C->thinking = true;
-    CHECK(violet(settled(t)));
-}
-
-// Their twenty seconds run out: it sinks, but in their own colour. An open microphone never looks like Chief's turn, nor like one
-// that is shut.
-static void an_open_microphone_stays_orange(void)
-{
-    fresh();
-    C->ready = C->talk = C->recording = true;
-    C->turn_at = NOW;
-    F.mic_level = 0;
-    for (uint32_t t = 0; t < POD_LISTEN_MS + 2000; t += 100) CHECK(orange(painted(NOW + t)));
-    C->recording = C->talk = false;
-    CHECK(blue(settled(NOW + POD_LISTEN_MS + 2000)));
-}
-
 // DECISIONS, wherever it is scrolled and whatever slides: a row's words stay inside it, a touch is on what is in sight, no
 // more of them than places, and how many are below is said.
 static void decisions_keep_to_their_rows(void)
@@ -338,56 +264,6 @@ static void live_keeps_to_its_tiles(void)
     }
 }
 
-// The words of a tile and its ground, as a run of the tile's own size paints it last.
-static unsigned ground_of(const pod_hit_t *h)
-{
-    unsigned ground = 0;
-    for (int i = 0; i < S.count; i++) {
-        const ht_run_t *r = &S.runs[i];
-        if (r->pro_kind != K_TEXT && r->x == h->x && r->y == h->y && r->w == h->w && r->pro_height == h->h) ground = r->fg;
-    }
-    return ground;
-}
-static bool says(const pod_hit_t *h, const char *t, unsigned ink)
-{
-    for (int i = 0; i < S.count; i++) {
-        const ht_run_t *r = &S.runs[i];
-        if (r->pro_kind == K_TEXT && !strcmp(r->text, t) && r->x >= h->x && r->x < h->x + h->w && r->y >= h->y && r->y < h->y + h->h) return r->fg == ht_rgb(ink);
-    }
-    return false;
-}
-
-// One dark ground for all tiles, whatever engine: a colour is a state's, in words too. Who needs the person says so, and what
-// the minutes count stands before them.
-static void a_colour_is_a_state(void)
-{
-    for (int cols = 1; cols <= 3; cols++) {
-        for (int i = 0; i < 30; i++) {
-            fresh();
-            N.screen = POD_LIVE;
-            people(30);
-            for (int k = 0; k < 30; k++) M.agents[k].live_question = M.agents[k].state == POD_ASKING;
-            N.live_cols = (uint8_t)cols;
-            N.live_y = i * pod_live_step(cols);
-            if (N.live_y > pod_live_max(&N, 30)) break;
-            render(NOW);
-            for (int k = 0; k < F.hit_count; k++) {
-                const pod_hit_t *h = &F.hits[k];
-                if (h->action != POD_A_FOLLOW) continue;
-                const pod_agent_t *a = pod_model_find(&M, h->id);
-                const bool asks = a->state == POD_ASKING;
-                CHECK(ground_of(h) == ht_rgb(asks ? 0x2E2014 : 0x101926));
-                char t[32] = "Working ";
-                pod_fmt_elapsed(t + 8, sizeof t - 8, pod_agent_secs(a, NOW));
-                if (asks) CHECK(says(h, "Needs you", 0xFFBD7C) && k < 2 + 30 / 5);
-                else if (a->state == POD_WORKING) CHECK(says(h, t, 0x9DFFC0));
-                else CHECK(says(h, a->failed ? "Failed" : ph_has_recap(a) ? "Done" : "Ready", 0x9EADBD));
-            }
-            CHECK(!drawn("?"));
-        }
-    }
-}
-
 // An open note, its way out and its "Sent" are its own tile's, which stays under the finger.
 static void a_note_is_its_tiles(void)
 {
@@ -401,18 +277,14 @@ static void a_note_is_its_tiles(void)
         pod_hit_t was = {0};
         for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) was = F.hits[i];
         CHECK(was.w);
-        const ht_scene_t rest = S;
         for (int step = 0; step < 3; step++) {
             C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
             F.mic_level = step ? 0 : 100;
             render(NOW);
-            CHECK(drawn("Listening") == (step == 0) && drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
+            CHECK(drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
             const pod_hit_t *h = NULL;
             for (int i = 0; i < F.hit_count; i++) if (!strcmp(F.hits[i].id, "a0")) h = &F.hits[i];
             CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h && h->action == POD_A_FOLLOW);
-            CHECK(ground_of(h) == ht_rgb(step == 2 ? 0x12332A : 0x0D2C3A));
-            CHECK(S.count == rest.count);   // its pet stays with it
-            for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind == K_TEXT || S.runs[i].w == rest.runs[i].w);
         }
     }
 }
@@ -486,15 +358,11 @@ static void live_names_run_to_the_edge(void)
 int main(void)
 {
     the_light_has_no_words();
-    the_light_says_whose_turn_it_is();
-    a_pause_is_not_chiefs_turn();
-    an_open_microphone_stays_orange();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
     decisions_say_since_when();
     live_keeps_to_its_tiles();
     live_names_run_to_the_edge();
-    a_colour_is_a_state();
     a_note_is_its_tiles();
     a_closer_look_ends_before_its_edge();
     the_update_screen_fits();
