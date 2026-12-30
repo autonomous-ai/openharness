@@ -3,6 +3,9 @@ import { sessionStore } from './sessionStore.js'
 
 const first = sessionStore.first!
 
+/** The clients of Codex's own server that a person types in, by the name each gives itself. */
+export const CODEX_PERSONS_CLIENTS = { 'Codex Desktop': 'codex-app', 'codex-tui': 'terminal', codex_vscode: 'editor' } as const
+
 /**
  * Codex's conversations, for adoption: data only, which core applies with the kit (kit/adoption.ts). Copied from
  * the former lib/sessionSearch/externals/codex.ts. The folders and the first record are its session store's.
@@ -25,7 +28,7 @@ export const adoption: AdoptionContract = {
     // originator: a terminal's still (Diego, CLI 0.6.90, 2026-11-26).
     origin: { field: 'source', values: {
       cli: 'terminal',
-      vscode: { field: 'originator', values: { 'Codex Desktop': 'codex-app', 'codex-tui': 'terminal' }, otherwise: 'editor' },
+      vscode: { field: 'originator', values: CODEX_PERSONS_CLIENTS, otherwise: 'editor' },
     } },
   },
   titles: { file: 'session_index.jsonl', id: 'id', title: 'thread_name' },

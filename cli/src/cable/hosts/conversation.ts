@@ -12,7 +12,9 @@ import { realpath, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isAnothers, mayOthersWrite } from '../../chief/listen/own/owner.js'
 import { HEADLESS_SOURCES } from '../../deviceClaude/stop.js'
-import { HERMES_HOMES, hermesDbPath } from '../../engines/hermes/contract.js'
+import { adoption as claudeAdoption } from '../../engines/claude/adoption.js'
+import { CODEX_PERSONS_CLIENTS } from '../../engines/codex/adoption.js'
+import { HERMES_HOMES, HERMES_SOURCE, hermesDbPath } from '../../engines/hermes/contract.js'
 import { readStoreHomes } from '../../engines/kit/storeHomes.js'
 import { openTranscript, TranscriptRefused, transcriptRealpath, transcriptStat } from '../../engines/kit/transcriptOpen.js'
 import { OPENCLAW_KEY, openclawAgentDb } from '../../engines/openclaw/contract.js'
@@ -23,6 +25,7 @@ import { cursorBucket, parseCursorMeta } from '../../lib/sessionSearch/externals
 import { hermesKind, hermesRow } from '../../lib/sessionSearch/externals/hermes.js'
 import type { ExternalPaths } from '../../lib/sessionSearch/externals/index.js'
 import { rowsOf, type SqlRead, tableColumns } from '../../lib/sessionSearch/externals/opencode.js'
+import { piLayout } from '../../lib/sessionSearch/externals/pi.js'
 import { absoluteFolder, folderKey, parseLine, record, text, within } from '../../lib/sessionSearch/externals/support.js'
 import { sqliteReadAll, type SqliteRow } from '../../lib/sqliteRead.js'
 import { EXTENSION_TAB } from './hostDetect.js'
@@ -59,25 +62,36 @@ export interface ConversationsDeps {
 /** Whose a conversation is by what its engine wrote: `either` where a script's run looks the same, `unknown` by a mark not known
  *  here. */
 type Whose = 'person' | 'nobody' | 'either' | 'unknown'
-interface Found { whose: Whose; folder?: string | null }
+interface Found {
+  whose: Whose
+  folder?: string | null
+  /** What would tell more is not written yet. */
+  again?: true
+}
 interface Store { home: string; db: string }
 
 /** A first line can hold an engine's whole instructions, and a first prompt what was pasted into it. */
 const HEAD_MAX = 4 * 1024 * 1024
+/** Claude Code's comes with the first prompt, after its pictures. */
+const CLAUDE_HEAD_MAX = Math.max(...claudeAdoption.head.windows)
 const CHUNK = 64 * 1024
 /** Conversations that were counted already, at most. */
 const COUNTED_MAX = 200
+/** How often a Hermes conversation that went on under another id is followed back, at most. */
+const HERMES_BACK_MAX = 64
 
 /** Why no words are read: a kind the log counts, or none for what is only not written yet. */
 class NotRead extends Error {
-  constructor(readonly kind: string | null) { super('CONVERSATION_NOT_READ') }
+  constructor(readonly kind: string | null, readonly again = false) { super('CONVERSATION_NOT_READ') }
 }
-const unwritten = (): NotRead => new NotRead(null)
+const unwritten = (): NotRead => new NotRead(null, true)
+/** An account's home may be known only later. */
+const outside = (): NotRead => new NotRead('outside its home', true)
 const isMissing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code!)
 
 /** The real path of [path] in one of [homes]. A home that others may write to is none: what lies in it may be theirs. */
 async function inHome(path: string, homes: readonly string[]): Promise<string> {
-  if (!isAbsolute(path)) throw new NotRead('outside its home')
+  if (!isAbsolute(path)) throw new NotRead('told by no whole path')
   const real = await transcriptRealpath(path)
   for (const home of homes) {
     const root = await realpath(home).catch(() => null)
@@ -87,7 +101,7 @@ async function inHome(path: string, homes: readonly string[]): Promise<string> {
     if (process.getuid !== undefined && await mayOthersWrite(info)) throw new NotRead('in a home others write to')
     return real
   }
-  throw new NotRead('outside its home')
+  throw outside()
 }
 
 async function opened<T>(real: string, read: (file: FileHandle) => Promise<T>): Promise<T> {
@@ -100,10 +114,10 @@ async function opened<T>(real: string, read: (file: FileHandle) => Promise<T>): 
   }
 }
 
-/** What [pick] has of the first whole line it has anything of. */
-async function firstOf<T>(file: FileHandle, pick: (line: string) => T | undefined): Promise<T> {
+/** What [pick] has of the first whole line it has anything of. No more than a line is held. */
+async function firstOf<T>(file: FileHandle, pick: (line: string) => T | undefined, max = HEAD_MAX): Promise<T> {
   let begun: Buffer[] = []
-  for (let at = 0; at < HEAD_MAX;) {
+  for (let at = 0; at < max;) {
     const { bytesRead, buffer } = await file.read(Buffer.alloc(CHUNK), 0, CHUNK, at)
     if (bytesRead === 0) throw unwritten()
     at += bytesRead
@@ -159,7 +173,7 @@ const claudeHead: HeadOf = async (file, _real, agent) => {
   const row = await firstOf(file, (line) => {
     const row = line.includes('"entrypoint"') ? record(parseLine(line)) : null
     return typeof row?.entrypoint === 'string' ? row : undefined
-  })
+  }, CLAUDE_HEAD_MAX)
   // A sub-agent's rows have the id of the conversation it runs in.
   if (row.isSidechain === true) return { whose: 'nobody' }
   isTold(row.sessionId, agent)
@@ -174,7 +188,9 @@ const codexHead: HeadOf = async (file, _real, agent) => {
   isTold(head?.id, agent)
   const source = text(head?.source)
   if (HEADLESS_SOURCES.has(source)) return { whose: 'nobody' }
-  return { whose: source === 'cli' || source === 'vscode' ? 'person' : 'unknown', folder: absoluteFolder(head?.cwd) }
+  // `vscode` is all that Codex's own server runs, for whichever client: a program may be one.
+  const isPersons = source === 'cli' || (source === 'vscode' && Object.hasOwn(CODEX_PERSONS_CLIENTS, text(head?.originator)))
+  return { whose: isPersons ? 'person' : 'unknown', folder: absoluteFolder(head?.cwd) }
 }
 
 const cursorHead = ({ cursorConfigDir }: ExternalPaths): HeadOf => async (_file, real, agent) => {
@@ -205,13 +221,13 @@ const copilotHead: HeadOf = async (file, real, agent, homes) => {
   const row = await firstRow(file)
   const start = row.type === 'session.start' ? record(row.data) : null
   isTold(start?.sessionId, agent)
+  const begunIn = absoluteFolder(record(start?.context)?.cwd)
   const words = await beside(join(dirname(real), 'workspace.yaml'), homes)
-  if (words === null) throw unwritten()
+  if (words === null) return { whose: 'unknown', folder: begunIn, again: true }
   const workspace = workspaceYaml(words)
   const origin = copilotOrigin(workspace.get('client_name') ?? '')
   if (start?.detachedFromSpawningParentSessionId || workspace.get('mc_task_id') || !origin) return { whose: 'nobody' }
-  const folder = absoluteFolder(workspace.get('cwd')) ?? absoluteFolder(record(start?.context)?.cwd)
-  return { whose: origin === 'editor' ? 'person' : 'either', folder }
+  return { whose: origin === 'editor' ? 'person' : 'either', folder: absoluteFolder(workspace.get('cwd')) ?? begunIn }
 }
 
 const commandcodeHead: HeadOf = async (file, real, agent, homes) => {
@@ -220,11 +236,15 @@ const commandcodeHead: HeadOf = async (file, real, agent, homes) => {
   if (row.type !== 'session' || !(Number(row.version) >= 3)) throw unwritten()
   isTold(row.id, agent)
   const meta = await recordBeside(real.replace(/\.jsonl$/, '.meta.json'), homes)
-  return { whose: !meta ? 'either' : meta.entrypoint === 'print' ? 'nobody' : 'person', folder: absoluteFolder(row.cwd) }
+  const folder = absoluteFolder(row.cwd)
+  // That record alone marks a script's run.
+  if (!meta) return { whose: 'unknown', folder, again: true }
+  return { whose: meta.entrypoint === 'print' ? 'nobody' : 'person', folder }
 }
 
 const piHead: HeadOf = async (file, _real, agent) => {
-  const row = await firstRow(file)
+  // Pi passes over a broken line itself.
+  const row = await firstOf(file, (line) => record(parseLine(line)) ?? undefined)
   isTold(row.type === 'session' ? row.id : undefined, agent)
   return { whose: 'either', folder: absoluteFolder(row.cwd) }
 }
@@ -248,11 +268,11 @@ const agyHead = ({ agyHome }: ExternalPaths): HeadOf => async (_file, real, agen
     if (isMissing(error)) return null
     throw error
   })
-  if (!lock) return { whose: 'nobody' }
+  if (!lock) return { whose: 'nobody', again: true }
   // A script's run opens no folder, so none has it as its last.
   const last = await recordBeside(join(agyHome, 'cache', 'last_conversations.json'), [agyHome])
   const [folder] = Object.entries(last ?? {}).find(([, id]) => id === agent.session) ?? []
-  return folder === undefined ? { whose: 'either' } : { whose: 'person', folder: absoluteFolder(folder) }
+  return folder === undefined ? { whose: 'either', again: true } : { whose: 'person', folder: absoluteFolder(folder) }
 }
 
 const read: SqlRead = (db, sql, params = []) => sqliteReadAll(db, sql, params, { maxValueBytes: HEAD_MAX })
@@ -295,22 +315,34 @@ const opencodeRow: RowOf = async (db, session) => {
 
 const hermesFound: RowOf = async (db, session) => {
   const has = (await columnsOf(db, 'sessions')).get('sessions')
-  const names = ['source', 'created_source', 'model_config', 'parent_session_id', 'started_at', 'cwd', 'git_repo_root']
-  const row = await rowOf(db, 'sessions', has, names, session)
-  if (!row) return null
-  // Its newer versions have one source for all that runs here, and beside it what made it, once that is known.
-  const source = text(row.source === 'local' ? row.created_source : row.source)
-  if (row.source === 'local' && (source === '' || source === 'unknown')) return null
-  const config = record(parseLine(text(row.model_config)))
-  const parent = await rowOf(db, 'sessions', has, ['end_reason', 'ended_at'], text(row.parent_session_id))
-  const kind = hermesKind(hermesRow({
-    parent: row.parent_session_id, started: row.started_at, branched: config?._branched_from,
-    parent_end: parent?.end_reason, parent_ended: parent?.ended_at,
-  }))
-  if (!['cli', 'tui', 'acp'].includes(source) || config?._delegate_from !== undefined || kind === 'child') return { whose: 'nobody' }
-  // A one-shot is `cli` too, and an editor's may be a program's.
-  const folder = absoluteFolder(row.cwd) ?? absoluteFolder(config?.cwd) ?? absoluteFolder(row.git_repo_root)
-  return { whose: source === 'tui' ? 'person' : 'either', folder }
+  const names = [
+    'source', 'created_source', 'model_config', 'parent_session_id', 'started_at', 'ended_at', 'end_reason', 'cwd', 'git_repo_root',
+  ]
+  const configOf = (row: SqliteRow | null): Record<string, unknown> | null => record(parseLine(text(row?.model_config)))
+  const last = await rowOf(db, 'sessions', has, names, session)
+  if (!last) return null
+  const folder = absoluteFolder(last.cwd) ?? absoluteFolder(configOf(last)?.cwd) ?? absoluteFolder(last.git_repo_root)
+  let whose: Whose = 'person'
+  // One that grew too long goes on under another id: whose it is, its first tells.
+  for (let row = last, back = 0; back < HERMES_BACK_MAX; back++) {
+    // Its newer versions have one source for all that runs here, and beside it what made it, once that is known.
+    const { source: here, pending } = HERMES_SOURCE.surface!
+    const source = text(row.source === here ? row.created_source : row.source)
+    if (row.source === here && pending.includes(source)) return null
+    const config = configOf(row)
+    const parent = await rowOf(db, 'sessions', has, names, text(row.parent_session_id))
+    const kind = hermesKind(hermesRow({
+      parent: row.parent_session_id, started: row.started_at, branched: config?._branched_from,
+      parent_end: parent?.end_reason, parent_ended: parent?.ended_at,
+    }))
+    const isAgents = kind === 'child' || [config, configOf(parent)].some((one) => one?._delegate_from !== undefined)
+    if (isAgents || !['cli', 'tui', 'acp'].includes(source)) return { whose: 'nobody' }
+    // A one-shot is `cli` too, and an editor's may be a program's.
+    if (source !== 'tui') whose = 'either'
+    if (kind === 'head' || !parent) return { whose, folder }
+    row = parent
+  }
+  return { whose: 'unknown', folder }
 }
 
 const devinRow: RowOf = async (db, session) => {
@@ -326,13 +358,14 @@ const openclawRow: RowOf = async (db, session) => {
   if (!row) return null
   const via = text(row.via)
   if (['spawn', 'cron', 'internal'].includes(via)) return { whose: 'nobody' }
-  // Others write in a channel, and a program makes the rest. `/` is its Gateway's own folder.
-  const whose = via === '' ? 'either' : via === 'operator' || via === 'talk' ? 'person' : 'unknown'
+  // `operator` is whoever may use its Gateway, a script of this user's too. Others write in a channel, and a program makes the
+  // rest. `/` is the Gateway's own folder.
+  const whose = via === '' || via === 'operator' ? 'either' : via === 'talk' ? 'person' : 'unknown'
   return { whose, folder: row.cwd === '/' ? null : absoluteFolder(row.cwd) }
 }
 
 /** Each engine that keeps its conversations in files: where, and how one's head is read. */
-function filesOf(engine: string, { paths, places }: ConversationsDeps): { homes: string[]; head: HeadOf } | null {
+async function filesOf(engine: string, { paths, places }: ConversationsDeps): Promise<{ homes: string[]; head: HeadOf } | null> {
   switch (engine) {
     case 'claude': return { homes: places.claude.roots(), head: claudeHead }
     case 'codex': return { homes: places.codex.roots().map((home) => join(home, 'sessions')), head: codexHead }
@@ -340,7 +373,11 @@ function filesOf(engine: string, { paths, places }: ConversationsDeps): { homes:
     case 'grok': return { homes: [join(paths.grokHome, 'sessions')], head: grokHead }
     case 'copilot': return { homes: [join(paths.copilotHome, 'session-state')], head: copilotHead }
     case 'commandcode': return { homes: [join(paths.commandcodeHome, 'projects')], head: commandcodeHead }
-    case 'pi': return { homes: [join(paths.piAgentDir, 'sessions'), ...(paths.piSessionDir ? [paths.piSessionDir] : [])], head: piHead }
+    case 'pi': {
+      // A Pi that began before its person moved them still writes to its own folder.
+      const moved = await piLayout({ agentDir: paths.piAgentDir, sessionDir: paths.piSessionDir })
+      return { homes: [join(paths.piAgentDir, 'sessions'), ...(moved ? [moved.dir] : [])], head: piHead }
+    }
     case 'muse': return { homes: [join(paths.museHome, 'sessions')], head: museHead }
     case 'agy': return { homes: [join(paths.agyHome, 'brain')], head: agyHead(paths) }
     default: return null
@@ -385,7 +422,7 @@ type Read = Found & { path?: string; store?: string }
 
 /** What its engine wrote of the conversation, and where; null where nothing of it can be read here. */
 async function lookAt(agent: OutsideAgent, deps: ConversationsDeps): Promise<Read | null> {
-  const files = filesOf(agent.engine, deps)
+  const files = await filesOf(agent.engine, deps)
   if (files) {
     if (agent.path === undefined) return null
     const real = await inHome(agent.path, files.homes)
@@ -403,7 +440,7 @@ async function lookAt(agent: OutsideAgent, deps: ConversationsDeps): Promise<Rea
     const found = await kept.row(store, agent.session)
     if (found) return { ...found, store }
   }
-  throw isOne ? unwritten() : new NotRead('outside its home')
+  throw isOne ? unwritten() : outside()
 }
 
 /** Asks whose a conversation is. What was not read is logged by its count and its kind. */
@@ -433,19 +470,23 @@ export function conversations(deps: ConversationsDeps): (agent: OutsideAgent) =>
       found = await lookAt(agent, deps)
     } catch (error) {
       if (error instanceof TranscriptRefused) count(agent, 'no regular file')
-      else if (error instanceof NotRead && error.kind !== null) count(agent, error.kind)
-      else {
+      else if (error instanceof NotRead) {
+        if (error.again) again = { again: true }
+        if (error.kind !== null) count(agent, error.kind)
+      } else {
         again = { again: true }
-        if (!(error instanceof NotRead) && !isMissing(error)) count(agent, `not opened (${errorKind(error)})`)
+        if (!isMissing(error)) count(agent, `not opened (${errorKind(error)})`)
       }
     }
-    if (found?.whose === 'nobody' || (found?.folder && await isHarness(found.folder))) return { told: null }
+    if (found?.folder && await isHarness(found.folder)) return { told: null }
+    if (found?.again) again = { again: true }
+    if (found?.whose === 'nobody') return { told: null, ...again }
     const folder = told ?? found?.folder
     if (!folder) return { told: null, ...again }
     if (!found) return { told: { folder }, ...again }
     if (found.whose === 'unknown' || (found.whose === 'either' && !agent.hasTerminal)) {
-      count(agent, found.whose === 'unknown' ? 'with an unknown mark' : 'maybe a script\'s')
-      return { told: { folder } }
+      if (!found.again) count(agent, found.whose === 'unknown' ? 'with an unknown mark' : 'maybe a script\'s')
+      return { told: { folder }, ...again }
     }
     const { path, store } = found
     return { told: { folder, ...(path !== undefined && { path }), ...(store !== undefined && { store }) } }
