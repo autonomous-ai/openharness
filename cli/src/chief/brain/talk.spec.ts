@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
@@ -8,10 +9,11 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
-import { SessionFailed, type AskOptions, type Session } from './session.js'
+import { prompt } from './prompts.js'
+import { openSession, SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
-import { openTalk, type Talk } from './talk.js'
+import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
@@ -50,8 +52,8 @@ const trace: Trace = (step) => {
   return id
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
-const start = (): Talk => talk = openTalk({
-  book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
+const start = (model = session): Talk => talk = openTalk({
+  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -443,6 +445,48 @@ describe('what the person says', () => {
     expect(asked[0]).toMatch(/Site · Claude Code on Mac 1 · idle since .* · said: "The sign-in page is done\."/)
     expect(asked[0]).toContain('1. nothing goes out on a Friday')
     expect(asked[0]).toContain('Nothing waits for them.')
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps the exact prefix when the page and decisions change in one talk', async () => {
+    await talk.close()
+    const capture = join(dir, 'requests.json')
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url)))
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CAPTURE', capture)
+    const model = openSession({
+      name: 'talk', system: prompt('talk'), holds: TALK_HOLDS, folder: dir, log: () => {},
+      tools: { url: 'http://127.0.0.1:1/', token: 'tools' },
+      model: { baseUrl: 'https://models.example', model: 'test', keyHelper: 'test', key: async () => 'k' },
+    })
+    try {
+      start(model)
+      const page = (text: string) => notes.writePage(`## Shop\n- ${text} (${stamp(Date.now())})\n`)
+      page('The shop opens Wednesday.')
+      const old = open(site, 'Open the beta?')
+      await say('What could hold up the shop opening?')
+      await answered()
+      const first = readFileSync(capture, 'utf8')
+      expect(first).toContain('The shop opens Wednesday.')
+      expect(first).toContain(old.question)
+
+      page('The shop opens Friday.')
+      decisions.close(old.id, 'moved_on')
+      const next = open(docs, 'Publish the guide?')
+      await say('What could hold up the guide?')
+      await answered()
+      const second = readFileSync(capture, 'utf8')
+      expect(second.startsWith(first.slice(0, -2))).toBe(true)
+      const { messages } = JSON.parse(second)
+      expect(messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user'])
+      expect(messages[1].content).toBe('<say>Fine.</say>')
+      expect(messages[2].content).toContain('The shop opens Friday.')
+      expect(messages[2].content).toContain(next.question)
+      expect(messages[2].content).not.toContain('The shop opens Wednesday.')
+      const turns = [...steps.values()].filter((step) => step.kind === 'talk').flatMap((step) => step.runs ?? [])
+      expect(turns.map((run) => run.usage)).toEqual([{ missed: 10, written: 5 }, { missed: 10, written: 5 }])
+    } finally {
+      await model.close()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('goes to the model with only what has changed since the last time', async () => {

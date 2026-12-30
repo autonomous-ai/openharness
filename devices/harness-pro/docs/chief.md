@@ -713,6 +713,11 @@ All three run on a configuration folder of Chief's own, so the person's Claude C
 neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 10,000, as our server
 reads a conversation again whole at each turn; the page carries over.
 
+Talk keeps its earlier messages word for word. Changes to the page or to the choices that wait come with the next turn.
+When the model reports counts, the trace and log give each turn’s cache hits, misses and written tokens separately. Misses
+include tokens used to create a cache entry. A turn with tools counts each request once. The size held by the conversation
+comes from the latest request, with the existing estimate when the model gives no count.
+
 ## Watching it
 
 `harness chief watch` opens a page that shows Chief's brain at work, live and back seven days: every step whole, in the

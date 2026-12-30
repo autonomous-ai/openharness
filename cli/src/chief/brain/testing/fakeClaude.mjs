@@ -7,6 +7,7 @@
  * the same breath as it calls a tool. `muse X` writes X, then a thousand tokens of its thoughts, seventy a second, until it is
  * interrupted: what it had written stands in the conversation then, as with 2.1.358. `seek X` searches for X every half a second until then.
  */
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
@@ -14,6 +15,8 @@ const event = (one) => out({ type: 'stream_event', event: one })
 const result = (more) => out({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', ...more })
 let open = false
 let asked = 0
+const capture = process.env.HARNESSD_TEST_CHIEF_CAPTURE
+const history = []
 let musing, seeking
 const THOUGHT = 'They said that somebody else decides this. That is an answer to what waits, so I should think about which tool to call. '
 
@@ -43,10 +46,31 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return
   }
   asked++
+  if (capture) {
+    // The model sees its system prompt and all the messages already in this session.
+    const system = readFileSync(process.argv[process.argv.indexOf('--system-prompt-file') + 1], 'utf8')
+    history.push(message.message)
+    writeFileSync(capture, JSON.stringify({ system, messages: history }))
+    const text = '<say>Fine.</say>'
+    history.push({ role: 'assistant', content: text })
+    answer(text)
+    return
+  }
   const [word, ...rest] = message.message.content.split(' ')
   const text = rest.join(' ')
   if (word === 'say') answer(text)
   else if (word === 'count') answer(String(asked))
+  else if (word === 'counts-at-end') {
+    event({ type: 'message_start', message: {} })
+    result({ result: text, usage: { cache_read_input_tokens: 0, input_tokens: 20, output_tokens: 8 } })
+  }
+  else if (word === 'cached') {
+    const usage = { input_tokens: 40, cache_creation_input_tokens: 60, cache_read_input_tokens: 9001 }
+    event({ type: 'message_start', message: { usage: { ...usage, output_tokens: 1 } } })
+    event({ type: 'message_delta', usage: { ...usage, output_tokens: 5 } })
+    event({ type: 'message_delta', usage: { ...usage, output_tokens: 25 } })
+    result({ result: text, usage: { ...usage, output_tokens: 25 } })
+  }
   else if (word === 'holds') answer('ok', Number(text))
   else if (word === 'env') answer(process.env[text] ?? '(none)')
   else if (word === 'args') answer(JSON.stringify(process.argv.slice(2)))
