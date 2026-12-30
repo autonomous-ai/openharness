@@ -52,7 +52,7 @@ export class RealPro {
   private rx: Buffer[] = []
   private finger: Array<[down: number, x: number, y: number, at: number]> = []
   private button: 'press' | undefined
-  private voice: Array<{ from: number; to: number }> = []
+  private voice: Array<{ from: number; to: number; word: number }> = []
   private clips = new Map<number, { clip: Clip; pcm: Buffer }>()
   /** The computer sleeps: the port is there and has its power, and nobody drives it. */
   isStill = false
@@ -162,7 +162,8 @@ export class RealPro {
     const now = part === undefined ? words : words.split(' … ')[part]!
     this.note(`> they say "${now}"`)
     let at = Date.now() + 40
-    for (const _ of now.split(/\s+/)) { this.voice.push({ from: at, to: at + 260 }); at += 320 }
+    // Each word carries its number in the sound itself, and the recognizer hears just those that a recording has (fakeBackend.ts).
+    for (const word of now.split(/\s+/)) { this.voice.push({ from: at, to: at + 260, word: this.world.backend.numbered.push(word) - 1 }); at += 320 }
     await sleep(at - 60 - Date.now())
   }
 
@@ -174,8 +175,8 @@ export class RealPro {
   private sound(at: number, ms: number): string {
     const pcm = Buffer.alloc(ms / BLOCK_MS * BLOCK)
     for (let i = 0; i < pcm.length / 2; i++) {
-      const now = at + i / 16, isVoice = this.voice.some(({ from, to }) => from <= now && now < to)
-      pcm.writeInt16LE(isVoice ? (i % 40 < 20 ? -4_000 : 4_000) : i * 7 % 5 * 8 - 16, i * 2)
+      const now = at + i / 16, said = this.voice.find(({ from, to }) => from <= now && now < to), v = said ? (i % 40 < 20 ? -4_000 : 4_000) : i * 7 % 5 * 8 - 16, k = i % (BLOCK / 2)
+      pcm.writeInt16LE(k < 16 ? (v & ~1) | (said?.word ?? 0) >> k & 1 : v, i * 2)
     }
     this.voice = this.voice.filter(({ to }) => to > at)
     return pcm.toString('base64')
