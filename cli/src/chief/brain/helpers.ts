@@ -47,6 +47,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'reads', given: 'what was just heard, how it reads', where: 'ours' },
   { name: 'talk', given: 'what the person says; the page, the decisions, a line for each agent and what it looks up: masked, with no code, a message cut to a few sentences', where: 'talk' },
   { name: 'claims', given: 'an order that nothing was sent of and what Chief wants to say to it, masked, whether that sounds as if it went (one word)', where: 'talk' },
+  { name: 'aloud', given: 'what an agent wrote and how Chief would tell or ask it, masked, whether others may hear that (one word)', where: 'talk' },
   { name: 'done', given: 'what they asked an agent for and what it wrote last, masked, whether that is done (one word)', where: 'talk' },
   { name: 'needed', given: 'an order about to go to an agent and all that they said in that breath, masked, whether the agent has to know the rest of it (one word)', where: 'talk' },
   { name: 'picks', given: 'an order, which agent Chief asked it was for and what they said to that, masked, whether they pick the one they name (one word)', where: 'talk' },

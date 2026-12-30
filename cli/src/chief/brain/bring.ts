@@ -27,7 +27,14 @@ const WORKS_ON = 'Does it wait for this? When it asked, it worked on with the re
 /** How long after its answer a question that comes again is that question, and not a new one like it. */
 const ANSWERED_MS = 60 * 60_000
 
-export interface Desk { reader: Reader; decisions: Decisions; now(): number; ordinary?: (question: string) => Promise<string> }
+export interface Desk {
+  reader: Reader
+  decisions: Decisions
+  now(): number
+  ordinary?: (question: string) => Promise<string>
+  /** Whether these words of an agent tell only of its work (aloud.ts). */
+  isWork?: (words: string[]) => Promise<boolean>
+}
 /** What came of it, and the rules that led there, for whoever watches. */
 export interface Brought { decision?: Decision; code: string[] }
 /** The agent's own message that needs the person, and what the looks at it said. */
@@ -35,6 +42,8 @@ export interface Seen {
   agent: ChiefAgent
   name: string
   message: number
+  /** The agent's own words, before the choice was shortened for speech. */
+  source?: string
   answers: Answer[]
   /** Which of the three looks each answer is, from 1: one that failed is counted too. */
   numbers?: number[]
@@ -228,7 +237,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
           : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), isShown: shown !== undefined, ...(seen.brought && { brought: seen.brought }) }
         const marks = new Set(seen.answers.filter(a => a.bring).map(a => a.isPrivate))
-        const privacy = await checkNames(choice, reader.agents(), desk.ordinary, marks.has(true) && marks.has(false))
+        const privacy = await checkNames(choice, reader.agents(), desk.ordinary, marks.has(true) && marks.has(false), seen.source, desk.isWork)
         if ((reader.agent(agent.id)?.answered ?? Infinity) > read) return { code: [...code, 'Someone answered while the choice was being checked.'] }
         const opened = decisions.add({ ...choice, ...privacy })
         if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)

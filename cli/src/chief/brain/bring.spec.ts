@@ -152,6 +152,28 @@ describe('a name in a choice the looks marked public', () => {
     expect(privateRow(d, agents)).toBe(hidden)
     if (!hidden) expect(privateRow({ ...d, facts: ['The value is included.'] }, agents)).toBe(true)
   })
+  it.each(['Her draft arrived.', 'The tenant sent a sketch.', 'Cô ấy gửi mẫu rồi.'])('judges the original words separately from the choice: %s', async context => {
+    const spoken = 'Use a circle or a square?'
+    const source = `${context} ${spoken}`
+    const at = desk({ shop: source })
+    const one = { ...yes, isPrivate: false, question: spoken, spoken, options: ['Circle', 'Square'], facts: [] }
+    const isWork = async (words: string[]) => !words[0]!.includes(context)
+    const result = await bring({ ...seen(at, 'shop', [one, one]), source }, { ...at, isWork })
+    expect(result.decision).toMatchObject({ spoken, options: one.options, isPrivate: true })
+  })
+  it.each(['clear', 'failed', 'late', 'missing'])('lets an opening through only on the timely verdict: %s', async verdict => {
+    const spoken = 'Use a circle or a square?'
+    const source = 'The new icon is ready. ' + spoken
+    const at = desk({ shop: source })
+    const one = { ...yes, isPrivate: false, question: spoken, spoken, options: ['Circle', 'Square'], facts: [] }
+    const isWork = verdict === 'missing' ? undefined : async (words: string[]) => {
+      expect(words).toEqual([source, spoken])
+      if (verdict === 'failed') throw new Error('no verdict')
+      return verdict === 'clear'
+    }
+    const result = await bring({ ...seen(at, 'shop', [one, one]), source }, { ...at, isWork })
+    expect(result.decision).toMatchObject({ spoken, options: one.options, isPrivate: verdict !== 'clear' })
+  })
   it('does not ask a name question for a private look or a known agent', async () => {
     expect((await open('Print this for Mira?', 'no', true)).calls).toEqual([])
     expect((await open('Let Shop choose?', 'no')).calls).toEqual([])
