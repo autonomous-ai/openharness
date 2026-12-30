@@ -1442,6 +1442,9 @@ What to try first:
 - Do nothing. When an agent needs you, Chief says so. "Yes", "No", or what you want in your own words goes to that agent; "Later" puts
   it off; "Which one is that?" is answered. DECISIONS, a swipe away, has all that wait: a tap on a row brings that one.
 - "Tell Docs to use the short title." goes to the agent with that name. Where it is not plain who is meant, Chief asks back.
+  "Tell Docs to …" goes as what is to be done. Any other words of theirs go as they were said, and where the agent's own name is
+  in them ("Ask Docs how much space it needs."), one fixed line stands behind them: "This is for you, Docs. I said it aloud to
+  Chief." (`brain/forYou.ts`): it does not know its name, and had taken them for an order to write to Docs.
 - A tap while it listens shuts the microphone, in a loud room too. Hold the light for
   a good second: Chief is quiet on all your Pros. The next hold ends that.
 - `harness chief watch` shows what it heard, did and said, and why. Mark there what was wrong: an agent that got what you never
