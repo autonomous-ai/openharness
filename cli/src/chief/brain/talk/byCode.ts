@@ -827,9 +827,9 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (half !== undefined && asked && !turn.question && !turn.stands.offer && isAt(turn, asked) === 'said') {
       const choice = understood(asked, half, turn.put, turn.before, turn.isBack)
-      // "Yes, but only": what they want less of it is missing, and a yes to the whole would leave it out.
+      // "Yes, but only", "okay, and": what they want less of it, or more, is missing, and a yes to the whole would leave it out.
       const rest = heard.slice(heard.toLowerCase().indexOf(half.split(' ').at(-1)!) + half.split(' ').at(-1)!.length).replace(/^[\s,.;:!…–-]+/u, '')
-      if (typeof choice === 'object' && new RegExp(`^(?:and |và )?(?:${LIMIT}|if|when|khi|nếu)(?= |$)`, 'u').test(plain(rest))) return did('half of a limit: they are asked for all of it, and no yes sends anything', () => talk.finish(turn, halfHeard(rest, talk.tongue), { asks: asked.id }))
+      if (typeof choice === 'object' && new RegExp(`^(?:and|và|${LIMIT}|if|when|khi|nếu)(?= |$)`, 'u').test(plain(rest))) return did('half of a limit: they are asked for all of it, and no yes sends anything', () => talk.finish(turn, halfHeard(rest, talk.tongue), { asks: asked.id }))
       if (typeof choice === 'object') return did('they broke off behind their answer: it is said back, and nothing goes', () => talk.sayBack(turn, asked, { ...choice, sure: false }))
     }
     if (half !== undefined && turn.stands.offer && turn.before.endsWith('?')) return did('they broke off behind their answer: they are asked again, and nothing goes', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
