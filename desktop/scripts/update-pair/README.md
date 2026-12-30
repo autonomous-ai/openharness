@@ -21,9 +21,15 @@ Both are release builds, unsigned (macOS ad hoc), as a release version (`--build
 Tim's `tim-*` keys from `http://127.0.0.1:8899`. The run then:
 
 1. puts a marker among the app's settings (`desktop-app-v2/state.json` in Harness's data folder) and opens N-1;
-2. runs N-1's own `DesktopUpdater`, from N-1's checkout (`drive_old_updater.dart`, as a `flutter test` there): check,
-   download, verify, stage, and hand over to its swap with the running app's pid; then ends N-1 as its `exit(0)` would;
+2. runs N-1's own `DesktopUpdater`, from N-1's checkout (`drive_old_updater.dart`, as a `flutter test` there, as said
+   below): check, download, verify, stage, and hand over to its swap with the running app's pid; then ends N-1 as its
+   `exit(0)` would;
 3. waits (each wait polls its condition, with a deadline) for N to run from the same place, then checks.
+
+The driver runs from `desktop/update_pair/` in N-1's checkout, beside `test/`: it changes the installed app, which is in
+the runner's real home on purpose, as a person's is, and the guard every test under `test/` gets rightly refuses that
+(#6473). So no guard protects a home there. Instead the driver gets its own home, `driver-home` in the run's folder,
+and refuses to start in any other. N-1's swap still starts Tim with the real one.
 
 What it checks:
 

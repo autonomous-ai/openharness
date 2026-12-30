@@ -191,7 +191,7 @@ export class DialRangFile implements DialRang {
    *  first: a later one would keep an entry no request came back for. Not from the start: before it nothing could have
    *  been asked again. */
   known(): void {
-    if (this.agentsKnown) return
+    if (this.agentsKnown || this.stopped) return
     this.agentsKnown = true
     this.expiry = this.deps.after(BACK_MS, () => {
       this.expiry = undefined

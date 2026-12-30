@@ -237,7 +237,11 @@ function Run-Pair {
     Ok 'the Desktop and the taskbar hold a Tim.lnk, and the Desktop a Notepad.lnk'
 
     # --- the update, by N-1's own updater
-    Copy-Item -LiteralPath (Join-Path $here 'drive_old_updater.dart') -Destination (Join-Path $Old 'desktop\test\update_pair_drive_test.dart')
+    # Beside test\, not in it: the driver changes the installed app in the real home, which the tests' guard rightly
+    # refuses (#6473).
+    $driverHome = Join-Path $Out 'driver-home'
+    New-Item -ItemType Directory -Force -Path (Join-Path $Old 'desktop\update_pair'), $driverHome | Out-Null
+    Copy-Item -LiteralPath (Join-Path $here 'drive_old_updater.dart') -Destination (Join-Path $Old 'desktop\update_pair\update_pair_drive_test.dart')
     Pair state-keys $state (Join-Path $Out 'settings-before') | Out-Null
     # The environment N-1 was started with, for the launcher its swap starts (drive_old_updater.dart says why). Kept
     # out of the logs.
@@ -247,6 +251,7 @@ function Run-Pair {
     }
     [IO.File]::WriteAllText($environment, ($entries -join "`0") + "`0")
     $env:UPDATE_PAIR_ENVIRONMENT = $environment
+    $env:UPDATE_PAIR_OUT = $Out
     $env:UPDATE_PAIR_METADATA = $MetadataUrl
     $env:UPDATE_PAIR_RUNNING = $oldVersion
     $env:UPDATE_PAIR_EXPECTED = $newVersion
@@ -257,9 +262,19 @@ function Run-Pair {
     # Its output goes to files, not through a pipe: the launcher the swap starts outlives the test, and a pipe it
     # inherited would hold this step until it ends (docs/windows-rules.md, "Starting processes").
     $driveLog = Join-Path $logs 'drive.log'
-    $drive = Start-Process -FilePath (Get-Command flutter).Source -ArgumentList 'test --no-pub test\update_pair_drive_test.dart' `
-      -WorkingDirectory (Join-Path $Old 'desktop') -NoNewWindow -PassThru `
-      -RedirectStandardOutput $driveLog -RedirectStandardError (Join-Path $logs 'drive.err.log')
+    # A home of the driver's own, which it refuses to start without: no guard protects the real one there. This
+    # script's own comes back at once.
+    $ownHome, $ownProfile = $env:HOME, $env:USERPROFILE
+    try {
+      $env:HOME = $driverHome
+      $env:USERPROFILE = $driverHome
+      $drive = Start-Process -FilePath (Get-Command flutter).Source -ArgumentList 'test --no-pub update_pair\update_pair_drive_test.dart' `
+        -WorkingDirectory (Join-Path $Old 'desktop') -NoNewWindow -PassThru `
+        -RedirectStandardOutput $driveLog -RedirectStandardError (Join-Path $logs 'drive.err.log')
+    } finally {
+      $env:HOME = $ownHome
+      $env:USERPROFILE = $ownProfile
+    }
     $null = $drive.Handle
     if (-not $drive.WaitForExit(600000)) { Fail 'the driver did not finish within 10 minutes' }
     if ($drive.ExitCode -ne 0) {
