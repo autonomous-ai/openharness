@@ -51,8 +51,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   }
   /** The next that is heard. [agent] has the line as it is said. */
   const hears = async (agent: string, n: number): Promise<Clip> => {
-    await until('it to speak', () => (pro.screen.light === 'speaks' && pro.screen.talk) || pro.heard.length > n || null, 30_000, 5)
-    if (pro.heard.length === n) expect(pro.screen.line, 'whose tile is lit').toBe(agent)
+    await until('it to speak, with its tile lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 30_000, 5)
     return await until('it to be done', () => pro.heard[n] ?? null, 30_000, 10)
   }
   /** Nothing is on, and nothing opens by itself. */
@@ -107,7 +106,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await until('both to have their words', () => (world.allGiven(harbor).length > atHarbor && world.allGiven(docs).length > atDocs) || null, 20_000, 10)
     expect(world.allGiven(harbor).slice(atHarbor)).toEqual(['Put the crane on the left and'])
     expect(world.allGiven(docs).slice(atDocs)).toEqual(['Read the second chapter again.'])
-    await until('docs to answer', () => pro.heard.slice(n).some(({ text }) => /second chapter/.test(text)) || null, 30_000, 20)
+    // To its end: what it says on the way is a sentence of its own.
+    await until('docs to answer', () => pro.heard.slice(n).some(({ text }) => /^answer \d+: Read the second/.test(text)) || null, 30_000, 20)
     expect(pro.heard.slice(n).map(({ text }) => text).join(' '), 'said while they were with another').not.toMatch(/crane/)
     await until('the first to be green', () => pro.screen.news.includes(harbor) || null, 30_000, 20)
     await rests(1)

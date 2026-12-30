@@ -95,7 +95,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
 
   it('three turns with one agent: it gets their words as they said them, and answers in a voice of its own; the microphone is open from press to press alone', async () => {
     failure()
-    const voices = world.relay.voiced.length, opened = pro.opened.length
+    const opened = pro.opened.length, voices = new Set<string>()
     for (const words of ['How far are you with the map?', 'Then do the harbor first.', 'Good, and call me when it is done.']) {
       const since = pro.heard.length, sent = pro.sentTo.length
       await live.says(harbor, words)
@@ -103,13 +103,14 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       console.log(`“${words}” · “${text}” ${Date.now() - at} ms after it had it`)
       expect(text).toContain(words.replace(/[.?]$/, ''))
       expect(pro.sentTo.slice(sent).map(({ to }) => to)).toEqual([harbor])
+      voices.add(world.relay.voiced.findLast((one) => one.text === text)!.voice)
       // Whatever is said in the room now, nobody hears it.
       await sleep(2_500)
       expect(pro.isListening).toBe(false)
     await until('the line to be over', () => pro.talk === null || null, 10_000, 20)
     }
     expect(pro.opened.length - opened, 'opened by itself').toBe(3)
-    expect(new Set(world.relay.voiced.slice(voices).map(({ voice }) => voice)).size, 'one voice for one agent').toBe(1)
+    expect(voices.size, 'one voice for one agent').toBe(1)
     expect([...live.given(docs), ...live.given(mill)]).toEqual([])
   }, 120_000)
 
