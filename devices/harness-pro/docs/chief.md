@@ -831,10 +831,20 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes | |
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
-neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 10,000, as our server
-reads a conversation again whole at each turn; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
-slow to its first word: past 10,000 it is replaced as the talk is over, or at the next turn out of a talk. A failure or a
+neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 30,000; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
+slow to its first word: past 30,000 it is replaced as the talk is over, or at the next turn out of a talk. A failure or a
 conversation too long for the model replaces it at once.
+
+Talk's size was measured on 2026-12-30, in six talks of 119 turns, one in English and one in Vietnamese at each size:
+
+| It holds | First word, half and nine of ten within | Tokens a request, cached and not | Replaced |
+|---|---|---|---|
+| 10,000 | 0.63 and 1.7 s, 0.80 and 1.8 s | 7,130 and 1,080, 5,403 and 2,464 | 11 times, 4 times |
+| 20,000 | 0.83 and 2.0 s, 0.83 and 3.2 s | 6,366 and 4,144, 5,928 and 4,242 | 3 times, once |
+| 30,000 | 0.72 and 1.0 s, 0.68 and 1.1 s | 13,720 and 824, 9,541 and 3,883 | twice, never |
+
+By what the conversation held, the first word came as fast at 25,000 to 30,000 tokens as at 5,000 to 10,000: 0.72 and 0.71 s. A new
+conversation has 4,500 to 6,300 tokens to read that nobody has cached.
 
 Talk keeps its earlier messages word for word. Changes to the page or to the choices that wait come with the next turn.
 When the model reports counts, the trace and log give each turn’s cache hits, misses and written tokens separately. Misses
