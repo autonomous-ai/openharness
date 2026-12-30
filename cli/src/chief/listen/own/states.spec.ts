@@ -319,6 +319,23 @@ describe('the words before a state', () => {
     expect(news).toEqual([])
   })
 
+  it('and all there are, make it whole: that is told, and not before the daemon was reached', async () => {
+    for (const name of ['shed', 'door']) computer.agent(name)
+    let go = (): void => {}, isMet = false
+    own.until = new Promise((done) => { go = done })
+    computer.isOn = false
+    await start()
+    void states!.met().then(() => { isMet = true })
+    await pass(500)
+    computer.isOn = true
+    await pass(1_000)
+    expect([isMet, news]).toEqual([false, []])
+    go()
+    await pass()
+    expect([isMet, states!.rows().length]).toEqual([true, 2])
+    await states!.met()
+  })
+
   it('hold it up for 5 s at most', async () => {
     const agent = computer.agent('shed')
     await start()

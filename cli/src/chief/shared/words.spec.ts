@@ -915,6 +915,11 @@ describe('what is forgotten', () => {
     laptop.say('agent-a', 'never told')
     await laptop.words.forgot('laptop', 'agent-a')
     laptop.restart()
+    // Listen's file has it still, and tells of it at each start.
+    const known = readFileSync(join(laptop.folder, 'words.json'), 'utf8')
+    await pass(1_000)
+    await laptop.words.forgot('laptop', 'agent-a')
+    expect(readFileSync(join(laptop.folder, 'words.json'), 'utf8')).toBe(known)
     // Its file is still there: Listen has not come to it.
     laptop.say('agent-b', 'b2')
     await pass(DAY)

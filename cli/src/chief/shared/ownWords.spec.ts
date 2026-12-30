@@ -6,7 +6,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept } from '../listen/kept.js'
 import { openOwn, type Conversation, type Own } from '../listen/own/own.js'
+import { openStates, STATES_PACE, type States } from '../listen/own/states.js'
+import { FakeComputer } from '../listen/testing/fakeHarness.js'
 import type { ChiefMessage } from '../types.js'
+import { keepStates, openStatesFile, type StatesFile } from './statesFile.js'
 import { Words } from './words.js'
 
 /** What went to the disk for good, and which words were written, in their order. */
@@ -26,20 +29,29 @@ class Computer {
   forgotten: string | undefined
   own: Own
   words: Words
+  /** Its daemon, how its agents stand by that, and the file of it as each process has it. */
+  readonly daemon: FakeComputer
+  states: States
+  private keeping: { close(): void }
+  private file: StatesFile
   private talks: Conversation[] = []
   private changed = (): void => {}
   constructor(readonly id: string) {
     this.folder = join(root, id)
     mkdirSync(this.folder)
+    this.daemon = new FakeComputer(id)
     this.words = this.openWords()
+    this.file = this.openFile()
     this.own = this.openOwn()
+    this.states = this.openStates()
+    this.keeping = keepStates(this.states, { folder: this.folder, log: (line) => { logged.push(line) } })
     net.push(this)
   }
 
   private openWords(): Words {
     const log = (line: string): void => { logged.push(line) }
     return new Words({
-      folder: () => this.folder, self: () => this.id, computers: () => net.filter((other) => other !== this).map(({ id }) => ({ id, isOn: true })), states: () => [], changed: () => {}, turned: () => {}, log,
+      folder: () => this.folder, self: () => this.id, computers: () => net.filter((other) => other !== this).map(({ id }) => ({ id, isOn: true })), states: () => this.file.rows(), changed: (machine) => { if (machine !== this.id) this.told.push(...this.words.states(machine).map(({ id, state }) => ({ id, state, at: Date.now() }))) }, turned: () => {}, log,
       ask: async (to, payload) => {
         const said = (JSON.parse(JSON.stringify(payload)) as { chief: { words: Page } }).chief.words, answer = await net.find(({ id }) => id === to)!.words.heard(this.id, said)
         given.push(said, (answer.chief as { words: Page } | undefined)?.words ?? {})
@@ -48,10 +60,18 @@ class Computer {
       forgotten: () => this.forgotten,
     })
   }
+  readonly told: Array<{ id: string; state: string; at: number }> = []
+  private openFile(): StatesFile { return openStatesFile({ folder: this.folder, changed: () => this.words.wrote('states'), purged: (agent) => this.words.forgot(this.id, agent) }) }
+  private openStates(): States {
+    return openStates({
+      open: (asked) => this.daemon.open(asked), own: this.own, roster: () => ({ knows: () => true, isGuest: (agent) => this.daemon.guests.has(agent), close: () => {} }),
+      starterOf: () => undefined, ownFolder: this.folder, log: (line) => { logged.push(line) }, now: Date.now, pace: { ...STATES_PACE, gone: 100 },
+    })
+  }
   private openOwn(): Own {
     const own = openOwn({
       folder: this.folder, data: join(root, 'data'), machine: this.id, log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => this.forgotten,
-      source: { list: async () => this.talks, follow: (changed) => { this.changed = changed; return () => {} } }, stores: () => ({ follow() {}, leave() {}, async close() {} }),
+      source: { list: async () => this.talks, follow: (changed) => { this.changed = changed; return () => {} } }, stores: () => ({ follow() {}, leave() {}, async caughtUp() {}, async close() {} }),
     })
     own.follow(({ messages }) => { if (messages.length) this.words.wrote('words') })
     return own
@@ -61,10 +81,13 @@ class Computer {
     await this.close()
     meanwhile()
     this.words = this.openWords()
+    this.file = this.openFile()
     this.own = this.openOwn()
+    this.states = this.openStates()
+    this.keeping = keepStates(this.states, { folder: this.folder, log: (line) => { logged.push(line) } })
     this.words.listed()
   }
-  async close(): Promise<void> { this.words.stop(); await this.own.close() }
+  async close(): Promise<void> { this.keeping.close(); this.states.close(); this.file.close(); this.words.stop(); await this.own.close() }
 
   /** What [agent] says goes to its conversation's file. */
   say(agent: string, ...texts: string[]): void {
@@ -195,5 +218,52 @@ describe('what was forgotten', () => {
     laptop.say('agent-b', 'b2')
     await until(() => expect(desk.texts('laptop')).toEqual({ 'agent-b': ['b1', 'b2'] }))
     expect(desk.has('laptop')['agent-b']!.at(-1)!.n).toBeGreaterThan(n)
+  }, 60_000)
+})
+
+describe('how one computer\'s agents stand', () => {
+  it('is at the other within 2 s of the event, after the words before it, and never a guest\'s nor a command', async () => {
+    const [desk, laptop] = await pair(), agent = laptop.daemon.agent('shed', { activity: { state: 'working' } }), guest = laptop.daemon.agent('door')
+    laptop.daemon.guests.add(guest.id)
+    await laptop.restart()
+    const at = (): string | undefined => desk.words.states('laptop').find(({ id }) => id === agent.id)?.state
+    await until(() => expect(at()).toBe('working'))
+    laptop.daemon.questions.set(agent.id, { requestId: 'p1', questions: [{ key: 'go', q: 'rm -rf ./made-up', options: ['Yes', 'No'] }], permission: { dialog: 'bash', command: 'rm -rf ./made-up' } })
+    const asked = Date.now()
+    laptop.daemon.push(agent, 'commander_question', { requestId: 'p1' })
+    await until(() => expect(at()).toBe('asking'))
+    expect(Date.now() - asked).toBeLessThan(2_000)
+    expect(desk.words.states('laptop')[0]!.question).toMatchObject({ isLeave: true })
+    laptop.say(agent.id, 'All is painted.')
+    laptop.daemon.questions.delete(agent.id)
+    agent.row.activity = { state: 'idle' }
+    const ended = Date.now()
+    laptop.daemon.push(agent, 'commander_question_close', { requestId: 'p1' })
+    laptop.daemon.push(agent, 'turn_ended', { state: 'idle' })
+    await until(() => expect(at()).toBe('idle'))
+    expect(Date.now() - ended).toBeLessThan(2_000)
+    await until(() => expect(desk.texts('laptop')[agent.id]!.at(-1)).toBe('All is painted.'))
+    expect(JSON.stringify([desk.told, logged])).not.toContain(guest.id)
+    for (const one of net) for (const name of readdirSync(one.folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile())) {
+      const text = readFileSync(join(name.parentPath, name.name), 'utf8')
+      expect(text).not.toContain('rm -rf')
+      expect(text).not.toContain(guest.id)
+    }
+  }, 60_000)
+
+  it('is gone there once the agent is deleted, with its words, also where that is told of again', async () => {
+    const [desk, laptop] = await pair(), agent = laptop.daemon.agent('shed'), other = laptop.daemon.agent('door')
+    laptop.say(agent.id, 'a1')
+    laptop.say(other.id, 'b1')
+    await laptop.restart()
+    await until(() => expect(desk.words.states('laptop')).toHaveLength(2))
+    await until(() => expect(Object.keys(desk.texts('laptop'))).toHaveLength(2))
+    laptop.daemon.agents.delete(agent.id)
+    laptop.daemon.push(agent, 'agent_deleted')
+    await until(() => expect(desk.texts('laptop')).toEqual({ [other.id]: ['b1'] }))
+    await until(() => expect(desk.words.states('laptop').map(({ id }) => id)).toEqual([other.id]))
+    await laptop.restart()
+    laptop.say(other.id, 'b2')
+    await until(() => expect(desk.texts('laptop')).toEqual({ [other.id]: ['b1', 'b2'] }))
   }, 60_000)
 })

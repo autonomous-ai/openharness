@@ -1,0 +1,158 @@
+// How this computer's agents stand, from Listen to the devices' process (statesFile.ts), by the file between them.
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { States, StatesNews } from '../listen/own/states.js'
+import { keepStates, openStatesFile, type StatesFile } from './statesFile.js'
+import type { AgentRow } from './words.js'
+
+const row = (id: string, state: AgentRow['state'] = 'working'): AgentRow => ({ id, name: 'shed', engine: 'Claude Code', folder: 'garden', state, at: '2026-12-30T09:00:00.000Z' })
+let folder: string, logged: string[], rows: AgentRow[], tell: (news: StatesNews) => void, met: () => void, open: Array<{ close(): void }>
+let changes: number, purged: string[], canTake: boolean
+
+beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-states-file-')); logged = []; rows = []; open = []; changes = 0; purged = []; canTake = true })
+afterEach(() => {
+  for (const one of open) one.close()
+  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  expect(logged.filter((line) => /shed|garden|agent-|listen-states|[\\/]/.test(line))).toEqual([])
+})
+
+function listen(): { close(): void } {
+  const followers = new Set<(news: StatesNews) => void>(), wait = new Promise<void>((done) => { met = done })
+  const states: Pick<States, 'rows' | 'follow' | 'met'> = { rows: () => rows, follow: (told) => { followers.add(told); return () => { followers.delete(told) } }, met: () => wait }
+  tell = (news) => { for (const told of followers) told(news) }
+  const kept = keepStates(states, { folder, log: (line) => { logged.push(line) } })
+  open.push(kept)
+  return kept
+}
+function devices(gone?: number): StatesFile {
+  const file = openStatesFile({ folder, changed: () => { changes++ }, purged: async (agent) => { if (!canTake) throw new Error('CHANGED'); purged.push(agent) }, ...(gone === undefined ? {} : { gone }) })
+  open.push(file)
+  return file
+}
+const path = (): string => join(folder, 'states.json')
+const saved = (): { rows: AgentRow[]; purged: string[] } => JSON.parse(readFileSync(path(), 'utf8'))
+const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 15_000, interval: 10 })
+const stand = (one: AgentRow): void => { rows = [...rows.filter(({ id }) => id !== one.id), one]; tell({ row: one }) }
+const pass = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms) })
+
+it('is told as it changes, a burst at once', async () => {
+  listen()
+  const file = devices()
+  met()
+  await until(() => expect(saved().rows).toEqual([]))
+  const { ino } = statSync(path())
+  for (const id of ['agent-a', 'agent-b']) stand(row(id))
+  expect(statSync(path()).ino).toBe(ino)
+  await until(() => expect(file.rows()).toEqual(rows))
+  stand(row('agent-a', 'idle'))
+  await until(() => expect(file.rows().at(-1)?.state).toBe('idle'))
+  expect(changes).toBeLessThanOrEqual(2)
+  // Nothing is written of what is as it was.
+  const { mtimeMs, ino: last } = statSync(path())
+  tell({ row: rows[0] })
+  await pass(200)
+  expect([statSync(path()).mtimeMs, statSync(path()).ino]).toEqual([mtimeMs, last])
+})
+
+it('stays as it was after a restart until all there are have been looked at', async () => {
+  const first = listen()
+  met()
+  await until(() => expect(saved().rows).toEqual([]))
+  for (const id of ['agent-a', 'agent-b']) stand(row(id))
+  // It ends before the burst is over.
+  first.close()
+  expect(saved().rows).toHaveLength(2)
+  rows = []
+  listen()
+  const file = devices()
+  expect(file.rows()).toHaveLength(2)
+  stand(row('agent-a', 'asking'))
+  await pass(150)
+  expect(saved().rows.map(({ state }) => state)).toEqual(['working', 'working'])
+  met()
+  await until(() => expect(file.rows()).toEqual([row('agent-a', 'asking')]))
+})
+
+it('is none a minute after the file is broken or gone, and those there are once it is whole', async () => {
+  listen()
+  met()
+  stand(row('agent-a'))
+  await until(() => expect(saved().rows).toHaveLength(1))
+  const file = devices(300), whole = saved()
+  // Another in its place, as every write of it is.
+  const put = (text: string): void => { writeFileSync(`${path()}.tmp`, text); renameSync(`${path()}.tmp`, path()) }
+  // Whole again in time.
+  put('{')
+  await pass(100)
+  put(JSON.stringify(whole))
+  await pass(500)
+  expect([file.rows().length, changes]).toEqual([1, 1])
+  put('{"rows": [')
+  await pass(150)
+  expect(file.rows()).toHaveLength(1)
+  await until(() => expect(file.rows()).toEqual([]))
+  expect(changes).toBe(2)
+  stand(row('agent-a', 'idle'))
+  await until(() => expect(file.rows()).toEqual([row('agent-a', 'idle')]))
+}, 30_000)
+
+it('has nothing in it that is no row', () => {
+  writeFileSync(path(), JSON.stringify({ rows: [null, 7, { name: 'shed' }, row('agent-a')], purged: [null, 'agent-b'] }))
+  expect(devices().rows()).toEqual([row('agent-a')])
+  expect(purged).toEqual(['agent-b'])
+  writeFileSync(path(), JSON.stringify({ rows: 7 }))
+  expect(devices().rows()).toEqual([])
+})
+
+it('tells of an agent that was deleted at once, until it is taken, and at each start', async () => {
+  const first = listen()
+  met()
+  stand(row('agent-a'))
+  await until(() => expect(saved().rows).toHaveLength(1))
+  canTake = false
+  devices()
+  rows = []
+  tell({ purged: 'agent-a' })
+  expect(saved()).toEqual({ rows: [], purged: ['agent-a'] })
+  await until(() => expect(changes).toBe(2))
+  canTake = true
+  stand(row('agent-b'))
+  await until(() => expect(purged).toEqual(['agent-a']))
+  stand(row('agent-b', 'idle'))
+  await until(() => expect(saved().rows[0]?.state).toBe('idle'))
+  await pass(150)
+  expect(purged).toEqual(['agent-a'])
+  first.close()
+  listen()
+  met()
+  rows = []
+  await until(() => expect(saved()).toEqual({ rows: [], purged: ['agent-a'] }))
+  for (let i = 0; i < 250; i++) tell({ purged: `agent-${i}` })
+  expect(saved().purged).toHaveLength(200)
+  expect(saved().purged.at(-1)).toBe('agent-249')
+  const last = devices()
+  await until(() => expect(purged.at(-1)).toBe('agent-249'))
+  await pass(150)
+  const before = changes
+  tell({ purged: 'agent-250' })
+  await until(() => expect(purged.at(-1)).toBe('agent-250'))
+  expect([last.rows(), changes]).toEqual([[], before])
+})
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is written once it can be, and said once', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    listen()
+    met()
+    await vi.advanceTimersByTimeAsync(0)
+    chmodSync(folder, 0o500)
+    stand(row('agent-a'))
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(logged).toHaveLength(1)
+    chmodSync(folder, 0o700)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(saved().rows).toHaveLength(1)
+  } finally { chmodSync(folder, 0o700); vi.useRealTimers() }
+})
