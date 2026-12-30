@@ -24,10 +24,14 @@ export async function effectOf({ d, chosen }: Going, access: LookAccess, signal:
     system: prompt('lasting'), access, of: 'never', against: 'undo', timeoutMs: ms, signal: until,
     text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}It offered: ${d.options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"` : `The agent is told to do this: "${chosen}"`,
   })
+  const since = Date.now(), first = ask(timeoutMs)
   let later: NodeJS.Timeout | undefined
   // A model of theirs is paid for by them, call by call: that one is asked once.
-  const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS) }).then(() => ask(timeoutMs - AGAIN_MS))]
-  try { return await Promise.any([ask(timeoutMs), ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
+  const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS); first.catch(() => done()) }).then(() => {
+    until.throwIfAborted()
+    return ask(timeoutMs - (Date.now() - since))
+  })]
+  try { return await Promise.any([first, ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
 }
 export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
   if (!going.d && isUndone(going.chosen)) return false

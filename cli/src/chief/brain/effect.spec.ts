@@ -110,6 +110,17 @@ describe('how the model is asked', () => {
     while (!closed) await new Promise<void>((done) => { wake = done })
     expect([open.length, closed]).toEqual([2, 1])
   })
+  it('one that fails is asked for again at once', async () => {
+    const odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never, 600_000), since = Date.now()
+    await askedFor(1); open[0]!.writeHead(500).end()
+    await askedFor(2); expect(Date.now() - since).toBeLessThan(600)
+    answers(open[1]!, 'undo'); expect(await odds).toBeLessThan(0)
+  })
+  it('and they speak on: nobody is asked any more', async () => {
+    const stop = new AbortController(), since = Date.now(), odds = effectOf({ chosen: 'Sort the guests by table' }, access(), stop.signal)
+    await askedFor(1); stop.abort()
+    expect([await odds, Date.now() - since < 600, open.length]).toEqual([undefined, true, 1])
+  })
   it('one that comes soon is asked for once', async () => {
     const odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never)
     await askedFor(1); answers(open[0]!, 'never')
