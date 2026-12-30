@@ -2,6 +2,7 @@
  * What the person said, as far as a program can tell: the language, whether it chose, ordered, asked or was only a sound.
  * What is plain here needs no model, and what a model makes of the rest is held to it (deliver.ts, talk.ts).
  */
+import { doneBehind } from './behind.js'
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
 import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
@@ -536,7 +537,7 @@ const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 't�
  */
 export function ordersIt(words: string, names: string[]): boolean {
   if (doubts(words)) return false
-  const isTold = isOrder(words) || parted(words).some(isOrder), said = meant(words)
+  const isTold = isOrder(words) || parted(words).some(isOrder) || isOrder(orderBehind(words)), said = meant(words)
   const does = (): boolean => (names.length ? isSaidTo(words, names) : (BEGINS.has(said[0]) && !JOINS.has(said[0])) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `))
   if (!isTold && (isQuestion(words) || !does())) return false
   return tellsWhat(words, names)
@@ -914,11 +915,16 @@ const asksThroughout = (text: string, isAsked: boolean): boolean => text.split(/
 })
 /** And where a transcriber sets no mark at all: "how many pages are there yes print it", "mấy trang vậy ừ in đi". "What did you tell Docs" is no order. */
 const RUNS_ON = /^\S+(?: \S+)+? (?:(?:yes|yeah|yep|ừ|được rồi|thôi|vậy thì) \S|(?:no|okay|ok) (?:wait|don t|do it|do that|go|keep|leave|print|send|đừng|làm|để)|then (?:tell|print|do|send|make|start|stop|open|go)(?= |$)|(?<!(?:you|i|we|they|he|she|to|did|who|could|can|would|should) )(?:tell|remind) \S|(?<!(?:ai|em|anh|chị|đã|chưa|có|nên|cần|phải|vừa|mới|được|nó) )(?:bảo|nhắn|kêu|nhờ|nhắc|đừng|khoan) \S|(?!(?:ai|nào|giờ|mình|anh|em|nó|phải|cần|sẽ|đang|sắp|chưa|đã|về|ra|rồi|nghe) )\S+ (?:đi|luôn)$|(?:để sau|để mai|chốt|duyệt)$)/u
+const MARKED = /[.,;:!?…]\s*\S/u
+/** What they want done behind a question, where nothing stands between the two: "print it" of "how many pages are there print it". */
+const behindIt = (text: string): string | undefined => (MARKED.test(text) ? undefined : doneBehind(plain(text), wantsTold))
+/** The same, where it may go to an agent. "Anh không gửi cho shop" is no question with an order behind it: "không" is the verb's no there. */
+const orderBehind = (text: string): string => { const its = behindIt(text); return its === undefined || /(?:^| )(?:không|hông|chưa) $/u.test(plain(text).slice(0, -its.length)) ? '' : its }
 /** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
  *  wait until Monday?" may be their answer. */
 export function wantsAnswer(text: string, isAsked = false): boolean {
   const said = plain(text)
-  if (ONCE.test(said) || (isAsked && proposes(said)) || (!/[.,;:!?…]\s*\S/u.test(text) && RUNS_ON.test(said))) return false
+  if (ONCE.test(said) || (isAsked && proposes(said)) || (!MARKED.test(text) && RUNS_ON.test(said)) || behindIt(text) !== undefined) return false
   return wantsTold(text) && ((isAsked && askedBehindYes(text) !== undefined) || asksThroughout(text, isAsked))
 }
 

@@ -965,6 +965,25 @@ describe('it begins to speak with its first sentence', () => {
     }
   })
 
+  // "It has two pages.", and nothing of what stood behind the question (chief-brain.md, 2026-12-30). With a mark between the two it was never lost.
+  it.each(['How many pages are there? Print it.', 'how many pages are there print it', 'is it tested print it'])('and for what stands behind a question: the choice is put to them again, and goes with their yes: "%s"', async (words) => {
+    const menu = open(site, 'Print the menu tonight?', { options: ['Yes, print it', 'No, wait with it'], spoken: 'The menu is done. Print it tonight?', yes: 0, no: 1 })
+    await tap()
+    mind = async () => { if (!talk.turn()?.isPlain) await decide(menu.id, 'print it', 'Yes, print it'); return 'It has two pages.' }
+    hear(words)
+    await answered()
+    expect([devices.sends, devices.clips.at(-1)!.text]).toEqual([[], expect.stringMatching(/Print it tonight\?$/)])
+    await devices.says()
+    expect((await say('yes')).text).toMatch(WENT)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and an order to an agent there goes to it', async () => {
+    mind = async () => { if (!talk.turn()?.isPlain && !devices.sends.length) await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Stop.', words: 'tell docs to stop' }); return 'Two of three.' }
+    hear('how many pages are done tell docs to stop')
+    await answered()
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringMatching(/stop/i)])
+  })
+
   it('looks further only where nothing it was given tells that, and says so at once', async () => {
     const plain: unknown[] = [], answers = ['Nobody has said yet. Shall I ask Docs?', 'The label is blue since Monday.']
     let goOn = (): void => {}

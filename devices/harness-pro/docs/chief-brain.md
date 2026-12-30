@@ -36,9 +36,6 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 4. Say a bare "Yes." after each. What Chief asked back last is what that yes is to.
 
 ## Open, the worst first
-1. **An order behind a question, with no mark between them, can be lost.** "How many pages are there print it" and "is it tested open it" are answered, and nothing
-   is done: about one in six of such sentences, English and Vietnamese. With any mark between them none is lost. `wantsAnswer` and `RUNS_ON` in `heard.ts`: a plain
-   question is asked of the model with no tool. I would give it the tools wherever a verb of doing stands behind the question.
 2. **Mended: a tap on a row said all of it.** It says the question alone now (`tappedSaid` in `sound.ts`, eight words at most as `stiff` holds every
    question), with the topic before it where it names nothing, and what stood before it on "tell me more" (`talk/byCode.ts`). An idea stays whole.
 3. **Mended in part: a yes and a time.** Where the question names a time and their yes names another, it is said back first (`strays` in

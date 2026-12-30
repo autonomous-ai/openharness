@@ -9,6 +9,7 @@ import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, isForChief, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED, named, namesOf, SURE, whichOf } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
+import { DOES_EN } from './words.js'
 
 export type Order = {
   /** Their own words, turned to speak to it: "Stop until tomorrow." */
@@ -164,9 +165,6 @@ const CUT_OFF = ends('say|tell|to|the|a|an|and|but|of|with|for|from|at|if|as|my|
 const NICETIES = new RegExp(`(?:(?:^|[, ]+)${either('please|thanks|thank you|(?:cảm|cám) ơn(?: (?:em|nhiều))?|okay|ok|chief|then|will you|would you|can you|could you|nhé|nha|nghe|ạ|em|em ơi|(?:giùm|giúp|dùm|hộ)(?: (?:anh|chị|tôi|mình))?|cho (?:anh|chị|tôi|mình) với')})+[.!]*$`, 'iu')
 
 const NO_VERB = set('the a an my our his her their its it i we he she they what when where who how why which that this these those yes no yeah about of from in on at for with everything something anything nothing more all one two three')
-const VERBS = set('stop wait hold pause start restart resume continue go keep carry finish complete end close open run rerun build rebuild test check recheck verify fix repair change update upgrade use try make write rewrite read send resend ship merge push pull commit deploy publish post release launch roll revert undo redo delete remove drop clean clear add '
-  + 'create move copy rename replace set reset turn switch put take leave look find search show give get bring call answer reply respond wrap slow speed hurry rest sleep quit cancel skip ignore remember save download upload install print order buy pay review refactor split join link cut shorten translate draft design draw play record watch follow focus work '
-  + 'prepare plan schedule postpone delay double increase decrease lower raise limit block allow disable enable explain describe summarize list count measure compare pick choose stay avoid')
 const SAME_WHEN_DONE = set('open run set put cut read split cost shut')
 const FORBIDS = starts('don\'t|do not|never|no more|not (?:now|yet|today)')
 /** What may be let: "let Site look bad" is no order. */
@@ -199,11 +197,11 @@ function turned(rest: string, way: Way): string | undefined {
   if (to) return NO_VERB.has(wordsOf(to)[0]?.text ?? 'the') ? undefined : way === 'not' ? `don't ${to}` : inside(to)
   const first = wordsOf(rest)[0]?.text ?? ''
   // "Have Docs run yet" asks, and "have Docs open on the big screen" tells: the same words as an order's.
-  if (way === 'do') return VERBS.has(first) && !SAME_WHEN_DONE.has(first) ? rest : undefined
+  if (way === 'do') return DOES_EN.has(first) && !SAME_WHEN_DONE.has(first) ? rest : undefined
   if (way === 'let' && !/^know /iu.test(rest)) return LET.test(rest) ? rest : undefined
   if (way !== 'tell' && way !== 'let') return undefined
   const clause = rest.replace(/^(?:know )?(?:that )?/iu, '')
-  if (way === 'tell' && clause === rest && (VERBS.has(first) || FORBIDS.test(rest))) return rest
+  if (way === 'tell' && clause === rest && (DOES_EN.has(first) || FORBIDS.test(rest))) return rest
   return !starts('about|of|off|what|how|why|who|where|which|when|yes|no|yeah|nope|ok|okay|something|everything|anything|nothing$|more|with|for|at|in|on|by|from|to|plus|and|not|than|like|as').test(clause) && wordsOf(clause).length > 2 && TELLS.test(clause) ? toYou(clause) : undefined
 }
 
@@ -235,7 +233,7 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   const bare = own.replace(/[.!?…\s]+$/, '').replace(NICETIES, '').trim(), message = turned(bare, way)
   if (message && DROPS.test(message) && whom.ids.length === 1) return { asks: whom.ids[0], message: ended(message), ...(besides && { besides }) }
   if (!message || TAKEN_BACK.test(bare) || OF_THE_TALK.test(bare) || POINTS.test(message) || CUT_OFF.test(/^(?:là|rằng|biết) /iu.test(whom.rest) ? message.replace(/ rồi$/iu, '') : message) || (ASKS_VI.test(message) && !/^(?:đừng|không|khỏi|chưa) .* gì$/iu.test(message)) || wordsOf(message).length > LONGEST) return undefined
-  if ((way !== 'tell' || VERBS.has(wordsOf(message)[0].text)) && RUNS_ON.test(message)) return undefined
+  if ((way !== 'tell' || DOES_EN.has(wordsOf(message)[0].text)) && RUNS_ON.test(message)) return undefined
   // "Bảo Site Docs dừng": both, or that of the one to the other.
   if (way === 'bảo' && !/^(?:là|rằng|biết) /iu.test(whom.rest) && namesAt(message, agents)) return undefined
   if (CONDITION.test(message.replace(SEEN, ' ')) || (WAITS_FOR.test(message) && !message.match(SEEN))) return undefined

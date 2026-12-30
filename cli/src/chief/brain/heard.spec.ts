@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -460,6 +460,23 @@ describe('what wants an answer, and nothing done', () => {
     'Print it. When is it done?', 'Not yet. How is the shop?', 'Is Docs done? If so, print it.', 'Is it cheap? Buy two.', 'Is it tested, if so print it?', 'What is that? Skip it.', 'Mấy trang vậy? Ừ, in đi.', 'Xong chưa? Bảo Docs dừng lại.', 'Bao nhiêu tiền? Thôi, để sau.',
   ]
   it.each(BEHIND)('nor where something else stands beside the question: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([false, false]) })
+  // A transcriber sets no mark at all: about one in six of these was answered, and what stood behind the question was lost (chief-brain.md, 2026-12-30).
+  it.each([
+    'how many pages are there print it', 'is it tested open it', 'what does it cost buy two', 'what did docs say delete the old ones', 'how long does it take do it', 'has anybody looked at it go ahead', 'is that the last one move it to friday',
+    'how is docs stop docs', 'is it done and print it', 'is it ready then open it', 'how is it going let docs do it', 'is it raining take it down', 'what did shop write reply to them', 'is it tested wait for monday', 'why are they late ask docs to hurry',
+    'mấy trang vậy in nó', 'xong chưa mở lên', 'docs sao rồi gửi cho shop', 'có gấp không làm cái đó', 'test chưa xoá cái cũ', 'sao đỏ vậy đổi sang thứ hai',
+  ])('nor with no mark between the two: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([false, false]) })
+  // "Không" before a verb is its no as often as the end of a question: an order nobody gave would go.
+  it.each([
+    'anh sẽ không gửi cho shop', 'anh không gửi cho shop', 'anh chưa gửi cho shop', 'vậy sẽ không gửi cho shop', 'mình không nhờ shop', 'có gấp không gửi cho shop', 'did shop tell docs to stop', 'who told shop to stop', 'did you ask shop to stop', 'can you see who asked shop to stop',
+    'what do the people who buy there get out of the shop', 'how do i ask shop to stop', 'why did docs ask shop to stop',
+  ])('and no order for an agent is heard in "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(false) })
+  it.each(['is docs done tell shop to stop', 'is docs done ask shop to stop', 'how is it going let shop do it', 'docs sao rồi bảo shop dừng', 'mấy trang vậy gửi cho shop'])('and there is one in "%s"', (words) => { expect(ordersIt(words, ['shop'])).toBe(true) })
+  it.each([
+    'who can print it', 'did docs print it', 'did the new shop open the page', 'how do I open it', 'what does it cost to print it', 'why did docs delete the old ones', 'what happens when they merge it', 'is it safe to open it',
+    'is the print ready', 'is the open page the new one', 'how is the build', 'what is the plan for today', 'which agents run the tests', 'did docs already open the page', 'who will docs send it to', 'is that the change they want', 'how many people use it',
+    'ai mở nó', 'docs có mở nó không', 'khi nào mở nó', 'mở nó chưa', 'ai xoá cái cũ vậy', 'docs đã gửi cho shop chưa',
+  ])('but a verb that is the question\'s own leaves it one: "%s"', (words) => { expect([wantsAnswer(words), wantsAnswer(words, true)]).toEqual([true, true]) })
   it.each([
     'Hey Chief. How is the lamp doing?', 'Hello. What is going on?', 'So, how is the shop?', 'Thanks. And how is the shop?', 'How is the shop? And the docs?', 'Who is stuck? Is it Docs?', 'What did Docs say? Is it done?', 'Sorry, what did Docs say?',
     'Chief, is it tested?', 'If I plug it in now, how long does it take?', 'By the way, how is the shop?', 'How is docs, by the way?', 'Good morning, Chief. What did I miss?', 'Tell me about the shop. Is it open?', 'Can you tell me more? Why is it red?',
