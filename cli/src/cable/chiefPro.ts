@@ -484,8 +484,8 @@ export class ChiefPro {
   /** The Pro's own ear heard a voice in the recording under way. It says so with its end; one from before 0.1.6414 only tells
    *  a pause after a voice. */
   hasVoice = false
-  /** They shut the microphone for good, by a tap or their silence (`last`): told that nothing was said to it, the Pro ends the talk. So
-   *  that waits until it is known. */
+  /** Only an answer opens the microphone again, as they sent what they said with a tap, or their time was over (`last`): told that nothing was said to it,
+   *  the Pro ends the talk. So that waits until it is known. */
   private isShut = false
   /** The note that is answered though the light does not think about it: its words came once the microphone was open again, or its answer comes after
    *  that to what was said before it. */
@@ -1057,7 +1057,7 @@ export class ChiefPro {
       case 'last':
         this.isShut = true
         this.isByItself = by !== 'tap'
-        // They want it to stop, and hear at most what answers them.
+        // With that they have sent what they were saying.
         if (by === 'tap') this.desk.tell({ touch: 'shut' })
         return
       case 'pause':

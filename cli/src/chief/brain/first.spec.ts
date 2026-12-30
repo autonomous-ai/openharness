@@ -494,26 +494,30 @@ it.each(['em làm được gì?', 'Chief là ai vậy?', 'em giúp được gì?
   await say('Site sao rồi')
   expect(await say(words)).toBe('Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.')
 })
-const HOW = 'Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.'
-const OFF = 'Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.'
+const HOW = 'Tap the light and just talk. I answer when you stop, or tap again and it goes at once. Swipe for what waits on you, or for your agents.'
+const OFF = 'Tap the light, and I stop. Hold it, and I stay quiet until you hold it again.'
+const SEND = 'Just stop talking, and I answer. Or tap the light, and it goes at once.'
 const HEARS = 'Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.'
 const LIGHT = "I can't change my light. It's bright while one of us talks, and dim while I rest."
 it.each([
   ['Can you hear me?', 'Loud and clear.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ nhé.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
+  // "i'm also confuse about the tap" (the owner, 2026-12-30).
+  ['What does a tap do?', HOW], ['what happens when I tap the light?', HOW], ['how do I stop you?', OFF], ['How do I interrupt you?', OFF], ['làm sao cho em dừng?', 'Chạm vào đèn là Chief dừng. Giữ đèn là im hẳn, giữ lần nữa thì nói lại.'],
+  ['How do I send?', SEND], ['how do I send what I said?', SEND], ['Do I have to tap again?', SEND], ['do I need to tap the light to send it?', SEND], ['How do you know I am done?', SEND], ['when do you answer?', SEND], ['nói xong có cần chạm nữa không?', 'Cứ ngừng nói là Chief trả lời. Hoặc chạm vào đèn để gửi ngay.'], ['làm sao gửi?', 'Cứ ngừng nói là Chief trả lời. Hoặc chạm vào đèn để gửi ngay.'],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
   ['Make your light blue, please.', LIGHT], ['can you change your color?', LIGHT], ['Turn your light off', LIGHT], ['could you make your light a bit brighter', LIGHT], ['đổi màu đèn của em đi', 'Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.'],
   ['Are you always listening?', HEARS], ['do you listen to me all the time?', HEARS], ['are you recording me?', HEARS], ['do you hear everything?', HEARS], ['when do you listen?', HEARS],
-  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.'], ['làm sao tắt em?', 'Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.'], ['em có nghe suốt không?', 'Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.'],
+  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Ngừng là Chief trả lời, hoặc chạm lần nữa để gửi ngay. Vuốt sang để xem việc đang chờ, hoặc các agent.'], ['làm sao tắt em?', 'Chạm vào đèn là Chief dừng. Giữ đèn là im hẳn, giữ lần nữa thì nói lại.'], ['em có nghe suốt không?', 'Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.'],
 ])('"%s"', async (words, text) => {
   talk.line({ touch: 'talk' })
   await say(/[ăâđêôơưàảãáạèẻẽéẹìỉĩíịòỏõóọùủũúụỳỷỹýỵắặấầậềếệốồộớờợứừự]/u.test(words) ? 'Site sao rồi' : 'how is Site')
   expect(await say(words)).toBe(text)
 })
-it.each(['make the light blue', 'tell Site to make its light blue', 'make your answers shorter', 'how do I turn the shop off?', 'can you turn the lamp off?', 'how does the shop work?', 'are you listening to Docs?', 'is Site recording it?', 'how do I use the new menu?'])('and "%s" asks of something else', async (words) => {
+it.each(['make the light blue', 'tell Site to make its light blue', 'make your answers shorter', 'how do I turn the shop off?', 'can you turn the lamp off?', 'how does the shop work?', 'are you listening to Docs?', 'is Site recording it?', 'how do I use the new menu?', 'How do I send it?', 'how do I send the letter?', 'when does Site answer?', 'how do I stop Site?', 'làm sao gửi thư?'])('and "%s" asks of something else', async (words) => {
   talk.line({ touch: 'talk' })
   const text = await say(words)
-  for (const own of [HOW, OFF, HEARS, LIGHT]) expect(text).not.toBe(own)
+  for (const own of [HOW, OFF, SEND, HEARS, LIGHT]) expect(text).not.toBe(own)
 })
 it.each(['what can Site do?', 'who are you talking about?', 'what are you talking about?', 'how does the shop work?', 'what do you think?', 'can you help Docs?'])('and "%s" asks something else', async (words) => {
   talk.line({ touch: 'talk' })

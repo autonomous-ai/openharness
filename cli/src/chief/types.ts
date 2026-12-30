@@ -194,8 +194,8 @@ export type ChiefLine =
    *  at the Pro is louder than the room, most of the time. */
   | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
-   *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
-   *  a pause had ended that a moment before. */
+   *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
+   *  had ended it a moment before. */
   | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
