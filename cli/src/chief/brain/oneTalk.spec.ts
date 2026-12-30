@@ -84,6 +84,16 @@ it.each(['Yes.', 'yeah', 'sure', 'okay', 'go ahead', 'what is it?', 'not now', '
   expect(asks).toBe(0)
 })
 
+// Chief began, and a colleague asks them something at that moment (chiefReaches.e2e.ts, 2026-12-30).
+it.each([['Are you coming for lunch?', 'Yes, I am coming.'], ['Đi ăn trưa không?', 'Ừ, đi liền.']])('"%s" after "Got a minute?", and "%s" to that: neither is to Chief where the model says so', async (theirs, words) => {
+  await talk.close()
+  whom = async () => -3.5
+  await start()
+  waits('Beta'); talk.changed(); await pass(21_000)
+  expect(last()).toMatch(/minute|time/i)
+  expect([await say(theirs), await say(words)]).toEqual(['', ''])
+})
+
 describe('an agent takes two or three seconds to take their word', () => {
   let took = (_: boolean): void => {}
   const HEARD = /^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/

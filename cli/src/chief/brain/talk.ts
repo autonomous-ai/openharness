@@ -403,10 +403,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // But what makes it sure may be that nobody else was heard, or that they have just tapped: from much farther away it is somebody else's
     // first, as who tapped stands at the Pro.
     const isAcross = voice <= FAR
-    if (turn.isSure && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
-    const wasPassed = passed && talk.now() - passed.at < AGAIN_MS && isSame(turn.heard, passed.heard)
+    // Nor is it sure where somebody else has asked something since, and theirs begins with a yes or a no to it: "Yes, I am coming." has nothing of
+    // what Chief had asked. A bare one is asked back.
+    const isToThem = askedAfter !== undefined && askedAfter === talk.before && yesOrNoIn(turn.heard) !== undefined && !isYesOrNo(turn.heard)
+      && ![turn.before, turn.asked?.question, ...turn.asked?.options ?? []].some((words) => words && shares(turn.heard, words))
+    if (turn.isSure && !isToThem && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
+    const wasPassed = !isToThem && passed && talk.now() - passed.at < AGAIN_MS && isSame(turn.heard, passed.heard)
     passed = undefined
-    // They say again what had got silence, and nobody else is there: it was theirs the first time too. Another Chief says its question again as well.
+    // They say again what had got silence, and nobody else is there: it was theirs the first time too. Another Chief says its question again as well,
+    // and what answers a question has its words in it: "Yes, I am coming."
     if (wasPassed && room.lean() > 0 && !isAcross) {
       room.forget()
       if (turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
@@ -417,8 +422,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (odds === undefined || turn.signal.aborted) return true
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time. The first are mostly theirs, but for "Are you
-    // coming for lunch?", to a colleague, as Chief has just asked for a minute.
-    const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!isAcross && !turn.isOfRoom && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop) ? 2 : 0) + (wasPassed ? 3 : 0)
+    // coming for lunch?", to a colleague, as Chief has just asked for a minute; and what answers that colleague reads as an answer too.
+    const isFirst = !isAcross && !turn.isOfRoom && (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop)
+    const seen = (isToThem ? 0 : (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (isFirst ? 2 : 0)) + (wasPassed ? 3 : 0)
     // Where nobody else is, a near voice says who speaks and not to whom: "are we going for lunch?" to a colleague is as loud.
     const lean = room.lean(), near = lean > 0 ? Math.min(0, voice) : voice, sure = odds + seen + near + lean
     room.heard(odds + voice)
