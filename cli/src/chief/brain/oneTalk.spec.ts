@@ -747,6 +747,33 @@ describe('Chief begins', () => {
     expect(asked).toEqual([])
   })
 
+  it('asks for the words again when the recognizer gave too many, and never takes a yes to that as an answer', async () => {
+    const d = waits('Phone prices')
+    await pass(20_100)
+    expect(await say('Yes, go ahead.')).toBe(d.spoken)
+    talk.line({ heard: { id: 'dropped', text: '', tooMany: true } })
+    await pass(50)
+    expect(last()).toBe('Say it once more?')
+    expect(devices.clips.at(-1)?.answers).toBe('dropped')
+    await say('Okay.')
+    expect(devices.sends).toEqual([])
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+  })
+
+  it('keeps quiet on a dropped recording where somebody else was heard lately, and on an ordinary silence', async () => {
+    waits('Phone prices')
+    await pass(20_100)
+    const before = devices.clips.length
+    talk.line({ heard: { id: 'silence', text: '' } })
+    await pass(50)
+    mind = () => '<say></say>'
+    await say('Over there. By the plants. That is')
+    talk.line({ heard: { id: 'room', text: '', tooMany: true } })
+    await pass(50)
+    expect(devices.clips).toHaveLength(before)
+    expect(devices.sends).toEqual([])
+  })
+
   it('and what is for the room is no answer to it: the office talks, and a button speaks on that desk', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
