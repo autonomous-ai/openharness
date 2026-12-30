@@ -1341,12 +1341,17 @@ export function openByCode(talk: Talking): ByCode {
     const named = mentioned(talk.reader.agents(), heard)
     // The list is long to listen to: it is read only when they ask for it, and then all of it, of the one that they name. "What are the
     // choices for Shop?" had got those of the one before them, and "Here only, or wider?" for three.
-    if (asksOptions(heard) || asksOptions(turn.whole ?? heard)) {
-      const waits = talk.decisions.open().filter((d) => !isIdea(d)), topic = wantsTopic(talk.waits().filter(({ id }) => waits.some((d) => d.id === id)), heard) ?? nearTo(waits, heard, 2)[0]?.id, theirs = waits.filter((d) => named.some(({ agent }) => agent.id === d.agent))
-      const of = theirs.length ? (theirs.length === 1 ? theirs[0] : theirs.find((d) => d.id === asked?.id || d.id === topic)) : waits.find((d) => d.id === topic) ?? asked
+    // "Tell Docs to read me both pages." is an order, whatever words it has.
+    if ([heard, turn.whole ?? heard].some((one) => asksOptions(one) && !order(one, talk.reader.agents())?.agents)) {
+      const waits = talk.decisions.open().filter((d) => !isIdea(d)), topic = wantsTopic(talk.waits().filter(({ id }) => waits.some((d) => d.id === id)), heard) ?? nearTo(waits, heard, 2)[0]?.id, isOf = (d: Decision) => named.find(({ agent }) => agent.id === d.agent || d.also?.some((other) => other.agent === agent.id))?.agent.id, theirs = waits.filter(isOf)
+      const of = theirs.length ? (theirs.length === 1 ? theirs[0] : theirs.find((d) => d.id === asked?.id || d.id === topic)) : waits.find((d) => d.id === topic) ?? (named.some(({ score }) => score >= NAMED) ? undefined : asked)
       const all = of && of.options.length > 1 && !isUntold(of) && tongueOf(of.options.map(bareOption).join()) === talk.tongue ? optionsSaid(of.options, talk.tongue) : ''
-      const text = all && of && of.id !== asked?.id ? thatOneSaid(talk.nameOf(of.agent), all, talk.tongue) : all
-      if (of && text && text.length <= MOST_LETTERS) return did('they ask what they can choose from', () => talk.finish(turn, text, { asks: of.id }))
+      const text = all && of && of.id !== asked?.id ? thatOneSaid(talk.nameOf(isOf(of) ?? of.agent), all, talk.tongue) : all
+      if (of && text && text.length <= MOST_LETTERS) {
+        // What they choose next is of those that they heard.
+        talk.table = { id: of.id, at: talk.now() }
+        return did('they ask what they can choose from', () => talk.finish(turn, text, { asks: of.id }))
+      }
     }
     // "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
     const could = couldDo(heard, talk.reader.agents())

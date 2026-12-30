@@ -27,6 +27,10 @@ import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
+/** They speak themselves of who knows a thing. */
+const OF_TELLING = /\b(?:knows?|tell|told|hears?|heard|aware|informed|let|pass)\b|(?:^|[^\p{L}])(?:biết|báo|nói|nghe|nhắn|kể|dặn)(?=$|[^\p{L}])/iu
+/** A question of Chief's that would have something passed on: "Shall I let Docs know that the demo moved?" */
+const OFFERS = /\b(?:tell|let|pass|mention|inform|update|send|share|remind|warn)\b|(?:^|[^\p{L}])(?:nhắn|báo|nói|chuyển|kể|dặn)(?=$|[^\p{L}])/iu
 /** A confirmation refers to the sentence immediately before it. Keep the two
  * together after claims about delivery have been taken out. */
 const CONFIRMS = /^(?:is (?:that|this) (?:right|correct|what you mean)|did i get that right|đúng không|phải không|đúng vậy không)$/u
@@ -159,7 +163,9 @@ export function openByModel(talk: Talking): ByModel {
     const isOwnWish = acting || maybe || isOrder(heard) || wishesForWork(heard) || passesOn(heard)
     /** What they told Chief goes to an agent only where they were asked at once: a question about that, to an agent, is none that Chief asks later. */
     const offersAgain = (said: string): boolean => {
-      const to = said.endsWith('?') ? mentioned(talk.reader.agents(), said).map(({ agent }) => agent.id) : [], its = new Set(content(said))
+      // "Shall I ask Site how the demo pages are?" passes nothing on, and "Does Site know that?" is of theirs.
+      const theirs = OF_TELLING.test(heard.normalize('NFC')) ? mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id) : []
+      const to = said.endsWith('?') && OFFERS.test(said) ? mentioned(talk.reader.agents(), said).map(({ agent }) => agent.id).filter((id) => !theirs.includes(id)) : [], its = new Set(content(said))
       return to.length > 0 && talk.past.some((one) => {
         const offer = one.stands?.offer
         if (offer?.fact !== undefined) return to.includes(offer.agent) && content(offer.words).some((word) => its.has(word))

@@ -142,6 +142,17 @@ describe('a fact told to Chief alone', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each([
+    ['Can you find out how the demo pages are?', 'Shall I ask Site how the demo pages are?'],
+    ['What about the demo?', 'Do you mean the demo that Site makes, or the one in Docs?'], ['Does Site know about Friday?', 'Not yet. Tell Site about Friday?'], ['Yes, do tell Site after all.', 'Tell Site the demo has moved to Friday?'],
+  ])('but what is no offer to pass it on, or what they ask about themselves, is still asked: "%s"', async (words, asks) => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await ask('No')
+    mind = () => asks
+    expect((await ask(words)) ?? '').toContain('?')
+  })
+
   it('says both days in Vietnamese and tells the agent in their words', async () => {
     reader.write(site, 'agent', 'Tôi đang lên lịch demo vào thứ tư.')
     const words = 'Buổi demo chuyển sang thứ sáu.'

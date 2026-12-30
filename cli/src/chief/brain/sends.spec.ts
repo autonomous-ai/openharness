@@ -1099,6 +1099,33 @@ describe('all that there is to choose from is said when it is asked for', () => 
     for (const way of ['trong nước', 'châu Âu', 'khắp nơi']) expect(said.toLowerCase()).toContain(way.toLowerCase())
     expect(devices.sends).toEqual([])
   })
+  // An order for an agent went nowhere, and nobody said so: its "read me both" got the choices of the question before them.
+  it.each([['Tell Shop to read me both pages.', /read me both pages/i], ['Tell Shop to show both prices.', /show both prices/i], ['Tell Shop to give the two pages a title.', /give the two pages a title/i], ['Bảo Shop đọc cả hai trang.', /đọc cả hai trang/i]])('an order that has such words goes to its agent: "%s"', async (words, text) => {
+    subject(); await tap(); claims = 'Which one first?'
+    await say(words)
+    expect(devices.sends.map((one) => [one.agentId, text.test(one.text)])).toEqual([[reader.agents().find((one) => one.name === 'Shop')!.id, true]])
+  })
+  it('an order and that question in one breath: both are heard', async () => {
+    subject(); await tap(); claims = 'Which one first?'
+    await say('Tell Shop to wait, and what are the choices?')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([reader.agents().find((one) => one.name === 'Shop')!.id])
+  })
+  it.each(['Show both.', 'Give me both.'])('what may be the answer "both" gets no list: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)
+  })
+  it('of a question that two ask, it is known by either name, and what they choose then is that one\'s', async () => {
+    const two = where(); decisions.join(two.id, { agent: reader.agents().find((one) => one.name === 'Site')!.id, message: 1 }, 'Shop and Site ask where gift cards may be sold.')
+    const mail = subject(); talk.line({ touch: 'next', decision: mail.id }); await devices.says()
+    expect((await say('What are the choices for Site?')).toLowerCase()).toContain('everywhere')
+    await say('Everywhere.')
+    expect(devices.sends.filter((one) => one.agentId === reader.agents().find((mail) => mail.name === 'Mail')!.id)).toEqual([])
+    expect(devices.sends.length).toBeGreaterThan(0)
+  })
+  it('of an agent that asks nothing, no other one\'s choices are read', async () => {
+    subject(); await tap(); claims = 'Site asks nothing now.'
+    expect(await say('What are the choices for Site?')).not.toMatch(/Winter glaze is here",? or/)
+  })
   it.each(['Both.', 'Do both.', 'Use both subject lines.', 'All three.'])('and an answer is none of that: "%s"', async (words) => {
     subject(); await tap(); claims = 'Which one first?'
     expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)

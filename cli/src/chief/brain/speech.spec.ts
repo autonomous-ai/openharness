@@ -34,6 +34,14 @@ describe('what an agent took is said by code alone', () => {
     expect(withoutClaims(fact)).toMatchObject({ text: fact, claimed: false })
   })
 
+  // "Never mind." after an order for "Site map" took the one for Site back as well.
+  it.each(['en', 'vi'] as const)('a name in a longer name is not that one (%s)', (tongue) => {
+    for (const [who, other] of [['Site map', 'Site'], ['Website', 'site'], ['My Docs', 'Docs'], ['Docs 2', 'Docs']] as const) {
+      for (const said of [waitsSaid([who], tongue), waitsSaid([who, 'Mail'], tongue), waitsSaid(['Mail', who], tongue), waitsSaid([who], tongue, true), waitsSaid([who], tongue, false, 'Sent to Mail!')]) {
+        expect([said, saysWaits(said, who), saysWaits(said, other), waitsYet(said, [other], tongue)]).toEqual([said, true, false, ''])
+      }
+    }
+  })
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
     expect(outcomeSaid([site], 'en')).toBe('Sent to Site!')

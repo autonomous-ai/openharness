@@ -237,13 +237,15 @@ export function waitsSaid(who: string[], tongue: Tongue, isBrought = false, befo
 /** What stands last in what was said is of a message that may have arrived: the next word of it is "it". */
 const CANNOT_TELL = /(?:I can't tell if [^.]* got your message|Không rõ [^.]* đã nhận lời nhắn chưa)\.$/u
 const WAITS = /(?:[^\s.!?][^.!?]* (?:has a question open|each have a question open|đang có câu hỏi mở)\. )?(?:I'll pass (?:your message|it) |Sẽ chuyển (?:lời )?cho |Khi câu hỏi đóng lại sẽ |Câu nào đóng lại thì chuyển ).*?\.(?= |$) ?/u
+/** [who] is one of those that [said] tells of, and not a part of a longer name: "Site" is not "Site map". */
+const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
 /** [said] tells that an order for the agent [who] waits. */
-export const saysWaits = (said: string, who: string): boolean => WAITS.exec(said)?.[0].includes(who) === true
+export const saysWaits = (said: string, who: string): boolean => tellsOf(WAITS.exec(said)?.[0] ?? '', who)
 /** What was [said], as it is by now: of these [waits] alone that they wait. [before]: what they hear ahead of it this time. */
 export function waitsYet(said: string, waits: string[], tongue: Tongue, before = ''): string {
   return said.replace(WAITS, (one: string, at: number) => {
     // "Docs, Site and 3 others" names not all of them.
-    const who = [...new Set(waits)].filter((name) => /\d (?:others|agent khác)/u.test(one) || one.includes(name))
+    const who = [...new Set(waits)].filter((name) => /\d (?:others|agent khác)/u.test(one) || tellsOf(one, name))
     return who.length ? `${waitsSaid(who, tongue, who.length === 1 && /once this question|khi câu hỏi này/u.test(one), before || (/ (?:question open|câu hỏi mở)\./u.test(one) ? '' : said.slice(0, at).trim()))} ` : ''
   }).trim()
 }

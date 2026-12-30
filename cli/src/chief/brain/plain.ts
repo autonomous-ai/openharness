@@ -375,13 +375,14 @@ export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = 
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
   const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || isNo(one) || drops(one) || letsItBe(one)
   // "It's for the docs" says what the order is for.
-  if (said === '' || isNone(said) || each.some(isNone) || each.some((one) => beginsOne(agents, one)) || FOR_THING.test(plain(heard))) return false
+  if (said === '' || isNone(said) || each.some(isNone) || each.some((one) => beginsOne(agents, one, among)) || FOR_THING.test(plain(heard))) return false
   return (whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || each.every((one) => isName(agents, one))
 }
-/** One word that a longer name begins with: "Ignore." may be of the agent "Ignore list", and is what to do as well. "The ignore one" is that agent. */
-const beginsOne = (agents: ChiefAgent[], said: string): boolean => {
+/** One word that a longer name begins with: "Ignore." may be of the agent "Ignore list", and is what to do as well. "The ignore one" is that agent, and so is
+ *  "Shop." to "Shop redesign or Docs?". */
+const beginsOne = (agents: ChiefAgent[], said: string, among: string[]): boolean => {
   const [word, ...more] = new Set(said.split(' '))
-  return more.length === 0 && agents.some(({ name }) => plain(name).startsWith(`${word} `)) && !agents.some(({ name }) => plain(name) === word)
+  return more.length === 0 && agents.some(({ name }) => plain(name).startsWith(`${word} `)) && !agents.some(({ id, name }) => among.includes(id) && plain(name).startsWith(`${word} `)) && !agents.some(({ name }) => plain(name) === word)
 }
 /** Whether [heard], to Chief's [question] about an order, leaves open whom that is for. [among]: `whomAsked`. A name is no answer to that where the
  *  question named nobody and did not ask who: "Where should it go?" "To the shop." sent the order to Shop. */
@@ -391,7 +392,7 @@ const LET_ME = /\blet me (?:see|think)\s*[,.;:…–-]/giu
 const FOR_THING = /(?:^| )for the (?!.*(?:^| )(?:one|agent)(?= |$))/u
 /** These by themselves are no name, though an agent is called "Cancel button", or "Skip": "the skip one" is. */
 const TURNS_DOWN = new RegExp(`^(?:${[
-  'cancel later never nevermind skip sorry stop wait nothing none neither nobody nope nah no not undo leave drop pause hold quit abort forget delete remove clear reset close exit end kill enough back done over off out away',
+  'cancel later never nevermind skip sorry stop wait nothing none neither nobody nope nah no not undo leave drop pause hold quit abort forget delete remove clear reset close exit end kill enough back done over off out away ignore dismiss discard revert archive reject refuse decline deny disregard scrap block hide exclude omit withdraw retract halt cease void trash dump cut erase wipe silent',
   'yes sure maybe perhaps right wrong true false good great fine nice bad same different other else another again more less next new old now today tonight tomorrow soon here there that this what why how when',
   'hello hi hey bye help mute quiet silence louder continue go start keep save change check look listen think repeat thôi bỏ không khoan dừng huỷ hủy đúng sai được tốt lại nữa khác',
 ].join(' ').split(' ').join('|')}|not now|go on|go back|để sau)$`, 'u')

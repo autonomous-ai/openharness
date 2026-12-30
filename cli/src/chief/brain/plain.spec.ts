@@ -328,6 +328,10 @@ describe('which agent an order is for, asked back about', () => {
     ['Get the docs updated.', 'Which one should do that?', "Site can't.", []], ['Make the docs shorter.', 'Which one should do that?', "Site can't.", []], ['Have the shop closed.', 'Who should do it?', "Docs can't.", []],
     ['Have Site and Docs wait until ten.', 'Should Site and Docs wait until ten?', "Docs can't.", ['Site', 'Docs']], ['Tell Site and Docs to publish it.', 'Should I ask Site and Docs to publish it?', 'Docs is busy.', ['Site', 'Docs']],
   ])('"%s" "%s" "%s" is one', (order, asks, words, among) => { expect(whomAsked(agents, order, asks, words)).toEqual(among) })
+  it.each([['Shop.', true], ['Shop and Docs.', true], ['The shop one.', true], ['Phone.', false], ['Undo.', false], ['Archive.', false], ['Reject.', false]])('with "Shop redesign", "Undo history" and "Archive photos" named to them, "%s" says it plainly: %s', (words, isPlain) => {
+    const its = [agent('Docs'), agent('Shop redesign'), agent('Undo history'), agent('Archive photos'), agent('Reject list'), agent('Phone app')]
+    expect(saysWhom(its, words, its.slice(0, 5).map(({ id }) => id))).toBe(isPlain)
+  })
   it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
     expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)
   })
