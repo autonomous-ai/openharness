@@ -213,6 +213,11 @@ function fill(screen: HTMLElement, page: Page, hands: (mind: Mind, sync: () => v
     sync = drawn.sync
     return drawn.section
   })
+  // One form around the tasks: a radio group is the form's, so two screens in one page (the gallery's) keep apart.
+  // Nothing submits it.
+  const form = element('form', 'tasks')
+  form.addEventListener('submit', (event) => event.preventDefault())
+  form.append(...tasks)
   const footer = element('div', 'content')
   const disclosure = element('details', 'disclosure')
   disclosure.append(
@@ -229,7 +234,7 @@ function fill(screen: HTMLElement, page: Page, hands: (mind: Mind, sync: () => v
     element('p', 'meta', 'Your API key syncs across your computers and goes to the model address you enter.'),
     disclosure,
   )
-  screen.replaceChildren(content, ...tasks, footer)
+  screen.replaceChildren(content, form, footer)
 }
 
 /** Draws `page` as it stands, its buttons doing nothing: the gallery's. */

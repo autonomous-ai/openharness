@@ -211,6 +211,11 @@ body {
   overflow-y: auto;
 }
 
+/* The form only groups each task's radios: it adds no box of its own. */
+.tasks {
+  display: contents;
+}
+
 .task {
   display: flex;
   flex-direction: column;
