@@ -2469,3 +2469,20 @@ describe('they want none of two', () => {
     expect(devices.sends).toEqual([])
   })
 })
+
+// "May I ask": it was heard as "let me ask somebody", and nobody answered their question (2026-12-30).
+describe('"cho anh hỏi" with a question before them', () => {
+  it.each(['Cho anh hỏi, Docs sao rồi?', 'Cho anh hỏi chút, hôm nay có mấy đơn?', 'Em ơi, cho anh hỏi, máy in của anh sao rồi?', 'Cho anh xem Docs làm tới đâu rồi.', 'May I ask, how is Docs?'])('"%s" is answered, and the question stays', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    mind = () => '<say>[calm] Docs xong rồi, sáng nay.</say>'
+    await say(words)
+    expect(asked.length).toBeGreaterThan(0)
+    expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
+  })
+  it('and "cho anh hỏi vợ đã" still wants time for it', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say('Cho anh hỏi vợ đã.')
+    expect([asked, devices.sends, decisions.get(d!.id)!.how]).toEqual([[], [], 'later'])
+  })
+})
+

@@ -61,3 +61,10 @@ it('and "Chief" in what was taken off calls it', () => {
   expect(callsChief('the chief said so', 'um, the chief said so')).toBe(false)
   expect(callsChief('tell Docs to wait')).toBe(false)
 })
+
+// "Cho anh hỏi, Docs sao rồi?" got "Cứ từ từ nghĩ nhé, không vội.": "let me ask", which wants time (2026-12-30).
+it('that a question comes is no part of it', () => {
+  for (const [said, left] of [['Cho anh hỏi, Docs sao rồi?', 'Docs sao rồi?'], ['Cho anh hỏi Docs sao rồi', 'Docs sao rồi'], ['Em ơi, cho anh hỏi chút, hôm nay có mấy đơn?', 'hôm nay có mấy đơn?'], ['Cho hỏi, Docs xong chưa?', 'Docs xong chưa?'], ['Anh hỏi chút, bao nhiêu tiền?', 'bao nhiêu tiền?'], ['Cho mình hỏi là ai làm cái này?', 'ai làm cái này?'], ['May I ask, how is Docs?', 'how is Docs?'], ['Can I ask you something, is it tested?', 'is it tested?'], ['Let me ask you, how is Docs?', 'how is Docs?'], ['Quick question: how is Docs?', 'how is Docs?'], ['I have a question, who made this?', 'who made this?']]) expect(withoutLead(said!), said).toBe(left)
+  for (const said of ['Cho anh hỏi vợ đã.', 'Để anh hỏi lại đã.', 'Để anh hỏi Docs sao rồi.', 'Cho anh hỏi.', 'Cho anh hỏi cái này chút.', 'Anh hỏi Docs xong chưa?', 'Let me ask my wife first, is that okay?', 'Can I ask Docs to stop?', 'May I ask Tom?', 'The question is, how much?']) expect(withoutLead(said), said).toBe(said)
+})
+
