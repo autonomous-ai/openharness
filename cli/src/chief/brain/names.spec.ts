@@ -130,6 +130,16 @@ describe('an agent is found', () => {
     for (const text of ['how good is my cover?', 'is my cover ready?', 'is our film done?']) expect(names(text), text).toEqual([])
     for (const [text, name] of [['is the cover ready?', 'Book cover prices'], ['tell the cover one to wait', 'Book cover prices'], ['tell guide to wait', 'Guide'], ['tell dogs to wait', 'Docs'], ['how are the harbor lights?', 'Harbor lights film']] as const) expect(names(text), text).toEqual([name])
   })
+  // "Is the goat fed?" was asked of one called Kite, and "how good is my life" of one called Miller: 186 pairs of an everyday word and a short name (chief-check's
+  // sweep, 2026-12-30). By its sound alone a word is a name only where somebody is told or asked something, or does what only somebody does.
+  it('nor by a word that only sounds like it, where nobody is told, asked or doing anything', () => {
+    const NAMES = ['Quartz', 'Kite', 'Site', 'Timer', 'Paint', 'Butter', 'Miller', 'Kettle', 'Garden', 'Beacon', 'Ticket', 'Coral'], WORDS = ('goat card court cart cat coat side city state study time team point pond body bed boat battery bath life mail mile meal cattle car guy cup garage talk '
+      + 'curl order code day dog thing door letter quạt nhà cà bác bàn tường tính mưa mẹ cơm').split(' ')
+    const FRAMES = ['Is the W ready?', 'How is the W?', 'What about the W?', 'Did the W work?', 'How good is my W?', 'Is W ready?', 'Is my W done?', 'What is with W?', 'I like the W.', 'Còn W thì sao?', 'W sao rồi?', 'W xong chưa?']
+    const some = NAMES.map((name) => agent(name)), taken = WORDS.flatMap((word) => FRAMES.flatMap((frame) => mentioned(some, frame.replace('W', word)).filter(({ score, agent: { name } }) => score >= NAMED && !name.toLowerCase().startsWith(word)).map(({ agent: { name } }) => `${frame.replace('W', word)} ${name}`)))
+    expect(taken).toEqual([])
+    for (const [text, name] of [['tell goat to wait', 'Kite'], ['ask side for the numbers', 'Site'], ['what is time doing now', 'Timer'], ['did side get my message', 'Site'], ['how is kites', 'Kite'], ['tell cattle to stop', 'Kettle']] as const) expect(mentioned(some, text).find(({ score }) => score >= NAMED)?.agent.name, text).toBe(name)
+  })
   it('by the longer name when one is in the other', () => {
     const two = [agent('Site'), agent('Site planner')]
     expect(mentioned(two, 'how is the site planner').map((one) => one.agent.name)).toEqual(['Site planner'])

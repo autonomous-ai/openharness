@@ -22,7 +22,7 @@ import { ideaOpening } from './initiative.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
@@ -105,6 +105,8 @@ const WENT_ON = 'they went on, so this is not answered any more'
 const ORDERED_MS = 24 * 60 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
+/** "Yes, but", and nothing comes: so long after that their yes is said back. */
+const HALF_MS = 4_000
 /** Of two recordings the first ended so much before the other at least. What was known of one at its pause, and all of it a moment later, have nearly the same end. */
 const EARLIER_MS = 200
 /** An answer that was cut off so soon by words said before what it answers is given once more, with those. */
@@ -559,7 +561,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     ;[talk.before, talk.table] = [before, table]
     return turn
   }
+  /** They broke off behind their answer, and the rest may still come. */
+  let halfSaid: NodeJS.Timeout | undefined
   const cut = (): void => {
+    clearTimeout(halfSaid)
     talk.drop()
     talk.current?.early?.drop()
     talk.current?.abort.abort()
@@ -736,6 +741,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), ...(unsure && { unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
+          // Their yes is not lost where nothing more comes.
+          const { id, ms, loud } = line.heard
+          const comesBack = (): void => {
+            if (talk.closed || talk.current || talk.short?.text !== whole) return
+            // They are speaking: it is the rest, or nothing is made out of it.
+            if (talk.speaking) return void (halfSaid = setTimeout(comesBack, HALF_MS))
+            talk.short = undefined
+            go(run(turnOf(id, whole, { ms, unsure, loud, whole: all === whole ? undefined : all })))
+          }
+          if (talk.short && talk.onTable() && breaksOff(whole) !== undefined) halfSaid = setTimeout(comesBack, HALF_MS)
           return go(talk.listenOn(true, line.heard.id))
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {

@@ -87,6 +87,14 @@ describe('to a question that waits', () => {
     expect(decisions.get(d.id)).toMatchObject({ how: 'later' })
   })
   it.each(['ừ, để mai', 'yes, tonight we are open', 'yes, tomorrow is Friday', 'yes, in five minutes?', 'yes, see you tomorrow'])('"%s" is no yes with a time', async (words) => { await say(words); expect(sends()).toEqual([]) })
+  // "Sure. Just", and "And just?" nine seconds later, on the owner's first day; "yes, but only" was sent as it stands (2026-12-30).
+  it.each([['sure. Just', 'Yes, open it'], ['sure, just...', 'Yes, open it'], ['yeah, only', 'Yes, open it'], ['yes, but only', 'Yes, open it'], ['yes, but not', 'Yes, open it'], ['yes, maybe just', 'Yes, open it'], ['open it, just', 'Yes, open it'], ['no. Just', 'No, keep it closed'], ['ừ, mà', 'Yes, open it'], ['được, chỉ', 'Yes, open it'], ['không, tại', 'No, keep it closed']])('"%s" breaks off behind an answer: that is said back in one go, and goes with their yes', async (words, option) => {
+    expect(await say(words)).toMatch(option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/)
+    expect(sends()).toEqual([])
+    await say('yes')
+    expect(sends()).toEqual([option])
+  })
+  it.each(['okay, so', 'well, just', 'of course not', 'yes, please', 'yes, that', 'no, not that'])('"%s" breaks off behind none', async (words) => { expect(await say(words)).not.toMatch(/^Open it, yes\?$/) })
   it.each(['khỏi cần đâu', 'thôi khỏi đâu', 'không cần đâu'])('"%s" lets go of it, and asks nothing', async (words) => {
     await say(words)
     expect(sends()).toEqual([expect.stringMatching(/not needed/)])
