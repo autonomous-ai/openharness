@@ -177,7 +177,7 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     const bool lit = awaited || talks || down != POD_KEY_UP;
 
     const int cx = x + POD_KEY_W / 2, cy = y + POD_KEY_FACE + pod_key(s, x, y, down, green, lit ? POD_KEY_LAMPS - 1 : lamp(now));
-    pod_key_figure(s, cx, cy, a->engine, works, green > 127, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
+    pod_key_figure(s, cx, cy, a->engine, works, green, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
     char row[2][CABLE_NAME_MAX];
     rows_of(a->name, row);
     const unsigned ink = ph_mix(INK, GLASS, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));

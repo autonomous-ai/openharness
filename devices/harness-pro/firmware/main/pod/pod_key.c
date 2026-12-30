@@ -156,7 +156,7 @@ static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             light_t v = light_of(d[x], at);
             if (unlit) {
                 const light_t glass = light_of(unlit[x], at);
-                const unsigned hides = part(p >> 24 & 1 ? p >> 25 : p >> 24, much);   // a dark edge holds the figure there, and does not cut it out
+                const unsigned hides = part(part(p >> 24 & 1 ? p >> 25 : p >> 24, much), r->fg);   // no more of the lamp than there is. A dark edge holds the figure there, and does not cut it out
                 v.r -= v.r > glass.r ? part(v.r - glass.r, hides) : 0;
                 v.g -= v.g > glass.g ? part(v.g - glass.g, hides) : 0;
                 v.b -= v.b > glass.b ? part(v.b - glass.b, hides) : 0;
@@ -167,7 +167,7 @@ static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 }
 static const pod_own_t FIGURE[2] = {{figure_raster}, {figure_raster}};   // at rest, and at work
 
-void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, bool on_green, unsigned much, uint32_t now)
+void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, unsigned green, unsigned much, uint32_t now)
 {
     if (!much) { pod_key_nothing(s); return; }
     const live_figure_t *f = &live_figure[LIVE_FIGURES - 1];
@@ -179,7 +179,7 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
     if (!r) return;
     r->bitmap.pixels = (const uint16_t *)(const void *)(s_art.points + p->at);
     memcpy(r->text, &face, sizeof face);
-    r->fg = on_green;
+    r->fg = (uint16_t)green;
     r->radius = (uint8_t)(much < 255 ? much : 0);
 }
 
