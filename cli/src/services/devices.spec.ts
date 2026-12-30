@@ -34842,6 +34842,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const idOn = (dial: Dial, side: Side, n: number) => rowsOn(dial).find(({ agentId }) => agentId === shellOf(side, n))?.id
   /** How often that dial was told to ring that row, or any. */
   const ringsOn = (dial: Dial, id?: string) => needsFrames(dial).flat().filter((item) => item.ring && (id === undefined || item.id === id)).length
+  /** The words that dial toasted. */
+  const toasts = (dial: Dial) => dial.heard.filter(({ t }) => t === 'toast').map(({ text }) => text)
   /** What is on its way lands, and the dials' next look. */
   const settle = () => vi.advanceTimersByTimeAsync(1_000)
   const said = (side: Side, start: string) => side.logs.filter((line) => line.startsWith(start))
@@ -34966,6 +34968,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       }
       const placed = new Set<string>()
       side.fleet.answers.machineOf = ((agentId: string) => {
+        // An id minted here or a caller's own is on no list, as the router says of one it never listed.
+        if (!/^[ab]\d0{6}-/.test(agentId)) return ''
         const on = agentId.startsWith('a') ? A : B
         return !unplaced || on === side.machineId || placed.has(agentId) ? on : ''
       }) as never
@@ -37586,6 +37590,75 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(host.describe(agentId)).toMatchObject({ machine: 'Studio', engine: 'claude' })
       await settle()
       expect(rowsOn(p.pro)).toHaveLength(1)
+    })
+
+    // #6459: the round dial opens a pane row by its agent's question, whose "on desktop" names no row.
+    it('a tap with no row on another computer\'s row says where it is, each time, and is no failed open', async () => {
+      const p = await pair({ unplaced: true })
+      stopTurn(p.b)
+      await settle()
+      const { agentId } = onlyRow(p.round)
+      for (const times of [1, 2]) {
+        p.round.say({ t: 'agent.open', agentId })
+        await settle()
+        expect(toasts(p.round)).toEqual(Array(times).fill('On Studio'))
+      }
+      expect(rowsOn(p.round)).toHaveLength(1)
+      expect(await countsOf(p.a, 'dial_open_')).toEqual({})
+    })
+
+    // An agent the fleet placed on its computer opens in the window by its own id, row or not.
+    it('a tap with no row on a placed agent of another computer opens it, though a row of it is up', async () => {
+      const p = await pair()
+      p.b.listener.quota({ engine: 'claude', sessionId: `s-${B}-1`, kind: 'weekly' })
+      await settle()
+      expect(onlyRow(p.round).agentId).toBe(agentOf(p.b, 1))
+      p.round.say({ t: 'agent.open', agentId: agentOf(p.b, 1) })
+      await settle()
+      expect(toasts(p.round)).toEqual([])
+      expect(await countsOf(p.a, 'dial_open_failed')).toEqual({ dial_open_failed: 1, dial_open_failed_desktop_no_window: 1 })
+    })
+
+    // #6459: a caller no list holds, by an engine it names or by none.
+    describe.each<[string, Record<string, unknown>]>([
+      ['that names its engine', { engine: 'codex', sessionId: 't-9', folder: 'api' }],
+      ['that names none', { folder: 'api' }],
+    ])('a tap on a card of a caller no list holds, %s', (_, caller) => {
+      const asked = async () => {
+        const p = await pair()
+        for (const text of ['Waiting · Merge it?', 'Waiting · Deploy it?']) {
+          await p.a.listener.notice({ text, ...caller } as never)
+          await settle()
+        }
+        expect(rowsOn(p.round)).toHaveLength(2)
+        return p
+      }
+
+      it('keeps it on the Pro, whose ✕ ends it, and says to open its app', async () => {
+        const p = await asked()
+        const [{ id, agentId }] = rowsOn(p.pro)
+        for (const times of [1, 2]) {
+          p.pro.say({ t: 'agent.open', agentId, id })
+          await settle()
+          expect(toasts(p.pro)).toEqual(Array(times).fill('Open it in its app.'))
+        }
+        expect(rowsOn(p.pro)).toHaveLength(2)
+        p.pro.say({ t: 'needs.ignore', id })
+        await settle()
+        expect(rowsOn(p.pro)).toHaveLength(1)
+        // Counted as itself: never a failed open, never Tim's.
+        expect(await countsOf(p.a, 'dial_open_')).toEqual({ dial_open_installation_days: 1, dial_open_unlisted: 2 })
+      })
+
+      it('says so on the round dial too, which has no ✕: that card alone goes', async () => {
+        const p = await asked()
+        const [{ id, agentId }, other] = rowsOn(p.round)
+        p.round.say({ t: 'agent.open', agentId, id })
+        await settle()
+        expect(toasts(p.round)).toEqual(['Open it in its app.'])
+        expect(rowsOn(p.round).map((row) => row.id)).toEqual([other.id])
+        expect(await countsOf(p.a, 'dial_open_')).toEqual({ dial_open_installation_days: 1, dial_open_unlisted: 1 })
+      })
     })
 
     it('✕ clears the row on both computers, counted where it was pressed', async () => {
