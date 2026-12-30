@@ -265,6 +265,8 @@ const NEITHER = whole('(?:(?:um|oh|well|hmm?|no|sorry|không|thôi) )*(?:neither
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
 export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d
+  // "Yes.", to "No, delete them, yes?", is to that, though an option is called "Yes".
+  if (put !== undefined && put.how !== 'view' && put.option !== undefined && isYes(words) && isYesOrNo(words)) return { option: put.option, sure: true }
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
