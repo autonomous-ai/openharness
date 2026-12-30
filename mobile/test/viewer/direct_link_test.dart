@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
+import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/viewer/direct_auth.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
@@ -11,10 +14,12 @@ import 'package:harness_mobile/viewer/direct_link.dart';
 import 'package:harness_mobile/viewer/email_code_api.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
 
+import '../e2ee/machine_session.dart' show machineId;
 import '../voice_fakes.dart' show MemoryKeyValueStore;
 import 'fake_http.dart';
 import 'fake_relay_socket.dart';
 import 'pairing_machines.dart';
+import 'roster_swap_socket.dart';
 
 /// A state file that refuses to be written — full, or locked by another process.
 class _ReadOnlyStore implements LocalKeyValueStore {
@@ -45,7 +50,36 @@ class _FullList extends Fake implements ViewerDeviceLog {
   Future<bool> hasRoom(String machineId) async => machineId == on;
 }
 
+/// The account's list as it is when its file cannot be read.
+class _LockedList extends Fake implements ViewerDeviceLog {
+  @override
+  Future<bool> ownsLog() async => true;
+
+  @override
+  Future<Map<String, Object?>?> gossip() async =>
+      throw StateError('state.json is locked');
+}
+
 const _config = AppConfig(apiBaseUrl: 'https://h.invalid');
+
+/// A key store that says when a link asked for its turn.
+class _Keys extends ViewerKeyStore {
+  _Keys({super.storage});
+
+  final pinAsked = Completer<void>();
+
+  @override
+  Future<bool> pin(
+    String machineId,
+    List<int> pub, {
+    String label = '',
+    bool Function()? still,
+  }) {
+    final turn = super.pin(machineId, pub, label: label, still: still);
+    if (!pinAsked.isCompleted) pinAsked.complete();
+    return turn;
+  }
+}
 
 void main() {
   late E2eeIdentity machineIdentity;
@@ -65,12 +99,12 @@ void main() {
     return auth;
   }
 
-  Future<(DirectLink, FakeRelaySocket, ViewerKeyStore)> linkClient({
+  Future<(DirectLink, FakeRelaySocket, _Keys)> linkClient({
     LocalKeyValueStore? storage,
     bool signedIn_ = true,
   }) async {
     final socket = FakeRelaySocket();
-    final keys = ViewerKeyStore(storage: storage ?? MemoryKeyValueStore());
+    final keys = _Keys(storage: storage ?? MemoryKeyValueStore());
     final link = DirectLink(
       keys: keys,
       auth: await signedIn(signedIn: signedIn_),
@@ -104,6 +138,49 @@ void main() {
     expect((await keys.peer('machine-1'))!.pub, machineIdentity.pub);
   });
 
+  test('a swap with the list unreadable: no answer, not a throw', () async {
+    final (link, socket, _) = await linkClient();
+    link.deviceLog = _LockedList();
+    final outcome = await link.syncGroup('machine-1', label: 'phone');
+    expect(outcome.done, isFalse);
+    expect(socket.protocols, isNull);
+  });
+
+  for (final another in [false, true]) {
+    test(
+      'a swap answered under ${another ? 'another sign-in: nothing is taken' : 'the same sign-in: taken'}',
+      () async {
+        final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+        await keys.pin(machineId, machineIdentity.pub);
+        final other = await E2eeIdentity.generate();
+        var signIn = 1;
+        final link = DirectLink(
+          keys: keys,
+          auth: await signedIn(),
+          config: _config,
+          socket: rosterSwapSocket(machineIdentity, (_) {
+            if (another) signIn++;
+            return {
+              'members': [
+                {
+                  'pub': b64e(other.pub),
+                  'kind': 'machine',
+                  'machineId': 'b' * 32,
+                  'label': 'b',
+                  'at': 5,
+                },
+              ],
+              'removed': <Object?>[],
+            };
+          }).factory,
+        )..signIn = () => signIn;
+        final outcome = await link.syncGroup(machineId, label: 'phone');
+        expect(outcome.done, !another);
+        expect(await keys.peer('b' * 32), another ? isNull : isNotNull);
+      },
+    );
+  }
+
   group('by the Add Phone code', () {
     test('pins the machine it paired with, and lists it', () async {
       final (link, socket, keys) = await linkClient();
@@ -123,6 +200,55 @@ void main() {
       expect(listed.fingerprint, fingerprint(machineIdentity.pub));
       expect(listed.linkedAt, matches(RegExp(r'^\d{4}-\d\d-\d\d \d\d:\d\d$')));
     });
+
+    for (final (moment, waits) in [
+      ('as it is answered', false),
+      ('while the link waits to be kept', true),
+    ]) {
+      test('signed in again $moment: not linked', () async {
+        final (link, socket, keys) = await linkClient();
+        var signIn = 1;
+        link.signIn = () => signIn;
+        CodeMachine(socket, machineIdentity, 'K7QM4XPT');
+        final turn = Completer<void>();
+        if (waits) {
+          // Another change of the links, before it in the queue.
+          unawaited(
+            keys.adopt(
+              'machine-2',
+              machineIdentity.pub,
+              unless: () async {
+                await turn.future;
+                return true;
+              },
+            ),
+          );
+        }
+        final answer = socket.onFrame!;
+        socket.onFrame = (frame) {
+          if (!waits && frame['type'] == 'e2e_pake') signIn++;
+          answer(frame);
+        };
+        final linking = link.connectWithCode(
+          'machine-1',
+          'K7QM4XPT',
+          label: 'phone',
+        );
+        if (waits) {
+          await keys.pinAsked.future;
+          signIn++;
+          turn.complete();
+        }
+        final result = await linking;
+        expect(result.linkedMachineId, isNull);
+        expect(
+          result.error,
+          'Couldn’t pair with the computer. Open Add Phone… on it again and '
+          'scan the new code.',
+        );
+        expect(await keys.peers(), isEmpty);
+      });
+    }
 
     test('each failure reads as a sentence, never a bare code', () async {
       for (final (code, expected) in [

@@ -23,7 +23,123 @@ GroupMember _machine(String pub, String id, int at) => GroupMember(
   machineId: id,
 );
 
+/// A key store that says when a link is about to be taken by the group's word.
+class _Keys extends ViewerKeyStore {
+  _Keys(this._onAdopt) : super(storage: MemoryKeyValueStore());
+
+  final void Function() _onAdopt;
+
+  @override
+  Future<bool> adopt(
+    String machineId,
+    List<int> pub, {
+    String label = '',
+    bool fromLog = false,
+    Future<bool> Function()? unless,
+  }) {
+    _onAdopt();
+    return super.adopt(
+      machineId,
+      pub,
+      label: label,
+      fromLog: fromLog,
+      unless: unless,
+    );
+  }
+}
+
 void main() {
+  group('an answer counts for the sign-in it was asked under:', () {
+    late ViewerKeyStore keys;
+    late E2eeIdentity machine;
+    late List<Map<String, dynamic>> asked;
+    late bool still;
+    late int heard;
+    void Function()? onAdopt;
+
+    setUp(() async {
+      onAdopt = null;
+      keys = _Keys(() => onAdopt?.call());
+      machine = await E2eeIdentity.generate();
+      await keys.pin(ms.machineId, machine.pub);
+      asked = [];
+      still = true;
+      heard = 0;
+    });
+
+    /// One swap, answered with a computer and an app new here; [when] says where another sign-in comes.
+    Future<GroupSyncOutcome> swap(String when) async {
+      final b = await _pub();
+      final app = await _pub();
+      final socket = rosterSwapSocket(machine, (_) {
+        if (when == 'as it answers') still = false;
+        return {
+          'members': [
+            _machine(b, _b, 5).toJson(),
+            {'pub': app, 'kind': 'viewer', 'label': 'app', 'at': 6},
+          ],
+          'removed': <Object?>[],
+          'devlog': {'acct': 'a'},
+        };
+      }, onRequest: asked.add);
+      return syncTrustGroup(
+        machineId: ms.machineId,
+        keys: keys,
+        accessToken: 'token',
+        wsBaseUrl: 'wss://api',
+        autonomousEnv: 'prod',
+        label: 'Phone',
+        socket: socket.factory,
+        timeout: const Duration(seconds: 2),
+        still: () => still,
+        listed: (_) async {
+          if (when == 'as it is asked') still = false;
+          return const [];
+        },
+        onDevlog: (_, _) async {
+          heard++;
+          if (when == 'as its list is read') still = false;
+        },
+      );
+    }
+
+    Future<List<String>> linked() async => [
+      for (final p in await keys.peers()) p.machineId,
+    ];
+
+    test('the same one: taken', () async {
+      final outcome = await swap('never');
+      expect(outcome.done, isTrue);
+      expect(await linked(), unorderedEquals([ms.machineId, _b]));
+      expect(
+        (await readRoster(keys)).members.map((m) => m.label),
+        containsAll(['b', 'app']),
+      );
+    });
+
+    test('another as its computers are linked: none is', () async {
+      onAdopt = () => still = false;
+      expect((await swap('never')).pinned, isEmpty);
+      expect(await linked(), [ms.machineId]);
+    });
+
+    for (final when in [
+      'as it is asked',
+      'as it answers',
+      'as its list is read',
+    ]) {
+      test('another $when: nothing is taken', () async {
+        final outcome = await swap(when);
+        expect(outcome.done, isFalse);
+        expect(outcome.pinned, isEmpty);
+        expect(await linked(), [ms.machineId]);
+        expect((await readRoster(keys)).members, isEmpty);
+        expect(asked, hasLength(when == 'as it is asked' ? 0 : 1));
+        expect(heard, when == 'as its list is read' ? 1 : 0);
+      });
+    }
+  });
+
   group('mergeGroupRoster', () {
     test(
       'takes new members, the newest entry per key, and never itself',
@@ -44,6 +160,7 @@ void main() {
             GroupMember(pub: self, kind: 'viewer', label: 'me', at: 5),
           ], const []),
           self,
+          named: const {},
         );
         expect(r1.roster.members.map((m) => m.pub), [b.pub]);
         expect(r1.upserted.single.pub, b.pub);
@@ -51,12 +168,14 @@ void main() {
           r1.roster,
           GroupRoster([renamed], const []),
           self,
+          named: const {},
         );
         expect(r2.roster.members.single.label, 'B2');
         final r3 = mergeGroupRoster(
           r2.roster,
           GroupRoster([b], const []),
           self,
+          named: const {},
         );
         expect(r3.upserted, isEmpty);
       },
@@ -69,12 +188,14 @@ void main() {
         GroupRoster([b], const []),
         GroupRoster(const [], [GroupTombstone(b.pub, 10)]),
         self,
+        named: const {},
       );
       expect(removed.roster.members, isEmpty);
       final relinked = mergeGroupRoster(
         removed.roster,
         GroupRoster([_machine(b.pub, _b, 11)], const []),
         self,
+        named: const {},
       );
       expect(relinked.roster.members.single.at, 11);
     });
@@ -89,6 +210,7 @@ void main() {
         almost,
         GroupRoster([nth(300, 20), nth(301, 30)], const []),
         'me',
+        named: const {},
       );
       expect(full.roster.members, hasLength(256));
       expect(full.upserted.map((m) => m.pub), ['k301']);
@@ -98,6 +220,7 @@ void main() {
         full.roster,
         GroupRoster([nth(400, 99), nth(7, 50)], const []),
         'me',
+        named: const {},
       );
       expect(after.roster.members, hasLength(256));
       expect(after.upserted.map((m) => (m.pub, m.at)), [('k7', 50)]);
@@ -111,6 +234,7 @@ void main() {
         after.roster,
         GroupRoster([nth(400, 99)], const [GroupTombstone('k7', 60)]),
         'me',
+        named: const {},
       );
       expect(again.upserted.map((m) => m.pub), ['k400']);
       expect(again.roster.members, hasLength(256));
@@ -133,6 +257,7 @@ void main() {
         roomForNamed(full, {...named, one.pub}, linked),
         GroupRoster([one], const []),
         'me',
+        named: const {},
       );
       Set<String> gone(GroupMerge merge) =>
           {for (final m in full.members) m.pub}
@@ -155,6 +280,7 @@ void main() {
           roomForNamed(full, to(256), const {}),
           GroupRoster([nth(300, 999)], const []),
           'me',
+          named: const {},
         );
         expect(gone(swap), isEmpty);
         expect(swap.upserted, isEmpty);
@@ -283,6 +409,44 @@ void main() {
       );
     }
 
+    test('a removal stays over a swap as long as the list names its key, and is told first', () async {
+      final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+      final machine = await E2eeIdentity.generate();
+      await keys.pin(ms.machineId, machine.pub);
+      String gone(int i) => b64e([i & 255, i >> 8, ...List.filled(30, 9)]);
+      // The oldest two are on the list still; of the other 300 the newest 256 stay.
+      final listed = {gone(0), gone(1)};
+      await keys.writeGroupRoster(
+        GroupRoster(const [], [
+          for (var i = 301; i >= 0; i--) GroupTombstone(gone(i), 100 + i),
+        ]).toJson(),
+      );
+      final sent = <Map<String, dynamic>>[];
+      final socket = rosterSwapSocket(
+        machine,
+        (_) => {'members': [], 'removed': []},
+        onRequest: sent.add,
+      );
+      await syncTrustGroup(
+        machineId: ms.machineId,
+        keys: keys,
+        accessToken: 'tok',
+        wsBaseUrl: 'wss://api',
+        autonomousEnv: 'prod',
+        label: 'Phone',
+        socket: socket.factory,
+        named: () async => listed,
+      );
+      final want = [gone(1), gone(0), for (var i = 301; i >= 46; i--) gone(i)];
+      expect([
+        for (final t in sent.single['removed'] as List) (t as Map)['pub'],
+      ], want);
+      expect(
+        GroupRoster.parse(await keys.groupRoster()).removed.map((t) => t.pub),
+        unorderedEquals(want),
+      );
+    });
+
     test('a computer keeps its key over a swap', () async {
       final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
       final machine = await E2eeIdentity.generate();
@@ -329,6 +493,47 @@ void main() {
         ],
         [bPub],
       );
+    });
+
+    test('a computer linked again after its removal here goes out as linked, and its removal no more', () async {
+      final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+      final machine = await E2eeIdentity.generate();
+      final again = await _pub();
+      final at = DateTime.now().millisecondsSinceEpoch - 5000;
+      await keys.pin(ms.machineId, machine.pub);
+      await keys.pin(_b, b64d(await _pub()), label: 'b');
+      await keys.unlink(_b);
+      await keys.writeGroupRoster(
+        GroupRoster(const [], [
+          GroupTombstone(again, at, unanswered: 'head'),
+        ]).toJson(stored: true),
+      );
+      final sent = <Map<String, dynamic>>[];
+      Future<GroupRoster> swap() async {
+        final socket = rosterSwapSocket(
+          machine,
+          (_) => {'members': [], 'removed': []},
+          onRequest: sent.add,
+        );
+        await syncTrustGroup(
+          machineId: ms.machineId,
+          keys: keys,
+          accessToken: 't',
+          wsBaseUrl: 'wss://relay.test',
+          autonomousEnv: 'prod',
+          label: 'phone',
+          socket: socket.factory,
+        );
+        return GroupRoster.parse(sent.last);
+      }
+
+      expect((await swap()).removed.map((t) => t.pub), [again]);
+      await keys.pin(_b, b64d(again), label: 'b');
+      final now = await swap();
+      expect(now.removed, isEmpty);
+      final entry = now.members.singleWhere((m) => m.pub == again);
+      expect(entry.machineId, _b);
+      expect(entry.at, greaterThan(at));
     });
 
     test('a computer unlinked here stays so over a swap', () async {

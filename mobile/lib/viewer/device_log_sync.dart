@@ -136,6 +136,16 @@ class _File {
   /// Of those, the ones the person linked with another key.
   Set<String> otherKey = const {};
 
+  /// The ones removed here and told of as linked again since ([GroupTombstone.again]): new until the person
+  /// answers. Not kept: the removal has it.
+  Set<String> again = const {};
+
+  /// Of [waiting], the ones that do only as they were removed here ([DeviceLogRow.removed]). Not kept.
+  Set<String> removedOnly = const {};
+
+  /// The removals made here, by key, as they stood then ([ViewerDeviceLog._standing]).
+  Map<String, GroupTombstone> removals = const {};
+
   /// Keys that left the list while still new here (oldest first, at most [_leftNewKept]): a review
   /// reads them as new.
   List<String> leftNew;
@@ -341,6 +351,7 @@ class DeviceLogRow {
     this.suspended = false,
     this.waits = false,
     this.otherKey = false,
+    this.removed = false,
     this.heldBy,
     this.heldByKnown = false,
     this.unconfirmed = false,
@@ -363,6 +374,9 @@ class DeviceLogRow {
   /// The person linked it with another key than this one.
   final bool otherKey;
 
+  /// It [waits] for that alone: it was removed here, and its key is on the list still.
+  final bool removed;
+
   /// The name of the device not known here that took its last key out, while it [waits]; null when it
   /// has none or it cannot be told.
   final String? heldBy;
@@ -370,7 +384,7 @@ class DeviceLogRow {
   /// While it [waits]: who took its last key out is known here by now, the person having looked at it since.
   final bool heldByKnown;
 
-  /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
+  /// Its removal was asked for here and is not on the list yet ([ViewerDeviceLog.remove]).
   final bool unconfirmed;
 
   /// Another trusted device said "It's mine" for it while it was new here; null when none did.
@@ -590,6 +604,10 @@ bool Function(DevLogEntry e) removalLetsGo(
   };
 }
 
+/// Whether [error], of a removal ([ViewerDeviceLog.remove]), says it was asked for and is not on the list yet.
+bool removalAsked(String? error) =>
+    error == 'UNCONFIRMED' || error == 'NOT_TAKEN';
+
 class ViewerDeviceLog {
   ViewerDeviceLog({
     required this.keys,
@@ -636,7 +654,7 @@ class ViewerDeviceLog {
   /// The list, or whether it is frozen, changed.
   final void Function()? onChanged;
 
-  /// How long a removal nobody answered for waits for the list to be read again.
+  /// How long a removal asked for waits for the list to be read again.
   final Duration confirmWait;
 
   final int Function() _now;
@@ -646,13 +664,25 @@ class ViewerDeviceLog {
   final _random = Random();
   final Set<String> _removing = {};
 
-  /// The removals nobody answered for, by key, and the list each was signed on, this run only: once the list
-  /// has gone on from that head, one can no longer be taken, and [_trust] asks for it again.
-  final Map<String, ({String acct, String head})> _unanswered = {};
+  /// The removals asked for again by themselves since this app started, or since the list could not be read:
+  /// once each, on a list that stays as it is ([_askAgain]).
+  final Set<String> _askedAgain = {};
 
-  bool _unconfirmed(String pub, DevLogState? state) =>
-      _unanswered.containsKey(pub) &&
-      (_removing.contains(pub) || _unanswered[pub]?.head == state?.head.hash);
+  /// The removals to ask for again, one after another ([_askInTurn]).
+  final Set<String> _toAsk = {};
+  Future<void> _asking = Future.value();
+
+  /// The keys the person pressed Remove on for the first time, while that runs: it is on its way.
+  final Set<String> _pressed = {};
+
+  /// A removal not made: it stands no more, or waits for the person.
+  static const _notAsked = 'NOT_ASKED';
+
+  /// Whether [removal] was asked for and is not on the list yet, whatever was answered. [_trust] asks for it again.
+  bool _unconfirmed(GroupTombstone? removal) =>
+      removal?.unanswered != null &&
+      removal!.again == null &&
+      !_pressed.contains(removal.pub);
 
   /// Every entry fetched for the history so far (seq 1..n), this run only: never written to disk.
   List<DevLogEntry> _histCache = [];
@@ -1258,16 +1288,32 @@ class ViewerDeviceLog {
 
   Future<_File> _marks() => _locked(_marksIn);
 
+  /// A device removed here was told of as linked again ([GroupSyncOutcome.again]): it is new.
+  Future<void> toldAgain() async => await _marks();
+
   /// [_marks], for a caller already holding the lock: the file, every computer that waits for its link
-  /// new in it. It stays so as it comes in, until the person says it is theirs.
+  /// new in it, and every device told of again. It stays so as it comes in, until the person says it is theirs.
   Future<_File> _marksIn() async {
     final file = await _joinedIn();
-    final (:waiting, :otherKey) = await _notTaken(file.state);
+    final (:waiting, :otherKey, :again, :removals) = await _notTaken(
+      file.state,
+    );
+    // A new one that was removed here is not theirs by a word: its link says so.
+    final removed = {
+      for (final k in {...file.pending, ...again})
+        if (removals.containsKey(k) &&
+            !waiting.contains(k) &&
+            file.state?.active[k]?.kind == 'machine')
+          k,
+    };
     file
-      ..waiting = waiting
-      ..otherKey = otherKey;
+      ..removals = removals
+      ..removedOnly = removed
+      ..waiting = {...waiting, ...removed}
+      ..otherKey = otherKey
+      ..again = again;
     final more = [
-      for (final k in file.waiting)
+      for (final k in {...file.waiting, ...again})
         if (!file.pending.contains(k)) k,
     ];
     if (more.isEmpty) return file;
@@ -1280,17 +1326,35 @@ class ViewerDeviceLog {
   bool _saidUnread = false;
 
   /// The computers on [state] whose key is not the one known here, nor let go for it: only the
-  /// person's link lets them in ([MachineKeys.takes]).
-  Future<({Set<String> waiting, Set<String> otherKey})> _notTaken(
-    DevLogState? state,
-  ) async {
+  /// person's link lets them in ([MachineKeys.takes]). And the removals made here, with the devices told of again
+  /// since theirs.
+  Future<
+    ({
+      Set<String> waiting,
+      Set<String> otherKey,
+      Set<String> again,
+      Map<String, GroupTombstone> removals,
+    })
+  >
+  _notTaken(DevLogState? state) async {
+    final active = state?.active ?? const <String, DevLogMember>{};
+    final machines = await keys.machineKeys();
+    final removals = await _standing(machines);
+    final again = {
+      for (final t in removals.values)
+        if (t.again != null && active.containsKey(t.pub)) t.pub,
+    };
     final others = [
-      for (final m in state?.active.values ?? const <DevLogMember>[])
+      for (final m in active.values)
         if (m.kind == 'machine') m,
     ];
     if (others.isEmpty)
-      return (waiting: const <String>{}, otherKey: const <String>{});
-    final machines = await keys.machineKeys();
+      return (
+        waiting: const <String>{},
+        otherKey: const <String>{},
+        again: again,
+        removals: removals,
+      );
     if (machines.unread && !_saidUnread) {
       _saidUnread = true;
       appLog.warn(
@@ -1303,6 +1367,8 @@ class ViewerDeviceLog {
         if (!machines.takes(m.machineId, m.pub, fromLog: true)) m,
     ];
     return (
+      again: again,
+      removals: removals,
       waiting: {for (final m in not) m.pub},
       otherKey: {
         for (final m in not)
@@ -1358,8 +1424,8 @@ class ViewerDeviceLog {
   };
 
   /// The keys an acknowledgement could take off `pending` in [file]: new here, still active, not
-  /// suspended or waiting for a link, not this app — and none at all from a log that is frozen or not
-  /// this sign-in's.
+  /// suspended, not waiting for a link nor removed here, not this app — and none at
+  /// all from a log that is frozen or not this sign-in's.
   Future<List<DevLogMember>> _ackable(_File file) async {
     final state = file.state;
     if (state == null ||
@@ -1369,7 +1435,8 @@ class ViewerDeviceLog {
       return const [];
     }
     final selfPub = await _selfPub();
-    final not = {...await suspendedPubs(), ...(await _notTaken(state)).waiting};
+    final (:waiting, :removals, otherKey: _, again: _) = await _notTaken(state);
+    final not = {...await suspendedPubs(), ...waiting, ...removals.keys};
     return [
       for (final k in file.pending.toSet())
         if (state.active[k] case final m?
@@ -1409,12 +1476,7 @@ class ViewerDeviceLog {
         final selfPub = await _selfPub();
         final pending = file.pending.toSet();
         final suspended = await suspendedPubs();
-        final roster = GroupRoster.parse(await keys.groupRoster());
-        final inRoster = {for (final m in roster.members) m.pub};
-        final tombstoned = {
-          for (final t in roster.removed)
-            if (!inRoster.contains(t.pub)) t.pub,
-        };
+        final tombstoned = (await readRoster(keys)).standing.keys.toSet();
         for (final r in raw) {
           final ack = (await checkDevAck(state, r)).ack;
           if (ack == null ||
@@ -1464,8 +1526,12 @@ class ViewerDeviceLog {
     ) {
       final seen = (await _read()).state;
       final since = seen?.head.seq ?? 0;
+      final under = await _localOwner();
       final got = await fetch(since);
-      if (got == null) return false;
+      if (got == null) {
+        _askedAgain.clear();
+        return false;
+      }
       // A head that is not a position is the backend lying (or broken): nothing to verify it against.
       if (!_isPosition(got.head.seq)) return false;
       final effects = _Effects();
@@ -1473,6 +1539,8 @@ class ViewerDeviceLog {
       final more = await _locked(() async {
         var file = await _marksIn();
         final local = await _localOwner();
+        // Signed in again since it was asked: not the answer for this sign-in.
+        if (local != under) return true;
         var reset = file.state == null;
         if (!reset) {
           final signedInAgain = local != null && file.owner != local;
@@ -1555,9 +1623,16 @@ class ViewerDeviceLog {
         if (got.head.seq == state.head.seq) {
           if (got.head.hash != state.head.hash) {
             await _freezeIn(file, 'fork', effects);
-          } else if (await _mendKeysIn(file)) {
-            effects.changed = true;
+            return false;
           }
+          if (await _mendKeysIn(file)) effects.changed = true;
+          await _askAgain(
+            state,
+            (t) =>
+                t.unanswered != null &&
+                (t.unanswered != state.head.hash ||
+                    !_askedAgain.contains(t.pub)),
+          );
           return false;
         }
         if (got.entries.isEmpty) {
@@ -1730,7 +1805,7 @@ class ViewerDeviceLog {
     await _write(file);
     // The ones that went first: they make room.
     for (final m in applied.removed) {
-      await _drop(m);
+      await _drop(m, proven: true);
     }
     await _trust(
       bootstrap
@@ -1754,7 +1829,7 @@ class ViewerDeviceLog {
   /// What this app trusts right now — its pins and its trust group — snapshotted once, when it joins
   /// the log (or migrates), so what it already knew then is never news.
   Future<Set<String>> _knownPubs() async {
-    final roster = GroupRoster.parse(await keys.groupRoster());
+    final roster = await readRoster(keys);
     return {
       for (final p in await keys.peers()) b64e(p.pub),
       for (final m in roster.members) m.pub,
@@ -1890,18 +1965,13 @@ class ViewerDeviceLog {
       if (p.byPerson) b64e(p.pub),
   };
 
-  /// The keys removed here, whether or not the log has it yet. One pinned was linked again since.
-  Future<Set<String>> _removedHere(MachineKeys machines) async {
-    final roster = GroupRoster.parse(await keys.groupRoster());
-    final back = {
-      for (final m in roster.members) m.pub,
-      ...machines.pinned.values,
-    };
-    return {
-      for (final t in roster.removed)
-        if (!back.contains(t.pub)) t.pub,
-    };
-  }
+  /// The removals made here, whether or not the log has them yet. One pinned was linked again since.
+  Future<Map<String, GroupTombstone>> _standing(MachineKeys machines) async =>
+      (await readRoster(keys)).standing
+        ..removeWhere((pub, _) => machines.pinned.containsValue(pub));
+
+  Future<Set<String>> _removedHere(MachineKeys machines) async =>
+      (await _standing(machines)).keys.toSet();
 
   static DevLogMarks _marksOf(_File file) => (
     list: {...?file.state?.active.keys},
@@ -1920,14 +1990,13 @@ class ViewerDeviceLog {
   }) async {
     final selfPub = await _selfPub();
     final machines = await keys.machineKeys();
-    final stored = GroupRoster.parse(await keys.groupRoster());
-    final tombstoned = await _removedHere(machines);
+    final standing = await _standing(machines);
     final suspended = await suspendedPubs();
     final now = _now();
     var adopt = [
       for (final m in members)
         if (m.pub != selfPub &&
-            !tombstoned.contains(m.pub) &&
+            !standing.containsKey(m.pub) &&
             !suspended.contains(m.pub) &&
             (m.kind != 'machine' ||
                 machines.takes(m.machineId, m.pub, fromLog: true) &&
@@ -1947,17 +2016,24 @@ class ViewerDeviceLog {
     ];
     final state = (await _read()).state;
     if (incoming.isNotEmpty) {
-      final merged = mergeGroupRoster(
-        roomForNamed(stored, {
-          for (final pub in state?.active.keys ?? const <String>[])
-            if (pub != selfPub) pub,
-        }, await _linkedByPerson()),
-        GroupRoster(incoming, const []),
-        selfPub,
-      );
-      await keys.writeGroupRoster(merged.roster.toJson());
+      final named = await namedPubs(), linked = await _linkedByPerson();
+      final roster = await changeRoster(keys, (stored) {
+        // One removed since it was read above stays out.
+        final out = stored.standing;
+        return mergeGroupRoster(
+          roomForNamed(stored, named, linked),
+          GroupRoster([
+            for (final m in incoming)
+              if (machines.pinned.containsValue(m.pub) ||
+                  !out.containsKey(m.pub))
+                m,
+          ], const []),
+          selfPub,
+          named: named,
+        ).roster;
+      });
       // The ones on the list are the ones trusted.
-      final taken = {for (final m in merged.roster.members) m.pub};
+      final taken = {for (final m in roster.members) m.pub};
       adopt = [
         for (final m in adopt)
           if (taken.contains(m.pub)) m,
@@ -1965,44 +2041,118 @@ class ViewerDeviceLog {
     }
     for (final m in adopt) {
       if (m.kind != 'machine') continue;
-      await keys.adopt(m.machineId, b64d(m.pub), label: m.label, fromLog: true);
+      await adoptMember(
+        keys,
+        m.machineId,
+        m.pub,
+        label: m.label,
+        fromLog: true,
+      );
     }
-    // A removal the log has not taken yet (made here offline, say) is asked again. Not awaited:
-    // this runs inside a read of the log, and a removal reads the log again when it lands — waiting
-    // for it here would wait for this very read to finish.
-    if (state != null && state.active[selfPub] != null) {
-      for (final pub in tombstoned) {
-        if (state.active[pub] != null && !_removing.contains(pub))
-          unawaited(remove(pub));
-      }
+    if (state != null) await _askAgain(state, (_) => true);
+  }
+
+  /// Asks again for the removals made here that [state], the list, does not have yet (made here offline, say) and
+  /// [which] picks: never one that waits for the person. Not awaited: this runs inside a read of the log, and a
+  /// removal reads the log again when it lands — waiting for it here would wait for this very read to finish.
+  Future<void> _askAgain(
+    DevLogState state,
+    bool Function(GroupTombstone removal) which,
+  ) async {
+    if (state.active[await _selfPub()] == null) return;
+    for (final t in (await _standing(await keys.machineKeys())).values) {
+      if (state.active[t.pub] == null ||
+          t.again != null ||
+          _removing.contains(t.pub) ||
+          !which(t))
+        continue;
+      _askInTurn(t.pub);
     }
   }
 
-  Future<void> _drop(DevLogMember m) async {
-    final selfPub = await _selfPub();
-    final stored = GroupRoster.parse(await keys.groupRoster());
-    final merged = mergeGroupRoster(
-      stored,
-      GroupRoster(const [], [GroupTombstone(m.pub, _now())]),
-      selfPub,
-    );
-    await keys.writeGroupRoster(merged.roster.toJson());
-    for (final p in [...await keys.peers()]) {
-      if (b64e(p.pub) == m.pub && await keys.unlink(p.machineId))
-        _tookOut(p.machineId, m.pub);
+  /// Asks again for [pub]'s removal once those before it are through. One that gets no answer ends the round for the
+  /// others: they wait for the next read. One refused holds up no other.
+  void _askInTurn(String pub) {
+    if (!_toAsk.add(pub)) return;
+    _asking = _asking.then((_) async {
+      if (!_toAsk.contains(pub)) return;
+      _askedAgain.add(pub);
+      String? error = 'UNCONFIRMED';
+      try {
+        final asked = _remove(pub, confirm: true);
+        _toAsk.remove(pub);
+        error = await asked;
+      } catch (_) {
+        // As one nobody answered.
+      }
+      if (error == 'UNCONFIRMED' || error == 'UNAVAILABLE') {
+        _toAsk.removeWhere((other) => other != pub);
+      }
+    });
+  }
+
+  /// Takes [m] out of the trust group, from now on and past the entry it has there. The link goes first: cut in
+  /// between, the computer is not one linked again since its removal.
+  /// [asking]: this app asks the list for it, as that is at this head: kept with it until the list has it. With
+  /// [byPerson] they press Remove, which answers what another device said since. [ifStanding]: only while it stands
+  /// and waits for nobody; false when it does not. [proven]: the list took it, which ends what was kept of it.
+  Future<bool> _drop(
+    DevLogMember m, {
+    String? asking,
+    bool byPerson = false,
+    bool ifStanding = false,
+    bool proven = false,
+  }) async {
+    final selfPub = await _selfPub(), named = await namedPubs();
+    bool stands(GroupTombstone? t) => t != null && t.again == null;
+    var done = true;
+    Future<void> keep() => changeRoster(keys, (stored) {
+      final was = stored.standing[m.pub];
+      if (ifStanding && !stands(was)) {
+        done = false;
+        return stored;
+      }
+      final held = stored.members.where((o) => o.pub == m.pub).firstOrNull;
+      final again = was?.again ?? 0;
+      final at = [
+        // Asked again by itself, it is as old as it was: what is told since is newer.
+        if (!ifStanding) _now(),
+        if (held != null) held.at + 1,
+        if (was != null) was.at,
+        if (byPerson) again + 1,
+      ].reduce(max);
+      final removal = proven
+          ? GroupTombstone(m.pub, at)
+          : GroupTombstone(
+              m.pub,
+              at,
+              again: again > at ? again : null,
+              answered: (was?.answered ?? false) || byPerson && again > 0,
+              unanswered: asking ?? was?.unanswered,
+            );
+      return mergeGroupRoster(
+        stored.without({m.pub}),
+        GroupRoster(const [], [removal]),
+        selfPub,
+        named: named,
+      ).roster;
+    });
+    if (ifStanding) {
+      await keep();
+    } else {
+      for (final machineId in await keys.unlinkKey(m.pub, removed: keep)) {
+        _tookOut(machineId, m.pub);
+      }
     }
+    // Looked at last: a link under way is written before it ends the removal.
+    return !ifStanding ||
+        done && stands((await _standing(await keys.machineKeys()))[m.pub]);
   }
 
   /// Forgets that [pubs] were taken out, or [_trust] would sign their removal as this app's own.
   Future<void> _bringBack(Set<String> pubs) async {
     if (pubs.isEmpty) return;
-    final stored = GroupRoster.parse(await keys.groupRoster());
-    await keys.writeGroupRoster(
-      GroupRoster(stored.members, [
-        for (final t in stored.removed)
-          if (!pubs.contains(t.pub)) t,
-      ]).toJson(),
-    );
+    await changeRoster(keys, (stored) => stored.without(pubs));
   }
 
   /// The entries at the start of [entries] that go on from [state]'s head, each from the one before it.
@@ -2100,49 +2250,60 @@ class ViewerDeviceLog {
   }
 
   /// Remove a device from the account, signed by this app. It stops being trusted here at once.
-  /// Null when done, else why not: `UNCONFIRMED` when nobody answered and the list read since does not
-  /// say it is done. It may be yet.
-  Future<String?> remove(String pub) => _remove(pub, confirm: true);
+  /// Null when done, else why not. [removalAsked]: it is not on the list read since, but stands here and is asked for
+  /// again. `UNCONFIRMED` is that with no answer, or none for now, as the next removal would fare; `NOT_TAKEN` with any
+  /// other.
+  Future<String?> remove(String pub) =>
+      _remove(pub, confirm: true, byPerson: true);
 
-  Future<String?> _remove(String pub, {required bool confirm}) async {
+  Future<String?> _remove(
+    String pub, {
+    required bool confirm,
+    bool byPerson = false,
+  }) async {
     _removing.add(pub);
-    var refused = false, again = false;
+    var again = false;
     try {
-      final error = await _removeOnce(pub, confirm: confirm);
-      if (error != 'UNCONFIRMED') {
-        refused = _unanswered.remove(pub) != null && error != null;
-      } else {
-        again = await _wentOn(pub);
-      }
+      if (byPerson &&
+          (await readRoster(keys)).standing[pub]?.unanswered == null)
+        _pressed.add(pub);
+      final error = await _removeOnce(
+        pub,
+        confirm: confirm,
+        byPerson: byPerson,
+      );
+      if (removalAsked(error)) again = await _wentOn(pub);
       return error;
     } finally {
       _removing.remove(pub);
-      // Asked again by itself, nobody else says how it ended.
-      if (refused) onChanged?.call();
-      if (again) remove(pub).ignore();
+      _pressed.remove(pub);
+      if (again) _askInTurn(pub);
     }
   }
 
   /// Whether the list went on while [pub]'s removal waited for its answer, which kept [_trust] from
   /// asking again. Judged as it does: never one linked again since, or another account's.
   Future<bool> _wentOn(String pub) async {
-    final asked = _unanswered[pub];
-    if (asked == null) return false;
     try {
       final file = await _read();
       final state = file.state;
+      final asked = (await _standing(await keys.machineKeys()))[pub];
       return file.frozen == null &&
           state != null &&
-          state.acct == asked.acct &&
-          state.head.hash != asked.head &&
-          state.active[pub] != null &&
-          (await _removedHere(await keys.machineKeys())).contains(pub);
+          asked?.unanswered != null &&
+          asked!.again == null &&
+          state.head.hash != asked.unanswered &&
+          state.active[pub] != null;
     } catch (_) {
       return false;
     }
   }
 
-  Future<String?> _removeOnce(String pub, {required bool confirm}) async {
+  Future<String?> _removeOnce(
+    String pub, {
+    required bool confirm,
+    required bool byPerson,
+  }) async {
     final identity = await keys.identity();
     final selfPub = b64e(identity.pub);
     String? acct;
@@ -2157,10 +2318,18 @@ class ViewerDeviceLog {
       if (target == null) {
         if (!state.removed.contains(pub)) return 'NOT_IN_LOG';
         // Off it already: done, by whichever entry got there first.
-        return (await _provenOff(file)).contains(pub) ? null : 'UNCONFIRMED';
+        return (await _provenOff(file)).contains(pub) ? null : 'NOT_TAKEN';
       }
       if (state.active[selfPub] == null) return 'NOT_ACTIVE';
-      await _drop(target);
+      // Linked again since, or told of again: it stops there. Signing out, this app's own is no removal kept here.
+      if (!await _drop(
+        target,
+        asking: state.head.hash,
+        byPerson: byPerson,
+        ifStanding: pub != selfPub && (attempt > 0 || !byPerson),
+      )) {
+        return _notAsked;
+      }
       final entry = await signDevLogEntry(
         nextDevLogEntry(
           state,
@@ -2175,24 +2344,23 @@ class ViewerDeviceLog {
         identity,
       );
       final answer = await append(entry);
-      if (answer == null) {
-        if (confirm) {
-          if (await _isOff(pub, state.acct)) return null;
-          _unanswered[pub] = (acct: state.acct, head: state.head.hash);
-        }
-        return 'UNCONFIRMED';
-      }
-      if (answer.error == null) {
-        await refresh();
+      if (answer != null && answer.error == null) {
+        // A read already on its way may not have it: the row would say it is not confirmed.
+        await _readAnew().timeout(confirmWait, onTimeout: () {});
         return null;
       }
-      if (answer.error != 'STALE_HEAD') return answer.error;
+      if (answer?.error != 'STALE_HEAD') {
+        if (confirm && await _isOff(pub, state.acct)) return null;
+        return answer == null || answer.error == 'RATE_LIMITED'
+            ? 'UNCONFIRMED'
+            : 'NOT_TAKEN';
+      }
       await refresh();
       await _sleep(
         Duration(milliseconds: 200 + _random.nextInt(800) * (attempt + 1)),
       );
     }
-    return 'UNAVAILABLE';
+    return 'NOT_TAKEN';
   }
 
   /// The keys [file] says, as verified here, were taken off this sign-in's list. A frozen one takes a
@@ -2230,7 +2398,6 @@ class ViewerDeviceLog {
 
   /// Signing out of this app: its key leaves the account's devices (best effort).
   Future<void> leave() async {
-    _unanswered.clear();
     try {
       await _remove(await _selfPub(), confirm: false);
     } catch (_) {}
@@ -2246,6 +2413,7 @@ class ViewerDeviceLog {
     required bool confirm,
     DevLogHead? expectedHead,
   }) async {
+    final under = await _localOwner();
     final entries = <Object?>[];
     var acct = '';
     DevLogHead? head;
@@ -2267,6 +2435,8 @@ class ViewerDeviceLog {
     final effects = _Effects();
     final result = await _locked(() async {
       final file = await _marksIn();
+      // Asked for under the last sign-in.
+      if (await _localOwner() != under) return null;
       final same = file.state != null && file.state!.acct == next.acct;
       // Another account's list while the live log is the one of the sign-in this app is under: the
       // backend switched accounts on its own. A review must not move this app there (the account it is
@@ -2275,10 +2445,9 @@ class ViewerDeviceLog {
       // (a session this app took over — whatever stamp the list has, or lacks, from an older version), or
       // the sign-in the list is stamped with is not.
       if (file.state != null && !same) {
-        final local = await _localOwner();
-        if (local == null ||
-            local.startsWith(_adoptedSignIn) ||
-            file.owner == local) {
+        if (under == null ||
+            under.startsWith(_adoptedSignIn) ||
+            file.owner == under) {
           return const DeviceLogRebaseline.otherAccount();
         }
       }
@@ -2316,11 +2485,21 @@ class ViewerDeviceLog {
       if (confirm) {
         // Taken out by the list before, and in this one: back by the review. A Remove pressed here that
         // has not landed is in no list, and goes on.
+        final removals = switching
+            ? const <String, GroupTombstone>{}
+            : await _standing(await keys.machineKeys());
         final back = {
           for (final pub in base.state?.removed ?? const <String>[])
-            if (next.active.containsKey(pub)) pub,
+            if (next.active.containsKey(pub) &&
+                removals[pub]?.unanswered == null)
+              pub,
         };
         final selfPub = await _selfPub();
+        // One taken out since is not known from before any more.
+        base.preLog = [
+          for (final k in base.preLog)
+            if (!back.contains(k)) k,
+        ];
         final pre = base.preLog.toSet();
         // Every key the review let in is new here — however the preview and this read differ — unless
         // this app knew it already.
@@ -2374,7 +2553,7 @@ class ViewerDeviceLog {
           ..reviewedSeq = next.head.seq
           ..departed = _withDeparted(base.departed, departed.left)
           ..removedByNew = _withDeparted(base.removedByNew, departed.byNew)
-          ..owner = await _localOwner() ?? base.owner;
+          ..owner = under ?? base.owner;
         await _carrySuspensionsIn(base);
         late final MachineKeys machines;
         Future<void> takeOut() async {
@@ -2390,7 +2569,7 @@ class ViewerDeviceLog {
             next,
           );
           for (final m in removed) {
-            await _drop(m);
+            await _drop(m, proven: true);
           }
         }
 
@@ -2539,6 +2718,22 @@ class ViewerDeviceLog {
     };
   }
 
+  /// The devices on this account's log whose keys [at] has, as entries of the trust group from those times.
+  Future<List<GroupMember>> listed(Map<String, int> at) async {
+    final active = (await _read()).state?.active ?? const {};
+    return [
+      for (final MapEntry(key: pub, value: time) in at.entries)
+        if (active[pub] case final m?)
+          ?GroupMember.tryParse({
+            'pub': pub,
+            'kind': m.kind,
+            'label': m.label,
+            'at': time,
+            if (m.machineId.isNotEmpty) 'machineId': m.machineId,
+          }),
+    ];
+  }
+
   /// Every key this account's log has taken out.
   Future<Set<String>> removedPubs() async =>
       (await _read()).state?.removed.toSet() ?? const {};
@@ -2568,6 +2763,10 @@ class ViewerDeviceLog {
       final file = await _marksIn();
       if (file.state == null) return false;
       final waiting = file.waiting;
+      // Of one removed here only the person's word for it, and it alone, takes that back.
+      final mine = confirm && one != null && !waiting.contains(one)
+          ? one
+          : null;
       final wasNew =
           one != null && file.pending.contains(one) && !waiting.contains(one);
       final named = pub != null || pubs != null;
@@ -2582,7 +2781,8 @@ class ViewerDeviceLog {
         for (final k in file.pending)
           if ((named ? !gone.contains(k) : false) ||
               (file.suspended.contains(k) && k != pub) ||
-              waiting.contains(k))
+              waiting.contains(k) ||
+              (file.again.contains(k) && k != mine))
             k,
       ];
       file.departed = [
@@ -2599,6 +2799,9 @@ class ViewerDeviceLog {
         final m = file.state!.active[lifting];
         if (m != null) lifted.add(m);
       }
+      // Its removal goes first: cut in between, it is new still, and not asked to go.
+      if (file.state!.active[mine] case final m? when m.kind == 'viewer')
+        await _takeBack(m, lifting: lifting);
       await _write(file);
       if (lifting != null) await _unsuspendArchivedIn([lifting]);
       if (lifted.isNotEmpty) await _trust(lifted, lifted: [lifting!]);
@@ -2609,6 +2812,35 @@ class ViewerDeviceLog {
     });
     if (changed) onChanged?.call();
     return share ? _shareAck(one!) : false;
+  }
+
+  /// The person says [m], removed here, is theirs: in the trust group again, newer than its removal and than what
+  /// was told of it, so the others hear of that too. [lifting]: the one whose suspension goes with it.
+  Future<void> _takeBack(DevLogMember m, {String? lifting}) async {
+    final selfPub = await _selfPub(), named = await namedPubs();
+    final suspended = await suspendedPubs(), linked = await _linkedByPerson();
+    await changeRoster(keys, (stored) {
+      final was = stored.standing[m.pub];
+      if (was == null) return stored;
+      final without = stored.without({m.pub});
+      if (m.pub != lifting && suspended.contains(m.pub)) return without;
+      GroupMember? at(int at) => GroupMember.tryParse({
+        'pub': m.pub,
+        'kind': m.kind,
+        'label': m.label,
+        'at': at,
+      });
+      final now = _now();
+      return mergeGroupRoster(
+        roomForNamed(without, named, linked),
+        // A removal from before the clock was set back is one nobody else takes either.
+        GroupRoster([
+          ?at(max(now, max(was.at, was.again ?? 0) + 1)) ?? at(now),
+        ], const []),
+        selfPub,
+        named: named,
+      ).roster;
+    });
   }
 
   /// Sign "It's mine" for [pub] and hand it to the backend for the account's other devices. Only from a
@@ -2876,7 +3108,8 @@ class ViewerDeviceLog {
             heldByKnown:
                 file.waiting.contains(m.pub) &&
                 (heldBy[m.machineId]?.known ?? false),
-            unconfirmed: _unconfirmed(m.pub, file.state),
+            removed: file.removedOnly.contains(m.pub),
+            unconfirmed: _unconfirmed(file.removals[m.pub]),
             confirmed: file.confirmed[m.pub],
           ),
       ],

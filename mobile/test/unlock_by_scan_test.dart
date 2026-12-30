@@ -257,7 +257,7 @@ void main() {
         null,
         [
           'studio',
-          'studio doesn’t know this phone yet. Check that both are signed in to the same account.',
+          'studio doesn’t know this phone yet. Scan its code to link it.',
           'Scan its code',
           'Try again',
         ],

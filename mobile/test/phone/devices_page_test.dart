@@ -667,7 +667,10 @@ void main() {
       for (final n in [9, 10, 11]) pubOf(n),
     ];
 
-    Future<void> removeUnused(WidgetTester tester) async {
+    Future<void> removeUnused(
+      WidgetTester tester, {
+      void Function()? meanwhile,
+    }) async {
       app
         ..rows = [
           ...app.rows,
@@ -684,6 +687,7 @@ void main() {
       await pump(tester);
       await tester.tap(find.byKey(const Key('account-devices-unused')));
       await tester.pumpAndSettle();
+      meanwhile?.call();
       await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
       await tester.pumpAndSettle();
     }
@@ -715,6 +719,62 @@ void main() {
       },
     );
 
+    testWidgets('two refused: said of both, then of the one that is left', (
+      tester,
+    ) async {
+      app.removeErrors.addAll({olds[0]: 'NOT_TAKEN', olds[2]: 'NOT_TAKEN'});
+      await removeUnused(tester);
+      expect(app.removed, olds);
+      expect(
+        find.text('Asked to remove 2 of them. Not confirmed yet.'),
+        findsOneWidget,
+      );
+      Future<void> settled(String pub) async {
+        app
+          ..rows = [
+            for (final r in app.rows)
+              if (r.member.pub != pub) r,
+          ]
+          ..off = {...app.off, pub}
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+      }
+
+      await settled(olds[0]);
+      expect(
+        find.text('Asked to remove Old browser 2. Not confirmed yet.'),
+        findsOneWidget,
+      );
+      await settled(olds[2]);
+      expect(find.textContaining('Asked to remove'), findsNothing);
+    });
+
+    testWidgets(
+      'signed in to another account meanwhile: the rest is not asked for, and nothing is said',
+      (tester) async {
+        final gate = app.removeGate = Completer<void>();
+        app.removeErrors.addAll({olds[0]: 'FORBIDDEN', olds[1]: 'NOT_TAKEN'});
+        await removeUnused(tester);
+        expect(app.removed, [olds[0]]);
+        app.generation++;
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(app.removed, [olds[0]]);
+        expect(find.textContaining('Couldn’t remove'), findsNothing);
+        expect(find.textContaining('Asked to remove'), findsNothing);
+        expect(find.text('Removing…'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'signed in to another account before the answer: nothing is asked for',
+      (tester) async {
+        await removeUnused(tester, meanwhile: () => app.generation++);
+        expect(app.removed, isEmpty);
+      },
+    );
+
     testWidgets('a Review that failed since keeps its own word', (
       tester,
     ) async {
@@ -741,7 +801,7 @@ void main() {
     });
 
     testWidgets(
-      'one refused before it: the refusal is said, the row says the other',
+      'one failed before it: both are said, and the row of the one that waits',
       (tester) async {
         app.removeErrors.addAll({olds[0]: 'FORBIDDEN', olds[1]: 'UNCONFIRMED'});
         await removeUnused(tester);
@@ -749,7 +809,10 @@ void main() {
           find.text('Couldn’t remove 1 of them. Try again.'),
           findsOneWidget,
         );
-        expect(find.textContaining('Asked to remove'), findsNothing);
+        expect(
+          find.text('Asked to remove Old browser 1. Not confirmed yet.'),
+          findsOneWidget,
+        );
         await tester.scrollUntilVisible(
           find.byKey(ValueKey('account-device-${olds[1]}')),
           100,

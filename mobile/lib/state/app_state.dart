@@ -842,6 +842,10 @@ class AppNotifier extends ChangeNotifier {
   // Account and inventory replies belong to the session that requested them.
   // Signing out invalidates them before asynchronous connection cleanup.
   int _authRevision = 0;
+
+  /// Another sign-in, another number: what was begun under one is not finished under the next.
+  int get accountGeneration => _authRevision;
+
   Future<void>? _profileInFlight;
 
   bool _authWorkCurrent(int revision) =>
@@ -3217,8 +3221,9 @@ class AppNotifier extends ChangeNotifier {
   Future<bool> _askFromLog(MachineState machine) async {
     final machineId = machine.machine.machineId;
     final row = await _waitingRowOf(machineId);
+    // Removed here, it waits for its link by the person's own word.
     final ask = row != null
-        ? LinkAsk.setUpAgain
+        ? (row.removed ? LinkAsk.notLinked : LinkAsk.setUpAgain)
         : machine.removedHere && !await _onList(machineId)
         ? LinkAsk.removed
         : await _linkAskOf(machineId);
@@ -4451,6 +4456,9 @@ class AppNotifier extends ChangeNotifier {
             m.kind == 'machine' &&
             welcomedMachines.contains(m.machineId)) {
           unawaited(_dismissInLog(pubs: [m.pub]));
+        } else if (m.kind == 'machine') {
+          // Scanned before the list named its key.
+          unawaited(_seeScanned(m.machineId));
         }
       },
       onSignedOut: () async {
@@ -4471,7 +4479,11 @@ class AppNotifier extends ChangeNotifier {
       onTakenOut: _machineTakenOut,
     );
     final links = peerLinks;
-    if (links is DirectLink) links.deviceLog = log;
+    if (links is DirectLink) {
+      links
+        ..deviceLog = log
+        ..signIn = () => _authRevision;
+    }
   }
 
   /// True while trust between this phone and the account's machines is still being settled by the
@@ -4639,7 +4651,14 @@ class AppNotifier extends ChangeNotifier {
       [for (final m in next) m.pub],
       [for (final m in newDevices) m.pub],
     );
-    if (!_settleAsked(listing) && same && !frozenChanged) return;
+    // Asked for before the app was closed, and not confirmed since.
+    var asked = false;
+    for (final r in listing.members) {
+      if (!r.unconfirmed || _removalsAsked.containsKey(r.member.pub)) continue;
+      _removalsAsked[r.member.pub] = r.otherKey ? '' : r.member.machineId;
+      asked = true;
+    }
+    if (!_settleAsked(listing) && !asked && same && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
@@ -4704,11 +4723,29 @@ class AppNotifier extends ChangeNotifier {
 
   /// "It's mine" on [pub]: saved, and the account's other devices are told. Only the device's own page,
   /// which shows why a key is Suspended, passes [liftSuspension]: that is the person vouching for it.
-  void dismissNewDevice(String pub, {bool liftSuspension = false}) => unawaited(
-    liftSuspension
-        ? _dismissInLog(pub: pub, confirm: true)
-        : _dismissInLog(pubs: [pub], confirm: true),
-  );
+  void dismissNewDevice(String pub, {bool liftSuspension = false}) =>
+      unawaited(_sayMine(pub, liftSuspension: liftSuspension));
+
+  Future<void> _sayMine(String pub, {required bool liftSuspension}) async {
+    Future<bool> removed() async =>
+        (await readRoster(viewer.keys)).standing.containsKey(pub);
+    final revision = _authRevision;
+    try {
+      final was = await removed();
+      await _dismissInLog(
+        pub: liftSuspension ? pub : null,
+        pubs: liftSuspension ? null : [pub],
+        confirm: true,
+      );
+      // Its removal here is over: whoever heard of that hears of this.
+      final sync = _groupSync;
+      if (was && sync != null && !await removed()) {
+        await _tellOthers(sync, revision);
+      }
+    } catch (error) {
+      debugPrint('devices: could not tell of a device taken back: $error');
+    }
+  }
 
   /// "Got it" on the Devices page's "Already on your account" list: persisted, shown once.
   Future<void> seeDeviceBaseline() async {
@@ -4725,7 +4762,7 @@ class AppNotifier extends ChangeNotifier {
       await _deviceLog?.history() ??
       const DeviceLogHistory(rows: [], complete: false);
 
-  /// The removals asked for here that nobody answered for, by key, each with its computer's id ('' for
+  /// The removals asked for here that the list does not have yet, by key, each with its computer's id ('' for
   /// an app, or a key whose computer is linked here with another), until the list settles them ([_settleAsked]).
   final Map<String, String> _removalsAsked = {};
 
@@ -4734,7 +4771,7 @@ class AppNotifier extends ChangeNotifier {
       _removalsAsked.containsValue(machineId);
 
   /// What the list as read now says of [_removalsAsked]: off it, the device was removed; still on it
-  /// and no longer waiting, it was refused or can't be taken any more.
+  /// and no longer waiting, it was linked again since, told of again, or said to be theirs.
   bool _settleAsked(DeviceLogListing listing) {
     if (_removalsAsked.isEmpty) return false;
     final rows = {for (final r in listing.members) r.member.pub: r};
@@ -4749,16 +4786,23 @@ class AppNotifier extends ChangeNotifier {
     return settled;
   }
 
-  /// Take [pub] out of the account on every device. Null when done, else why not: `UNCONFIRMED` when it
-  /// was asked for and may be done yet ([removalAskedLine]).
+  /// Take [pub] out of the account on every device. Null when done, else why not, as [ViewerDeviceLog.remove] says
+  /// it: [removalAsked] when it was asked for and may be done yet ([removalAskedLine]).
   /// [machineId]: the computer that is reached by it; '' for an app, or while it is linked here with another.
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     final log = _deviceLog;
     final revision = _authRevision;
-    final error = log == null ? 'UNAVAILABLE' : await log.remove(pub);
+    final String? error;
+    try {
+      error = log == null ? 'UNAVAILABLE' : await log.remove(pub);
+    } catch (error) {
+      // The phone's file can't be read or written. One noted before that is asked for again, and its row says so.
+      debugPrint('devices: could not remove: $error');
+      return 'UNREACHABLE';
+    }
     // Signed out meanwhile: nothing of it is the next account's.
     if (revision != _authRevision) return error;
-    if (error == 'UNCONFIRMED') {
+    if (removalAsked(error)) {
       await _removalAsked(pub, machineId);
     } else {
       _removalsAsked.remove(pub);
@@ -4910,6 +4954,7 @@ class AppNotifier extends ChangeNotifier {
         await _pool?.closeMachine(state.machine.machineId);
         _connectMachine(state);
       }
+      unawaited(_seeScanned(result.linkedMachineId ?? machineId));
       unawaited(_syncGroup(result.linkedMachineId ?? machineId, spread: true));
       return null;
     } catch (_) {
@@ -4917,6 +4962,18 @@ class AppNotifier extends ChangeNotifier {
       rethrow;
     } finally {
       finish(ProductOutcome.unknown);
+    }
+  }
+
+  /// The key [machineId] proved to the person's scan, and no other it has by now, is new no more: here alone, as
+  /// nobody said "It's mine".
+  Future<void> _seeScanned(String machineId) async {
+    try {
+      final peer = await viewer.keys.peer(machineId);
+      if (peer != null && peer.byPerson)
+        await _dismissInLog(pubs: [b64e(peer.pub)]);
+    } catch (error) {
+      debugPrint('devices: could not read the scanned link: $error');
     }
   }
 
@@ -4963,31 +5020,54 @@ class AppNotifier extends ChangeNotifier {
   Future<void> _syncGroup(String machineId, {bool spread = false}) async {
     final sync = _groupSync;
     if (sync == null) return;
+    final revision = _authRevision;
     final now = DateTime.now();
     final last = _groupSyncedAt[machineId];
     if (!spread && last != null && now.difference(last) < _groupResync) return;
     // Not stamped while the device log is still the last account's (DirectLink.syncGroup skips it
     // then): stamped, a machine reached right after an account switch went five minutes unsynced.
-    if (await _deviceLog?.ownsLog() == false) return;
+    if (await _deviceLog?.ownsLog() == false || !_authWorkCurrent(revision)) {
+      return;
+    }
     _groupSyncedAt[machineId] = now;
     // Fire-and-forget from the connection handler: a state file that is locked for a moment must not
     // surface as an unhandled error. The next session retries.
     try {
       final label = phoneClientDescriptor().name;
       final outcome = await sync(machineId, label: label);
+      if (!_authWorkCurrent(revision)) return;
+      if (spread && !outcome.done) _groupSyncedAt.remove(machineId);
       await _afterGroupSync();
       if (!spread && outcome.pinned.isEmpty) return;
-      for (final other in [...machineStates.keys]) {
-        if (other == machineId || machineStates[other]?.nodeOnline == false) {
-          continue;
-        }
-        if (await viewer.keys.peer(other) == null) continue;
-        _groupSyncedAt[other] = DateTime.now();
-        await sync(other, label: label);
-        await _afterGroupSync();
-      }
+      await _tellOthers(sync, revision, but: machineId);
     } catch (_) {
       _groupSyncedAt.remove(machineId);
+    }
+  }
+
+  /// What changed in the trust group here under the sign-in [revision], told to every linked machine [but] one. One
+  /// that is off or does not answer hears it at its next session, however short ago the last swap was.
+  Future<void> _tellOthers(GroupSync sync, int revision, {String? but}) async {
+    final label = phoneClientDescriptor().name;
+    final others = [
+      for (final id in machineStates.keys)
+        if (id != but) id,
+    ];
+    // Until it has answered: a session it opens meanwhile tells it too.
+    others.forEach(_groupSyncedAt.remove);
+    for (final other in others) {
+      if (machineStates[other]?.nodeOnline == false) continue;
+      try {
+        final linked = await viewer.keys.peer(other) != null;
+        if (!_authWorkCurrent(revision)) return;
+        if (!linked) continue;
+        final outcome = await sync(other, label: label);
+        if (!_authWorkCurrent(revision)) return;
+        if (outcome.done) _groupSyncedAt[other] = DateTime.now();
+        await _afterGroupSync();
+      } catch (_) {
+        // The others hear it all the same.
+      }
     }
   }
 
@@ -8861,16 +8941,11 @@ class AppNotifier extends ChangeNotifier {
     // The same words whatever failed: what it was is in the log.
     final notRemoved = 'Couldn’t remove $name. Try again.';
     if (pub != null) {
-      String? failure;
-      try {
-        failure = await removeDevice(pub, machineId: machineId);
-      } catch (_) {
-        failure = 'UNREACHABLE';
-      }
+      final failure = await removeDevice(pub, machineId: machineId);
       // Signed out meanwhile: a DELETE now would go out under whoever is signed in next, and a
       // failure is no longer anyone's to read.
       if (!_authWorkCurrent(revision)) return null;
-      if (failure == 'UNCONFIRMED') return removalAskedLine(name);
+      if (removalAsked(failure)) return removalAskedLine(name);
       if (failure != null) {
         appLog.warn('link', 'Computer not signed out ($failure)');
         return notRemoved;
