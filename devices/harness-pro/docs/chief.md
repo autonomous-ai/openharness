@@ -124,7 +124,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). A limit of
    theirs ("only in Europe") is part of it from then on, and it is read back again; what is no limit ("yes, mum") has it asked as it was. A no
    with something else ("no, the ones from May") sends nothing, and they are asked what instead. What came in between begins it anew. It is one rule for answers, orders and ideas, held where all of them are sent
-   (`brain/deliver.ts`). Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
+   (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
+   stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
+   the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
 
 ## A talk, and three screens
