@@ -24,6 +24,8 @@ export class Broken extends Error {}
 /** What the glass shows, as pro_sim tells it. */
 export interface Screen {
   dark: boolean; mic: boolean; talk: boolean; light: string; page: string; note: string; lit: string
+  /** The agent whose line of Live they are on. */
+  line: string
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
   /** What is drawn, in its order; words have a text. */
   runs: Array<{ text?: string }>
@@ -95,7 +97,7 @@ export class World {
   private pro = new Firmware(this.starts)
   private zero = 0   // when this Pro started, on the world's clock
   t = 0
-  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', hits: [], runs: [] }
+  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '', hits: [], runs: [] }
   readonly log: string[] = []
   readonly counts: Record<string, number> = {}
   private todo: Array<{ at: number; n: number; go: () => void }> = []
@@ -131,7 +133,7 @@ export class World {
   private finger: Array<[down: number, x: number, y: number, at: number]> = []
   button: 'press' | undefined
   private voice: Array<{ from: number; to: number; word: number; level: number }> = []
-  /** Every word they ever said, by its number, and into whose microphone: the light's, an agent's, nobody's, or more than one. */
+  /** Every word they ever said, by its number, and into whose microphone: the light's, that of an agent's line, nobody's, or more than one. */
   readonly words: string[] = ['']
   readonly into: Array<string | undefined> = [undefined]
   /** How loud they speak. The Pro's own ear misses a low voice. */
@@ -209,7 +211,7 @@ export class World {
     this.isLocked = is
     void (is ? this.session.sleep() : this.session.wake())
   }
-  say(id: number, text: string, more: { answers?: string; about?: string; ends?: true; more?: true } = {}): boolean {
+  say(id: number, text: string, more: { answers?: string; about?: string; to?: string; ends?: true; more?: true } = {}): boolean {
     const isTaken = this.desk.say({ id, text, ...more })
     if (isTaken) this.taken.add(id)
     this.note(`    Chief says ${id} ${JSON.stringify(more)}: ${isTaken ? 'taken' : 'refused'}`)
@@ -309,7 +311,7 @@ export class World {
     this.pro = new Firmware(++this.starts)
     this.zero = this.t
     this.finger = []
-    this.screen = { ...this.screen, dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '' }
+    this.screen = { ...this.screen, dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '' }
     this.later(this.int(300, 900), () => this.plug(true))
   }
   private hurts(bytes: Buffer, way: string): Buffer {
@@ -355,7 +357,7 @@ export class World {
   private sound(): Buffer {
     const block = Buffer.alloc(BLOCK), now = this.voice.find(({ from, to }) => from <= this.t && this.t < to)
     if (now) {
-      const whose = this.screen.mic ? this.screen.note || 'Chief' : 'nobody', was = this.into[now.word]
+      const whose = this.screen.mic ? this.screen.line || 'Chief' : 'nobody', was = this.into[now.word]
       this.into[now.word] = was === undefined || was === whose ? whose : 'more than one'
     }
     for (let i = 0; i < BLOCK / 2; i++) {
@@ -413,7 +415,7 @@ export class World {
     this.agree()
   }
   private sees(now: Screen): void {
-    const was = this.screen, tell = (s: Screen): string => [s.page, s.light, s.mic && 'mic', s.talk && 'talk', s.dark && 'dark'].filter(Boolean).join(' ')
+    const was = this.screen, tell = (s: Screen): string => [s.page, s.light, s.mic && 'mic', s.talk && 'talk', s.line, s.dark && 'dark'].filter(Boolean).join(' ')
     this.screen = now
     if (tell(was) !== tell(now)) this.note(`      Pro shows ${tell(now)}`)
   }

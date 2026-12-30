@@ -69,6 +69,24 @@ int main(void)
     // play_beep renders 20 ms at a time: any block size gives the same beep.
     render_in_blocks(320);
     render_in_blocks(7);
+
+    // The chime: silent for the lead, one swell, then it only falls, and it ends in silence: no click. Half as loud as the beep at most.
+    static int16_t chime[MS(520)], part[MS(520)];
+    assert(chime_tone_samples() == MS(520));
+    chime_tone_render(chime, 0, MS(520));
+    for (size_t i = 0; i < LEAD; i++) assert(chime[i] == 0);
+    int before = 0, loudest = 0;
+    for (size_t at = LEAD; at < MS(520); at += 16) {   // one period of 1 kHz
+        int high = 0;
+        for (size_t i = 0; i < 16; i++) if (abs(chime[at + i]) > high) high = abs(chime[at + i]);
+        if (at >= LEAD + RAMP + 16) assert(high <= before);
+        before = high;
+        if (high > loudest) loudest = high;
+        assert(chime[at] == 0 && chime[at + 8] == 0);
+    }
+    assert(loudest > BEEP_AMP / 3 && loudest <= BEEP_AMP / 2 && before < 8);
+    for (size_t off = 0; off < MS(520); off += 320) chime_tone_render(part + off, off, MS(520) - off < 320 ? MS(520) - off : 320);
+    assert(!memcmp(part, chime, sizeof chime));
     printf("beep_tone: ok\n");
     return 0;
 }

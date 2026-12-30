@@ -374,8 +374,13 @@ bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end
 void audio_beep(void)
 {
     if (audio_beep_active() || g_rec.recording) return;
-    g_chimes++;
     g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
+}
+void audio_chime(void)
+{
+    if (audio_beep_active() || g_rec.recording) return;
+    g_chimes++;
+    g_chime_end = g_now_ms + chime_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
 }
 
 static void rec_pcm(const uint8_t *pcm, size_t n)

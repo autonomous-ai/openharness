@@ -201,6 +201,7 @@ void audio_silence(void) { atomic_store(&g_silenced, true); }
 void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_store(&g_volume, percent); }
 bool audio_beep_active(void) { return atomic_load(&g_busy); }
 void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
+void audio_chime(void) { audio_beep(); }
 unsigned audio_speech_level(void) { return 40; }
 bool audio_speech_waits(void) { return rnd() % 8 == 0; }
 void audio_speak_more(uint32_t count, bool whole) { atomic_store(&g_have, count); atomic_store(&g_whole, whole); }

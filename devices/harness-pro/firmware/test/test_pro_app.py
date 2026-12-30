@@ -168,6 +168,8 @@ bool pro_cable_line(const char *op, const char *to) {
     return true;
 }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
+static int CHIMES;
+void audio_chime(void) { CHECK(LOCK_DEPTH == 0); CHIMES++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }

@@ -285,7 +285,7 @@ static void leave(void)
     const int lib_offset = s_libq.offset;
     const uint32_t lib_request = s_libq.request;
     s_libq.on = false;
-    const bool beep = s_beepq || s_chimeq, wake = s_wakeq;
+    const bool beep = s_beepq || s_chimeq, soft = !s_beepq, wake = s_wakeq;
     s_beepq = s_wakeq = s_chimeq = false;
     // Whether a voice is open (pod_ui_voice_out). Read at every entry's end, so the voice's own
     // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
@@ -298,7 +298,7 @@ static void leave(void)
     if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
-    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
+    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) (soft ? audio_chime : audio_beep)();
     if (lib) send_library(lib_request, lib_offset);
 }
 
