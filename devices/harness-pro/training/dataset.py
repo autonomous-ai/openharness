@@ -9,6 +9,7 @@ Decision later stays out until someone puts it here. Nothing in this folder prin
 import argparse
 import json
 import re
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -96,19 +97,31 @@ def answered(history):
     return next((record for record in history if record.get("how") != "auto" and (record.get("call") is not None or record.get("how") in ("said", "typed"))), None)
 
 
+def asks(record):
+    return record.get("question"), tuple(record.get("options") or ())
+
+
 def given_again(histories):
     """Those that hold an answer the person gave to another one: sent again after it was lost, or given to one more agent that
     asked the same. Counted twice it weighs twice, and past calls beside the question would show it its own twin
     (cli/src/chief/watch/known.ts has the same rule)."""
     firsts = {id: first for id, history in histories.items() if (first := answered(history)) and not first.get("imported")}
     same = {}
-    for id, first in firsts.items():
-        same.setdefault((first.get("question"), tuple(first.get("options") or ())), []).append((id, written(first)))
-    return {
-        id for id, first in firsts.items() for opened in [moment(histories[id][0]["t"])]
-        if abs(written(first) - opened) < AT_ONCE
-        or any(other != id and abs(at - opened) < AT_ONCE for other, at in same[first.get("question"), tuple(first.get("options") or ())])
-    }
+    for first in firsts.values():
+        same.setdefault(asks(first), []).append(written(first))
+    for times in same.values():
+        times.sort()
+
+    def is_near(opened, times):
+        """Whether one of these answers was given as that one opened: its own, or another one's."""
+        after = bisect_right(times, opened - AT_ONCE)
+        return after < len(times) and times[after] < opened + AT_ONCE
+
+    return {id for id, first in firsts.items() if is_near(moment(histories[id][0]["t"]), same[asks(first)])}
+
+
+# So many, the newest, are learned from and judged by: a night is bounded, as somebody else waits for the card.
+MOST = 4000
 
 
 def read(path):
@@ -172,7 +185,10 @@ def understood(text):
                 final=first.get("final") is not False,
                 read=last["read"] if isinstance(last.get("read"), (int, float)) else 1.0,
             ))
-    return sorted(questions, key=lambda question: (question.at, question.id)), aside
+    questions.sort(key=lambda question: (question.at, question.id))
+    if len(questions) > MOST:
+        aside["before the newest"] = len(questions) - MOST
+    return questions[-MOST:], aside
 
 
 def split(questions, newest=None):

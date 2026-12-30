@@ -21,7 +21,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,7 +55,7 @@ def alone():
 
 
 def inside(work):
-    """What a script is started with: no way out to the network, and nowhere to write but `work`."""
+    """What a script is started with: nothing is fetched, and what the libraries write beside goes into `work`."""
     return {**os.environ, "TMPDIR": str(work), "HF_DATASETS_CACHE": str(work), "HF_HUB_OFFLINE": "1", "TOKENIZERS_PARALLELISM": "false"}
 
 
@@ -81,15 +81,38 @@ def script(name, *arguments, work):
     return out
 
 
-def last(runs):
-    lines = runs.read_text().splitlines() if runs.exists() else []
-    return json.loads(lines[-1]) if lines else {}
+# More than a year of nights.
+KEPT = 400
+
+
+def runs_of(folder):
+    """What its nights left, the oldest first. A line that was cut off as it was written is passed over."""
+    runs = []
+    with suppress(FileNotFoundError):
+        for line in (folder / "runs.jsonl").read_text(errors="replace").splitlines():
+            with suppress(ValueError):
+                runs.append(json.loads(line))
+    return [run for run in runs if isinstance(run, dict)]
+
+
+def add_run(folder, run):
+    """Written whole or not at all."""
+    new = folder / "runs.new"
+    new.write_text("".join(json.dumps(one) + "\n" for one in [*runs_of(folder)[-KEPT:], {"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", **run}]))
+    new.replace(folder / "runs.jsonl")
+
+
+def used_in(folder):
+    """What the last night said is to be used."""
+    return next((run["used"] for run in reversed(runs_of(folder)) if "used" in run), RECALLED)
 
 
 def use(new, folder):
     """The new adapter in place of the one in use: at every moment `adapter` is one of the two, whole."""
     kept = folder / f"adapter-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
     new.rename(kept)
+    # On the disk, whole, before anything says that it is used: a cut in the power leaves the one or the other.
+    os.sync()
     link = folder / "work" / "link"
     link.symlink_to(kept.name)
     link.replace(folder / "adapter")
@@ -101,11 +124,11 @@ def use(new, folder):
 def learn(folder, zone, base, run=script):
     """What was done, and its numbers."""
     work = folder / "work"
-    decisions, before = work / "decisions.jsonl", last(folder / "runs.jsonl")
+    decisions, before = work / "decisions.jsonl", (runs_of(folder) or [{}])[-1]
     questions, _ = read(decisions)
     newest = int(HELD * len(questions))
     train, held = split(questions, newest)
-    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": before.get("used", RECALLED)}
+    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": used_in(folder)}
     if len(held) < 2 * ENOUGH:
         return {"did": f"not enough yet, {len(held)} of {2 * ENOUGH} calls held out", **did}
     # All that it learns from, and what the bar is found with: the same call may have been read anew.
@@ -163,9 +186,8 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, 
             at = at.tb_next
         did, failed = {"did": f"nothing changed, {type(error).__name__} at {Path(at.tb_frame.f_code.co_filename).name}:{at.tb_lineno}"}, True
     # A night that failed changes nothing: what was used is used.
-    did.setdefault("used", last(folder / "runs.jsonl").get("used", RECALLED))
-    with open(folder / "runs.jsonl", "a") as runs:
-        runs.write(json.dumps({"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", **did, "minutes": round((time.monotonic() - began) / 60, 1)}) + "\n")
+    did.setdefault("used", used_in(folder))
+    add_run(folder, {**did, "minutes": round((time.monotonic() - began) / 60, 1)})
     print(f"{did['did']}: {did['used']} is used")
     return 1 if failed else 0
 

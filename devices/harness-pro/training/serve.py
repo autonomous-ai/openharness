@@ -15,11 +15,15 @@ signed in there, and no other person's model is opened by it:
 One base stays on the first card, and on it each person's adapter answers, where their last night says that trained is used. Every other card learns, each for
 one person at a time: one more card in the machine is one more that learns, from the next start on. Where there is one card alone it does both. What they sent
 is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for sixty days is forgotten.
+
+What anybody sends is as long as they like, so everything here is bounded: how much of it is read, how long the card is at one question, how long one waits for
+it, and how many of their calls a night learns from. Nobody's folder is another's trouble, however it looks.
 """
 
 import argparse
 import base64
 import contextlib
+import functools
 import http.client
 import json
 import os
@@ -33,12 +37,14 @@ import time
 import zlib
 from collections import OrderedDict
 from datetime import datetime, timezone
+from math import isfinite
 from pathlib import Path
 from string import ascii_uppercase
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from dataset import understood
+from nightly import add_run, runs_of, used_in
 from score import RECALLED
 
 HERE = Path(__file__).parent
@@ -53,8 +59,12 @@ PATIENCE = 40
 LATEST = 60
 # So many orders of one question are read at once.
 AT_ONCE = 12
-# Some 6,000 calls, or a question with 26 options, as text.
+# Some 4,000 calls, or a question with 26 options, as text.
 MOST = 10_000_000
+# One order of a question of Chief's is two messages, of 12,000 letters at most (cli/src/chief/decide/recall.ts).
+MOST_LETTERS = 20_000
+# Chief gives a question up after 5 seconds: what waited so long for the card is read for nobody.
+CARD_WAIT = 5
 # One card has time for so many people's nights.
 MOST_PEOPLE = 100
 # An adapter is 160 MB on the disk, and while its next one is made it is there twice. So much of the disk stays free.
@@ -62,19 +72,18 @@ EACH, FREE = 500_000_000, 5_000_000_000
 # As much of the card: those asked for last stay on it.
 ON_THE_CARD = 12
 GONE_AFTER = 60 * 24 * 3600
+# Who sent something once and has no model of it keeps no place for that long.
+NOTHING_AFTER = 14 * 24 * 3600
+# So often it is looked at who is gone, also where nobody sends anything.
+LOOK = 3600
 # The first question to an adapter takes longer than Chief waits for an answer: it is asked before Chief does.
 FIRST = [{"role": "user", "content": "A or B?"}]
 
 
-def runs_of(folder):
-    runs = folder / "runs.jsonl"
-    return [json.loads(line) for line in runs.read_text().splitlines()] if runs.exists() else []
-
-
 def adapter_of(folder):
     """The adapter that is used for this person, or none: before the first night that trained was better, or after one that was not."""
-    runs, adapter = runs_of(folder), folder / "adapter"
-    return adapter.resolve() if runs and runs[-1].get("used") == "trained" and adapter.exists() else None
+    adapter = folder / "adapter"
+    return adapter.resolve() if used_in(folder) == "trained" and adapter.exists() else None
 
 
 def night_of(folder, field):
@@ -92,13 +101,14 @@ def waits_since(folder):
 
 def state_of(folder):
     """What it last learned from and when, by which Chief knows whether a night is due (cli/src/chief/decide/trainer.ts), and how often it had their call. `failed`: the last night
-    learned nothing, and is not to be begun again before the next one."""
+    learned nothing, and is not to be begun again before the next one. `since`: when what it learns from now came here."""
     # First: a night that ends while this is read is one that goes on, and not one that nobody heard of.
-    learning = waits_since(folder) is not None
+    since = waits_since(folder)
     runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
     last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
     numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
-    return {"ready": adapter_of(folder) is not None, "learning": learning, **last, **numbers}
+    learning = {"learning": False} if since is None else {"learning": True, "since": f"{datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"}
+    return {"ready": adapter_of(folder) is not None, **learning, **last, **numbers}
 
 
 def told_in(sent):
@@ -111,10 +121,10 @@ def told_in(sent):
 
 
 def asked_in(sent):
-    """The question in each order of its options, or None where that is no question."""
+    """The question in each order of its options, or None where that is no question, or longer than any."""
     with contextlib.suppress(ValueError, KeyError, TypeError):
         asked = [[{"role": str(one["role"]), "content": str(one["content"])} for one in messages] for messages in sent["asked"]]
-        if 0 < len(asked) <= len(ascii_uppercase) and all(asked):
+        if 0 < len(asked) <= len(ascii_uppercase) and all(0 < len(messages) <= 2 and sum(len(one["content"]) for one in messages) <= MOST_LETTERS for messages in asked):
             return asked
     return None
 
@@ -160,14 +170,32 @@ class People:
     def forget(self, person):
         folder = self.folder / person
         if folder.is_dir():
-            # A night that is on finds nothing to write to from here on.
-            gone = folder.replace(self.folder / f"gone-{secrets.token_hex(8)}")
-            shutil.rmtree(gone)
+            # Out of the way in one step: a night may be on, and still write (Learner.learn).
+            shutil.rmtree(folder.replace(self.folder / f"gone-{secrets.token_hex(8)}"), ignore_errors=True)
 
     def sweep(self, now):
         for folder in self.folders():
-            if now - (folder / "seen" if (folder / "seen").exists() else folder).stat().st_mtime > GONE_AFTER:
+            ago = now - (folder / "seen" if (folder / "seen").exists() else folder).stat().st_mtime
+            if ago > GONE_AFTER or ago > NOTHING_AFTER and not adapter_of(folder) and not waits_since(folder):
                 self.forget(folder.name)
+        for gone in self.folder.glob("gone-*"):
+            shutil.rmtree(gone, ignore_errors=True)
+
+    def tidy(self):
+        """At a start no night is on: what one left that was cut off is their words, and is removed. It is begun again, once: where it is that night that brings
+        this server down, it would do so without end."""
+        for folder in self.folders():
+            shutil.rmtree(folder / "work", ignore_errors=True)
+            for new in folder.glob("*.new"):
+                new.unlink()
+            now, cut = folder / "now.json", folder / "cut"
+            if now.exists() and cut.exists():
+                add_run(folder, {"did": "nothing changed, it was cut off twice", "used": used_in(folder)})
+                now.unlink()
+                cut.unlink()
+            elif now.exists():
+                cut.touch()
+        self.sweep(time.time())
 
     def adapters(self):
         """Those in use, the one that was asked for last at the end."""
@@ -181,9 +209,22 @@ class Reader:
     def __init__(self, read):
         self.read, self.card = read, threading.Lock()
 
-    def ask(self, adapter, asked):
-        with self.card:
+    def ask(self, adapter, asked, wait=None):
+        if not self.card.acquire(timeout=wait or CARD_WAIT):
+            raise TimeoutError
+        try:
             return [letters for at in range(0, len(asked), AT_ONCE) for letters in self.read(adapter, asked[at : at + AT_ONCE])]
+        finally:
+            self.card.release()
+
+
+def warm(people, read):
+    """At a start those that were asked for last are read in. One that cannot be keeps nobody else waiting: that person has recalling's pick."""
+    for adapter in people.adapters()[-ON_THE_CARD:]:
+        try:
+            read(adapter, [FIRST])
+        except Exception as error:
+            print(f"{adapter.parent.name}: not read in, {type(error).__name__}", flush=True)
 
 
 def cards():
@@ -192,16 +233,16 @@ def cards():
     return [str(number) for number in range(listed.count("\n"))]
 
 
-def night(folder, zone, lines, card):
-    """nightly.py, on that card. It says one line, with none of their words."""
+def night(folder, zone, lines, card, base=None):
+    """nightly.py, on that card, for the base that answers here: another card may be of another size. It says one line, with none of their words."""
     env = {**os.environ, **({"CUDA_VISIBLE_DEVICES": card} if card else {})}
-    done = subprocess.run([sys.executable, HERE / "nightly.py", folder, "--zone", zone], input=lines, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+    done = subprocess.run([sys.executable, HERE / "nightly.py", folder, "--zone", zone, *(["--base", base] if base else [])], input=lines, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
     return f"{folder.name}: {done.stdout.strip()}"
 
 
 class Learner:
-    """Learns from what people sent: each of `cards` for one of them at a time, who has waited longest first. What they sent lies there until it is done, also over a
-    restart, and no longer."""
+    """Learns from what people sent: each of `cards` for one of them at a time, first who never had a night, then whose last one is longest ago. So nobody has more of
+    the cards than others, however often they send. What they sent lies there until it is done, also over a restart, and no longer."""
 
     def __init__(self, people, reader, night=night, cards=(None,)):
         self.people, self.reader, self.night, self.due = people, reader, night, threading.Condition()
@@ -214,7 +255,7 @@ class Learner:
             thread.start()
 
     def teach(self, folder, told):
-        new = folder / "sent.new"
+        new = folder / f"sent.{secrets.token_hex(4)}.new"
         new.write_text(json.dumps(told))
         new.replace(folder / "sent.json")
         with self.due:
@@ -226,14 +267,17 @@ class Learner:
             while True:
                 try:
                     self.people.sweep(time.time())
-                    waiting = [(since, folder) for folder in self.people.folders() if folder.name not in self.at_it | self.stuck and (since := waits_since(folder))]
+                    waiting = [
+                        (str((runs_of(folder) or [{}])[-1].get("at") or ""), since, folder)
+                        for folder in self.people.folders() if folder.name not in self.at_it | self.stuck and (since := waits_since(folder))
+                    ]
                     if waiting:
-                        folder = min(waiting)[1]
+                        folder = min(waiting)[-1]
                         self.at_it.add(folder.name)
                         return folder
                 except OSError as error:
                     print(f"nobody learns now, {type(error).__name__}", flush=True)
-                self.due.wait()
+                self.due.wait(LOOK)
 
     def run(self, card):
         while True:
@@ -255,24 +299,30 @@ class Learner:
         # What comes from here on is learned next.
         if sent.exists():
             sent.replace(now)
-        nights = len(runs_of(folder))
+        before = (folder / "runs.jsonl").stat().st_mtime_ns if (folder / "runs.jsonl").exists() else 0
         try:
             told = json.loads(now.read_text())
             print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"]), card), flush=True)
             if adapter := adapter_of(folder):
                 with contextlib.suppress(Exception):
-                    self.reader.ask(adapter, [FIRST])
+                    self.reader.ask(adapter, [FIRST], wait=LOOK)
         except Exception as error:
             # Its name alone: its message may hold their words.
             print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
         finally:
+            # A night that was killed could not remove its copy of their words.
+            shutil.rmtree(folder / "work", ignore_errors=True)
+            if not now.exists():
+                # They were forgotten meanwhile, and what trains makes the folder anew that it writes to.
+                self.people.forget(folder.name)
+                return
             try:
-                if len(runs_of(folder)) == nights:
+                if not (folder / "runs.jsonl").exists() or (folder / "runs.jsonl").stat().st_mtime_ns == before:
                     # It was killed, or never began. Without a line nothing says that there was one, and Chief sends it all again at once.
-                    with open(folder / "runs.jsonl", "a") as runs:
-                        runs.write(json.dumps({"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", "did": "nothing changed, it left no word", "used": night_of(folder, "used").get("used", RECALLED)}) + "\n")
+                    add_run(folder, {"did": "nothing changed, it left no word", "used": used_in(folder)})
             finally:
                 now.unlink(missing_ok=True)
+                (folder / "cut").unlink(missing_ok=True)
 
 
 class Desk:
@@ -325,16 +375,19 @@ class Desk:
         adapter = folder and adapter_of(folder)
         if not adapter:
             return 409, {"error": "no model is used for them"}
+        # From how sure on Chief may decide one like it alone, by the night that made this model: another may end while this waits for the card.
+        alone = (night_of(folder, "right").get("alone") or {}).get("sure")
         asked = asked_in(sent)
         if not asked:
             return 400, {"error": "no question"}
         letters = [[round(chance, 4) for chance in one] for one in self.reader.ask(adapter, asked)]
-        # From how sure on Chief may decide one like it alone, by the night that made this model.
-        return 200, {"letters": letters, "alone": (night_of(folder, "right").get("alone") or {}).get("sure")}
+        if not all(isfinite(chance) for one in letters for chance in one):
+            raise ArithmeticError
+        return 200, {"letters": letters, "alone": alone}
 
     def forget(self, person, _):
         self.people.forget(person)
-        return 200, {}
+        return 200, {"ready": False, "learning": False}
 
 
 class Refused(Exception):
@@ -401,12 +454,12 @@ def signer(key):
     return lambda text: subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=text, capture_output=True, check=True).stdout
 
 
-def on_the_card(base=None):
+def on_the_card(base):
     """`read` for Reader: the base once, and an adapter when it is first asked for or has been trained anew."""
-    from model import BASE, as_text, chances, load
+    from model import as_text, chances, load
     from peft import PeftModel
+    from safetensors import safe_open
 
-    base = base or BASE
     model, tokenizer = load(base)
     # The one that was asked for last is the last.
     held = {"model": model, "names": {}}
@@ -417,6 +470,9 @@ def on_the_card(base=None):
             trained_on = json.loads((adapter / "trained.json").read_text())["base"]
             if trained_on != base:
                 raise ValueError("trained on another base")
+            # Whole, or nothing of it touches what is on the card.
+            with safe_open(adapter / "adapter_model.safetensors", "pt"):
+                pass
             if not isinstance(held["model"], PeftModel):
                 held["model"] = PeftModel.from_pretrained(held["model"], adapter, adapter_name=name).eval()
             else:
@@ -446,11 +502,15 @@ def main():
     os.umask(0o077)
     here, learning = HERE / "servers" / given.name, cards()[1:] or cards() or [None]
     (here / "people").mkdir(exist_ok=True)
-    people, read = People(here / "people", len(learning)), on_the_card()
-    for adapter in people.adapters()[-ON_THE_CARD:]:
-        read(adapter, [FIRST])
+    people = People(here / "people", len(learning))
+    # Before the card is read in, which takes a minute: it is their words.
+    people.tidy()
+    from model import BASE
+
+    read = on_the_card(BASE)
+    warm(people, read)
     reader = Reader(read)
-    learner = Learner(people, reader, cards=learning)
+    learner = Learner(people, reader, functools.partial(night, base=BASE), learning)
     learner.start()
     desk, sign = Desk(people, reader, learner), signer(here / "decide.key")
     lines = [Line(desk, given.backend, given.name, sign) for _ in range(LINES)]

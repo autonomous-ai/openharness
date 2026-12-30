@@ -26,7 +26,8 @@ export UV_NO_CACHE=1 UV_NO_CONFIG=1 UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_
 if [ "$(home/bin/uv --version 2>/dev/null | cut -d' ' -f2)" != "$UV" ]; then
   curl -fsSL --retry 3 -o home/tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-$system.tar.gz"
   echo "$sum  home/tmp/uv.tar.gz" | $check -c - >/dev/null || stop "uv is not the one this was written for"
-  tar -xzf home/tmp/uv.tar.gz -C home/bin --strip-components 1
+  # Whose they were where it was packed is nobody here.
+  tar --no-same-owner -xzf home/tmp/uv.tar.gz -C home/bin --strip-components 1
 fi
 
 # Every version is in uv.lock, with its checksum.

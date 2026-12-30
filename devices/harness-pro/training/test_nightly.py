@@ -118,6 +118,20 @@ class Night(ANight):
         self.night(fails=("train.py", nightly.Stopped("train.py failed")))
         self.assertEqual(self.night()[1]["used"], "trained")
 
+    def test_half_a_line_costs_that_line_alone(self):
+        """As a cut in the power leaves it: the next was written behind it, and both were gone, and each night after them failed."""
+        self.night()
+        with open(self.folder / "runs.jsonl", "a") as runs:
+            runs.write('{"at": "2026-12-29T03')
+        self.assertEqual(self.night()[1]["did"], "nothing new")
+        self.assertEqual(len(nightly.runs_of(self.folder)), 2)
+
+    def test_of_many_years_the_newest_nights_are_kept(self):
+        with mock.patch.object(nightly, "KEPT", 3):
+            for _ in range(5):
+                self.night()
+        self.assertEqual([run["did"] for run in nightly.runs_of(self.folder)], ["nothing new"] * 4)
+
     def test_too_few_decisions_train_nothing(self):
         code, line = self.night(count=60)
         self.assertEqual((code, line["did"], line["used"], self.asked), (0, "not enough yet, 24 of 40 calls held out", "recalled", []))

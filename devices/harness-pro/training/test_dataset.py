@@ -4,12 +4,14 @@ import json
 import random
 import re
 import tempfile
+import time
 import unittest
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import made_up
-from dataset import ANSWERED, ASKED, LEFT_OUT, messages, orders, read, split
+from dataset import ANSWERED, ASKED, LEFT_OUT, MOST, messages, orders, read, split
 
 ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
@@ -236,6 +238,14 @@ class WhatIsRead(unittest.TestCase):
         questions, aside = reading([*another_day, *sent_again, *one_more_agent, *another_question, *before_chief, *first])
         self.assertEqual([question.id for question in questions], ["p1", "d1", "d5", "d4"])
         self.assertEqual(aside, {"given to another one": 2})
+
+    def test_a_great_many_to_one_question_are_read_in_no_time(self):
+        """Each was held against each other: 8,000 took 19 seconds, and what one person could send some hours."""
+        began, start = time.monotonic(), datetime(2026, 1, 1, tzinfo=timezone.utc)
+        at = [(start + timedelta(minutes=3 * place)).isoformat() for place in range(40_000)]
+        questions, aside = reading([answered(f"d{place}", t=when, called=(datetime.fromisoformat(when) + timedelta(minutes=1)).isoformat()) for place, when in enumerate(at)])
+        self.assertEqual((len(questions), aside, questions[-1].id), (MOST, {"before the newest": 40_000 - MOST}, "d39999"))
+        self.assertLess(time.monotonic() - began, 60)
 
     def test_a_line_that_cannot_be_read_costs_that_line_alone(self):
         with tempfile.TemporaryDirectory() as folder:

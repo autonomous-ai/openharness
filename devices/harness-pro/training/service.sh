@@ -12,6 +12,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 name=${1:-}
 [[ $name =~ ^[a-z0-9-]{1,32}$ ]] || { echo "service: what is this server called? ./service.sh gpu-2" >&2; exit 1; }
 [ -x home/venv/bin/python ] || { echo "service: setup.sh comes first" >&2; exit 1; }
+# It runs as root and has everybody's calls: whoever could change a file or a folder of it would be root, and read them.
+theirs=$(find "$PWD" ! -user root -print -quit) at=$PWD
+while [ -z "$theirs" ] && [ "$at" != / ]; do
+  [ "$(stat -c %u "$at")" = 0 ] || theirs=$at
+  at=$(dirname "$at")
+done
+[ -z "$theirs" ] || { echo "service: $theirs is not root's. Put all of this where only root writes, and run setup.sh as root" >&2; exit 1; }
 
 umask 077
 mkdir -p "servers/$name"
@@ -28,6 +35,12 @@ WorkingDirectory=$PWD
 ExecStart=$PWD/home/venv/bin/python serve.py $name
 Restart=always
 RestartSec=10
+# A night that takes all the memory ends alone, and nothing here writes anywhere but in this folder.
+OOMPolicy=continue
+ProtectSystem=strict
+ReadWritePaths=$PWD
+PrivateTmp=yes
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target

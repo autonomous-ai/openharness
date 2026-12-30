@@ -8,7 +8,7 @@ each person on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness 
 ([on one person's calls](#with-many-calls)).
 
 ```sh
-./setup.sh                                          # once: all it installs is in home/
+./setup.sh                                          # once: all it installs is in home/. As root, where it is to serve
 home/venv/bin/python sweep.py quick                 # does it all work here
 sudo ./service.sh gpu-2                             # one more GPU server: from now on it learns people's calls and answers with their own models
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
@@ -21,8 +21,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 ## A night
 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
-   and removes it when it ends, also when it fails or is stopped. It has no way out to the network.
-2. The newest two fifths of their calls are held out. Under 40 of those (100 calls) it says "not enough yet" and trains
+   and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
+2. Of their calls the newest 4,000 count, and the newest two fifths of these are held out. Under 40 of those (100 calls) it says "not enough yet" and trains
    nothing.
 3. It trains an adapter on the newest 2,500 of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
@@ -36,7 +36,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, five hours at most, one adapter a person.
+One night at a time on a card, five hours at most, one adapter a person. First comes who never had one, then whose last one is longest
+ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
 
@@ -46,7 +47,7 @@ The calls are gone from there once it has learned. It listens to nobody: it asks
 own, and knows a person by an id alone ([how, and how there can be more of
 them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
-longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself.
 

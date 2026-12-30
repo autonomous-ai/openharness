@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -134,7 +135,8 @@ class Asked(Serving):
         """Nobody makes them an account here: who it is Harness's server knows by their sign-in."""
         self.assertEqual(self.state(LEE), {"ready": False, "learning": False})
         self.assertEqual(list(self.people.iterdir()), [])
-        self.assertEqual(self.teach(LEE), (202, {"ready": False, "learning": True}))
+        status, said = self.teach(LEE)
+        self.assertEqual((status, said["ready"], said["learning"]), (202, False, True))
         self.assertEqual(self.learned(LEE), {"ready": True, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
         status, said = self.pick(LEE)
         self.assertEqual((status, said["alone"]), (200, 0.66))
@@ -221,6 +223,132 @@ class Asked(Serving):
         self.assertEqual((self.learned(LEE)["calls"], self.learned(KIM)["calls"], self.learned(MAX)["calls"]), (3, 5, 3))
         self.assertEqual(sorted(count for _, _, count in self.nights), [3, 3, 3, 5])
 
+    def test_who_has_learned_longest_ago_is_next_and_who_never_has_is_first(self):
+        """Who sent theirs again and again had a card to themselves."""
+        self.may_end.clear()
+        for person, age, last in ((KIM, 30, "2026-12-30T03:00:00Z"), (LEE, 20, "2026-12-29T03:00:00Z"), (MAX, 10, None)):
+            folder = self.person(person)
+            (folder / "runs.jsonl").write_text(json.dumps({"at": last, "used": "trained"}) + "\n" if last else "")
+            (folder / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(3)}))
+            os.utime(folder / "sent.json", (time.time() - age,) * 2)
+        self.may_end.set()
+        self.desk.learner = serve.Learner(self.desk.people, self.desk.reader, self.night)
+        self.desk.learner.start()
+        for person in (KIM, LEE, MAX):
+            self.learned(person)
+        self.assertEqual([who for who, *_ in self.nights], [MAX, LEE, KIM])
+
+    def test_a_folder_that_is_damaged_is_nobody_elses_trouble(self):
+        """Half a line, as a cut in the power leaves it. The server did not start with it, and what they sent stayed."""
+        for person in (KIM, LEE):
+            self.person(person)
+        for damaged in ('{"at": "2026-12-29T03', "[1]\n", "\xff\n"):
+            with open(self.people / KIM / "runs.jsonl", "a", encoding="latin-1") as runs:
+                runs.write(damaged)
+            self.assertEqual({adapter.parent.name for adapter in self.desk.people.adapters()}, {KIM, LEE})
+            self.assertEqual((self.state(KIM)["ready"], self.pick(KIM)[0]), (True, 200))
+        self.teach(KIM)
+        self.assertEqual(self.learned(KIM)["calls"], 3)
+        self.assertEqual([path.name for path in (self.people / KIM).glob("*.json")], [])
+
+    def test_an_adapter_that_cannot_be_read_in_keeps_no_server_from_starting(self):
+        for person in (KIM, LEE, MAX):
+            self.person(person)
+
+        def read(adapter, asked):
+            if adapter.parent.name == LEE:
+                raise ValueError("trained on another base")
+            self.reads.append((adapter.parent.name, asked))
+
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            serve.warm(self.desk.people, read)
+        self.assertEqual(sorted(self.reads), [(KIM, [serve.FIRST]), (MAX, [serve.FIRST])])
+        self.assertEqual(printed.getvalue(), f"{LEE}: not read in, ValueError\n")
+
+    def left(self):
+        return [path for path in self.root.rglob("*") if path.is_file() and "kettle" in path.read_text(errors="replace")]
+
+    def test_what_a_night_left_that_was_killed_is_gone_as_it_ends(self):
+        night = self.learner.night
+
+        def killed(folder, zone, lines, card):
+            (folder / "work").mkdir()
+            (folder / "work" / "decisions.jsonl").write_text(lines)
+            return night(folder, zone, lines, card)
+
+        self.learner.night = killed
+        self.teach(LEE, calls(3, words="the violet kettle"))
+        self.learned(LEE)
+        self.assertEqual((self.left(), self.pick(LEE)[0]), ([], 200))
+
+    def test_at_a_start_nothing_is_there_that_a_cut_left(self):
+        folder = self.person(KIM)
+        for path in (folder / "work" / "decisions.jsonl", folder / "sent.1a2b.new", self.people / "gone-1" / "sent.json"):
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("the violet kettle")
+        self.desk.people.tidy()
+        self.assertEqual((self.left(), [path.name for path in self.people.iterdir()], self.pick(KIM)[0]), ([], [KIM], 200))
+
+    def test_a_night_that_was_cut_off_is_begun_again_once(self):
+        """Where it is that night that brings the server down, it did so without end."""
+        folder = self.person(KIM)
+        for is_there in (True, False):
+            (folder / "now.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)}))
+            self.desk.people.tidy()
+            self.assertEqual((folder / "now.json").exists(), is_there)
+        state = self.state(KIM)
+        self.assertEqual((state["ready"], state["learning"], state["failed"], "at" in state), (True, False, True, True))
+        # And the next that they send is learned as ever, also over one start.
+        self.teach(KIM)
+        self.assertEqual((self.learned(KIM)["calls"], (folder / "cut").exists()), (3, False))
+
+    def test_who_was_forgotten_does_not_come_back_with_the_night_that_was_on(self):
+        """What it writes to is made anew by what trains (peft makes the folder it saves to)."""
+        night = self.learner.night
+        self.learner.night = lambda folder, *rest: (self.may_end.wait(10), folder.mkdir(exist_ok=True), night(folder, *rest))[-1]
+        self.may_end.clear()
+        self.teach(LEE)
+        for _ in range(1000):
+            if self.learner.at_it:
+                break
+            time.sleep(0.005)
+        self.assertEqual(self.ask(LEE, "forget")[0], 200)
+        self.may_end.set()
+        self.teach(KIM)
+        self.assertTrue(self.learned(KIM)["ready"])
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+
+    def test_who_is_gone_is_forgotten_though_nobody_sends_anything(self):
+        seen = self.person(LEE) / "seen"
+        seen.touch()
+        os.utime(seen, (time.time() - 61 * 24 * 3600,) * 2)
+        with mock.patch.object(serve, "LOOK", 0.01):
+            self.person(KIM), self.teach(KIM), self.learned(KIM)
+            for _ in range(1000):
+                if not seen.parent.exists():
+                    break
+                time.sleep(0.005)
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+
+    def test_who_sent_something_once_and_has_no_model_keeps_no_place_for_long(self):
+        for person, used, days in ((KIM, "trained", 15), (LEE, "recalled", 15), (MAX, "recalled", 13)):
+            folder = self.person(person, used)
+            if used == "recalled":
+                (folder / "adapter").unlink()
+            (folder / "seen").touch()
+            os.utime(folder / "seen", (time.time() - days * 24 * 3600,) * 2)
+        self.desk.people.sweep(time.time())
+        self.assertEqual(sorted(path.name for path in self.people.iterdir()), [KIM, MAX])
+
+    def test_it_says_since_when_what_it_learns_from_is_here(self):
+        """By that their Chief knows whether it is from before they had it forget everything."""
+        self.may_end.clear()
+        self.teach(LEE)
+        state = self.state(LEE)
+        self.assertLess(abs(time.time() - datetime.fromisoformat(state["since"]).timestamp()), 60)
+        self.may_end.set()
+        self.assertNotIn("since", self.learned(LEE))
+
     def test_what_is_no_call_teaches_nothing(self):
         for sent, zone in (([], "Asia/Tokyo"), (["a"], "Asia/Tokyo"), ("abc", "Asia/Tokyo"), (calls(3), "../../etc/passwd"), (calls(3), None)):
             self.assertEqual(self.teach(LEE, sent, zone)[0], 400)
@@ -235,6 +363,42 @@ class Asked(Serving):
         for asked in ([], [[]], [[{"role": "user"}]], "abc", None, [ASKED] * 27):
             self.assertEqual(self.ask(KIM, "pick", {"asked": asked})[0], 400)
         self.assertEqual(self.reads, [])
+
+    def test_a_question_far_longer_than_any_of_chiefs_is_refused(self):
+        """It held the card, and with it everybody else's question: 26 orders of 380,000 letters are 15 KB packed."""
+        self.person(KIM)
+        for asked in ([{"role": "user", "content": "a" * (serve.MOST_LETTERS + 1)}], [{"role": "user", "content": "a"}] * 5):
+            self.assertEqual(self.pick(KIM, ASKED, asked)[0], 400)
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.pick(KIM, [{"role": "user", "content": "a" * serve.MOST_LETTERS}])[0], 200)
+
+    def test_what_waited_too_long_for_the_card_is_read_for_nobody(self):
+        self.person(KIM)
+        with mock.patch.object(serve, "CARD_WAIT", 0.01), contextlib.redirect_stdout(io.StringIO()):
+            with self.desk.reader.card:
+                self.assertEqual(self.pick(KIM)[0], 503)
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.pick(KIM)[0], 200)
+
+    def test_what_is_no_number_is_no_answer(self):
+        """JSON has no such number: Harness's server refused the answer, and the line that had said it slept."""
+        self.person(KIM)
+        self.desk.reader.read = lambda adapter, asked: [[float("nan")] * 26 for _ in asked]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.pick(KIM), (503, {"error": "not now"}))
+
+    def test_the_bar_is_of_the_night_that_made_the_model_that_answers(self):
+        folder = self.person(KIM)
+        (folder / "runs.jsonl").write_text(json.dumps({"used": "trained", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.7}}) + "\n")
+        read = self.desk.reader.read
+
+        def slowly(adapter, asked):
+            with open(folder / "runs.jsonl", "a") as runs:
+                runs.write(json.dumps({"used": "trained", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.5}}) + "\n")
+            return read(adapter, asked)
+
+        self.desk.reader.read = slowly
+        self.assertEqual((self.pick(KIM)[1]["alone"], self.pick(KIM)[1]["alone"]), (0.7, 0.5))
 
     def test_many_orders_are_read_a_few_at_a_time(self):
         self.person(KIM)
@@ -275,10 +439,10 @@ class Asked(Serving):
 
     def test_who_is_gone_is_forgotten_with_all_that_was_here(self):
         self.person(KIM), self.person(LEE)
-        self.assertEqual(self.ask(KIM, "forget"), (200, {}))
+        self.assertEqual(self.ask(KIM, "forget"), (200, {"ready": False, "learning": False}))
         self.assertEqual([path.name for path in self.people.iterdir()], [LEE])
         self.assertEqual(self.state(KIM), {"ready": False, "learning": False})
-        self.assertEqual(self.ask(MAX, "forget"), (200, {}))
+        self.assertEqual(self.ask(MAX, "forget")[0], 200)
 
     def test_a_night_that_was_on_leaves_nothing_of_who_was_forgotten(self):
         self.may_end.clear()
@@ -380,14 +544,27 @@ class OnTheCard(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root, self.loaded = Path(folder.name), []
         model = mock.Mock(BASE="b", load=lambda base: (None, None), as_text=lambda *_: "", chances=lambda card, *_: self.loaded.append(card) or card.used)
-        with mock.patch.dict("sys.modules", {"model": model, "peft": mock.Mock(PeftModel=Card)}):
-            self.read = serve.on_the_card()
+        with mock.patch.dict("sys.modules", {"model": model, "peft": mock.Mock(PeftModel=Card), "safetensors": mock.Mock(safe_open=self.opened)}):
+            self.read = serve.on_the_card("b")
 
-    def adapter(self, person, n=0):
+    @contextlib.contextmanager
+    def opened(self, weights, _):
+        if weights.read_text() != "whole":
+            raise ValueError("header too large")
+        yield
+
+    def adapter(self, person, n=0, weights="whole"):
         adapter = self.root / person / f"adapter-{n}"
         adapter.mkdir(parents=True)
         (adapter / "trained.json").write_text('{"base": "b"}')
+        (adapter / "adapter_model.safetensors").write_text(weights)
         return adapter
+
+    def test_half_an_adapter_never_reaches_the_card(self):
+        with self.assertRaises(ValueError):
+            self.read(self.adapter("lee", weights=""), [ASKED])
+        kim = self.adapter("kim")
+        self.assertEqual((self.read(kim, [ASKED]), {*self.loaded[0].peft_config}), (kim, {"kim"}))
 
     def test_an_adapter_that_could_not_be_read_in_is_read_in_later(self):
         adapters = [self.adapter("lee", n) for n in range(4)]
