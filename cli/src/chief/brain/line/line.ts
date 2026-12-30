@@ -105,7 +105,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
 
   const read = (): void => {
     book.news('talk', (line: Written) => {
-      if (typeof line.to === 'string') { if (typeof line.upTo === 'string') news.heard(line.to, line.upTo); return }
+      if (typeof line.to === 'string') { if (typeof line.upTo === 'string') news.heard(line.to, line.upTo); if (typeof line.heard === 'string' && line.heard && typeof line.t === 'string') news.called(line.to, line.heard, line.t); return }
       // Chief has put a question of an agent's to them, or told of it: that agent's tile has no news of it.
       for (const id of [line.table, ...(Array.isArray(line.told) ? line.told : [])]) { const d = decisions.all().find((one) => one.id === id); if (d) news.heard(d.agent, d.saw?.at ?? d.t) }
     })
@@ -259,12 +259,13 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     sending.add(to)
     news.lost(to)
     asked.set(to, { n: agent?.last ?? 0 })
+    news.called(to, words, iso(from))
     keep({ heard: words, said: '', to })
     let answer = await send(words)
     // It takes one of its own answers alone: "the blue one" is "Blue", where code is sure of it.
     if (!answer.ok && !answer.unknown && agent?.question && !wantsLeave(agent)) {
       const { text: spoken, options } = agent.question, one = understood({ options, spoken }, bareWords(words))
-      if (typeof one === 'object' && one.sure) answer = await send(options[one.option]!)
+      if (typeof one === 'object' && one.sure) { news.called(to, options[one.option]!, iso(now())); answer = await send(options[one.option]!) }
     }
     sending.delete(to)
     if (answer.id) underway.set(answer.id, to)
