@@ -117,18 +117,20 @@ async function bytesAt(handle: FileHandle, position: number, length: number): Pr
 
 /** Reads what a growth asks for, each thing once: from [HEAD] before [at] to the end, a block at most, and what the file
  *  begins with. `check` and then the follower are answered from it, and by the file for all else: so what is told is of the
- *  file that was looked at. Written anew between the two, it was told from the middle of a line (macOS, 2026-12-30). */
-async function readGrowth(handle: FileHandle, info: BigIntStats, at: number): Promise<void> {
+ *  file that was looked at. Written anew between the two, it was told from the middle of a line (macOS, 2026-12-30).
+ *  What was read is given back: emptied, all comes from the file. */
+async function readGrowth(handle: FileHandle, info: BigIntStats, at: number): Promise<unknown[]> {
   const size = Number(info.size), from = Math.max(0, at - HEAD)
   const parts = [{ from, bytes: await bytesAt(handle, from, Math.min(size, at + BLOCK) - from) }]
   if (from) parts.push({ from: 0, bytes: await bytesAt(handle, 0, Math.min(HEAD, size)) })
   const read = handle.read.bind(handle) as (...all: unknown[]) => Promise<unknown>
   handle.stat = (async () => info) as unknown as FileHandle['stat']
   handle.read = (async (buffer: Buffer, offset: number, length: number, position: number) => {
-    const part = parts.find((one) => position >= one.from && position + length <= one.from + one.bytes.length)
+    const part = parts.find((one) => position >= one.from && position < one.from + one.bytes.length)
     if (!part) return read(buffer, offset, length, position)
     return { buffer, bytesRead: part.bytes.copy(buffer, offset, position - part.from, position - part.from + length) }
   }) as unknown as FileHandle['read']
+  return parts
 }
 
 /** The start of the first line at or after [from]; [size] when none starts there. */
@@ -360,9 +362,11 @@ export class Files {
       return
     }
     const known = one.known
-    if (known && known.at <= size) await readGrowth(handle, info, known.at)
+    const growth = known && known.at <= size ? await readGrowth(handle, info, known.at) : []
     const head = await bytesAt(handle, 0, Math.min(HEAD, size))
     const isSame = known !== undefined && await this.isStill(one.engine, handle, known, info, head)
+    // Written anew between the two reads, its lines are those of before.
+    if (!isSame) growth.length = 0
     if (!isSame || !one.isOpen) {
       const at = isSame ? known.at : known ? await lineFrom(handle, size - BACK_MAX, size) : await dayFrom(one.engine, handle, info, this.deps.now() - DAY_MS)
       const last = await bytesAt(handle, Math.max(0, at - HEAD), Math.min(HEAD, at))
