@@ -320,10 +320,10 @@ describe('which agent an order is for, asked back about', () => {
   const agents = [agent('Docs'), agent('Site'), agent('Shop')]
   it.each([
     ['Tell Shop to add a link.', 'To Docs or to Site?', 'To the docs, at the top.'], ['Tell it to add a link.', 'To the docs or the site?', 'To both pages.'], ['Tell Site to start the backup.', 'When should it start?', 'When Docs is done.'],
-    ['Tell Shop to add a link.', 'Which one?', 'The docs one.'], ['Update the docs page.', 'Which part?', 'The shop part.'],
+    ['Tell Site and Docs to publish it.', 'Should I ask Site and Docs to publish it?', 'Yes.'], ['Tell Shop to add a link.', 'Which one?', 'The docs one.'], ['Update the docs page.', 'Which part?', 'The shop part.'],
   ])('"%s" "%s" "%s" is no answer to that', (order, asks, words) => { expect(whomAsked(agents, order, asks, words)).toBeUndefined() })
   it.each([
-    ['Tell Shop to wait.', 'Do you mean Docs or Site?', "Docs can't.", ['Docs', 'Site']], ['Tell them the docs are out.', 'Which one should know?', "Site can't.", []], ['Bảo tụi nó sửa Docs.', 'Con nào?', 'Site được đó.', []], ['Tell it to stop.', 'Do you mean Docs?', "Docs can't.", ['Docs']],
+    ['Tell Shop to wait.', 'Do you mean Docs or Site?', "Docs can't.", ['Docs', 'Site']], ['Tell Docs or Site to wait.', 'Docs or Site?', 'Yes.', ['Docs', 'Site']], ['Tell them the docs are out.', 'Which one should know?', "Site can't.", []], ['Bảo tụi nó sửa Docs.', 'Con nào?', 'Site được đó.', []], ['Tell it to stop.', 'Do you mean Docs?', "Docs can't.", ['Docs']],
   ])('"%s" "%s" "%s" is one', (order, asks, words, among) => { expect(whomAsked(agents, order, asks, words)).toEqual(among) })
   it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
     expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)

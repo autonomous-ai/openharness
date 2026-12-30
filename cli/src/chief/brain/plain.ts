@@ -412,6 +412,9 @@ const OF_PLACE = /^(?:to|on|in|into|onto|from|at|under|above) /u
 export function whomAsked(agents: ChiefAgent[], order: string, question: string, heard: string): string[] | undefined {
   const among = namedIn(agents, question).map(({ id }) => id), asks = plain(question), to = addressOf(order), isIt = OF_IT.test(to), isNamed = !isIt && names(agents, to)
   if ((isIt || isNamed) && OF_PLACE.test(asks)) return undefined
+  // "Should I ask Site and Docs to publish it?" is of all that the order is for.
+  const theirs = new Set(mentioned(agents, to).filter((one) => one.score >= NAMED).map(({ agent }) => agent.id))
+  if (among.length > 1 && !WHO.test(asks) && !/ (?:or|hay|hoặc) /u.test(asks) && among.every((id) => theirs.has(id))) return undefined
   if (among.length > 1) return among
   if (isNamed || (isIt && OF_THING.test(asks))) return undefined
   if (WHO.test(asks)) return names(agents, heard) || !isIt ? among : undefined

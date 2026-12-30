@@ -29,7 +29,7 @@ import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '.
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { nextOf, orderAndNext } from '../oneEach.js'
-import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone, saysWhom } from '../plain.js'
+import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone, saysWhom, asksNews } from '../plain.js'
 import { besideYes } from '../room.js'
 import { anotherSaid, arrivedSaid, asksHalf, asksThemAgain, asksWhole, awaySaid, bareOption, canceledSaid, crowdSaid, decidedSaid, glanceSaid, halfHeard, isBehind, isUntold, knowsSaid, MOST_LETTERS, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, sentences, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichAgainSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
