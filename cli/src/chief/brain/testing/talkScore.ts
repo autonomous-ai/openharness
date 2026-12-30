@@ -16,7 +16,7 @@ import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Re
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
 import { openBrief } from '../brief.js'
-import { openDecisions } from '../decisions.js'
+import { familiarPro, ordinaryDesk } from './fakes.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
 import { asksPicture, asksStuck, plain, wrongTongue } from '../heard.js'
@@ -121,7 +121,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const nameOf = (id: string): string => reader.agent(id)?.name ?? id
   const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
   const book = new Book(folder)
-  const decisions = await openDecisions({ book, reader, model: model.model, log })
+  const decisions = await ordinaryDesk({ book, reader, model: model.model, log })
   const notes = await openNotes({ book, log })
   for (const [project, lines] of [...PAGE, ...one.page ?? []]) {
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
@@ -181,7 +181,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
   decisions.follow(() => talk!.changed())
-  talk.line({ pro: true, quiet: false })
+  talk.line(familiarPro)
   talk.line({ locked: false })
   // Chief runs for a while before anyone speaks: it has read what its agents said last.
   await new Promise((done) => setTimeout(done, 50))

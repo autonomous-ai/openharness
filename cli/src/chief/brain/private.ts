@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { Decision, Log } from '../types.js'
 import type { Tongue } from './heard.js'
@@ -28,7 +29,7 @@ export function proAges(folder: string, now: () => number, log: Log) {
       changed = true
     }
     if (changed) try { atomicWriteFile(file, JSON.stringify(Object.fromEntries(seen)), 'cache') }
-    catch { log('Chief: first sight of a Pro could not be kept') }
+    catch (error) { log(`Chief: first sight of a Pro could not be kept: ${errorKind(error)}`) }
     return Math.max(...pros.map(id => (seen.get(id) ?? at) + WEEK))
   }
 }

@@ -19,7 +19,7 @@ const start = async (pros = [pro], report?: 'yes' | 'part') => {
   talk = openTalk({
     book, reader, decisions, devices, notes: await openNotes({ book, log: () => {} }),
     delivery: openDelivery({ reader, decisions, devices }), log: () => {}, whom: async () => 4,
-    ...(report && { report: async () => ({ text: JSON.stringify({ done: report, said: 'Finn’s salary rose by $400.', isPrivate: true }) }) }),
+    ...(report && { report: async () => ({ text: JSON.stringify({ done: report, said: 'Finn’s salary rose by $400.', isPrivate: true }), ms: 1 }) }),
     session: { ask: async () => ({ text: '<say></say>', tokens: 1 }), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
