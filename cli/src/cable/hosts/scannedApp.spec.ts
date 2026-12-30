@@ -170,7 +170,8 @@ describe('scannedApps on macOS', () => {
     })
     const others = new Map<number, DialOtherApp>()
     expect(await scannedApps([100, 200, 300, 400], { ...d, others })).toEqual(new Map([[300, 'ghostty']]))
-    expect(others).toEqual(new Map([[100, 'windsurf']]))
+    // A bundle whose id was not read may be its app.
+    expect(others).toEqual(new Map([[100, 'windsurf'], [400, 'unknown']]))
   })
 
   it('a session under Warp Preview is in Warp', async () => {

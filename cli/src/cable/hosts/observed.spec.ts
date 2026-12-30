@@ -1461,7 +1461,8 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.list()[0].app).toBe('terminal')
     expect(src.otherApp(id)).toBe('windsurf')
     src.ingest(ev('turn-start', { ...tab, callerPid: 200 }))
-    expect(src.otherApp(id)).toBe('vscode_fork')
+    // Its parents may still name VS Code itself.
+    expect(src.otherApp(id)).toBe('unknown')
     await src.placing(id)
     expect(src.otherApp(id)).toBe('vscode_fork')
     // A hint that names one wins.
@@ -1515,6 +1516,8 @@ describe('ObservedSource codex and open sessions', () => {
       expect(await named('c', 102)).toBe('unknown')
       expect(await named('d', 103)).toBeUndefined()
       expect(await named('e', 102, { SSH_CONNECTION: '1' })).toBe('ssh')
+      // The editor may be VS Code itself, which its parents alone name.
+      expect(await named('f', 102, { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })).toBe('unknown')
       expect(terminal).not.toHaveBeenCalled()
     })
 
@@ -1542,6 +1545,15 @@ describe('ObservedSource codex and open sessions', () => {
     })
   })
 
+  // A shell Claude Code runs hands its own word on to what is started there.
+  it("Claude Code's word on how it was started names no other engine's agent", async () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }))
+    expect(src.otherApp(src.list()[0].id)).toBe('unknown')
+    src.ingest(ev('turn-start', { sessionId: 's2', hostHints: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } }))
+    expect(src.otherApp(src.list().find((agent) => agent.sessionId === 's2')!.id)).toBe('program')
+  })
+
   it('otherApp of a Codex its daemon runs is codex_no_client while no terminal of it is known', async () => {
     let served: Served | undefined = {}
     const terminal = vi.fn(async () => undefined)
@@ -1557,6 +1569,15 @@ describe('ObservedSource codex and open sessions', () => {
     src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
     await src.placing(id)
     expect(src.otherApp(id)).toBe('unknown')
+    // Not told: a read failed.
+    served = { unread: true }
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    served = {}
+    src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('codex_no_client')
     served = { client: { app: 'ghostty' } }
     src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
     await src.placing(id)
