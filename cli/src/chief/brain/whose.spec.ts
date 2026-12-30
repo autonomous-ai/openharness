@@ -1,0 +1,164 @@
+/** "Is it ready?", with several agents at work and none of them named: it was answered of the one that Chief had last sent something to, however long
+ *  ago, or of any that the model took (2026-12-30). */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { asksIfDone } from './plain.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { whoseWork } from './whose.js'
+
+const UP = 'The new page is up.', UP_VI = 'Trang mới lên rồi.'
+const MINUTE = 60_000, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, asked: string[], voices: number
+let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
+const start = async (): Promise<void> => {
+  const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? UP_VI : UP}</say>`, tokens: 1 } }, close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
+  talk.line({ pro: true, quiet: false })
+  talk.line({ locked: false })
+}
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 30, 10, 0) })
+  dir = folder()
+  reader = new FakeReader()
+  devices = new FakeDevices()
+  ;[site, docs, shop] = ['Site', 'Docs', 'Shop'].map((name) => reader.add(name, { state: 'working' })) as [ChiefAgent, ChiefAgent, ChiefAgent]
+  asked = []
+  voices = 0
+  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+  await start()
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(100); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
+const taps = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(50) }
+/** They write to it themselves, and that long goes by. */
+const writes = async (agent: ChiefAgent, ms = 5 * MINUTE): Promise<void> => { reader.write(agent, 'person', 'make the button a bit larger please', { state: 'working' }); await pass(ms) }
+const meant = (): string | undefined => /By "[^"]+" they mean ([^:]+): do not ask/u.exec(asked.at(-1) ?? '')?.[1]
+
+describe('"Is it ready?" with nobody named', () => {
+  it('is of the one agent that they asked for something in the last hour, whatever else is at work', async () => {
+    await writes(site, 70 * MINUTE)
+    await writes(docs)
+    await taps()
+    expect(await say('Is it ready?')).toBe(UP)
+    expect([asked.length, meant(), devices.sends]).toEqual([1, 'Docs', []])
+  })
+  it.each([['Is it ready?', 'Which one, Docs or Site?', 'Docs.'], ['Is that done yet?', 'Which one, Docs or Site?', 'the docs one'], ['Xong chưa?', 'Docs hay Site?', 'Docs'], ['Cái đó xong chưa?', 'Docs hay Site?', 'con Docs đi']])('"%s" where two fit: they are asked "%s", and "%s" is whom they mean', async (words, which, theirs) => {
+    await writes(site)
+    await writes(docs)
+    await taps()
+    expect(await say(words)).toBe(which)
+    expect(asked).toEqual([])
+    expect([UP, UP_VI]).toContain(await say(theirs))
+    expect([asked.length, meant(), devices.sends]).toEqual([1, 'Docs', []])
+    expect(asked[0]).toContain(`They said: "${words}"`)
+  })
+  it.each([['Both.', 'Docs and Site'], ['Docs?', 'Docs'], ['No, Shop.', 'Shop'], ['the second one', 'Site']])('"%s" to that is %s', async (words, whom) => {
+    await writes(site)
+    await writes(docs)
+    await taps()
+    await say('Is it ready?')
+    await say(words)
+    expect([meant(), devices.sends]).toEqual([whom, []])
+  })
+  it('and who lets it be, or asks something else, is not held to it', async () => {
+    await writes(site)
+    await writes(docs)
+    await taps()
+    await say('Is it ready?')
+    await say('Never mind.')
+    expect([asked, devices.sends]).toEqual([[], []])
+    await say('Is it ready?')
+    await say('How is Shop?')
+    expect([meant(), devices.sends]).toEqual([undefined, []])
+  })
+  it('is of the one that was just spoken of, before all that they asked for', async () => {
+    await writes(shop)
+    await writes(docs)
+    await taps()
+    await say('How is Site?')
+    await say('Is it ready?')
+    expect(meant()).toBe('Site')
+  })
+  it('is answered from what went through Chief, where that is the one, and not where it is another', async () => {
+    await taps()
+    await say('Tell Docs to use the blue picture.')
+    talk.line({ over: 'silence' })
+    await pass(15 * MINUTE)
+    await taps()
+    expect(await say('Is it done?')).toBe('Docs has your word, and is still at work.')
+    expect(asked).toEqual([])
+    talk.line({ over: 'silence' })
+    await pass(50 * MINUTE)
+    await writes(site, 15 * MINUTE)
+    await taps()
+    await say('Is it done?')
+    expect(meant()).toBe('Site')
+  })
+  it('and what they typed to that one since is what they mean, not what went before it', async () => {
+    await taps()
+    await say('Tell Docs to use the blue picture.')
+    talk.line({ over: 'silence' })
+    await pass(15 * MINUTE)
+    await writes(docs, 15 * MINUTE)
+    await taps()
+    expect(await say('Is it done?')).toBe(UP)
+    expect(meant()).toBe('Docs')
+  })
+  it('with a question before them is of that, and is never asked back', async () => {
+    await taps()
+    await say('Tell Docs to use the blue picture.')
+    await writes(shop)
+    const d: Decision = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Print it?').n, question: 'Print the poster?', options: ['Yes, print it', 'No'], facts: ['The ink is dry.'], spoken: 'The poster is done. Print it?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(await say('Is it ready?')).not.toMatch(/^(?:Which one|Docs has)/)
+    expect(asked.at(-1)).toContain('They were just asked')
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('sends no order that was asked back about just before, whomever they name then', async () => {
+    await writes(site)
+    await writes(docs)
+    await taps()
+    await say('Tell it to stop.')
+    const from = devices.sends.length
+    await say('Is it ready?')
+    await say('Docs.')
+    expect(devices.sends).toHaveLength(from)
+  })
+  it('stands at the next computer, or after Chief started again', async () => {
+    await writes(site)
+    await writes(docs)
+    await taps()
+    await say('Is it ready?')
+    talk.line({ over: 'elsewhere' })
+    await talk.close()
+    await start()
+    await taps()
+    await say('Docs.')
+    expect(meant()).toBe('Docs')
+  })
+})
+
+describe('whose work it is', () => {
+  const NOW = Date.parse('2026-12-30T10:00:00.000Z'), ago = (minutes: number): string => new Date(NOW - minutes * MINUTE).toISOString()
+  const team = (...of: Array<[string, number, ChiefAgent['state']?]>): ChiefAgent[] => of.map(([id, minutes, state = 'working']) => ({ id, state, personAt: Number.isFinite(minutes) ? ago(minutes) : '' }) as ChiefAgent)
+  const whose = (agents: ChiefAgent[], about: string[] = [], sent: Array<{ agent: string; at: string; ok: boolean }> = []): string => whoseWork(agents, { about, sent, now: NOW }).join(' ')
+  it('is all that they asked for within the hour, the latest first, and none that is closed', () => {
+    expect(whose(team(['a', 50], ['b', 5], ['c', 61], ['d', NaN], ['e', 3, 'stopped']))).toBe('b a')
+    expect(whose(team(['a', 50], ['b', NaN]), [], [{ agent: 'b', at: ago(2), ok: true }, { agent: 'a', at: ago(1), ok: false }])).toBe('b a')
+  })
+  it('is who was just spoken of, and of several those that they asked for something', () => {
+    expect(whose(team(['a', 5], ['b', NaN]), ['b'])).toBe('b')
+    expect(whose(team(['a', 5], ['b', NaN], ['c', 1]), ['b', 'a'])).toBe('a')
+    expect(whose(team(['a', NaN], ['b', NaN], ['c', 1]), ['b', 'a'])).toBe('b a')
+  })
+  it.each(['Is it ready?', 'is it done', 'So, is it finished yet?', 'Is this done?', 'Is that one ready?', "Isn't it ready yet?", 'Has it finished?', 'Did it work?', 'Ready yet?', 'xong chưa', 'Nó xong chưa?', 'Cái đó xong chưa em?', 'Sẵn sàng chưa?', 'nó làm xong chưa'])('"%s" names nobody', (words) => { expect(asksIfDone(words)).toBe('one') })
+  it.each(['Are they done?', 'are they all ready', 'Tụi nó xong chưa?'])('"%s" is of several', (words) => { expect(asksIfDone(words)).toBe('many') })
+  it.each(['Is Site ready?', 'Is the page ready?', 'Is my cover ready?', 'Is it ready to print?', 'Is it cheap?', 'It is ready.', 'When is it ready?', 'Is dinner done?', 'Are you ready?', 'Trang giá xong chưa?', 'Site xong chưa?', 'Xong rồi.', 'did it stop', 'does it have it'])('"%s" is none of these', (words) => { expect(asksIfDone(words)).toBeUndefined() })
+})
