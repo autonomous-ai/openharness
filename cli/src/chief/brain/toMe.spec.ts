@@ -396,6 +396,21 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes()).toEqual([its])
   })
+  // "Shall I tell Van: tell Shelf to bring two, no three?": a "Yes." to that would have sent it to the wrong one.
+  describe('an order for another is not offered to the one that asked, whatever the model makes of it', () => {
+    beforeEach(async () => { await asks(); isClumsy = true })
+    it.each(["don't tell Van, tell Shelf to bring the lamp", 'tell Shelf to bring two lamps, no three', 'Tell the one with the lamps to stop it.', 'đừng nhắn Van nhắn Shelf lau bàn', 'không phải Van mà Shelf mới là người lau bàn'])('"%s"', async (words) => {
+      const tried: string[] = []
+      for (const does of ['nothing', 'refused'] as const) {
+        // One that is refused: what it would send turns round what they said.
+        mind = async () => { tried.push(does); if (does === 'refused') await delivery.tell(talk.turn()!, { agents: ['Shelf'], message: 'Lau bàn.', words: talk.turn()!.heard }); return '<say></say>' }
+        await say(words)
+        expect(last(), does).not.toMatch(/Van/)
+        expect(devices.sends).toEqual([])
+      }
+      expect(new Set(tried).size, 'the model was asked').toBe(2)
+    })
+  })
   // "The painter.", to "Which one, Site painter or Site planner?", had a word of "Paint it", and that went to whoever had asked before.
   describe('what they answer is what Chief asked last, also where that is the model\'s own question', () => {
     const PAINT = { question: 'Paint the roof tonight?', options: ['Yes, paint it', 'No, leave it'], spoken: 'The roof is dry. Paint it tonight?' }

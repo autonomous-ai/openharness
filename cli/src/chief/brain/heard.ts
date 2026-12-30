@@ -590,6 +590,8 @@ export function clauses(words: string): string[] {
   const all = parted(words), own = all.filter((one) => !isAsked(one))
   return own.length ? own : all
 }
+/** A yes or a no stands before what they say, and so it is an answer first: "yes, Docs can do it". "Không phải Docs" has none. */
+export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
 /** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
