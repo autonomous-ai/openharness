@@ -416,7 +416,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
     await tap()
-    expect(await say('not now')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
+    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/)
     expect(firsts()).toEqual(['Docs: Not now'])
     expect(decisions.all()[0].how).toBe('said')
   })

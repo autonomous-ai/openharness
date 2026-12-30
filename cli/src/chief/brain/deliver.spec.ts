@@ -252,7 +252,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends).toEqual([])
     expect(await delivery.tell(turn('tell docs and the others to stop'), { agents: ['Docs', 'Site'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
     // No name was made out: whoever got it is named to them.
-    expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ name: true }] })
+    expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ ok: true }] })
   })
 
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {

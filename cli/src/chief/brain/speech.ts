@@ -5,11 +5,11 @@
  */
 import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
-import { AWAY, SHORT, WENT } from '../standby.js'
+import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
+export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
 export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
@@ -227,12 +227,10 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
   const failed = names(not)
-  // Who took it goes without saying when it was their question that was just answered. An order may have gone to the wrong one.
-  const only = held.length === 0 && failed.length === 0 && lost.length === 0 && off.length === 0 && over.length === 0 && !told.some((one) => one.name)
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
-    if (took.length) out.push(only ? (took.length === 1 ? WENT.vi[way % 3] : took.length === 2 ? 'Gửi cả hai rồi nhé!' : `Gửi cả ${took.length} rồi nhé!`) : WENT_TO.vi[way % 3](nhom(took)))
+    if (took.length) out.push(WENT_TO.vi[way % 3](nhom(took)))
     if (held.length) out.push(`[reassuring] ${nhom(held)} đang bận, làm xong sẽ nhận được.`)
     if (off.length) out.push(`[sorry] ${nhom(off)} đang tắt, nên chưa nhận được.`)
     if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
@@ -241,7 +239,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
-  if (took.length) out.push(only ? (took.length === 1 ? WENT.en[way % 3] : took.length === 2 ? 'Sent to both!' : `Sent to all ${took.length}!`) : WENT_TO.en[way % 3](them(took)))
+  if (took.length) out.push(WENT_TO.en[way % 3](them(took)))
   if (held.length) out.push(`[reassuring] ${them(held)} ${held.length === 1 ? 'is' : 'are'} busy, and ${held.length === 1 ? 'gets' : 'get'} it when ${held.length === 1 ? 'it finishes' : 'they finish'}.`)
   if (off.length) out.push(`[sorry] ${them(off)} ${off.length === 1 ? 'is' : 'are'} not running, so nothing reached ${off.length === 1 ? 'it' : 'them'}.`)
   if (failed.length) {

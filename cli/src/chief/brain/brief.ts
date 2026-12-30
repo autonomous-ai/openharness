@@ -79,6 +79,8 @@ export interface Exchange {
   over?: true
   /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
+  lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */

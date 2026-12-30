@@ -136,6 +136,8 @@ const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.repla
   return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
 }))
 const MOST_WORDS = Math.max(...[...CHIEFS.keys()].map((one) => one.split(' ').length))
+/** What it says of an agent that took their word (speech.ts WENT_TO), as one whole sentence: with no end to be heard, what follows may be theirs. */
+const HAS_IT = /^(?:(?:Sent to|Done, it is with|It is with) [^.,!?]{1,60}|Gửi cho [^.,!?]{1,60} rồi nhé|[^.,!?]{1,60} (?:nhận được|có) rồi(?: nhé)?)[.!]$/iu
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
 const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu
 /** What is left of [heard] without what another Chief said beside this one, before it or after it: '' where that is all there is. Undefined
@@ -145,7 +147,7 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
   if (I_AM.test(heard)) return ''
   const words = heard.trim().split(/\s+/), said = words.map(plain), found: Array<'always' | 'beside one' | 'never'> = []
   const isOne = (from: number, to: number): boolean => {
-    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' '))
+    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (HAS_IT.test(words.slice(from, to).join(' ')) ? 'beside one' : undefined)
     if (tells) found.push(tells)
     return tells !== undefined
   }
