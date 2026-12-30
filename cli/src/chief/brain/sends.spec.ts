@@ -445,7 +445,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
     tries = everyWay(undefined, "don't tell Docs to deploy")
-    expect(await say("don't tell Docs to deploy")).toBe('Then nothing is sent.')
+    expect(await say("don't tell Docs to deploy")).toBe("I won't send anything.")
     expect(devices.sends).toEqual([])
     beta()
     await tap()

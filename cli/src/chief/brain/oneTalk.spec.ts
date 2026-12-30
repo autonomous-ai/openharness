@@ -3808,7 +3808,7 @@ describe('what Chief asked last is what they turn down, and the question before 
   // "Okay, that is not sent." "Yes.": and it went.
   it.each(['Take them, wait, no.', "Don't tell anybody."])('"%s", and once Chief has said that nothing is sent, a yes has the question put to them again', async (words) => {
     const d = await asks()
-    expect(await say(words)).toBe('Then nothing is sent.')
+    expect(await say(words)).toBe("I won't send anything.")
     expect(await say('Yes.')).toMatch(AGAIN)
     expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
     await say('Yes.')
@@ -4082,7 +4082,7 @@ describe('they have had enough, in the middle of what waits', () => {
     await first()
     expect(await say('tell Mail and Shop and Cleaner to stop')).toMatch(/\?$/)
     const from = devices.sends.length
-    expect(await say('Enough for now.')).toBe('Then nothing is sent. Three more wait on your screen.')
+    expect(await say('Enough for now.')).toBe("I won't send anything. Three more wait on your screen.")
     await say('Yes.')
     expect(devices.sends).toHaveLength(from)
   })

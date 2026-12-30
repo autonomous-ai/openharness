@@ -44,7 +44,7 @@ export const SHORT = {
   leave: { en: "[calm] I won't bring that one up again.", vi: '[calm] Việc đó sẽ không nhắc nữa.' },
   needless: { en: "[curious] So you don't need that one any more?", vi: '[curious] Vậy việc đó không cần nữa, đúng không?' },
   okay: { en: '[calm] Noted.', vi: '[calm] Ghi nhận rồi.' },
-  unsaid: { en: '[calm] Then nothing is sent.', vi: '[calm] Vậy sẽ không gửi gì cả.' },
+  unsaid: { en: "[calm] I won't send anything.", vi: '[calm] Vậy không gửi gì cả.' },
   wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
   underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
   settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },

@@ -357,7 +357,7 @@ describe('and at once', () => {
     await pass(2_100)
     expect(texts()).toHaveLength(2)
   })
-  it.each([['who are you?', /^I'm Chief\. I read along/], ['how does this work?', /^Tap the light/], ['Can you hear me?', /^Loud and clear/], ['how is Site', /^It is fine/]])('"%s" in between is answered, and the rest waits until that talk is over', async (words, answer) => {
+  it.each([['who are you?', /^I'm Chief\. I read along/], ['how does this work?', /^Tap the light/], ['Can you hear me?', /^I can hear you/], ['how is Site', /^It is fine/]])('"%s" in between is answered, and the rest waits until that talk is over', async (words, answer) => {
     await met()
     waits('Phone prices')
     expect(await say(words)).toMatch(answer)
@@ -599,7 +599,7 @@ const OFF = 'Hold the light, and I stay quiet until you hold it again. Or say "b
 const HEARS = 'Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.'
 const LIGHT = "I can't change my light. It's bright while one of us talks, and dim while I rest."
 it.each([
-  ['Can you hear me?', 'Loud and clear.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ nhé.'],
+  ['Can you hear me?', 'I can hear you.'], ['are you still there?', 'Loud and clear.'], ['em nghe rõ không?', 'Nghe rõ.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
   ['Make your light blue, please.', LIGHT], ['can you change your color?', LIGHT], ['Turn your light off', LIGHT], ['could you make your light a bit brighter', LIGHT], ['đổi màu đèn của em đi', 'Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.'],
@@ -624,7 +624,7 @@ it.each(['what can Site do?', 'who are you talking about?', 'what are you talkin
 describe('the first words of somebody new', () => {
   const says = async (words: string): Promise<string> => { talk.line({ touch: 'talk' }); await pass(50); return say(words) }
   it.each(['Is this thing on?', 'is it working?', 'does this work?', 'Testing, testing.', 'Test.', 'One two three.', 'Mic check.', 'Hello? Is anybody there?', 'Alo alo.', 'Một hai ba.', 'Nghe không?'])('"%s": it hears them, and says so at once', async (words) => {
-    expect(await says(words)).toMatch(/^(?:Loud and clear\.|Nghe rõ nhé\.|Hi, I'm Chief\.|Chào, Chief đây\.)/)
+    expect(await says(words)).toMatch(/^(?:Loud and clear\.|I can hear you\.|Nghe rõ\.|Nghe rõ nhé\.|Hi, I'm Chief\.|Chào, Chief đây\.)/)
     expect(asked).toEqual([])
   })
   it.each(["What's your name?", 'What are you?', 'What is this?', 'Who am I talking to?', 'Are you a robot?', 'Are you Siri?', 'Are you ChatGPT?', 'Em tên gì?'])('"%s": who it is', async (words) => {
