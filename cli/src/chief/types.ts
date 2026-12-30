@@ -194,8 +194,8 @@ export type ChiefLine =
   | { note: { to: string; text: string } }
   /** They tapped the mode on a Pro: the one they went to. */
   | { mode: Mode }
-  /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. [to]: on that agent's line, which says where it stands. */
-  | { nothing: true; to?: string }
+  /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */
+  | { nothing: true }
   /** The talk is over, told once for each, whoever began it. `end`: the clip that ends it was spoken. `lost`: the Pro sleeps,
    *  was set quiet or is gone. `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a
    *  `next` with none on, or the first `speaks` of Chief's own. */
