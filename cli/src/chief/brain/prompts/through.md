@@ -30,8 +30,16 @@ Chief asked "Shall it order the flour?" "Yeah but only if" → on
 Chief said "Sent! The cook has it." "Okay." → through
 "What do you mean? The kitchen was. The" → on
 "Can you check whether the oven" → on
+"tell the cook too salt the first no the" → on
+"tell the cook too salt the first no the second soup" → through
+"Have the cook use the old pot. Which one was that?" → through
 "Nói đầu bếp là" → on
 "Nói đầu bếp bớt mặn lại." → through
+"nhắn bếp để món canh lên" → on
+"nhắn bếp để món canh lên trước" → through
+Chief asked "Đặt bột luôn nhé?" "Để nghĩ chút." → on
+Chief asked "Đặt bột luôn nhé?" "đặt đi nhưng chừa" → on
+Chief asked "Đặt bột luôn nhé?" "đặt đi nhưng chừa bột nếp da" → through
 "Món canh hôm qua mặn quá." → telling
 
 You are told how long they have been silent. Silence alone says little: people take three, five, eight seconds to find a word or a thought, find it when they are left alone, and lose it when somebody speaks into it. So a sentence without its end, a hum, "let me think", or only the news that something is coming, a question, a thought, the first of several points, stays "on" for all that time. But where they have been silent for two seconds or more and Chief could do what they ask, or answer it, as the words stand, they are through, even where a word is wrong or missing: the transcriber loses words. And nobody looks for a word for ever: after ten seconds they wait for Chief, whatever they said.
