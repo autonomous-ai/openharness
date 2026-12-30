@@ -14,6 +14,7 @@ import {
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import type { AccountCounts } from './accountUsage.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
+import type { WordsFate } from './paneDelivery.js'
 import { NOTICES_PENDING_MAX, type NoticeCaller, type NoticeEnd } from './notices.js'
 
 /** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
@@ -55,6 +56,10 @@ export interface DialUsage {
   shown(agentId: string | null): void
   used(): void
   voiceEnded(end: VoiceEnd): void
+  /** Words are handed to the core for that Harness agent, a voice's or not, told as they go: what it answers takes what the
+   *  core says became of them. A voice told `sent` after takes the first handed over since its send began, and ends as the core
+   *  says, not by a clock (#6372). */
+  wordsGiven(agentId: string): (fate: WordsFate) => void
   opened(agentId: string, end: DialOpenEnd): void
   /** [byPerson]: its hook says the person, or the dial's words, started it; a turn whose source can't be told is not. */
   turnStarted(agentId: string, byPerson?: boolean): void
@@ -144,7 +149,8 @@ type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
 export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown' | 'clarified'
 
 const DAY_MS = 86_400_000
-// The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
+// The spec's measures: delivered is a turn within 10 s, where the core does not say what became of the words (wordsGiven), the
+// wrong-agent proxies are 30 s and 10 s.
 const DELIVERED_MS = 10_000
 const REDIRECT_MS = 30_000
 const INTERRUPT_MS = 10_000
@@ -162,6 +168,7 @@ const VALUE_SHORT_MS = 120_000
 const VALUE_MS = 600_000
 const VOICES_WAITING_MAX = 16
 const DELIVERED_TURNS_MAX = 16
+const GIVEN_MAX = 32
 const UNWAITED_TURNS_MAX = 16
 const ANNOUNCED_MAX = 16
 // Every open waiting and plain card is a wait of its own, up to the desk's forty, which can stay open for hours: the
@@ -317,7 +324,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   // spoken: when the person finished speaking, for a draft when they pressed Send: they knew of no wait opened after it.
   interface Words { agentId: string; since: number; spoken: number; card?: true; dial?: string }
   interface SentWords extends Words { working: boolean; stop: () => void }
-  interface Voice extends SentWords { host?: DialUsageHost; lang?: string }
+  /** Words handed to the core, by wordsGiven: [fate], the last it said of them; [heard], told each once a voice took them. */
+  interface Given { agentId: string; at: number; fate?: WordsFate; heard?: () => void }
+  interface Voice extends SentWords { host?: DialUsageHost; lang?: string; seconds?: number; given?: Given }
+  // Handed over and no voice's yet, oldest first.
+  const given: Given[] = []
+  // agent → when the core said a voice's turn started, whose own start the devices are still to be told.
+  const startsDue = new Map<string, number>()
   const voices: Voice[] = [] // sent and waiting for their turn, oldest first
   // The drafts sent and waiting for their turn, oldest first: beside the voices, so that none takes a voice's turn.
   const drafts: SentWords[] = []
@@ -359,16 +372,73 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     add(`dial_voice_failed_${code}`)
     account.count(dial, `voice_failed_${code}`)
   }
+  const unvoiced = (voice: Voice) => {
+    voices.splice(voices.indexOf(voice), 1)
+    voice.stop()
+  }
+  const lengthOf = ({ seconds, dial }: { seconds?: number; dial?: string }) => {
+    if (seconds !== undefined) account.count(dial, `voice_${voiceLength(seconds)}`)
+  }
   // A working agent starts no turn for the words within 10 s, though they reached it: Claude Code holds them until its
   // turn ends, Codex 0.106+ steers them into the running turn (2026-11-25: such a voice was counted no_turn, then ran
   // 15 s later as its own turn).
   const noTurn = (voice: Voice) => {
-    voices.splice(voices.indexOf(voice), 1)
-    voice.stop()
-    if (voice.working) {
+    if (voice.given) lengthOf(voice)
+    unvoiced(voice)
+    // The core knows a turn words were typed into: of those it answers for, its word alone.
+    if (voice.working && !voice.given) {
       reached(voice, true)
       outcome('queued', voice.host, voice.dial)
     } else failed('no_turn', voice.host, voice.dial)
+  }
+  /** The core said more of that voice's words. Not knowing, a turn may still show within 10 s: Pi writes its first once it is
+   *  answered, and a prompt the engine's record words otherwise starts one the core does not call theirs. */
+  const fated = (voice: Voice) => {
+    const fate = voice.given?.fate
+    if (!voices.includes(voice) || fate === undefined || fate === 'typed') return
+    if (fate === 'started') {
+      startsDue.delete(voice.agentId)
+      startsDue.set(voice.agentId, now())
+      if (startsDue.size > DELIVERED_TURNS_MAX) startsDue.delete(startsDue.keys().next().value as string)
+      return began(voice.agentId, voice)
+    }
+    if (fate === 'unknown') {
+      voice.stop = after(DELIVERED_MS, () => noTurn(voice))
+      return
+    }
+    unvoiced(voice)
+    if (fate === 'refused') return failed('refused', voice.host, voice.dial)
+    lengthOf(voice)
+    reached(voice, true)
+    outcome('queued', voice.host, voice.dial)
+  }
+  /** A turn began in that agent, [voice]'s own where one waited for it. */
+  const began = (agentId: string, voice: Voice | undefined, byPerson = false) => {
+    // A newer turn ends the agent's last: a stop now stops this one, which a voice delivers or not. Any start spends
+    // the announced turn end, the person's prompt or not.
+    delivered.delete(agentId)
+    unwaited.delete(agentId)
+    ending.delete(agentId)
+    const announcedAt = announced.get(agentId)
+    announced.delete(agentId)
+    const draft = drafts.find(d => d.agentId === agentId)
+    if (draft) {
+      drafts.splice(drafts.indexOf(draft), 1)
+      draft.stop()
+      reached(draft, false)
+    }
+    if (!voice) {
+      if (byPerson) prompted(announcedAt, now())
+      // Set after the delete above, so the map stays oldest first. Counted already, the announcement is not kept.
+      unwaited.set(agentId, byPerson ? { at: now() } : { at: now(), announced: announcedAt })
+      if (unwaited.size > UNWAITED_TURNS_MAX) unwaited.delete(unwaited.keys().next().value as string)
+      return
+    }
+    unvoiced(voice)
+    prompted(announcedAt, now())
+    if (voice.given) lengthOf(voice)
+    // Set after the delete above, so the map stays oldest first.
+    deliver(voice, voice.lang, voice.host, now())
   }
   const draftEnded = (draft: SentWords) => {
     drafts.splice(drafts.indexOf(draft), 1)
@@ -521,7 +591,11 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (end.code === 'refused' && agent?.held) outcome('held', host, dial)
         else failed(end.code, host, dial)
       } else {
-        if (end.seconds !== undefined) account.count(dial, `voice_${voiceLength(end.seconds)}`)
+        const ours = given.findIndex(words => words.agentId === end.agentId && words.at >= end.since)
+        const words = ours < 0 ? undefined : given.splice(ours, 1)[0]
+        // Of words the core answers for, the length is counted with their end, and none of refused ones: the lengths add up to
+        // delivered, queued and no_turn, which the backend's review relies on (dailyAccountReview.ts).
+        if (!words) lengthOf({ seconds: end.seconds, dial })
         // A card's words went to the agent that rang it, whoever the person spoke to before: they redirect none.
         if (!end.card) {
           const at = now()
@@ -531,18 +605,23 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
           }
           lastSent = { agentId: end.agentId, host, at }
         }
-        const started = startedMeanwhile(end.agentId, end.since)
+        // Words the core still holds, refused or typed into a running turn began no turn.
+        const started = !words || words.fate === 'typed' || words.fate === 'started' || words.fate === 'unknown' ? startedMeanwhile(end.agentId, end.since) : undefined
         if (started) {
+          if (words) lengthOf({ seconds: end.seconds, dial })
           unwaited.delete(end.agentId)
           prompted(started.announced, started.at)
           return deliver({ ...end, dial }, end.lang, host, started.at)
         }
         if (voices.length >= VOICES_WAITING_MAX) noTurn(voices[0])
-        const { agentId, since, spoken, card, lang } = end
+        const { agentId, since, spoken, card, lang, seconds } = end
         // Read at the send: by the 10 s end the turn the words waited behind may be over.
-        const voice: Voice = { agentId, since, spoken, card, dial, lang, host, working: deps.working(agentId), stop: () => {} }
-        voice.stop = after(DELIVERED_MS, () => noTurn(voice))
+        const voice: Voice = { agentId, since, spoken, card, dial, lang, seconds, host, given: words, working: deps.working(agentId), stop: () => {} }
         voices.push(voice)
+        if (words) {
+          words.heard = () => fated(voice)
+          words.heard()
+        } else voice.stop = after(DELIVERED_MS, () => noTurn(voice))
       }
     },
 
@@ -558,33 +637,23 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_open_host_${host}_${end.outcome}`)
     },
 
+    wordsGiven(agentId) {
+      const words: Given = { agentId, at: now() }
+      given.push(words)
+      if (given.length > GIVEN_MAX) given.shift()
+      return fate => {
+        words.fate = fate
+        words.heard?.()
+      }
+    },
+
     turnStarted(agentId, byPerson = false) {
-      // A newer turn ends the agent's last: a stop now stops this one, which a voice delivers or not. Any start spends
-      // the announced turn end, the person's prompt or not.
-      delivered.delete(agentId)
-      unwaited.delete(agentId)
-      ending.delete(agentId)
-      const announcedAt = announced.get(agentId)
-      announced.delete(agentId)
-      const draft = drafts.find(d => d.agentId === agentId)
-      if (draft) {
-        drafts.splice(drafts.indexOf(draft), 1)
-        draft.stop()
-        reached(draft, false)
-      }
-      const voice = voices.find(v => v.agentId === agentId)
-      if (!voice) {
-        if (byPerson) prompted(announcedAt, now())
-        // Set after the delete above, so the map stays oldest first. Counted already, the announcement is not kept.
-        unwaited.set(agentId, byPerson ? { at: now() } : { at: now(), announced: announcedAt })
-        if (unwaited.size > UNWAITED_TURNS_MAX) unwaited.delete(unwaited.keys().next().value as string)
-        return
-      }
-      voices.splice(voices.indexOf(voice), 1)
-      voice.stop()
-      prompted(announcedAt, now())
-      // Set after the delete above, so the map stays oldest first.
-      deliver(voice, voice.lang, voice.host, now())
+      // The turn the core said a voice's words started, told again by its own card.
+      const due = startsDue.get(agentId)
+      startsDue.delete(agentId)
+      if (due !== undefined && now() - due < DELIVERED_MS) return
+      // Never of words the core has not typed yet: that turn is another input's.
+      began(agentId, voices.find(v => v.agentId === agentId && (!v.given || v.given.fate !== undefined)), byPerson)
     },
 
     turned(agentId) {
@@ -826,6 +895,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       measure?.stopHour?.()
       measure = undefined
       for (const words of [...voices.splice(0), ...drafts.splice(0)]) words.stop()
+      given.length = 0
+      startsDue.clear()
       // Their end was seen: each counts, with no more words to come.
       for (const held of heldWaits) release(held, 'elsewhere')
       attaches = 0

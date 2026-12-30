@@ -306,6 +306,41 @@ describe('PaneDelivery.sendTold', () => {
     return { lines, tell: { device: 'dial-1', say: (line: ToastLine) => { lines.push(line) } } satisfies DeviceTell }
   }
 
+  // The counts hear it all, past the "reached" that answers the press (#6372).
+  it.each<[string, Array<[TurnDelivery['state'], string?]>, string[]]>([
+    ['its turn started', [['queued'], ['delivered'], ['started'], ['unknown', 'late']], ['typed', 'started']],
+    ['typed into a running turn', [['delivered'], ['unknown', TYPED_MID_TURN]], ['typed', 'queued']],
+    ['refused', [['rejected', 'question_open'], ['delivered']], ['refused']],
+    ['its Enter withheld', [['rejected', 'enter_withheld']], ['refused']],
+    ['never seen taken', [['delivered'], ['unknown', 'not_submitted']], ['typed', 'unknown']],
+  ])('tells the counts what became of the words, to the end: %s', (_what, events, expected) => {
+    for (const card of [false, true]) {
+      const r = rig()
+      const fates: string[] = []
+      const fate = (said: string): void => { fates.push(said) }
+      if (card) void r.pane.send('h', 'hello', 'docs', fate)
+      else r.pane.sendTold('h', 'hello', 'docs', undefined, fate)
+      for (const [state, reason] of events) r.tell(r.id(1), state, reason)
+      expect(fates).toStrictEqual(expected)
+      r.to(PANE_TOLD_MS)
+      expect(r.timers.size).toBe(0)
+      expect(fates).toStrictEqual(expected)
+    }
+  })
+
+  it('tells the counts nobody knows of words the core never answered, at the bound, and nothing once stopped', () => {
+    const r = rig()
+    const fates: string[] = []
+    r.pane.sendTold('h', 'hello', 'docs', undefined, (said) => { fates.push(said) })
+    r.tell(r.id(1), 'delivered')
+    r.to(PANE_TOLD_MS)
+    expect(fates).toStrictEqual(['typed', 'unknown'])
+    r.pane.sendTold('h', 'again', 'docs', undefined, (said) => { fates.push(said) })
+    r.pane.stop()
+    expect(fates).toStrictEqual(['typed', 'unknown'])
+    expect(r.timers.size).toBe(0)
+  })
+
   it('answers ok at once and delivers the words once, under a dial: id', () => {
     const r = rig()
     const t = told()
