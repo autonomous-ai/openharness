@@ -96,7 +96,7 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
     }
     // Chief's models are the account's, read and set through the CLI: offered once the app knows it is signed in.
     if state.cli == CliState::Found && state.signed_in == Some(true) {
-        items.push(MenuItem::Action(MenuAction::ChiefModels, "Chief models".into()));
+        items.push(MenuItem::Action(MenuAction::ChiefModels, "Chief models…".into()));
     }
     // The export runs the CLI; its answer is heard, and kept, whatever became of the CLI since.
     if state.cli == CliState::Found {
@@ -251,7 +251,7 @@ mod tests {
     }
 
     fn chief() -> MenuItem {
-        act(MenuAction::ChiefModels, "Chief models")
+        act(MenuAction::ChiefModels, "Chief models…")
     }
 
     #[test]
@@ -458,7 +458,7 @@ mod tests {
         }
         assert_eq!(
             menu_log(&menu(&AppState { app_update: AppUpdate::Blocked("0.1.3".into()), ..state() })),
-            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Chief models | Export logs | \
+            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Chief models… | Export logs | \
              About | Quit"
         );
     }
@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(
             menu_log(&items),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Start at login ✓ | \
-             Open Tim | Chief models | Export logs | About | Quit"
+             Open Tim | Chief models… | Export logs | About | Quit"
         );
     }
 
@@ -674,43 +674,43 @@ mod tests {
     fn the_menu_as_a_log_line() {
         assert_eq!(
             menu_log(&menu(&state())),
-            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models… | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(false))), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Chief models | Export logs | About | \
+            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Chief models… | Export logs | About | \
              Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(true))), ..state() })),
-            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
+            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Chief models… | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::Full)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Chief models | \
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Chief models… | \
              Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::You)), ..state() })),
             "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Start at login ✓ | Open Tim | \
-             Chief models | Export logs | About | Quit"
+             Chief models… | Export logs | About | Quit"
         );
         let voiced = |lang| menu_log(&menu(&AppState { dial: Some(voicing(lang)), ..state() }));
         assert_eq!(
             voiced(Some(Some(VoiceLang::Vi))),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: Tiếng Việt | \
-             Start at login ✓ | Open Tim | Chief models | Export logs | About | Quit"
+             Start at login ✓ | Open Tim | Chief models… | Export logs | About | Quit"
         );
         assert_eq!(
             voiced(Some(Some(VoiceLang::Ja))),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: 日本語 | Start at login ✓ | \
-             Open Tim | Chief models | Export logs | About | Quit"
+             Open Tim | Chief models… | Export logs | About | Quit"
         );
         // Shown with none checked: its label alone, so a support log tells it from absent.
         assert_eq!(
             voiced(Some(None)),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Start at login ✓ | \
-             Open Tim | Chief models | Export logs | About | Quit"
+             Open Tim | Chief models… | Export logs | About | Quit"
         );
     }
 
@@ -780,7 +780,7 @@ mod tests {
         let items = exporting(LogsExport::Saved("/Volumes/Work/harness-logs-20261118-1030.zip".into()));
         assert_eq!(
             menu_log(&items),
-            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models | Export logs | Saved | About | Quit"
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Chief models… | Export logs | Saved | About | Quit"
         );
     }
 }

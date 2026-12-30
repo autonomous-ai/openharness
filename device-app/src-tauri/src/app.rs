@@ -2485,7 +2485,7 @@ mod tests {
     #[test]
     fn chief_models_opens_from_the_menu_of_a_signed_in_account() {
         let mut app = found();
-        assert!(rows(&answer(&mut app, true)).contains(&"Chief models".to_string()));
+        assert!(rows(&answer(&mut app, true)).contains(&"Chief models…".to_string()));
         let chief = shown(Screen::ChiefModels, Phase::Offer, &[]);
         assert_eq!(shows(&app.handle(Event::Menu(MenuAction::ChiefModels))), [chief.clone()]);
         assert_eq!(app.view(), chief);
@@ -2510,6 +2510,6 @@ mod tests {
         app.handle(Event::Menu(MenuAction::ChiefModels));
         let effects = app.handle(Event::Cli(false));
         assert_eq!(shows(&effects), [None]);
-        assert!(!rows(&effects).contains(&"Chief models".to_string()));
+        assert!(!rows(&effects).contains(&"Chief models…".to_string()));
     }
 }
