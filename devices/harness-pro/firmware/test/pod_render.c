@@ -7,10 +7,10 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:note|:sending|:sent][:needs][:hundred][:team][:empty][:news][:finger][:names][:offline][:marks][:flat]   every agent; :news, one has something new; :finger, on
+//   live[:note|:sending][:needs][:hundred][:team][:empty][:news][:finger][:names][:offline][:marks][:flat]   every agent; :news, one has something new; :finger, on
 //                                             a key; :flat, before the keys are worked out
-//   live|look:<id>…:line[:listen[:low|:loud|:late]|:think|:speak][:told]   they are on the line with one, and it has their words
-//   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
+//   live|look:<id>…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
+//   look:<id>[:note|:sending|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
 // now_ms counts from the touch for :sent and :no, else it is the clock.
@@ -120,15 +120,13 @@ static bool has(const char *screen, const char *part)   // ":part", whole
     return false;
 }
 
-// A voice note to the agent, open, sent or taken.
+// A voice note to the agent, open or on its way.
 static void note(const char *screen, const char *id)
 {
     struct pod_chief *c = &M.chief;
-    if (!has(screen, ":note") && !has(screen, ":sending") && !has(screen, ":sent")) return;
-    c->recording = has(screen, ":note") || has(screen, ":sending");
     c->sending = has(screen, ":sending");
-    c->sent_until = has(screen, ":sent") ? UINT32_MAX : 0;
-    if (c->recording || c->sent_until) snprintf(c->direct, sizeof c->direct, "%s", id);
+    c->recording = c->sending || has(screen, ":note");
+    if (c->recording) snprintf(c->direct, sizeof c->direct, "%s", id);
 }
 
 // A line of Live: they talk with the agent itself.
@@ -139,10 +137,7 @@ static void line(const char *screen, const char *id)
         c->talk = true;
         snprintf(c->line, sizeof c->line, "%s", id);
     }
-    if (has(screen, ":told")) {
-        snprintf(c->told, sizeof c->told, "%s", id);
-        c->told_until = UINT32_MAX;
-    }
+    if (has(screen, ":waits")) c->fresh = c->thinking = true;
     c->lines = !has(screen, ":needs") && !c->direct[0];   // a computer that knows lines tells which are green; with one that does not, who asks is
     if (!has(screen, ":news")) return;
     pod_model_turn(&M, "be", "done", NULL, 0, T0);

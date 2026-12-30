@@ -1111,8 +1111,43 @@ static void draw_test_patch_bakes_apart(void)
     pod_cell_bake_reset();
 }
 
+// A light is added to what is there, colour by colour, and stops at full. Where it is as dark as its night nothing changes, and a part of it is the same part of the whole.
+static void a_light_is_added(void)
+{
+    enum { SIDE = 40, X = 100, Y = 90, ROOM = 3, ALL = SIDE + 2 * ROOM };
+    static uint16_t light[SIDE * SIDE], under[SIDE * SIDE], was[ALL * ALL], is[ALL * ALL], part[ALL * ALL];
+    static ht_scene_t s;
+    const uint16_t night = ht_rgb(0x03060B);
+    srand(6437);
+    for (int round = 0; round < 40; round++) {
+        for (int i = 0; i < SIDE * SIDE; i++) {
+            const unsigned most = round % 4 ? 0xFFFF : 0x39E7;   // now and then a low one
+            const unsigned r = (unsigned)rand() & most >> 11, g = 1 + (unsigned)rand() % (most >> 5 & 63), b = 1 + (unsigned)rand() % (most & 31);
+            light[i] = rand() % 4 ? (uint16_t)(r << 11 | g << 5 | b) : night;
+            under[i] = (uint16_t)rand();
+        }
+        ht_scene_clear(&s, 0x4A49);
+        const ht_pro_bitmap_t ground = {under, NULL, SIDE, SIDE, 1, NULL}, glow = {light, NULL, SIDE, SIDE, 2, NULL};
+        ht_pro_image(&s, X, Y, &ground);
+        const ht_rect_t all = {X - ROOM, Y - ROOM, ALL, ALL};
+        ht_raster(&s, all, was);
+        assert(pod_glow(&s, X, Y, &glow, night));
+        ht_raster(&s, all, is);
+        for (int i = 0; i < ALL * ALL; i++) {
+            const int x = i % ALL - ROOM, y = i / ALL - ROOM;
+            if (x < 0 || y < 0 || x >= SIDE || y >= SIDE) { assert(is[i] == was[i]); continue; }
+            const unsigned l = light[y * SIDE + x], r = (was[i] >> 11) + (l >> 11), g = (was[i] >> 5 & 63) + (l >> 5 & 63) - 1, b = (was[i] & 31) + (l & 31) - 1;
+            assert(is[i] == ((r > 31 ? 31 : r) << 11 | (g > 63 ? 63 : g) << 5 | (b > 31 ? 31 : b)));
+        }
+        const ht_rect_t some = {X - ROOM + rand() % 20, Y - ROOM + rand() % 20, 1 + rand() % 26, 1 + rand() % 26};
+        ht_raster(&s, some, part);
+        for (int y = 0; y < some.h; y++) assert(!memcmp(part + y * some.w, is + (some.y - all.y + y) * ALL + some.x - all.x, (size_t)some.w * sizeof *part));
+    }
+}
+
 int main(void)
 {
+    a_light_is_added();
     draw_test_tall_frame();
     draw_test_corner_cover_fast_path();
     draw_test_rect_aa_stroke();

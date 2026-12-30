@@ -727,7 +727,7 @@ static void put_action(pod_action_t a)
 // Live's keys as they are drawn: each is a picture, and in front of it the light or a figure.
 static void put_keys(const pod_ui_t *u)
 {
-    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green", [POD_KEY_GLASS] = "glass"};
+    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green"};
     bool first = true;
     fputs(",\"keys\":{", g_out);
     for (int i = 0; i < g_scene.count; i++) {
@@ -762,9 +762,9 @@ static void put_screen(void)
             c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
-    fputs(",\"line\":", g_out);   // whom the talk is with on Live, and the green tiles
+    fputs(",\"line\":", g_out);   // whom the talk is with on Live, what is awaited there, and the green tiles
     put_str(c->talk ? c->line : "", sizeof c->line);
-    fputs(",\"news\":[", g_out);
+    fprintf(g_out, ",\"awaits\":\"%s\",\"news\":[", !c->talk || !c->line[0] || !c->thinking ? "" : c->fresh ? "its voice" : "their words");
     for (int i = 0; i < m->news_count; i++) {
         if (i) fputc(',', g_out);
         put_str(m->news[i], ID_MAX);

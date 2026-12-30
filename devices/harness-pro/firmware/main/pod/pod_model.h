@@ -144,8 +144,6 @@ typedef struct {
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
         char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
-        char told[ID_MAX];               // Live: the agent that has just got their words: its figure works until then, whatever its turn does
-        uint32_t told_until;
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
         bool gap;                        // … and waits for its next words: the light thinks
@@ -164,11 +162,10 @@ typedef struct {
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
         bool fresh;                      // they pressed a green tile: it says what is new
-        uint32_t heard_by;               // the agent in `line` has just said it: its tile is not green until the computer had the time to say so
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
-        uint32_t sent_until;             // Live: the same of a note
+        uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
         bool gone;                       // the computer said that he is not there: it hears of each tap that finds him so
         uint32_t gone_at;                // when he went: the light turns grey
@@ -375,7 +372,9 @@ bool pod_has_news(const pod_model_t *m, const char *id);
 bool pod_is_green(const pod_model_t *m, const pod_agent_t *);
 // The agents with news, whole each time. True: one of them had none before.
 bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
-// It has just got their words, on its line or as a note: its figure sets to work.
-bool pod_told(const pod_model_t *m, const char *id);
+// Somebody talks there: they, on its line or in a note to it, or that agent on its line.
+bool pod_talks_on(const pod_model_t *m, const char *id);
+// They pressed its green key, and it has not begun to speak yet.
+bool pod_is_awaited(const pod_model_t *m, const char *id);
 // A tab's agents in pane order, skipping unknown slots; at most max; 0 for a tab out of range.
 int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);

@@ -40,6 +40,9 @@ Nine keys on a dark board, three by three, as on a switchboard; more agents are 
   and green again where it still has something.
 - A long name has two rows and ends with the key, without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still.
+- **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
+  keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
+  what runs in other apps elsewhere this computer does not know. An app without an agent is not there, and with one app alone there is All and nothing else.
 
 No picture of a key is in the firmware. Each is worked out from its shape, the light from above and the lamp behind it, once after a start, in slices between two pictures, and kept in
 5 MB of PSRAM with the figures (`main/pod/pod_key.c`). For those five seconds, and where there is no room for one, it is flat. LIVE is never half made.
@@ -86,7 +89,7 @@ key asked for. `over` comes after each, and the microphone does not open by itse
 | `chief.heard` | There are more words: the minute after which a forgotten microphone shuts begins anew. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks. It comes after a `next` alone. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
-| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and no talk is on. The key they are on is in none from the press to its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
+| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and nobody talks: also while their words are on the way. The key they are on is in none from the press to its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
 | `chief.sent {id, to}` | `to` has their words. The key shows nothing of it. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that

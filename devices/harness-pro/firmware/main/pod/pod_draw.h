@@ -3,7 +3,7 @@
 // Pro runs (ht_run_t.pro_kind >= POD_KIND_BASE) that ht_pro_raster hands to pod_draw_raster.
 #include "pod_types.h"
 
-enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE, POD_BOARD, POD_KEPT, POD_ROUND };
+enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, POD_FADE, POD_BOARD, POD_KEPT, POD_GLOW };
 
 // A dial pet frame at (x, y). zoom is in eighths (8 = 1x, 16 = an exact 2x nearest-neighbour scale, 9..15 and 17..24 an area-resampled upscale, >24 clamps to 1x, 0 draws nothing); the frame pointer
 // and zoom live in the run so a new frame changes the picture's bytes.
@@ -56,6 +56,6 @@ void pod_board(ht_scene_t *s, int y, int h);
 typedef struct { int16_t from, to; } pod_solid_t;
 typedef struct { uint16_t w, h; uint16_t *px; uint8_t *alpha; const pod_solid_t *solid; } pod_kept_t;
 bool pod_kept(ht_scene_t *s, int x, int y, const pod_kept_t *);
-// An opaque picture whose corners are left out, as those of the key are that it lies on.
-bool pod_round(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *, int radius);
+// A light on what is there: what each of its colours has more than `night`, the least of them all, is added to those under it.
+bool pod_glow(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *, uint16_t night);
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out);

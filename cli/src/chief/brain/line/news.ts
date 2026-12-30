@@ -26,7 +26,7 @@ export interface NewsOf {
   of(agent: string): New | undefined
   /** Those that have something new: who asks them first, then the newest, and no more than fit on one screen. The next is among them once they have heard one. */
   green(): string[]
-  /** They said [words] to [agent] here, at [at]: what comes of them rings. */
+  /** They said [words] to [agent] here, at [at]: what comes of them rings. They see nothing here of what it wrote before, so nothing is known by that. */
   called(agent: string, words: string, at: string): void
   /** The newest that [agent] has written, whoever it was for. */
   last(agent: string): ChiefMessage | undefined
@@ -43,12 +43,12 @@ export interface NewsOf {
 }
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
-  /** Whom they called, and what they said to it since they last typed to it. Of whom of those they know that it waits for their leave. */
-  const calls = new Map<string, { words: string[]; at: string }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  /** Whom they called, and what they said to it since they last typed to it, and when that was. Of whom of those they know that it waits for their leave. */
+  const calls = new Map<string, { words: string[]; at: string; typedAt: string }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
-  /** They have heard it, or have written to that agent since. */
-  const isKnown = (agent: ChiefAgent, at: string): boolean => (upTo.get(agent.id) ?? '') >= at || (agent.personAt !== '' && agent.personAt > at)
+  /** They have heard it, or have typed to that agent since. */
+  const isKnown = (agent: ChiefAgent, at: string): boolean => (upTo.get(agent.id) ?? '') >= at || (calls.get(agent.id)?.typedAt ?? agent.personAt) > at
 
   /** What stands on its screen, and since when: that is what they have heard of it or not. By its words, as a form is read in the conversation first, and a moment later
    *  from the screen under another id. */
@@ -105,8 +105,9 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   }
   return {
     of: (id) => of(id),
-    green: () => { const waits = waiting(); return reader.agents().flatMap(({ id }) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
-    called(id, words, at) { const was = calls.get(id); if (at > (was?.at ?? '')) { calls.set(id, { words: [...(was?.words ?? []), words].slice(-CALLS), at }); knowsLeave.delete(id) } },
+    // One of another app is no agent that the reader knows, and has something for them where it has their words.
+    green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
+    called(id, words, at) { const was = calls.get(id); if (at > (was?.at ?? '')) { calls.set(id, { words: [...(was?.words ?? []), words].slice(-CALLS), at, typedAt: was?.typedAt ?? reader.agent(id)?.personAt ?? '' }); knowsLeave.delete(id) } },
     last: (id) => latest.get(id),
     heard(id, at) {
       const agent = reader.agent(id)

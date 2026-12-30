@@ -2540,22 +2540,26 @@ static void a_slow_voice_on_a_still_live(void) {
     to_live();
     (void)pro_app_chief_ready(true);
     pod_ui_turn(&U, "a1", "done", "", 0, now);   // nobody works
+    struct pod_chief *c = &U.model.chief;
+    c->talk = c->thinking = c->fresh = true;     // they pressed its green key, and it is to say what is new
+    c->thinks_from = now;
+    snprintf(c->line, sizeof c->line, "a1");
     render();
     CHECK(pro_app_next_wake_ms() == 1000);
     static uint8_t pcm[4096];
-    pro_app_chief_say(1, false, "", true, "a1");
+    pro_app_chief_say(1, true, "", true, "a1");
     CHECK(pro_app_next_wake_ms() <= 66);
     CHECK(pro_app_chief_audio(1, 0, 0, pcm, sizeof pcm) == 4096 && pro_app_chief_audio(1, 4096, 0, pcm, sizeof pcm) == 8192);
     now += 60;
     pro_app_tick();
     render();
-    CHECK(!U.model.chief.speaking && pro_app_next_wake_ms() <= 66);
+    CHECK(!c->speaking && pro_app_next_wake_ms() <= 66);
     now += 50;
     pro_app_tick();
     bool ok;
     const char *over;
     (void)pro_app_chief_played(&ok, &over);
-    CHECK(U.model.chief.speaking && !strcmp(U.model.chief.line, "a1"));
+    CHECK(c->speaking && !strcmp(c->line, "a1"));
 }
 
 static void small_cable_stack(void) {
