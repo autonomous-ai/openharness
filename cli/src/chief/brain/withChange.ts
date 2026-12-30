@@ -11,11 +11,10 @@ const LED = /^(?:(?:but|sorry|actually|no|oh|uh|um|wait|well|nhưng|mà|xin lỗ
 const MEANT = /^(?:i (?:just |really )?mean(?:t)?(?: to say)?|(?:à )?nhầm|(?:ý|ý của) (?:mình|tôi|tui|em|anh|chị|con|cô|chú|bác) là)[\s,:]+(?=\S)/iu
 const INSTEAD = /[\s,]+instead$/iu, REPLACES = /^(?:đổi (?:sang|thành|qua)|chuyển sang|thay (?:bằng|vào đó))(?= )|(?:^| )(?:làm thay|thay vào đó)$/u
 /** It is one more thing, or how they come one after the other, and the first stays as it was. */
-const JOINS = /(?:^| )(?:too|also|as well|and|both|first|then|before|after|later|rest|cũng|cả|nữa|thêm|và|lẫn|trước|sau|rồi)(?= |$)/u
+const ADDS = /(?:^| )(?:too|also|as well|first|then|later|rest|cũng|nữa|thêm|trước|sau|rồi)(?= |$)/u, JOINS = /(?:^| )(?:too|also|as well|and|both|first|then|before|after|later|rest|cũng|cả|nữa|thêm|và|lẫn|trước|sau|rồi)(?= |$)/u
 const IS_NOT = [/^(?<own>.+?)[\s,]+(?<joint>(?:and |chứ )?(?:not|không phải(?: là)?)) (?<old>[^,;.]+)$/iu, /^(?<joint>not|không phải(?: là)?) (?<old>[^,;.]+?)(?:,\s*(?:but |mà )?(?:là )?| (?:but|mà là) )(?<own>[^,;.]+)$/iu]
 const SMALL = /^(?:to|for|in|at|on|by|with|from|the|a|an|cho|với|ở|vào|lúc|của)$/u
 
-const IT = /^(?:it|them|that|those|these|this|one|ones|nó|chúng)$/u, A_NUMBER = new RegExp(`^(?:\\d+|${N}|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|hundred|mươi|trăm)$`, 'u')
 /** "to Mina, not Maya" in "send the invoice to Maya": "send the invoice to Mina, not Maya". Undefined where code can't put it so for sure. */
 function swapped(was: string, limit: string): string | undefined {
   const { own, joint, old } = IS_NOT.map((one) => one.exec(limit)?.groups).find(Boolean) ?? {}
@@ -33,33 +32,121 @@ function swapped(was: string, limit: string): string | undefined {
   if (end < words.length && put.length !== its.length) return undefined
   return `${[...words.slice(0, at), ...put, ...words.slice(end)].join(' ')}${/^chứ /iu.test(joint) ? '' : ','} ${joint} ${old}`
 }
-/** What they say changes a part of [was], and is no limit to it: "send it to forty instead", "I mean the February photos", "at five" to "at noon". */
-function instead(was: string, limit: string): string | undefined {
-  const bare = limit.replace(LED, ''), own = bare.replace(MEANT, ''), said = plain(own), had = plain(was), has = new Set(had.split(' '))
+/** "Make it", "send it", "gửi", before what they put in its place. */
+const TURNS = /^(?:(?:and|và|just|only|chỉ) )?(?:(?:make|change|turn|set) (?:it|that|them)(?: (?:to|into))?|đổi (?:sang|thành|qua)|chuyển sang|thay bằng|để)\s+(?=\S)/iu
+const ONLY_NUMBER = new RegExp(`^(?:${N}|\\d+)$`, 'u')
+const PRONOUN = /^(?:it|them|that|those|these|this|nó|chúng)$/u, STANDS_FOR = /^(?:one|ones)$/u, ARTICLE = /^(?:the|a|an|all|my|our|their|cái|mấy|những|các)$/u
+const WHOM = /^(?:to|for|from|cho)$/u, A_NUMBER = new RegExp(`^(?:\\d+|${N}|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|hundred|mươi|trăm)$`, 'u')
+/** What follows it is no more of whom it goes to. */
+const PART = new RegExp(`^(?:with|without|on|at|by|before|after|until|if|when|and|but|in|except|kèm|vào|lúc|trước|sau|khi|nếu|và|nhưng|trừ|${DAY})$`, 'u')
+
+const CHANGES = /^(?:(?:change|turn|switch|set) (?:it|that|them)|đổi|chuyển|thay) /iu
+/** It says the same thing to do once more: what stands behind that. "To Jo", of "send it to Jo". */
+function behindAct(was: string, own: string): string | undefined {
+  const words = own.replace(/^(?:chỉ|just|only) (?=\S+ )/iu, '').split(/\s+/)
+  return words.length > 1 && plain(words[0]!) === plain(was).split(' ')[0] ? words.slice(PRONOUN.test(plain(words[1]!)) ? 2 : 1).join(' ') : undefined
+}
+const bareOf = (limit: string): string => limit.replace(LED, '').replace(MEANT, '').replace(INSTEAD, '')
+/** What they say changes a part of [was], and is no limit to it: "send it to forty instead", "I mean the February photos", "at five" to "at noon".
+ *  Undefined where it does not. [isSure]: by what they say, and not only where there is a place for it. */
+function changes(was: string, limit: string): { what: string; isSure: boolean } | undefined {
+  const own = bareOf(limit), turned = own.replace(TURNS, ''), behind = behindAct(was, own), had = plain(was), has = had.split(' ')
+  const not = IS_NOT.map((one) => one.exec(behind ?? turned)?.groups).find(Boolean), isOther = not !== undefined && !/^(?:just|only|chỉ) /u.test(plain(not['own']!)) && plain(not['own']!).split(' ').some((word) => !has.includes(word) && !SMALL.test(word))
+  const what = isOther ? not['own']! : behind ?? turned, said = plain(what), sure = { what, isSure: true }
   // "I mean it."
-  const isSome = said.split(' ').some((word) => !IT.test(word) && !SMALL.test(word) && !/^(?:instead|now|really|bây giờ)$/u.test(word))
-  if (isSome && (own !== bare || INSTEAD.test(own) || REPLACES.test(said))) return own.replace(INSTEAD, '')
-  const not = IS_NOT.map((one) => one.exec(own)?.groups).find(Boolean)
-  if (not && plain(not['old']!).split(' ').some((word) => has.has(word) && !SMALL.test(word)) && plain(not['own']!).split(' ').some((word) => !has.has(word) && !SMALL.test(word)) && !/^(?:just|only|chỉ) /u.test(plain(not['own']!))) return own
-  if (JOINS.test(said)) return undefined
-  if ((ONLY_HOUR.test(said) && HAS_HOUR.test(had)) || (ONLY_DAY.test(said) && HAS_DAY.test(had) && !had.includes(HAS_DAY.exec(said)![0].trim()))) return own
-  return changesIt(had, said) ? own : undefined
+  if (!said.split(' ').some((word) => !PRONOUN.test(word) && !SMALL.test(word) && !/^(?:instead|now|really|bây giờ)$/u.test(word))) return undefined
+  if (MEANT.test(limit.replace(LED, '')) || INSTEAD.test(limit) || REPLACES.test(plain(own)) || CHANGES.test(own)) return sure
+  if (isOther && plain(not['old']!).split(' ').some((word) => has.includes(word) && !SMALL.test(word))) return { what: limit.replace(LED, ''), isSure: true }
+  if ((ONLY_HOUR.test(said) && HAS_HOUR.test(had) && (!ONLY_NUMBER.test(said) || turned !== own)) || (ONLY_DAY.test(said) && HAS_DAY.test(had) && !had.includes(HAS_DAY.exec(said)![0].trim()))) return sure
+  if (ADDS.test(said)) return undefined
+  // "Not the blue ones" is less of it.
+  if (/^(?:not|no|never|except|without|không|đừng|trừ|khỏi)(?= )/u.test(said)) return undefined
+  const its = said.split(' ').filter((word) => !ARTICLE.test(word)), fresh = its.filter((word) => !has.includes(word) && !STANDS_FOR.test(word) && !SMALL.test(word))
+  if (WHOM.test(its[0]!) && has.includes(its[0]!) && (fresh.length || behind !== undefined)) return sure
+  if (JOINS.test(said) || (/^(?:chỉ|only|just) /iu.test(own) && fresh.every((word) => word === 'thôi'))) return undefined
+  if (fresh.length && fresh.every((word) => A_NUMBER.test(word)) && has.some((word) => A_NUMBER.test(word))) return sure
+  // "Three price lists", of "two price lists at three".
+  if (A_NUMBER.test(its[0]!) && its.length > 1 && !had.includes(its.join(' ')) && its.slice(1).every((word) => has.includes(word)) && has.some((word, at) => A_NUMBER.test(word) && has[at + 1] === its[1])) return sure
+  // "Delete the videos", to "delete the photos": the two would both be done.
+  const end = its.findIndex((word) => SMALL.test(word) || PART.test(word)), named = its.slice(0, end < 0 ? undefined : end)
+  if (behind !== undefined && named.some((word) => fresh.includes(word) || STANDS_FOR.test(word))) return sure
+  if (STANDS_FOR.test(its.at(-1)!)) return { what, isSure: behind !== undefined }
+  // "Delete the May videos" is less of "the videos from May and June". "Send it with a picture" is something beside it.
+  return behind !== undefined && !fresh.length ? sure : undefined
 }
-/** The same thing to do, for less of it, for another number, or for somebody else: "send it to Jo", of "send the invoice to Mia and Jo". "Send it with a
- *  picture" is something beside it. */
-function changesIt(had: string, said: string): boolean {
-  const [act, ...rest] = said.split(' '), was = had.split(' '), what = rest.filter((word) => !IT.test(word) && !SMALL.test(word)), fresh = what.filter((word) => !was.includes(word))
-  if (act !== was[0] || !what.length) return false
-  if (!fresh.length) return true
-  const before = rest.slice(0, rest.indexOf(fresh[0]!)).filter((word) => !/^(?:the|a|an|all|my|our)$/u.test(word)).at(-1) ?? ''
-  return fresh.every((word) => A_NUMBER.test(word)) ? was.some((word) => A_NUMBER.test(word)) : /^(?:to|for|from|cho)$/u.test(before) && was.includes(before)
+const once = <T>(all: T[]): T | undefined => (all.length === 1 ? all[0] : undefined)
+/** [what] in the place of what it changes in [was], where there is just one such place. */
+function inPlace(was: string, what: string): string | undefined {
+  const words = was.split(/\s+/), had = words.map(plain), mine = what.split(/\s+/), said = mine.map(plain), spoken = said.join(' ')
+  const put = (from: number, to: number, own: string[]): string => [...words.slice(0, from), ...own, ...words.slice(to)].join(' ')
+  // One hour for the other, and one day for the other. Their own "at" goes with it, or the old one stays.
+  for (const [is, one] of [[ONLY_HOUR, HOUR], [ONLY_DAY, DAY]] as const) {
+    if (!is.test(spoken) || (one === HOUR && ONLY_NUMBER.test(spoken) && !HAS_HOUR.test(had.join(' ')))) continue
+    // "Make it three": three o'clock, or three stores.
+    if (one === HOUR && ONLY_NUMBER.test(spoken) && had.filter((word) => A_NUMBER.test(word)).length > (/(?:^| )(?:noon|midnight)(?= |$)/u.test(had.join(' ')) ? 0 : 1)) return undefined
+    const whole = new RegExp(`^${one}$`, 'u'), found = had.flatMap((_, at) => [4, 3, 2, 1].filter((n) => at + n <= had.length && whole.test(had.slice(at, at + n).join(' '))).slice(0, 1).map((n) => ({ at, n }))).filter(({ at }, n, all) => n === 0 || at >= all[n - 1]!.at + all[n - 1]!.n)
+    const isLed = (at: number): boolean => at > 0 && new RegExp(`^${LEADS}$`, 'u').test(`${had[at - 1]} `), place = once(one === HOUR ? found.filter(({ at }) => isLed(at) || /^(?:noon|midnight)$/u.test(had[at]!) || had[at + 1] === 'giờ') : found)
+    return place && put(place.at - (isLed(place.at) && (new RegExp(`^${LEADS}`, 'u').exec(spoken)![0] !== '' || one === DAY) ? 1 : 0), place.at + place.n, mine)
+  }
+  // Whom it goes to, as far as that is said.
+  const to = WHOM.test(said[0]!) ? once(had.flatMap((word, at) => (word === said[0] ? [at] : []))) : undefined, part = to === undefined ? -1 : had.findIndex((word, at) => at > to && (WHOM.test(word) || PART.test(word)) && !/^(?:and|và)$/u.test(word)), end = part < 0 ? had.length : part
+  const isWhom = to !== undefined
+  if (isWhom && end === to + 1) return undefined
+  const bare = isWhom ? said.slice(1) : said
+  if (bare.every((word) => A_NUMBER.test(word))) {
+    const from = isWhom ? to! + 1 : 0, places = had.flatMap((word, at) => (at >= from && (!isWhom || at < end) && A_NUMBER.test(word) && !A_NUMBER.test(had[at - 1] ?? '') ? [at] : [])), at = once(places)
+    if (at === undefined) return undefined
+    let to_ = at + 1
+    while (A_NUMBER.test(had[to_] ?? '')) to_++
+    return put(at, to_, mine.slice(isWhom ? 1 : 0))
+  }
+  // "Three stores", for "the two stores": how many, and the thing stays as it was called.
+  const thing = said.filter((word) => !SMALL.test(word) && !ARTICLE.test(word)), many = thing.findIndex((word) => !A_NUMBER.test(word))
+  if (many > 0 && thing.slice(many).every((word) => had.includes(word))) {
+    const at = once(had.flatMap((word, at) => (A_NUMBER.test(word) && had[at + 1] === thing[many] ? [at] : [])))
+    if (at === undefined) return undefined
+    let from = at
+    while (A_NUMBER.test(had[from - 1] ?? '')) from--
+    const first = said.indexOf(thing[0]!)
+    return put(from, at + 1, mine.slice(first, first + many))
+  }
+  if (isWhom) return put(to!, end, mine)
+  // "The February photos" for "the January photos", "the green one" for "the blue poster".
+  const its = said[0] === 'cái' ? said.slice(1) : said, own = said[0] === 'cái' ? mine.slice(1) : mine
+  const at = once(its.length < 2 ? [] : had.flatMap((_, from) => {
+    const old = had.slice(from, from + its.length), next = had[from + its.length]
+    if (old.length < its.length) return []
+    const stood = old.filter((word, n) => STANDS_FOR.test(its[n]!) && word.endsWith('s') === (its[n] === 'ones') && !SMALL.test(word) && !A_NUMBER.test(word)).length, same = old.filter((word, n) => word === its[n]), other = old.flatMap((word, n) => (word !== its[n] && !STANDS_FOR.test(its[n]!) ? [n] : []))
+    const isEnd = next === undefined || SMALL.test(next) || PART.test(next), isNoun = stood === 1 || same.some((word) => !SMALL.test(word) && !ARTICLE.test(word))
+    return other.length === 1 && isEnd && isNoun && !had.includes(its[other[0]!]!) && !SMALL.test(old[other[0]!]!) && !SMALL.test(its[other[0]!]!) && same.length + stood + 1 === its.length ? [{ from, other: other[0]! }] : []
+  }))
+  return at && put(at.from + at.other, at.from + at.other + 1, [own[at.other]!])
 }
-/** An order, and what they say to it as it is read back. The two beside each other could be done one after the other, so where the one changes the other it
- *  says which one stands: "send it to four, send it to forty instead" (2026-12-30). */
-export function withChange(was: string, limit: string, tongue: Tongue): string {
-  if (/^(?:and|và) /iu.test(limit)) return `${was} ${limit}`
-  const own = swapped(was, limit.replace(LED, ''))
+/** Their words by themselves are a whole order: "delete the May videos", of "delete the old videos from May and June". When it is to be done, and what
+ *  holds it back, would be lost. */
+function byItself(was: string, limit: string, what: string): string | undefined {
+  const had = plain(was).split(' '), said = plain(what).split(' '), first = had.slice(1).findIndex((word) => SMALL.test(word) && !ARTICLE.test(word)), thing = had.slice(1, first < 0 ? undefined : first + 1).filter((word) => !ARTICLE.test(word) && !A_NUMBER.test(word))
+  if (!thing.some((word) => said.includes(word)) || said.some((word) => STANDS_FOR.test(word))) return undefined
+  if (/[,;]/u.test(was) || (HAS_DAY.test(had.join(' ')) && !HAS_DAY.test(said.join(' '))) || (HAS_HOUR.test(had.join(' ')) && !HAS_HOUR.test(said.join(' ')))) return undefined
+  return bareOf(limit)
+}
+/** An order, and what they say to it as it is read back. A limit stands beside it. Where they change a part of it only the order they have now is left, for
+ *  the two could be done one after the other: "send it to four, send it to forty instead" (2026-12-30). Undefined: what it is now is not clear from it. */
+export function withChange(was: string, limit: string): string | undefined {
+  const bare = limit.replace(LED, ''), behind = behindAct(was, bare)
+  // "Send it.", "gửi đi"
+  if (behind !== undefined && /^(?:(?:it|them|that|this|now|please|then|nó|đi|luôn|nhé|nha)(?: |$))*$/u.test(plain(behind))) return was
+  const own = swapped(was, behind ?? bare)
   if (own !== undefined) return own
-  const other = instead(was, limit)
-  return other === undefined ? `${was}, ${limit}` : `${was}; ${tongue === 'vi' ? 'thay vào đó' : 'instead of that'}: ${other}`
+  const change = changes(was, limit), order = change && (inPlace(was, change.what) ?? (/^(?:change|switch) \S+ to \p{Lu}/iu.test(bareOf(limit)) && /^\p{Lu}/u.test(change.what) ? inPlace(was, `to ${change.what}`) : undefined) ?? (behindAct(was, bareOf(limit)) !== undefined ? byItself(was, limit, change.what) : undefined))
+  // "Chỉ gửi cho nhân viên thôi": their "chỉ" stands before what is done.
+  if (order !== undefined) return /^chỉ /iu.test(bareOf(limit)) && !/^chỉ /iu.test(order) ? `Chỉ ${order.replace(/^\p{Lu}/u, (one) => one.toLowerCase()).replace(/ thôi(?= |$)/iu, '')}` : order
+  if (change?.isSure) return undefined
+  if (/^(?:and|và) /iu.test(limit)) return `${was} ${limit}`
+  // "Publish it in Asia too", "send the letter on Monday": what to do stands there already.
+  const words = behind?.split(/\s+/) ?? [], had = plain(was).split(' ').slice(1)
+  let same = 0
+  while (same < words.length && plain(words[same]!) === had[same]) same++
+  const more = words.slice(same)
+  return `${was}, ${behind !== undefined && more.length > 1 && (SMALL.test(plain(more[0]!)) || PART.test(plain(more[0]!))) && !ADDS.test(plain(more[0]!)) && (same > 0 || PRONOUN.test(plain(bare.split(/\s+/)[1]!))) ? more.join(' ') : limit}`
 }

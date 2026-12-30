@@ -34,7 +34,7 @@ import { besideYes } from '../room.js'
 import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { withChange } from '../withChange.js'
-import { hasAll, insteadSaid, letGoSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole, otherAct } from '../second.js'
+import { hasAll, insteadSaid, letGoSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole, otherAct, yesFirst } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
@@ -439,6 +439,8 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
+    const agreed = turn.second && yesFirst(turn.heard, turn.stands.crowd?.message ?? turn.stands.offer?.words ?? '', talk.tongue)
+    if (agreed) Object.assign(turn, { whole: turn.whole ?? turn.heard, heard: agreed })
     const { asked, heard } = turn
     const previous = pending
     pending = undefined
@@ -707,9 +709,14 @@ export function openByCode(talk: Talking): ByCode {
       const agents = turn.second?.agents ?? [turn.put?.to ?? asked!.agent]
       // "No, with the video", to "without the video": the two together would say both.
       if (limit !== undefined && !(beginsNo_ && limitOf(was) !== undefined) && !(beginsNo_ && was.includes(', '))) {
-        const decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = isYesOrNo(was) ? `${was}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}` : withChange(was, limit, talk.tongue)
-        await talk.askSecond(turn, { key: keyOf(agents, words, decision), agents, words, ...(decision !== undefined && { decision }) })
-        return true
+        const decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = isYesOrNo(was) ? `${was}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}` : withChange(was, limit)
+        // Their words alone give no order, and the old one is not what they want.
+        if (words === undefined) return did('they change what was read back, and what it is now is not clear: they are asked for the whole of it', () => talk.sayNotIn(turn, asked))
+        // "Yep, send it.": it says no more than what stands there.
+        if (words !== was) {
+          await talk.askSecond(turn, { key: keyOf(agents, words, decision), agents, words, ...(decision !== undefined && { decision }) })
+          return true
+        }
       }
       // "No, the ones from May.": it is not that, and what it is nobody can tell.
       if (turn.second && beginsNo_ && !isOther) return did('a no to what was read back, with something else: nothing is sent, and they are asked what instead', () => talk.finish(turn, insteadSaid(talk.nameOf(agents[0]!), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
