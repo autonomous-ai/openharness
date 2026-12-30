@@ -46,11 +46,12 @@ const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agen
 let told: boolean[] = []
 const calls = (...all: Array<{ decide: string; option?: string } | { tell: string; to?: string }>): void => {
   told = []
+  const beside = all.flatMap((one) => ('tell' in one ? [one.to ?? 'Docs'] : []))
   model = async () => {
     for (const one of all) {
       const turn = talk.turn()
       if (!turn) return
-      told.push(('tell' in one ? await delivery.tell(turn, { agents: [one.to ?? 'Docs'], message: one.tell, words: turn.heard }) : await delivery.decide(turn, { decision: one.decide, words: turn.heard, clear: true, ...(one.option && { option: one.option }) })).ok)
+      told.push(('tell' in one ? await delivery.tell(turn, { agents: [one.to ?? 'Docs'], message: one.tell, words: turn.heard, beside }) : await delivery.decide(turn, { decision: one.decide, words: turn.heard, clear: true, ...(one.option && { option: one.option }) })).ok)
     }
   }
 }

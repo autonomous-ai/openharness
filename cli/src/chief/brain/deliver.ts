@@ -277,7 +277,10 @@ const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {
   return [...(agent === undefined ? [] : [agent]), ...agents, ...also.map((other) => other.agent)]
 })
 /** [turn], that knows of whom they are asked in it: what was put to them waits for their answer, whichever tool is called after it. */
-const heeding = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknown => {
+const heeding = (turn: Turn): Turn => { const its = heeded.get(turn) ?? heedingOf(turn); heeded.set(turn, its); return its }
+/** One for each turn: what is remembered of a turn is found again at its next call. */
+const heeded = new WeakMap<Turn, Turn>()
+const heedingOf = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknown => {
   const its: unknown = Reflect.get(of, key)
   return typeof its !== 'function' || !ASKS.has(key) ? its : (...told: unknown[]): unknown => {
     const became: unknown = its(...told)
