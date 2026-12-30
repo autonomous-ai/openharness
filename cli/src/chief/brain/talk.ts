@@ -1216,12 +1216,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // A pause cut it in the middle: what comes next belongs to it, and is heard as one with it. What stands by itself does not:
         // "tell Docs to", "tell Shop to stop" was an order for Docs.
         const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard) || isAnother
-        const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all = cutOff ? `${cutOff.said} ${said}` : said
+          // "Yes, but", and then "okay, and": they begin their answer anew.
+          || breaksOff(heard) !== undefined
+        // Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six".
+        const to = `${talk.talking?.step} ${talk.before?.step}`
+        const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole && to === talk.short.to ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all = cutOff ? `${cutOff.said} ${said}` : said
         // What they had begun waits for its rest while another Chief speaks.
         if (!isAnother) talk.short = undefined
         if (!talk.talking?.isShut && !isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && !isRooms(whole) && !isAnother) {
           // "But" adds nothing to what comes next, and with it that would be no answer in their very words.
-          if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), ...(unsure && { unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
+          if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), to, ...(unsure && { unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           // Their yes, or an order for an agent, is not lost where nothing more comes.
