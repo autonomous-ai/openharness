@@ -970,6 +970,34 @@ describe('a question that nobody answered', () => {
     }
   })
 
+  // Two questions of one agent waited. "Yes" to the one went to it, and the other was closed with it: nobody heard of it again (2026-12-30).
+  it('stays when Chief gave its agent the answer to another question, whatever the model says of it', async () => {
+    const second: Answer = { ...yes, question: 'Use the blue photo?', options: ['Yes, the blue one', 'No'], spoken: 'The photos are in. Use the blue one?', facts: [] }
+    const at = (text: string) => Number(/to judge is #(\d+)/.exec(text)![1])
+    const gives = (aloud: string, then: Said[] = []) => kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [2, 'tool', 'Bash: ls'], [3, 'agent', 'And the photo: use the blue one?'],
+      [6, 'person', `Yes, the blue one\n\nThat is my answer to "The photos are in. Use the blue one?" What I said aloud to Chief: "${aloud}"`], [7, 'tool', 'Bash: ls'], ...then] })
+    const of = (n: number) => `{"is": "answered", "message": ${n}, "option": 0, "why": "they said yes"}`
+    const rows: Array<[aloud: string, then: Said[], model: string, how: string | undefined]> = [
+      ['Yes', [], of(5), undefined],
+      ['Yes, the blue one, and make it bigger', [], of(5), undefined],
+      // What is written after it is theirs, or its agent's, as ever.
+      ['Yes', [[8, 'person', 'fine by me, change the rule'], [9, 'tool', 'Bash: ls']], of(7), 'typed'],
+      ['Yes', [[8, 'agent', 'The rule is in the plan already.'], [9, 'tool', 'Bash: ls']], '{"is": "moot", "message": 7, "why": "the plan has it"}', 'moved_on'],
+      // They say themselves that it is for more than that one: the model tells for which.
+      ['Yes to both', [], of(5), 'typed'],
+      ['Yes, and change the rule too', [], of(5), 'typed'],
+    ]
+    for (const [aloud, then, model, how] of rows) {
+      const { turn, made, weighed } = open(gives(aloud, then), { looks: (text) => (at(text) === 2 ? [change, change] : [second, second]), still: (text) => (text.includes('That is my answer') && then[0]?.[1] === 'person' ? of(5) : model) })
+      for (const minute of [1, 4, 6, 7, 9, 10]) await turn(minute)
+      // The model is told whose it is, and is not asked where there is nothing else.
+      if (!how) expect(weighed.filter((text) => /still waits|Change the rule/.test(text) && text.includes('That is my answer'))).toEqual([])
+      if (how === 'moved_on') expect(weighed.join()).toContain('(They gave that to another question of its. It is no answer to this one.)')
+      expect([aloud, then.length, made.find((d) => d.message === 2)!.how]).toEqual([aloud, then.length, how])
+      await think!.close()
+    }
+  })
+
   it('stays when the model gives no answer, and is asked about once more right before it is said', async () => {
     let says: () => string = () => { throw new LookFailed('timeout') }
     const it_ = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), { looks, still: () => says() })

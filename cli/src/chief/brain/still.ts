@@ -78,6 +78,24 @@ export async function isAskedAnew(reader: Pick<Reader, 'read'>, agent: ChiefAgen
   return asked?.n === message && since.some((one) => one.from === 'agent' && (flat(one.text) === flat(asked.text) || isAskedIn(question, one)))
 }
 
+/** What Chief gives an agent says which question it is to (answerText in deliver.ts), and what they said for it. */
+const TO = /^([^]*?)\n\nThat is my answer to "([^]*?)"(?: What I said aloud to Chief: "([^]*)")?\s*$/
+const FOR_MORE = /(?:^| )(?:both|all of (?:them|those|these)|the others?|everything|cả hai|cả mấy|tất cả|mấy cái kia)(?= |$)/u
+/**
+ * The question that Chief gave an answer to with this message, where that is another than [d]: one yes was the end of both
+ * that an agent had asked, and nobody heard of the second again (2026-12-30). Not where they said themselves that it is for
+ * more, or speak of what only [d] asks: that is for the model, as what they type is. [all]: the questions that Chief knows.
+ */
+export function givenToAnother(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'alone'>, text: string, all: readonly Decision[]): string | undefined {
+  const [, given = '', to, aloud = given] = TO.exec(text) ?? []
+  if (to === undefined) return undefined
+  const means = (words: string): string => [...new Set(content(words))].sort().join(' ')
+  if ([d.spoken, d.alone, d.question].some((own) => own && (plain(own) === plain(to) || (means(own) !== '' && means(own) === means(to))))) return undefined
+  const its = all.find((one) => one.spoken === to || one.alone === to), known = new Set(content([to, ...(its ? [its.question, ...its.options, ...its.facts] : [])].join(' ')))
+  const isForMore = FOR_MORE.test(plain(aloud)) || content(aloud).some((word) => !known.has(word) && content([d.question, ...d.options].join(' ')).includes(word))
+  return isForMore ? undefined : to
+}
+
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
 const words = (text: string) => text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')
 const CONDITION = /\b(?:unless (?:you (?:say no|say otherwise|object|stop me|tell me not to)|I hear from you)|if (?:you don['’]t object|I don['’]t hear back))\b/i
@@ -185,11 +203,11 @@ export function settledItself(options: string[], since: ChiefMessage[]): { by: C
 
 /** The question, the message it came from, and what was said since: all there is to judge by. [left]: so many were read
  *  before, and answer nothing. */
-export function stillText({ name, decision: d, asked, since, left = 0 }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[]; left?: number }): string {
+export function stillText({ name, decision: d, asked, since, left = 0, isAnothers = () => false }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[]; left?: number; /** It answers another question of its agent (givenToAnother). */ isAnothers?: (m: ChiefMessage) => boolean }): string {
   return [
     `The question, of the agent ${name}${asked ? `, asked ${stamp(asked.at)}` : ''}:\n${quoted([d.question, ...d.options.map((o, i) => `${i}: ${o}`)].join('\n'))}`,
     ...(asked ? [`The message it came from:\n${shown(asked, THEIRS_CHARS)}`] : []),
-    `What was said since, oldest first${left ? `, without ${left} earlier messages that answer nothing` : ''}:\n${since.map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS)).join('\n')}`,
+    `What was said since, oldest first${left ? `, without ${left} earlier messages that answer nothing` : ''}:\n${since.map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS) + (isAnothers(m) ? '\n(They gave that to another question of its. It is no answer to this one.)' : '')).join('\n')}`,
   ].join('\n\n')
 }
 

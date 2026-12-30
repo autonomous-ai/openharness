@@ -25,7 +25,7 @@ const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
 let delivery: Delivery
-let voices: number, whom: (() => Promise<number>) | undefined
+let voices: number, whom: (() => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
 /** What each watch of it that is on is told: one while a talk is on, none else. */
@@ -36,7 +36,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -71,6 +71,7 @@ beforeEach(async () => {
   whom = undefined
   isMicHeld = false
   mics = new Set()
+  still = undefined
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -1499,6 +1500,39 @@ describe('what waits', () => {
     expect(await say('skip that one')).toMatch(/^It stays on your list\./)
     expect(decisions.open()).toHaveLength(2)
     expect(asked).toEqual([])
+  })
+
+  // "What else?", and the one that was left was answered in that moment: Chief had nothing to say, and said nothing (2026-12-30).
+  describe('and what else waits is gone as it is to be brought', () => {
+    let gone: Set<string>
+    const has = async (...topics: string[]): Promise<Decision[]> => {
+      gone = new Set()
+      still = async (id) => { if (!gone.has(id)) return true; if (decisions.open().some((d) => d.id === id)) decisions.close(id, 'moved_on'); return false }
+      return there(...topics)
+    }
+    const puts = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await pass(50) }
+    it.each([['What else?', "That's all for now."], ['Anything else?', "That's all for now."], ['Còn gì nữa không?', 'Tạm thời hết rồi.']])('"%s": %s', async (words, said) => {
+      await has()
+      talk.line({ touch: 'talk' }); await pass(50)
+      gone.add(waits('Menu layout').id)
+      expect(await say(words)).toBe(said)
+      expect(asked).toEqual([])
+    })
+    it('where Chief had spoken of that one, it says that it is closed', async () => {
+      const [menu, image] = await has('Menu layout', 'Garden image')
+      await puts(image!); await puts(menu!)
+      await say('yes')
+      gone.add(image!.id)
+      expect(await say('What else?')).toBe("The other question is closed. That's all for now.")
+    })
+    it('and what they were asked before stays before them', async () => {
+      const [menu] = await has('Menu layout')
+      await puts(menu!)
+      gone.add(waits('Garden image').id)
+      expect(await say('What else?')).toBe('Nothing else. Only this one: shall we take them?')
+      await say('yes')
+      expect(decisions.get(menu!.id)!.how).toBe('said')
+    })
   })
 
   it('and what else waits is told by topic, or brought when it is one', async () => {

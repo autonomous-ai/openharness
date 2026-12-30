@@ -428,6 +428,19 @@ describe('an answer through Chief', () => {
     expect(lights).toEqual([1, 0])
   })
 
+  // Another computer gave it, or this one before it started anew: the words alone tell.
+  it('is for the question that it names, and for no other of its agent', async () => {
+    const move = ask(site, 'Move the shop?'), beta = ask(site, 'Open the beta?')
+    reader.write(site, 'person', 'Yes\n\nThat is my answer to "Move the shop?" What I said aloud to Chief: "Yes."')
+    await settled()
+    expect(decisions.open().map((d) => d.id)).toContain(beta.id)
+    // The first that is not for another is to it, as ever.
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
+    expect(decisions.get(move.id)!.words ?? '').not.toBe('yes')
+  })
+
   it('counts an order Chief passed on as no answer to the question', async () => {
     const beta = ask(site, 'Open the beta?')
     decisions.sending(site.id, 'Fix the footer first.')

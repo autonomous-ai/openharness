@@ -43,7 +43,7 @@ import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
 import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
-import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering } from './talking.js'
 
 /** Two times this near are the same: "tonight at ten" to "tonight?". */
 const SAME_TIME_MS = 3 * 60 * 60_000
@@ -1111,7 +1111,7 @@ export function openByCode(talk: Talking): ByCode {
     const latest = talk.past.at(-1), lastSaid = turn.before || (latest && talk.now() - Date.parse(latest.t) < TABLE_MS ? latest.said : '')
     const itself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard) ?? (asksWhatsNew(heard, asked !== undefined, lastSaid) ? 'new' : undefined)
     const itsWords = asked && [asked.question, asked.spoken, asked.topic ?? '', ...asked.options, ...asked.facts].join(' ')
-    const ofItself = ((itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, itsWords, turn.before)) || (itself === 'voice' && !isOfItsVoice(heard, itsWords, turn.before)) ? undefined : itself
+    const ofItself = ((itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, itsWords, turn.before)) || ((itself === 'voice' || itself === 'voices') && !isOfItsVoice(heard, itsWords, turn.before)) ? undefined : itself
     const isTest = ofItself === 'there' || ofItself === 'test'
     if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself === 'kept' && talk.isElsewhere ? 'out' : ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
@@ -1369,7 +1369,15 @@ export function openByCode(talk: Talking): ByCode {
       const others = talk.waits().filter(({ id }) => id !== asked?.id)
       if (others.length > 1) return did('they ask what else waits: by topic', () => talk.finish(turn, moreWaits(others, talk.tongue), { picks: others.map(({ id }) => id), asks: asked?.id }))
       if (!others.length) return asked ? did('they ask what else waits: only what is before them', () => talk.finish(turn, onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id })) : did('they ask what else waits: nothing', () => talk.finish(turn, nothingSaid(talk.behind(), talk.tongue)))
-      if (others.length === 1) { turn.spoken = true; return did('they ask what else waits: that is one, and it is brought', () => talk.bring(talk.openOf([others[0].id]), '', { answers: turn.id, from: turn.step })) }
+      const [{ id }] = others
+      return did('they ask what else waits: that is one, and it is brought where it still waits', async () => {
+        if (await talk.still(id, STILL_MS)) { turn.spoken = true; return talk.bring(talk.openOf([id]), SAID.allForNow[talk.tongue], { answers: turn.id, from: turn.step }) }
+        // One may have come in the meantime: that is the next then.
+        const [next] = talk.waits().filter((one) => one.id !== asked?.id && one.id !== id)
+        if (next) { turn.spoken = true; return talk.bring(talk.openOf([next.id]), SAID.allForNow[talk.tongue], { answers: turn.id, from: turn.step }) }
+        const isKnown = talk.begun.raised.has(id) || [...talk.queue, ...turn.stands.queue ?? [], ...turn.stands.picks ?? [], ...turn.stands.opens ?? []].includes(id)
+        return talk.finish(turn, [isKnown && SAID.otherClosed[talk.tongue], asked ? onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue) : SAID.allForNow[talk.tongue]].filter(Boolean).join(' '), { asks: asked?.id })
+      })
     }
     const some = ordered ? undefined : orderForOne(heard, talk.reader.agents())
     if (some?.besides) turn.besides = joined(some.besides, turn.besides)
