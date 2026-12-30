@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Book } from '../shared/book.js'
 import { parsed } from '../shared/book.js'
@@ -31,8 +32,8 @@ const HOUR_MS = 60 * 60_000
 /** While it learns, which takes 10 to 30 minutes, and after it could not be asked: then twice as long each time, up to [LATEST_MS]. */
 const AGAIN_MS = 10 * 60_000, LATEST_MS = 2 * HOUR_MS
 const ASK_MS = 60_000
-/** Under what its server takes. */
-const MOST_BYTES = 9_000_000
+/** Under what its server takes, as text and packed. In letters of three bytes 9 MB can pack to 5, which would be refused every night. */
+const MOST_BYTES = 9_000_000, MOST_PACKED = 2_900_000
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
 const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called'] as const
 
@@ -74,6 +75,7 @@ export function linesOf(file: string, calls: readonly Decision[]): object[] {
     if ((bytes += Buffer.byteLength(JSON.stringify(lines))) > MOST_BYTES) break
     all.push(lines)
   }
+  for (let packed: number; (packed = gzipSync(JSON.stringify(all)).length) > MOST_PACKED;) all.length = Math.floor(all.length * MOST_PACKED / packed)
   return all.reverse().flat()
 }
 

@@ -1200,7 +1200,7 @@ and with no code, and what the person had said to it; `through` what they have s
 `think-still`, `think-say`, `think-about`, `think-comes`, `think-unlike`, `think-passing`, `think-borne`, `whom` and `lasting` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`, `reads`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)). On a model of others
-where Harness chose it: `talk` and `ideas`, as above, `through` (one word) and `line-says`, which says an agent's message on [LIVE](live-talk.md). `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
+where Harness chose it: `talk` and `ideas`, as above, `through` (one word) and `line-says`, which says an agent's message on [LIVE](live-talk.md). `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
 transcriber and the voice, through the Harness server.
 
 **What leaves the computer, where it goes, how long it is kept**
@@ -1210,7 +1210,7 @@ transcriber and the voice, through the Harness server.
 | What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 280 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
 | With a key file, for Talk and Ideas: Chief's notes (the page, decisions, rules, one line for each agent), what the person says to Chief and wrote to their agents in two days, and what those two look up; on LIVE the message of an agent that is said aloud, with no code. Keys are taken out once more as it leaves (`brain/door.ts`, `brain/tools.ts`, `brain/ideas.ts`) | the relay, and DeepSeek's own service | as DeepSeek keeps what its API is sent: its terms, not ours. Asked where their words go, Chief says that DeepSeek reads them |
 | The words a voice note is likely to hold: names of the person's agents, tabs and computers, and what waits for them, 50 at most | the Harness server and its transcriber | nowhere ([Heard right](#heard-right)) |
-| Where a model of their own is named in the key file: a question that opened, with its options and facts, what the agent proposes, what Chief says of it, its kind, day and hour. Never their page or a past answer | the address written there, with that person's key: `training/serve.py` on their own computer, or reached through ssh | nowhere: what is asked is neither kept nor logged, and where it fails the kind of the failure alone |
+| What they decided, each night that some are new: the question with its options and facts, what the agent proposed, what Chief said of it, and what they chose and said to it, with no name of a person, an agent or a computer. And each question that opens, the same of it ([decision-model.md](decision-model.md#where-it-learns-any-number-of-gpu-servers)). Nothing where Think is on a model of their own | the Harness server, and through it the GPU server that has their decision model | what they decided until it has learned from it, half an hour at most each; the model that came of it with their account. A question nowhere |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
@@ -1445,6 +1445,4 @@ A test computer needs its own Pro, Claude Code, and a relay key in `~/.config/ha
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs`, our own model under
 `/qwen` and DeepSeek's under `/deepseek/anthropic`; no code holds it, as this repository is public. With no such file Chief asks
 through the sign-in, which needs a server that has Chief, and has Qwen4 alone. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
-127.0.0.1 alone. Where a model of the tester's own is not at the relay
-(`/own`), the same file says where, `"own": {"url":"https://…"}`; it is read each time it is asked, so one that is there from today on needs no new start.
-Never commit a key.
+127.0.0.1 alone. Never commit a key. The decision model needs none: it goes by the sign-in, with a key file too.

@@ -1,6 +1,6 @@
 """Each person's own model, taught and asked over a line that this server opens.
 
-    serve.py --name gpu-1 --key decide.key [--backend https://harness-api.autonomous.ai] [--people people]
+    serve.py gpu-1 [--backend https://harness-api.autonomous.ai]      as service.sh has it run: its key and its people are in servers/gpu-1
 
 There can be any number of these servers: each has a name and a key of its own in the backend's CHIEF_DECIDE_SERVERS, and each person is on one of them.
 Nothing listens here, so nobody can come in. It asks Harness's server for what people's Chiefs want, in requests that wait there until there is something
@@ -12,8 +12,9 @@ signed in there, and no other person's model is opened by it:
     pick     {"asked": [[{"role": "user", "content": "..."}], ...]}: a question, once for each order of its options, and how likely each letter is
     forget   their account is gone, and so is all that is here of them
 
-One base stays on the card, and on it each person's adapter answers, where their last night says that trained is used. Another card learns, one person
-after the other. What they sent is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for sixty days is forgotten.
+One base stays on the first card, and on it each person's adapter answers, where their last night says that trained is used. Every other card learns, each for
+one person at a time: one more card in the machine is one more that learns, from the next start on. Where there is one card alone it does both. What they sent
+is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for sixty days is forgotten.
 """
 
 import argparse
@@ -81,15 +82,19 @@ def night_of(folder, field):
     return next((run for run in reversed(runs_of(folder)) if field in run), {})
 
 
-def is_learning(folder):
-    return any((folder / name).exists() for name in ("sent.json", "now.json"))
+def waits_since(folder):
+    """Since when what they sent lies here to be learned from, or None where nothing does."""
+    for name in ("now.json", "sent.json"):
+        with contextlib.suppress(OSError):
+            return (folder / name).stat().st_mtime
+    return None
 
 
 def state_of(folder):
     """What it last learned from and when, by which Chief knows whether a night is due (cli/src/chief/decide/trainer.ts), and how often it had their call. `failed`: the last night
     learned nothing, and is not to be begun again before the next one."""
     # First: a night that ends while this is read is one that goes on, and not one that nobody heard of.
-    learning = is_learning(folder)
+    learning = waits_since(folder) is not None
     runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
     last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
     numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
@@ -125,10 +130,10 @@ def unpacked(body):
 
 
 class People:
-    """Each in a folder that is called by their id."""
+    """Each in a folder that is called by their id. So many cards learn for them."""
 
-    def __init__(self, folder):
-        self.folder = folder
+    def __init__(self, folder, learning=1):
+        self.folder, self.learning = folder, learning
 
     def folders(self):
         return [folder for folder in sorted(self.folder.iterdir()) if folder.is_dir() and PERSON.fullmatch(folder.name)] if self.folder.exists() else []
@@ -143,7 +148,7 @@ class People:
 
     def room(self):
         """For how many more: Harness's server sends new people to whichever has the most."""
-        return max(0, min(MOST_PEOPLE - len(self.folders()), (shutil.disk_usage(self.folder).free - FREE) // EACH))
+        return max(0, min(MOST_PEOPLE * self.learning - len(self.folders()), (shutil.disk_usage(self.folder).free - FREE) // EACH))
 
     def welcome(self, person):
         """Theirs, made where there is none. None where there is no room."""
@@ -181,46 +186,71 @@ class Reader:
             return [letters for at in range(0, len(asked), AT_ONCE) for letters in self.read(adapter, asked[at : at + AT_ONCE])]
 
 
-def night(folder, zone, lines):
-    """nightly.py, on the second card where there is one: the first one answers meanwhile. It says one line, with none of their words."""
-    cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("\n") if shutil.which("nvidia-smi") else 0
-    env = {**os.environ, **({"CUDA_VISIBLE_DEVICES": "1"} if cards > 1 else {})}
+def cards():
+    """The cards of this machine, by their numbers."""
+    listed = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout if shutil.which("nvidia-smi") else ""
+    return [str(number) for number in range(listed.count("\n"))]
+
+
+def night(folder, zone, lines, card):
+    """nightly.py, on that card. It says one line, with none of their words."""
+    env = {**os.environ, **({"CUDA_VISIBLE_DEVICES": card} if card else {})}
     done = subprocess.run([sys.executable, HERE / "nightly.py", folder, "--zone", zone], input=lines, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
     return f"{folder.name}: {done.stdout.strip()}"
 
 
-class Learner(threading.Thread):
-    """Learns from what people sent, one after the other. That lies there until it is done, also over a restart, and no longer."""
+class Learner:
+    """Learns from what people sent: each of `cards` for one of them at a time, who has waited longest first. What they sent lies there until it is done, also over a
+    restart, and no longer."""
 
-    def __init__(self, people, reader, night=night):
-        super().__init__(daemon=True)
-        self.people, self.reader, self.night, self.due = people, reader, night, threading.Event()
-        self.due.set()
+    def __init__(self, people, reader, night=night, cards=(None,)):
+        self.people, self.reader, self.night, self.due = people, reader, night, threading.Condition()
+        # Whom a card learns for, and whose folder could not be written: that one is tried again with the next that anybody sends.
+        self.at_it, self.stuck = set(), set()
+        self.threads = [threading.Thread(target=self.run, args=(card,), daemon=True) for card in cards]
+
+    def start(self):
+        for thread in self.threads:
+            thread.start()
 
     def teach(self, folder, told):
         new = folder / "sent.new"
         new.write_text(json.dumps(told))
         new.replace(folder / "sent.json")
-        self.due.set()
+        with self.due:
+            self.stuck.clear()
+            self.due.notify_all()
 
-    def run(self):
-        while self.due.wait():
-            self.due.clear()
-            try:
-                self.people.sweep(time.time())
-                folders = self.people.folders()
-            except OSError as error:
-                print(f"nobody learns now, {type(error).__name__}", flush=True)
-                continue
-            for folder in folders:
+    def next(self):
+        with self.due:
+            while True:
                 try:
-                    if is_learning(folder):
-                        self.learn(folder)
-                except Exception as error:
-                    # One whose folder cannot be written. All others learn on.
-                    print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
+                    self.people.sweep(time.time())
+                    waiting = [(since, folder) for folder in self.people.folders() if folder.name not in self.at_it | self.stuck and (since := waits_since(folder))]
+                    if waiting:
+                        folder = min(waiting)[1]
+                        self.at_it.add(folder.name)
+                        return folder
+                except OSError as error:
+                    print(f"nobody learns now, {type(error).__name__}", flush=True)
+                self.due.wait()
 
-    def learn(self, folder):
+    def run(self, card):
+        while True:
+            folder, stuck = self.next(), set()
+            try:
+                self.learn(folder, card)
+            except Exception as error:
+                # One whose folder cannot be written. All others learn on.
+                print(f"{folder.name}: nothing learned, {type(error).__name__}", flush=True)
+                stuck = {folder.name}
+            with self.due:
+                self.at_it.discard(folder.name)
+                self.stuck |= stuck
+                # What they sent meanwhile is next.
+                self.due.notify_all()
+
+    def learn(self, folder, card):
         sent, now = folder / "sent.json", folder / "now.json"
         # What comes from here on is learned next.
         if sent.exists():
@@ -228,7 +258,7 @@ class Learner(threading.Thread):
         nights = len(runs_of(folder))
         try:
             told = json.loads(now.read_text())
-            print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"])), flush=True)
+            print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"]), card), flush=True)
             if adapter := adapter_of(folder):
                 with contextlib.suppress(Exception):
                     self.reader.ask(adapter, [FIRST])
@@ -410,25 +440,25 @@ def on_the_card(base=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Learn from each person's calls, and answer for each with their own model.")
-    parser.add_argument("--name", required=True, help="what this server is called in the backend's CHIEF_DECIDE_SERVERS")
-    parser.add_argument("--key", type=Path, required=True, help="the private half of the key that stands there")
+    parser.add_argument("name", help="what this server is called in the backend's CHIEF_DECIDE_SERVERS, where the public half of its key stands")
     parser.add_argument("--backend", default=BACKEND)
-    parser.add_argument("--people", type=Path, default=HERE / "people")
     given = parser.parse_args()
     os.umask(0o077)
-    given.people.mkdir(exist_ok=True)
-    people, read = People(given.people.resolve()), on_the_card()
+    here, learning = HERE / "servers" / given.name, cards()[1:] or cards() or [None]
+    (here / "people").mkdir(exist_ok=True)
+    people, read = People(here / "people", len(learning)), on_the_card()
     for adapter in people.adapters()[-ON_THE_CARD:]:
         read(adapter, [FIRST])
     reader = Reader(read)
-    learner = Learner(people, reader)
+    learner = Learner(people, reader, cards=learning)
     learner.start()
-    desk, sign = Desk(people, reader, learner), signer(given.key)
+    desk, sign = Desk(people, reader, learner), signer(here / "decide.key")
     lines = [Line(desk, given.backend, given.name, sign) for _ in range(LINES)]
     for line in lines:
         line.start()
     print("ready", flush=True)
-    learner.join()
+    for line in lines:
+        line.join()
 
 
 if __name__ == "__main__":

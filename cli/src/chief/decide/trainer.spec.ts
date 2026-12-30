@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecideAccess, Decision, Step, Trace } from '../types.js'
 import { isDue, linesOf, openTrainer, type Trainer } from './trainer.js'
@@ -55,6 +56,15 @@ describe('what it is sent', () => {
     expect(lines.map(({ id, call: its, final }) => [id, its, final])).toEqual([['p2-1', undefined, false], ['p2-1', 1, false], ['p2-2', 0, true]])
     expect(JSON.stringify(lines)).not.toMatch(/secret/)
     expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', read: 0.97, imported: true })
+  })
+  it('fits what the route takes once it is packed, in whatever letters they write', () => {
+    // As dense as a language gets: 2,000 letters of three bytes each, one like any other.
+    let at_ = 1
+    const letters = (count: number): string => Array.from({ length: count }, () => String.fromCodePoint(0x4e00 + (at_ = (at_ * 48_271) % 2_147_483_647) % 2_000)).join('')
+    const calls = Array.from({ length: 1_200 }, (_, n) => call(n, { facts: [letters(3_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+    const lines = linesOf(file, calls)
+    expect(lines.length).toBeGreaterThan(400)
+    expect(gzipSync(JSON.stringify({ zone: 'Asia/Tokyo', calls: lines })).length).toBeLessThan(3_000_000)
   })
   it('is the newest, where all of them are too much', () => {
     const calls = many(40).map((one) => ({ ...one, facts: ['x'.repeat(60_000), 'x'.repeat(200_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')

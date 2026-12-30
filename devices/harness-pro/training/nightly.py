@@ -48,8 +48,8 @@ def stop(why):
 
 @contextmanager
 def alone():
-    """One at a time on this computer, whoever it is for: the next one waits its turn."""
-    with open(HERE / ".lock", "w") as lock:
+    """One at a time on a card, whoever it is for: the next one waits its turn."""
+    with open(HERE / f".lock{os.environ.get('CUDA_VISIBLE_DEVICES', '0')}", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 

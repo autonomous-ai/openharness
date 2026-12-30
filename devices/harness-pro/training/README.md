@@ -10,7 +10,7 @@ each person on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness 
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
 home/venv/bin/python sweep.py quick                 # does it all work here
-home/venv/bin/python serve.py                       # takes each person's calls, learns from them, and answers with their own model
+sudo ./service.sh gpu-2                             # one more GPU server: from now on it learns people's calls and answers with their own models
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
@@ -36,15 +36,15 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a computer, five hours at most, one adapter a person.
+One night at a time on a card, five hours at most, one adapter a person.
 
 ## When Chief asks
 
-`serve.py` keeps the base on a card and answers for each person with their adapter, as long as their last night says that
-trained is used. The calls they send are learned from on the second card where there is one, one person after the other, and
-are gone from there once it has ended. It knows a person by their key alone, and a new key makes a new person, 100 at most:
-it listens on its own computer only (`--address`), and belongs behind a server that lets nobody in but Chief
-([what is said over HTTP](../docs/decision-model.md#the-card-over-http)). A question is asked once for each order of its
+`serve.py` keeps the base on the first card and answers for each person with their adapter, as long as their last night says that
+trained is used. Each further card learns from the calls that people send, for one person at a time, and with one card alone that one does both.
+The calls are gone from there once it has learned. It listens to nobody: it asks the Harness server for its work, by a key of its
+own, and knows a person by an id alone ([how, and how there can be more of
+them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
 longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,

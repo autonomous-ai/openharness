@@ -44,16 +44,17 @@ class Serving(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         self.people = self.root / "people"
         self.people.mkdir()
-        self.reads, self.nights, self.may_end = [], [], threading.Event()
+        self.reads, self.nights, self.cards, self.may_end = [], [], [], threading.Event()
         self.may_end.set()
         reader, people = serve.Reader(self.read), serve.People(self.people)
         self.learner = serve.Learner(people, reader, self.night)
         self.learner.start()
         self.desk = serve.Desk(people, reader, self.learner)
 
-    def night(self, folder, zone, lines):
+    def night(self, folder, zone, lines, card):
         """What nightly.py leaves behind, without the card."""
         self.nights.append((folder.name, zone, len(lines.splitlines())))
+        self.cards.append(card)
         self.may_end.wait(10)
         if "break" in lines:
             raise OSError("no such card")
@@ -192,10 +193,33 @@ class Asked(Serving):
         (folder / "now.json").mkdir()
         (folder / "now.json" / "in it").touch()
         (folder / "sent.json").write_text("{}")
-        self.learner.due.set()
-        time.sleep(0.1)
-        self.teach(LEE)
-        self.assertTrue(self.learned(LEE)["ready"])
+        tried = []
+        with mock.patch.object(self.learner, "learn", side_effect=lambda one, card: (tried.append(one.name), serve.Learner.learn(self.learner, one, card))):
+            self.teach(LEE)
+            self.assertTrue(self.learned(LEE)["ready"])
+            # Tried again with the next that anybody sends, and not without end.
+            time.sleep(0.05)
+        self.assertLessEqual(tried.count(KIM), 2)
+
+    def test_each_card_learns_for_one_person_at_a_time_who_has_waited_longest_first(self):
+        self.may_end.clear()
+        for age, person in ((30, KIM), (10, LEE), (20, MAX)):
+            folder = self.person(person)
+            (folder / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(3)}))
+            os.utime(folder / "sent.json", (time.time() - age, time.time() - age))
+        self.desk.learner = serve.Learner(self.desk.people, self.desk.reader, self.night, ["1", "2"])
+        self.desk.learner.start()
+        for _ in range(1000):
+            if len(self.nights) > 1:
+                break
+            time.sleep(0.005)
+        time.sleep(0.05)
+        self.assertEqual(({who for who, *_ in self.nights}, sorted(self.cards)), ({KIM, MAX}, ["1", "2"]))
+        # What comes of who is learned from just now waits for that to end, though a card were free.
+        self.teach(KIM, calls(5))
+        self.may_end.set()
+        self.assertEqual((self.learned(LEE)["calls"], self.learned(KIM)["calls"], self.learned(MAX)["calls"]), (3, 5, 3))
+        self.assertEqual(sorted(count for _, _, count in self.nights), [3, 3, 3, 5])
 
     def test_what_is_no_call_teaches_nothing(self):
         for sent, zone in (([], "Asia/Tokyo"), (["a"], "Asia/Tokyo"), ("abc", "Asia/Tokyo"), (calls(3), "../../etc/passwd"), (calls(3), None)):
@@ -245,6 +269,8 @@ class Asked(Serving):
             self.assertEqual((people.room(), self.teach(LEE)[0], self.teach(KIM)[0]), (0, 507, 202))
             disk.free = 0
             self.assertEqual(people.room(), 0)
+            disk.free = serve.FREE + 9 * serve.EACH
+            self.assertEqual(serve.People(self.people, 3).room(), 5)
             self.learned(KIM)
 
     def test_who_is_gone_is_forgotten_with_all_that_was_here(self):
