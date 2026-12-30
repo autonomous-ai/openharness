@@ -162,14 +162,15 @@ export class RealPro {
     this.touch(1, from, 330, 0); this.touch(1, 360, 330, 80); this.touch(0, end, 330, 160)
   }
   side(): void { this.note('> the side button'); this.button = 'press' }
-  /** They say [words] into whatever microphone is open. Over with the last word. [part]: only that one of what stands between " … ", each a go of its own, as long as it takes. */
-  async says(words: string, part?: number): Promise<void> {
+  /** They say [words] into whatever microphone is open. Over with the last word. [part]: only that one of what stands between " … ", each a go of its own, as long as it takes. [softer]: its last few words, at that part of their loudness. */
+  async says(words: string, part?: number, softer?: { last: number; to: number }): Promise<void> {
     this.world.backend.speech = words
     const now = part === undefined ? words : words.split(' … ')[part]!
     this.note(`> they say "${now}"`)
     let at = Date.now() + 40
     // Each word carries its number in the sound itself, and the recognizer hears just those that a recording has (fakeBackend.ts).
-    for (const word of now.split(/\s+/)) { this.voice.push({ from: at, to: at + 260, word: this.world.backend.numbered.push(word) - 1, level: LEVEL }); at += 320 }
+    const all = now.split(/\s+/)
+    for (const [i, word] of all.entries()) { this.voice.push({ from: at, to: at + 260, word: this.world.backend.numbered.push(word) - 1, level: softer && i >= all.length - softer.last ? LEVEL * softer.to : LEVEL }); at += 320 }
     await sleep(at - 60 - Date.now())
   }
   /** From now on that is heard beside them, or nothing. */

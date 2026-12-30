@@ -272,11 +272,12 @@ export class FakeBackend {
         return
       }
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
-        const transcript = backend.speech.replaceAll(' … ', ' ')
-        let bytes = 0
-        req.on('data', (chunk: Buffer) => { bytes += chunk.length })
+        const all: Buffer[] = []
+        let transcript = backend.speech.replaceAll(' … ', ' '), bytes = 0
+        req.on('data', (chunk: Buffer) => { bytes += chunk.length; if (backend.numbered.length > 1) all.push(chunk) })
         req.on('end', () => {
           backend.spokenBytes.push(bytes)
+          if (backend.numbered.length > 1) transcript = backend.numbersIn(Buffer.concat(all))
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           setTimeout(() => res.end(json({ success: true, data: { transcript, lang } })), backend.speechMs)
         })
@@ -772,6 +773,17 @@ export class FakeBackend {
       return
     }
     refuse(404, 'Not Found')
+  }
+
+  /** The numbered words that a whole recording holds, wherever its sound begins in [body] (a header may stand before it). */
+  private numbersIn(body: Buffer): string {
+    const pcm = body.subarray(body.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0), blocks = new Map<number, number>()
+    for (let at = 0; at + 320 <= pcm.length; at += 320) {
+      let word = 0
+      for (let i = 0; i < 16; i++) word |= (pcm.readInt16LE(at + i * 2) & 1) << i
+      if (word && this.numbered[word]) blocks.set(word, (blocks.get(word) ?? 0) + 1)
+    }
+    return [...blocks].filter(([, n]) => n > 12).map(([word]) => this.numbered[word]).join(' ')
   }
 
   // ── speech ───────────────────────────────────────────────────────────────────────────────────

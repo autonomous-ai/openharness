@@ -418,7 +418,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect([live.given(mill).length, pro.news.includes(mill)]).toEqual([had, false])
   }, 150_000)
 
-  it('a press on the one that speaks: it stops, they talk, and what was cut off is not said again', async () => {
+  // The owner, 2026-12-30: "it's like a phone call. pick up the phone to talk back and forth. hang up the phone."
+  it('a press on the one that speaks hangs up: it stops, the line is over, and what was cut off is not said again; one more picks up', async () => {
     failure()
     await live.heardAll(harbor)
     pro.hold = true
@@ -428,7 +429,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await sleep(500)
     pro.tile(harbor)
     pro.hold = false
-    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, true, harbor])
+    expect([pro.isSpeaking, pro.isListening, pro.line]).toEqual([false, false, null])
     const heard = pro.heard.length
     await sleep(2_500)
     expect([saidSince(heard), pro.news.includes(harbor)], 'said again, or green for what they cut off').toEqual([[], false])

@@ -36,6 +36,7 @@ const MIDDLE: Record<Tongue, string[]> = {
   en: ['How many boats … came in … this morning?', 'What does the um … the red page … say about prices?', 'I mean the … the second one … with the you know … the lighthouse on it, is that new?', 'When does the … when does the ferry … leave on Sunday?'],
   vi: ['Có bao nhiêu tàu … vào cảng … sáng nay?', 'Cái trang màu đỏ ấy … ờ … nó ghi gì … về giá vậy?', 'Ý là cái … cái thứ hai … có ngọn hải đăng ấy, mới hả?', 'Chuyến phà … ờm … chủ nhật mấy giờ … thì chạy?'],
 }
+const SOFT: Record<Tongue, string[]> = { en: ['The red boat is painted and the green one still needs another coat of paint.', 'Where did the shop page put that long list of prices from last week?'], vi: ['Con tàu đỏ sơn xong rồi còn con tàu xanh thì cần thêm một lớp nữa.', 'Trang cửa hàng để cái danh sách giá dài của tuần trước ở đâu rồi?'] }
 const PAUSES = [800, 1_200, 1_600, 1_800, 2_000, 2_500, 3_500, 5_000]
 /** So long only in the middle: who looks for a word is left alone. */
 const LONG = [7_000, 9_000]
@@ -107,13 +108,38 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
   const tell = (row: Record<string, unknown>): void => { console.log(`ROW ${JSON.stringify(row)}`) }
   const failed = (what: string): void => { console.log(`---- ${what}\n${pro.log.slice(-46).join('\n')}`) }
 
+  const mine = <T>(all: T[]): T[] => all.filter((_, i) => i % PARTS === PART - 1)
+
   // ── A: cut off, or not ────────────────────────────────────────────────────────────────────────────────────────
   interface Turn { screen: Screen; tongue: Tongue; where: 'whole' | 'middle'; pause: number; parts: string[] }
   const turns: Turn[] = SCREENS.flatMap((screen) => (['en', 'vi'] as const).flatMap((tongue) => [...PAUSES, ...LONG].flatMap((pause, n) => [
     ...(LONG.includes(pause) ? [] : WHOLE[tongue]).map((all, i): Turn => ({ screen, tongue, where: 'whole', pause, parts: all.slice(-(2 + (n + 2 * i) % 5)) })),
     ...[0, 1].map((i): Turn => ({ screen, tongue, where: 'middle', pause, parts: MIDDLE[tongue][(n + 2 * i) % MIDDLE[tongue].length]!.split(' … ') })),
   ])))
-  const mine = <T>(all: T[]): T[] => all.filter((_, i) => i % PARTS === PART - 1)
+  // Who trails off at the end of a sentence, or turns away: "and tell her that … it can wait".
+  const soft = SCREENS.flatMap((screen) => [0.4, 0.25].flatMap((to) => (['silence', 'colleague'] as const).flatMap((room) => (['en', 'vi'] as const).map((tongue, i) => ({ screen, to, room, words: SOFT[tongue][Number(to === 0.25)]!, last: [2, 4, 6][(i + Number(to === 0.25) + Number(room === 'colleague')) % 3]! })))))
+  it.skipIf(!TABLE.includes('A'))('no word is lost of what they say more softly at the end', async () => {
+    for (const { screen, to, room, words, last } of mine(soft)) {
+      const cell = { table: 'S', screen, to, room, last }
+      try {
+        await goes(screen)
+        pro.sounds(ROOMS[room])
+        await opens(screen)
+        // How loud they are is learned from a turn before.
+        await pro.says('Is the harbor map there?')
+        await settled(screen)
+        await opens(screen)
+        const had = reached(screen).length
+        await pro.says(words, undefined, { last, to })
+        await until('it to be heard', () => reached(screen).length > had || null, 25_000, 20)
+        await settled(screen)
+        const got = reached(screen).slice(had).join(' '), { lost } = compared(wordsOf(words), wordsOf(got)), others = wordsOf(got).length - wordsOf(withoutOthers(got)).length
+        tell({ ...cell, lost: lost.length, others })
+        if (lost.length || others) { wrong.push(`${JSON.stringify(cell)}: lost “${lost.join(' ')}”, ${others} of the room's, as “${got}”`); failed(wrong.at(-1)!) }
+      } catch (error) { wrong.push(`${JSON.stringify(cell)}: ${String(error).split('\n')[0]}`); failed(wrong.at(-1)!) }
+    }
+    expect(wrong.splice(0)).toEqual([])
+  }, 3_600_000)
 
   it.skipIf(!TABLE.includes('A'))('nobody speaks into their words, and no word of theirs is lost, however long they think', async () => {
     let at: Screen | undefined
@@ -165,10 +191,10 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
           await until('the talk to be over', () => !pro.screen.talk || null, 75_000, 5).catch(() => {})
           const over = pro.screen.talk ? null : Date.now() - last
           await sleep(1_500)
-          const got = reached(screen).slice(had).filter((text) => withoutOthers(text).trim() === '' || !isTheirs(text)), more = clips().length - answered
-          tell({ ...cell, over, voices: more, others: got.length })
+          const all = reached(screen).slice(had).join(' '), others = wordsOf(all).length - wordsOf(withoutOthers(all)).length, more = clips().length - answered
+          tell({ ...cell, over, wait: clips()[heard]!.began - end, voices: more, others })
           const most = id === 'desk' ? 26_500 : 22_500
-          if (over === null || over < 19_500 || over > most || more || got.length) { wrong.push(`${JSON.stringify(cell)}: over after ${over} ms, ${more} voices more, ${got.length} of the room's reached somebody`); failed(wrong.at(-1)!) }
+          if (over === null || over < 19_500 || over > most || more || others) { wrong.push(`${JSON.stringify(cell)}: over after ${over} ms, ${more} voices more, ${others} words of the room's reached somebody: “${all}”`); failed(wrong.at(-1)!) }
         } else {
           const from = Date.now(), all: string[] = []
           let over: number | null = null
