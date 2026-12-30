@@ -38,6 +38,8 @@ export interface ChiefAgent {
   id: string
   machine: string
   machineName: string
+  /** The conversation it is in, by its engine's id. None while it is between two. */
+  conversation?: string
   name: string
   /** As people know it: Claude Code, Codex. */
   engine: string
@@ -257,9 +259,9 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; question?: OnScreen }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
-  /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. */
+   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; over?: Over; reason?: string }>
+  /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. */
   take(id: string): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
   wrote(to?: string): void
@@ -275,12 +277,29 @@ export type DecisionKind = (typeof DECISION_KINDS)[number] | 'idea'
 export const TONES = ['curious', 'concerned', 'cheerful'] as const
 export type Tone = (typeof TONES)[number]
 
-/** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
-export interface Saw { at: string; text: string }
+/** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words; and the
+ *  conversation it was in, '' where that is not known. */
+export interface Saw { at: string; text: string; conversation?: string }
 
-/** The question open on an agent's screen that the person answers, as Chief read it. [option]: the choice, where they said no more than that. It is picked
- *  in that very question alone. */
-export interface OnScreen { id: string; text: string; option?: string }
+/** What the person's words answer, as Chief had read it when they said them: the agent's computer takes them for that alone (cable/chiefAnswer.ts).
+ *  Digests, which stay between the person's own computers and out of every log: a short question can be guessed from its own. */
+export interface About {
+  /** '' where it is not known: then the message that asked has to stand where its agent is now. */
+  conversation: string
+  /** The message that asked. */
+  asked?: string
+  /** The question on its screen: the core's id, where that is known to be this one's, and what stands there, as it may be drawn again under
+   *  another. */
+  screen?: { id?: string; words: string }
+  /** Its agent asked the same once more since: these words on its screen are another's. */
+  isOther?: true
+  /** The newest messages that Chief had read there: what came after them it had not. */
+  read: string[]
+  /** The choice they made, where it stands beside that question: it is picked there. Words that go say what they answer. */
+  option?: string
+}
+/** Why the words for a question were not sent: its agent asks something else, waits for no answer any more, or was given one. */
+export type Over = 'changed' | 'closed' | 'answered'
 
 /**
  * A line of `decisions.jsonl`. Of the lines with an id, from every computer of the person's, the one that says what they
@@ -304,6 +323,8 @@ export interface Decision {
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
+  /** And its words and choices, as a digest: it may be drawn again under another id. */
+  shows?: string
   /** Leave to run a command that its screen asks: answered on that computer alone, so Chief tells where and asks nothing, and its
    *  row goes with that question (part 8). */
   isAtKeyboard?: true

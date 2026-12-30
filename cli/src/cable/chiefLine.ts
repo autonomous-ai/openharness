@@ -1,23 +1,15 @@
 /**
- * The person's decision, sent to an agent on another of their computers (devices/harness-pro/docs/chief.md, `chiefSend`),
- * over the line a tool has to that computer's daemon, the paired relay that `harness tell --machine` takes
- * (agentClient/daemon.ts).
+ * What Chief's sends know of an agent (devices/harness-pro/docs/chief.md, `chiefSend`), over the line a tool has to a computer's daemon
+ * (agentClient/daemon.ts): on its own computer, where its conversation stands before the person's words go to it (chiefAnswer.ts), and the
+ * answer to a question on its screen; and on any computer, what became of words it did not have yet (chiefHeld.ts).
  *
- * The dial's own way there, the fleet's lane, says nothing of what became of words (services/fleetRouter.ts `sendTurn`:
- * `message` carries no ack), and what the far core tells its windows of a message is never told to a tool. So it is read:
- * an agent at rest has taken words once they are the newest it was asked, which that computer writes down as a turn starts.
- * Nothing less is called sent. An answer to a question is told what became of it, on any computer.
- *
- * The person waits for "Sent", and a round trip over the relay is the best part of half a second whatever it carries (0.41
- * to 0.55 s between two of the owner's Macs; the list of that Mac's agents, its stopped ones with them, 966 KB and 2 s). So
- * a send makes two: a line is kept to each computer, whose agents are asked for as the person begins to talk, what has to
- * be known first is asked at once, and the looks after the words do not wait for one another.
+ * The person waits for "Sent". So a line is kept to this computer's daemon, whose agents are asked for as the person begins to talk.
  */
-import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
-import { errorKind } from '../lib/log.js'
-import { flatWords, type Seen } from './chiefHeld.js'
-import type { QuestionAnswer } from './chiefQuestion.js'
-import { REASONS, type Sent } from './chiefSend.js'
+import type { Asked, Daemon } from '../agentClient/daemon.js'
+import type { Place } from './chiefAnswer.js'
+import type { Seen } from './chiefHeld.js'
+import type { OpenQuestion, QuestionAnswer } from './chiefQuestion.js'
+import { REASONS, type Became } from './chiefSend.js'
 
 /** A session with another computer, its handshake included, takes a second or two. */
 const OPEN_MS = 15_000
@@ -27,52 +19,48 @@ const ASK_MS = 10_000
 const KEPT_MS = 10 * 60_000
 /** The person's notes come seconds apart. An agent made since the last list is looked for when it is spoken to. */
 const LIST_EVERY_MS = 10_000
-/** An idle agent's turn starts a second or two after its words are typed: a loaded computer took 16 s to the paste alone
- *  (agentClient/commands.ts PROGRAM_REPLY_TIMEOUT_MS). */
-const TAKEN_MS = 25_000
-/** Between two looks: at first an answer is expected any moment, later it is waited for. */
-const LOOK_MS = 200
-const LATER_MS = 500
-const SOON_LOOKS = 10
-/** The prompts a computer keeps of each agent (lib/recapReads.ts RECENT_TURNS). */
-const ASKS = 3
 /** So much of a conversation is read first, never less than its last row; then pages as long as they come
  *  (sessionSearch/store.ts), and so many of them. */
 const TAIL_CHARS = 4_000
 const TAIL_PAGE_CHARS = 64_000
 const TAIL_PAGES = 8
+/** A question stands in the conversation, where Chief reads it, about a second before its screen is read. */
+const SOON_MS = 3_000
 /** Driving a dialog takes seconds of keys and redraws. */
 const ANSWER_MS = 45_000
 
 /** An agent's row, the part this reads (agentClient/model.ts `Frame`). */
-interface Row { id: string; sessionId?: string; createdAt?: string; status?: string; location?: string }
-type Screen = 'working' | 'needs_input' | 'idle' | 'draft' | undefined
+export interface Row { id: string; engine?: string; sessionId?: string; createdAt?: string; updatedAt?: string; status?: string; location?: string }
+export type Screen = 'working' | 'needs_input' | 'idle' | 'draft' | 'unknown' | undefined
 
 export interface ChiefLineDeps {
-  /** Opens a line to a computer (agentClient/daemon.ts `openDaemon`). */
-  open(machineId: string): Promise<Daemon>
-  /** A computer's name, and whether it is known to be off. */
-  machine(machineId: string): { name: string; off: boolean }
-  /** The person's other computers that are there. */
-  others(): readonly string[]
-  /** Whether what that agent has open on its screen, as its computer last said, asks for permission. */
-  permission(agentId: string): boolean
-  log(line: string): void
+  /** Opens a line to a computer (agentClient/daemon.ts `openDaemon`). [asked]: each question open there, as the line opens. */
+  open(machineId: string, asked?: Asked): Promise<Daemon>
+  /** This computer. */
+  here(): string
+  /** Whether a computer is known to be off. */
+  isOff(machineId: string): boolean
 }
 
 export interface ChiefLine {
-  /** Words may follow in some seconds: the line to each computer is opened, and its agents are asked for. */
+  /** Words may follow in some seconds: the line to this computer is opened, and its agents are asked for. */
   warm(): void
-  say(machineId: string, agentId: string, words: string): Promise<Sent>
+  /** Where the conversation of an agent of this computer is, read back until something of [read] is found. Undefined where it has none. */
+  place(agentId: string, read: readonly string[]): Promise<Place | undefined>
+  /** What an agent of this computer has open on its screen, looked for and waited for a moment: with no window and no dial nobody else looks. */
+  asked(agentId: string): Promise<OpenQuestion | undefined>
   /** Undefined when that question is open no more: nothing was typed. */
-  answer(machineId: string, agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
-  /** What that agent does now, and what it was asked since then. Undefined while its computer cannot be asked. */
+  answer(agentId: string, answer: QuestionAnswer): Promise<Became | undefined>
+  /** Words for an agent of this computer that has no pane: one in the cloud, or why there is none. */
+  say(agentId: string, words: string): Promise<Became>
+  /** What an agent does now on that computer, and what it was asked since then. Undefined while its computer cannot be asked. */
   look(machineId: string, agentId: string, since: number): Promise<Seen | undefined>
   stop(): void
 }
 
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
-const no = (reason: string): Sent => ({ ok: false, reason })
+const no = (reason: string): Became => ({ ok: false, reason })
+const UNKNOWN: Became = { ok: false, reason: REASONS.unknown, unknown: true }
 
 /** A line and the live agents at its end, as they were last listed. */
 class Line {
@@ -121,47 +109,82 @@ export function createChiefLine(deps: ChiefLineDeps): ChiefLine {
     return one
   }
 
-  /** [act] on the line to that computer. It calls [typing] as something goes that may be typed. */
-  const on = async <T>(machineId: string, act: (line: Line, typing: () => void) => Promise<T>): Promise<T | Sent> => {
-    const { name, off } = deps.machine(machineId)
-    if (off) return no(`${name} is off.`)
+  /** [act] on the line to this computer: one kept from before may have died since, so it is opened once more. */
+  const here = async <T>(act: (line: Line) => Promise<T>): Promise<T> => {
     for (;;) {
-      const isNew = !kept.has(machineId), one = lineTo(machineId)
-      let typed = false
+      const machineId = deps.here(), isNew = !kept.has(machineId), one = lineTo(machineId)
+      let line: Line | undefined
       try {
-        return await act(await one.line, () => { typed = true })
+        line = await one.line
+        return await act(line)
       } catch (error) {
         drop(machineId, one)
-        const code = error instanceof AgentClientError ? error.code : errorKind(error)
-        deps.log(`[chief] line · ${code}${typed ? ' · words gone' : isNew ? '' : ' · opened again'}`)
-        // It never opened, it broke, or that computer stopped answering. Before the words went, nothing was sent; and one
-        // kept from before may have died since, so it is opened once more.
-        if (typed) return no(REASONS.unknown)
-        if (isNew) return no(code === 'NO_PEER_LINK' ? `${name} is not linked to this computer.` : `${name} cannot be reached now.`)
+        if (isNew) throw error
       }
     }
   }
 
   return {
     warm() {
-      for (const machineId of deps.others()) {
-        const one = lineTo(machineId)
-        one.line.then((line) => line.isOld ? line.list() : undefined).catch(() => drop(machineId, one))
+      here((line) => line.isOld ? line.list() : Promise.resolve()).catch(() => {})
+    },
+    async place(agentId, read) {
+      const { placeOf } = await import('./chiefPlace.js')
+      return here(async (line) => {
+        // It may be in another conversation since it was listed.
+        await line.list()
+        const row = await line.row(agentId)
+        return row && placeOf(row, read, { ask: (type, payload) => line.ask(type, payload), screen: () => screenOf(line, row) })
+      })
+    },
+    async asked(agentId) {
+      let done!: (open: OpenQuestion | undefined) => void
+      const asked = new Promise<OpenQuestion | undefined>((resolve) => { done = resolve })
+      const hear: Asked = (id, payload) => {
+        if (id === agentId && text(payload.requestId)) done({ requestId: text(payload.requestId), questions: Array.isArray(payload.questions) ? payload.questions : [], permission: payload.permission !== undefined, ...(payload.queued === true && { queued: true }) })
+      }
+      const timer = setTimeout(() => done(undefined), SOON_MS)
+      // A daemon tells the open questions with their words as a line opens, and a watch that one was asked, without them.
+      const lines: Array<Promise<Daemon>> = [], open = (): Promise<Daemon> => {
+        const line = deps.open(deps.here(), hear)
+        lines.push(line)
+        return line
+      }
+      try {
+        open().then((line) => line.watch?.([agentId], (_id, { type }) => { if (type === 'commander_question') open().catch(() => {}) })).catch(() => {})
+        return await asked
+      } finally {
+        clearTimeout(timer)
+        for (const line of lines) line.then((one) => one.close(), () => {})
       }
     },
-    say: (machineId, agentId, words) => on(machineId, (line, typing) => say(line, agentId, words, {
-      typing, waits: () => no(deps.permission(agentId) ? REASONS.permission : REASONS.question), log: deps.log,
-    })),
-    answer: (machineId, agentId, answer) => on(machineId, async (line, typing): Promise<Sent | undefined> => {
-      typing()
-      const { ok, error, detail } = await line.ask('question_response', { agentId, ...answer }, ANSWER_MS)
-      if (ok === true) return { ok: true, held: false }
-      if (error === 'STALE_QUESTION') return undefined
-      // The core's own sentence, fixed there (lib/questionController.ts). With no error it said nothing of the answer.
-      return no(error === undefined ? REASONS.unknown : text(detail) || REASONS.refused)
-    }),
+    async answer(agentId, answer) {
+      // Its keys may have gone when the line breaks: nothing is asked twice.
+      try {
+        const { ok, error, detail } = await (await lineTo(deps.here()).line).ask('question_response', { agentId, ...answer }, ANSWER_MS)
+        if (ok === true) return { ok: true, held: false }
+        if (error === 'STALE_QUESTION') return undefined
+        // The core's own sentence, fixed there (lib/questionController.ts). With no error it said nothing of the answer.
+        return error === undefined ? UNKNOWN : no(text(detail) || REASONS.refused)
+      } catch {
+        return UNKNOWN
+      }
+    },
+    async say(agentId, words) {
+      const row = await here(async (line) => { await line.list(); return line.row(agentId) })
+      if (row?.location === 'cloud') {
+        try {
+          const answer = await (await lineTo(deps.here()).line).ask('cloud_send', { agentId, text: words }, 60_000)
+          return typeof answer.error === 'string' ? no(text(answer.detail) || REASONS.refused) : { ok: true, held: false }
+        } catch {
+          return UNKNOWN
+        }
+      }
+      if (row) return no(row.status === 'offline' ? REASONS.stopped : REASONS.refused)
+      return no(await here((line) => stoppedRow(line, agentId)) ? REASONS.stopped : REASONS.gone)
+    },
     async look(machineId, agentId, since) {
-      if (deps.machine(machineId).off) return undefined
+      if (deps.isOff(machineId)) return undefined
       const one = lineTo(machineId)
       try {
         return await look(await one.line, agentId, since)
@@ -181,12 +204,6 @@ async function screenOf(line: Line, { id, sessionId, createdAt, location }: Row)
   // It has none.
   if (location === 'cloud') return undefined
   return (await line.ask('agent_close', { agentId: id, sessionId: sessionId ?? '', createdAt: createdAt ?? '', mode: 'inspect' })).activity as Screen
-}
-
-/** What an agent was asked last, the newest first. */
-async function asksOf(line: Line, agentId: string): Promise<string[]> {
-  const { asks } = await line.ask('agent_recent', { agentId, n: ASKS })
-  return Array.isArray(asks) ? asks as string[] : []
 }
 
 async function look(line: Line, agentId: string, since: number): Promise<Seen> {
@@ -246,74 +263,4 @@ async function opened(opening: Promise<Daemon>): Promise<Line> {
     opening.then((daemon) => daemon.close(), () => {})
     throw error
   } finally { clearTimeout(timer) }
-}
-
-interface Saying { typing(): void; waits(): Sent; log(line: string): void }
-
-/** Throws when the line does. */
-async function say(line: Line, agentId: string, words: string, { typing, waits, log }: Saying): Promise<Sent> {
-  const began = performance.now()
-  const look = (row: Row) => row.location === 'cloud' ? undefined : Promise.all([screenOf(line, row), asksOf(line, agentId)])
-
-  let row = await line.row(agentId)
-  let seen = row && await look(row)
-  if (!row || (seen && !seen[0])) {
-    // In no list yet; or in another conversation, or gone, since the last.
-    await line.list()
-    row = await line.row(agentId)
-    if (!row) return no(await stoppedRow(line, agentId) ? REASONS.stopped : REASONS.gone)
-    seen = await look(row)
-  }
-  if (!seen) {
-    typing()
-    const answer = await line.ask('cloud_send', { agentId, text: words }, 60_000)
-    return typeof answer.error === 'string' ? no(text(answer.detail) || REASONS.refused) : { ok: true, held: false }
-  }
-  const known = row, [shows, before] = seen
-  if (row.status === 'offline') return no(REASONS.stopped)
-  if (shows === 'needs_input') return waits()
-  if (shows === 'draft') return no(REASONS.draft)
-
-  const sent = performance.now()
-  typing()
-  // As any window sends a person's words. Nothing answers it, and its own wait is this line's. `marksPuts`: what stands in the
-  // agent's box is nobody's of this line's, so they wait until it is empty (core/input.ts).
-  line.ask('message', { agentId, content: words, mode: 'auto', resumeLatest: true, marksPuts: true }, TAKEN_MS + ASK_MS).catch(() => {})
-  const told = (what: string): void => log(`[chief] line · ${what} · looked ${Math.round(sent - began)}ms, then ${Math.round(performance.now() - sent)}ms`)
-  if (shows !== 'working') {
-    const mine = flatWords(words), was = JSON.stringify(before)
-    // The same words as often as they are kept: once more changes no list, but it works again.
-    const isTaken = before.length === ASKS && before.every((ask) => ask === mine) ? async () => await screenOf(line, known) === 'working'
-      : async () => { const now = await asksOf(line, agentId); return now[0] === mine && JSON.stringify(now) !== was }
-    if (await looked(isTaken)) {
-      told('taken')
-      return { ok: true, held: false }
-    }
-  }
-  // Asked on the same line, so answered once the words got there. One at work reads them at its next step, or once its turn
-  // ends. What stands in the way of any other?
-  const after = await screenOf(line, known)
-  told(after === 'working' ? 'held' : 'not taken')
-  if (after === 'needs_input') return waits()
-  return after === 'working' ? { ok: true, held: true } : no(REASONS.unknown)
-}
-
-/** Whether [isTaken] was so within TAKEN_MS, asked again and again without waiting for the answer before. */
-async function looked(isTaken: () => Promise<boolean>): Promise<boolean> {
-  let next: NodeJS.Timeout | undefined, late: NodeJS.Timeout | undefined
-  try {
-    return await new Promise<boolean>((resolve, reject) => {
-      const look = (n: number): void => {
-        next = setTimeout(() => {
-          isTaken().then((is) => { if (is) resolve(true) }, reject)
-          look(n + 1)
-        }, n < SOON_LOOKS ? LOOK_MS : LATER_MS)
-      }
-      look(0)
-      late = setTimeout(resolve, TAKEN_MS, false)
-    })
-  } finally {
-    clearTimeout(next)
-    clearTimeout(late)
-  }
 }

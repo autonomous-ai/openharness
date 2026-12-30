@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +31,11 @@ function setup(over: Partial<ChiefHeldDeps> = {}) {
     get held() { return held }, agent, asks, chief, deps, told, logged,
     /** The devices start again, Harness here with them: the file is all there is. */
     restart: () => { held.stop(); held = new ChiefHeld(deps) },
-    follow: (more: Partial<Parameters<ChiefHeld['follow']>[0]> = {}) => held.follow({ agentId: 'a1', machine: 'm1', words: WORDS, at: Date.now(), said: 'held', ...more }),
+    follow: (more: Partial<Parameters<ChiefHeld['follow']>[0]> = {}) => {
+      const id = randomUUID()
+      held.follow({ id, agentId: 'a1', machine: 'm1', words: WORDS, at: Date.now(), said: 'held', ...more })
+      return id
+    },
   }
 }
 

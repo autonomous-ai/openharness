@@ -3,6 +3,7 @@
  * itself: they wrote to an agent about two other things, it worked on, and its question waited an hour while Chief said
  * that nothing waits (2026-12-29).
  */
+import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
@@ -25,8 +26,6 @@ export const writtenSince = (reader: Pick<Reader, 'agent' | 'read'>, agent: stri
 type Question = NonNullable<ChiefAgent['question']>
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const rowsOf = (text: string): string[] => text.split('\n').map(flat).filter(Boolean)
-/** Codex puts one more under each question on its screen (cable/chiefQuestion.ts). */
-const NONE_OF_THEM = 'None of the above'
 /** [text] is [question] as a conversation keeps it (listen/history.ts `questionIn`): its words, be they in more lines there, and then a row for each choice
  *  and no other. A question of several has their words in as many rows, and its choices between them. */
 function isWritten({ text: words, options }: Question, text: string): boolean {
@@ -69,6 +68,14 @@ export async function onItsScreen(reader: Pick<Reader, 'read'>, agent: ChiefAgen
   if (asked?.n !== message || isAskedIn(question, asked)) return undefined
   const at = since.findIndex((one) => isAskedIn(question, one)), isNext = since.slice(0, at < 0 ? undefined : at).every((one) => one.from === 'tool')
   return isNext && (at < 0 || await shownIn(reader, agent, since[at]!.n)) ? question : undefined
+}
+
+/** Whether its [message] was asked once more since, in the same words: what stands on its screen is that one then, however a screen cuts them. */
+export async function isAskedAnew(reader: Pick<Reader, 'read'>, agent: ChiefAgent | undefined, message: number): Promise<boolean> {
+  const { question } = agent ?? {}
+  if (agent?.state !== 'asking' || !question || !message) return false
+  const [asked, ...since] = await from(reader, agent.id, message)
+  return asked?.n === message && since.some((one) => one.from === 'agent' && (flat(one.text) === flat(asked.text) || isAskedIn(question, one)))
 }
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i

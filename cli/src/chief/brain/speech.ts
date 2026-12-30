@@ -3,13 +3,13 @@
  * delivery answered; a sentence of the model's that says so is taken out (it once said "I'm sending PM the go-ahead" with
  * no tool to send with).
  */
-import type { ChiefState, Decision } from '../types.js'
+import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT, WENT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
+export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
 export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
@@ -223,10 +223,12 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
   const held = names(told.filter((one) => one.ok && one.held))
-  const not = told.filter((one) => !one.ok && !one.unknown && !one.resting), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
+  const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
+  // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
+  const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
   const failed = names(not)
   // Who took it goes without saying when it was their question that was just answered. An order may have gone to the wrong one.
-  const only = held.length === 0 && failed.length === 0 && lost.length === 0 && off.length === 0 && !told.some((one) => one.name)
+  const only = held.length === 0 && failed.length === 0 && lost.length === 0 && off.length === 0 && over.length === 0 && !told.some((one) => one.name)
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
@@ -234,7 +236,8 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     if (held.length) out.push(`[reassuring] ${nhom(held)} đang bận, làm xong sẽ nhận được.`)
     if (off.length) out.push(`[sorry] ${nhom(off)} đang tắt, nên chưa nhận được.`)
     if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
-    if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận chưa. Xem lại trước khi gửi nữa nhé.`)
+    for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] Câu của ${who} đã được trả lời rồi.` : `[calm] Câu hỏi của ${who} ${what === 'changed' ? 'đã đổi' : 'đã đóng'}. Chưa gửi câu trả lời.`)
+    if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận chưa.`)
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
@@ -245,7 +248,8 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     const why = failed.length === 1 ? sayable(not[0].reason ?? '', 120) : ''
     out.push(`[sorry] That did not reach ${them(failed)}.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ''}`)
   }
-  if (lost.length) out.push(`[concerned] I cannot tell whether it reached ${them(lost)}. Look before you send it again.`)
+  for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] You have already answered ${who}.` : `[calm] ${who}'s question ${what === 'changed' ? 'changed' : 'is closed'}. I didn't send your answer.`)
+  if (lost.length) out.push(`[concerned] I can't tell if ${them(lost)} got ${isAnswer ? 'your answer' : 'it'}.`)
   return out.join(' ')
 }
 

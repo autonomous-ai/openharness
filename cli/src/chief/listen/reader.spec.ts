@@ -1446,6 +1446,6 @@ it('keeps state.json for the others that read it: the computers, and each agent 
   await reader!.close()
   const state = JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8'))
   expect(state.machines[0]).toEqual({ id: 'here', name: expect.any(String), reachable: true })
-  expect(state.agents[0]).toEqual({ id: agent.id, machine: 'here', machineName: expect.any(String), name: 'api', engine: 'Claude Code', folder: '/work/api', state: 'idle', last: 2, answered: 1, person: 1, personAt: expect.any(String), at: expect.any(String) })
+  expect(state.agents[0]).toEqual({ id: agent.id, machine: 'here', machineName: expect.any(String), conversation: expect.any(String), name: 'api', engine: 'Claude Code', folder: '/work/api', state: 'idle', last: 2, answered: 1, person: 1, personAt: expect.any(String), at: expect.any(String) })
   if (process.platform !== 'win32') expect([statSync(folder).mode & 0o777, statSync(join(folder, 'events', 'here')).mode & 0o777, statSync(join(folder, 'state.json')).mode & 0o777, statSync(join(folder, 'events', 'here', `${agent.id}.jsonl`)).mode & 0o777]).toEqual([0o700, 0o700, 0o600, 0o600])
 })

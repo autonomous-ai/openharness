@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
+import { askedDigest, digest, sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
+import { outcomeSaid } from './speech.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery
@@ -22,6 +24,139 @@ beforeEach(async () => {
   decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   beta = open(site, 'Open the beta to the testers tonight?')
+})
+
+describe('an answer says what it is to, and its agent\'s computer holds it to that', () => {
+  const says = (heard: string, d: Decision) => delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Yes', words: heard })
+
+  it('the message that asked, its conversation then, and what Chief had read since; an order is to none', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    reader.write(docs, 'tool', 'Bash make')
+    reader.write(docs, 'agent', 'The rest is done.')
+    // It was cleared since: theirs was asked in the one before.
+    reader.change(docs, { conversation: 's2' })
+    await says('yes', video)
+    expect(devices.abouts).toEqual([{ conversation: 's1', asked: digest('Drop the video?'), read: [digest('Drop the video?'), digest('The rest is done.')] }])
+    devices.abouts.length = 0
+    await delivery.tell(turn('tell Docs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'tell Docs to stop' })
+    expect(devices.abouts.at(-1)).toBeUndefined()
+  })
+
+  it('what came between the question and their answer is not among what Chief had read', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    const tableAt = Date.now()
+    reader.write(docs, 'agent', 'Send the letter out?', { at: new Date(tableAt + 1_000).toISOString() } as never)
+    Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    await delivery.decide(turn('yes', { table: video.id, tableAt }), { decision: video.id, option: 'Yes', words: 'yes' })
+    expect(devices.abouts).toEqual([{ conversation: 's1', asked: digest('Drop the video?'), read: [digest('Drop the video?')] }])
+  })
+
+  it('one answered by its name while another is before them has not that one\'s time', async () => {
+    const tableAt = Date.now() - 60_000
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    reader.write(docs, 'agent', 'The rest is done.')
+    await delivery.decide(turn('Yes, drop the video.', { table: beta.id, tableAt, from: Date.now() + 1_000 }), { decision: video.id, option: 'Yes', words: 'Yes, drop the video.' })
+    expect(devices.abouts[0]!.read).toContain(digest('The rest is done.'))
+  })
+
+  it('and where it was put to them in this talk before, it has the time of that', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    const put = Date.now()
+    reader.write(docs, 'agent', 'Send the letter out?')
+    Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(put + 1_000).toISOString() })
+    await delivery.decide(turn('Yes, drop the video.', { table: beta.id, tableAt: put + 2_000, from: put + 3_000, putAt: (id) => id === video.id ? put : undefined }), { decision: video.id, option: 'Yes', words: 'Yes, drop the video.' })
+    expect(devices.abouts[0]!.read).not.toContain(digest('Send the letter out?'))
+  })
+
+  it('its last prompt is told too, however many calls came since', async () => {
+    reader.change(docs, { conversation: 's1' })
+    reader.write(docs, 'person', 'Tidy the page.')
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    for (let i = 0; i < 450; i++) reader.write(docs, 'tool', `Bash step ${i}`)
+    await says('yes', video)
+    expect(devices.abouts[0]!.read).toEqual(expect.arrayContaining([digest('Tidy the page.'), digest('Drop the video?')]))
+  })
+
+  describe('a line from before that says neither the conversation nor what stood on the screen', () => {
+    /** As an older Chief wrote it, here or on another computer of theirs. */
+    const old = async (d: Decision): Promise<void> => {
+      const dir = folder(), { shows: _, saw, ...line } = d, { conversation: __, ...seen } = saw!
+      new Book(dir).write('decisions', { ...line, saw: seen })
+      decisions.stop()
+      decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+      delivery = openDelivery({ reader, decisions, devices })
+    }
+    const video = (): Decision => {
+      reader.change(docs, { conversation: 's1' })
+      const { n } = reader.write(docs, 'agent', 'Drop the video?')
+      return decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(reader.said.get(docs.id)!.at(-1)!, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    }
+
+    it('a yes to it sends nothing, and it is asked again; the yes to that goes, held to the message that asked', async () => {
+      const d = video()
+      await old(d)
+      reader.change(docs, { conversation: 's2' })
+      const again: string[] = []
+      const yes = () => delivery.decide(turn('yes', { table: d.id, onOld: ({ id }) => { again.push(id) } }), { decision: d.id, option: 'Yes', words: 'yes' })
+      expect(await yes()).toMatchObject({ ok: false })
+      expect([devices.sends, again, decisions.open().map(({ id }) => id)]).toEqual([[], [d.id], [d.id]])
+      expect(await yes()).toMatchObject({ ok: true })
+      // Never the conversation that its agent happens to be in now: that is not known.
+      expect(devices.abouts).toEqual([expect.objectContaining({ conversation: '', asked: digest('Drop the video?') })])
+      expect(again).toEqual([d.id])
+    })
+
+    it('one on a screen is held to what stands there as it is asked again', async () => {
+      const { n } = reader.write(docs, 'agent', 'Tea?\n- Yes\n- No', { state: 'asking', conversation: 's1', question: { id: 'q1', text: 'Tea?', options: ['Yes', 'No'] } })
+      const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(reader.said.get(docs.id)!.at(-1)!, 's1'), question: 'Tea?', options: ['Yes', 'No'], facts: [], spoken: 'Tea?', pick: 1, why: 'x' })
+      await old(d)
+      expect(decisions.get(d.id)).not.toHaveProperty('shows')
+      expect(await says('yes', d)).toMatchObject({ ok: false })
+      expect(devices.sends).toEqual([])
+      await says('yes', d)
+      expect(devices.abouts).toEqual([expect.objectContaining({ conversation: '', screen: { id: 'q1', words: askedDigest('Tea?', ['Yes', 'No']) } })])
+    })
+
+    it('and letting go of it sends nothing, and asks nothing', async () => {
+      const d = video(), again: string[] = []
+      await old(d)
+      expect(await delivery.letGo(turn('Never mind.', { table: d.id, onOld: ({ id }) => { again.push(id) } }), d.id)).toMatchObject({ ok: false })
+      expect([devices.sends, again]).toEqual([[], []])
+    })
+
+    it('a line of today is not asked again', async () => {
+      expect(await says('yes', video())).toMatchObject({ ok: true })
+      expect(devices.sends).toHaveLength(1)
+    })
+  })
+
+  it('the question on its screen, by its id and by what stands there', async () => {
+    const { n } = reader.write(docs, 'agent', 'Tea?\n- Yes\n- No', { state: 'asking', conversation: 's1', question: { id: 'q1', text: 'Tea?', options: ['Yes', 'No'] } })
+    const tea = decisions.add({ kind: 'other', agent: docs.id, message: n, question: 'Tea?', options: ['Yes', 'No'], facts: [], spoken: 'Tea?', pick: 1, why: 'x' })
+    await says('yes', tea)
+    expect(devices.abouts[0]).toMatchObject({ conversation: 's1', screen: { id: 'q1', words: askedDigest('Tea?', ['Yes', 'No']) } })
+  })
+
+  it.each([['changed', 'Site\'s question changed. I didn\'t send your answer.'], ['closed', 'Site\'s question is closed. I didn\'t send your answer.'], ['answered', 'You have already answered Site.']] as const)('one that is %s there is said so, and never called sent', async (over, words) => {
+    devices.taking = async () => ({ ok: false, over, reason: 'x' })
+    const given = await says('yes', beta)
+    expect(given).toMatchObject({ ok: true, sent: [{ ok: false, over }] })
+    expect(outcomeSaid(given.ok ? given.sent.map((one) => ({ ...one, who: 'Site' })) : [], 'en').replace(/\[\w+\] /g, '')).toBe(words)
+  })
+
+  it('one that nobody knows of is said to be that, with no word of sending it again', () => {
+    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true, decision: 'd1' }], 'en')).toBe('[concerned] I can\'t tell if Shop got your answer.')
+    expect(outcomeSaid([{ who: 'Shop', ok: false, unknown: true }], 'en')).toBe('[concerned] I can\'t tell if Shop got it.')
+  })
 })
 
 describe('nothing is sent but what the person said in this turn of talk', () => {
@@ -205,12 +340,14 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends).toEqual([])
     await delivery.decide(turn('blue, thanks', { table: logo.id }), { decision: logo.id, option: 'Blue', words: 'blue' })
     const said = 'That is my answer to "Shall the logo be blue, or white?"'
-    expect(devices.sends).toEqual([{ agentId: docs.id, text: `Blue\n\n${said} What I said aloud to Chief: "blue, thanks"`, question: { id: 'q1', text: 'Which logo?', option: 'Blue' } }])
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: `Blue\n\n${said} What I said aloud to Chief: "blue, thanks"` }])
+    expect(devices.abouts[0]).toMatchObject({ screen: { id: 'q1' }, option: 'Blue' })
     // More than the choice is not lost: it is typed whole.
     const again = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Which logo?', options: screen.question.options, facts: [], spoken: 'Shall the logo be blue, or white?', pick: 0, why: 'x' })
     await delivery.decide(turn('blue, but darker than the old one', { table: again.id }), { decision: again.id, option: 'Blue', words: 'blue, but darker than the old one' })
-    expect(devices.sends[1]).toMatchObject({ text: `blue, but darker than the old one\n\n${said}`, question: { id: 'q1', text: 'Which logo?' } })
-    expect(devices.sends[1].question).not.toHaveProperty('option')
+    expect(devices.sends[1]).toMatchObject({ text: `blue, but darker than the old one\n\n${said}` })
+    expect(devices.abouts[1]).toMatchObject({ screen: { id: 'q1' } })
+    expect(devices.abouts[1]).not.toHaveProperty('option')
   })
 
   // "Yes" to the picture was picked for the question on the screen, which was to delete the pages (2026-12-30).
@@ -218,7 +355,9 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     const remove = { id: 'q7', text: 'Delete the old garden pages?', options: ['Yes', 'No'] }
     const shows = (question = remove): number => reader.write(docs, 'agent', [question.text, ...question.options.map((one) => `- ${one}`)].join('\n'), { state: 'asking', question }).n
     /** What goes as the answer to the one on the screen: nothing else may be put there (cable/chiefSend.ts). */
-    const there = () => devices.sends.map((one) => one.question && (one.question.option ?? 'typed'))
+    const there = () => (devices.sends.length ? devices.abouts.slice(-devices.sends.length) : []).map((about) => about?.option ?? (about?.screen?.id === undefined ? undefined : 'typed'))
+    /** And its computer is told that what stands there is another, be it in the same words. */
+    const isOther = () => devices.abouts.at(-1)?.isOther === true
     const roof = 'Use the green roof picture?'
     it.each<[string, (d: Decision) => Promise<unknown>]>([
       ['yes', (d) => delivery.choose(turn('yes', { table: d.id }), 0)],
@@ -283,13 +422,28 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       for (const [by, words] of between) reader.write(docs, by, words)
       shows({ ...go, id: 'q9' })
       await delivery.choose(turn('yes', { table: d.id }), 0)
-      expect(there()).toEqual([undefined])
+      expect([there(), isOther()]).toEqual([[undefined], true])
     })
     it('nor is one in the very same words that it asks once more', async () => {
       const d = open(docs, roof, ['Yes', 'No'])
       for (const id of ['q8', 'q9']) shows({ id, text: roof, options: ['Yes', 'No'] })
       await delivery.choose(turn('yes', { table: d.id }), 0)
-      expect(there()).toEqual([undefined])
+      expect([there(), isOther()]).toEqual([[undefined], true])
+    })
+    it.each([
+      ['that shows one of several at a time', '1. Use the green roof picture?\n- Yes\n- No\n2. Print it?\n- Yes\n- No', { id: 'q5', text: 'Use the green roof picture?', options: ['Yes', 'No'] }],
+      ['that cuts its words', 'Use the green roof picture that Ann took on Sunday?\n- Yes\n- No', { id: 'q5', text: 'Use the green roof picture that Ann', options: ['Yes', 'No'] }],
+    ])('whether it is on a screen %s is for its own computer to say', async (_name, message, question) => {
+      const { n } = reader.write(docs, 'agent', message, { state: 'asking', question })
+      const d = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Use the green one?', options: ['Yes', 'No'], facts: [], spoken: 'Use the green one?', pick: 0, why: 'x' })
+      await delivery.choose(turn('yes', { table: d.id }), 0)
+      expect([there(), isOther()]).toEqual([[undefined], false])
+      // Asked once more, it is another's all the same.
+      reader.write(docs, 'agent', message)
+      devices.sends.length = 0
+      const again = decisions.add({ ...d, message: n })
+      await delivery.choose(turn('yes', { table: again.id }), 0)
+      expect([there(), isOther()]).toEqual([[undefined], true])
     })
     it.each([['their own words', 'person', 'Leave the test shop alone, look at the live one.'], ['another agent\'s', 'other', 'The live shop is next.']] as const)('nor is one in the very same words, with %s in between', async (_name, by, words) => {
       const d = open(docs, roof, ['Yes', 'No'])
@@ -302,7 +456,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       const d = decisions.add({ kind: 'design', agent: docs.id, message: 0, question: roof, options: ['Yes', 'No'], facts: [], spoken: roof, pick: 0, why: 'x' })
       shows({ id: 'q9', text: roof, options: ['Yes', 'No'] })
       await delivery.choose(turn('yes', { table: d.id }), 0)
-      expect(there()).toEqual([undefined])
+      // Nobody knows yet: its computer looks at the words.
+      expect([there(), isOther()]).toEqual([[undefined], false])
     })
     it.each([[undefined], ['I looked at both pictures.']])('its own is answered there where its conversation has it twice, as its screen was read first, with %j in between', async (between) => {
       const question = { id: 'q5', text: 'Which roof picture?', options: ['Green', 'Blue'] }, n = shows(question)
@@ -342,7 +497,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       reader.write(docs, 'tool', 'Bash: ls')
       reader.change(docs, { question: { ...remove, id: 'toolu_7' } })
       expect(await delivery.choose(turn('no', { table: pages.id }), 1)).toMatchObject({ ok: true, sent: [{ ok: true }] })
-      expect(devices.sends).toMatchObject([{ agentId: docs.id, question: { id: 'toolu_7', text: remove.text, option: 'No' } }])
+      expect(devices.sends).toMatchObject([{ agentId: docs.id }])
+      expect(devices.abouts.at(-1)).toMatchObject({ screen: { id: 'toolu_7', words: askedDigest(remove.text, remove.options) }, option: 'No' })
     })
     it('what is picked there is Chief\'s doing, when it comes back as words of theirs', async () => {
       const n = shows(), pages = decisions.add({ kind: 'delete', agent: docs.id, message: n, isShown: true, question: remove.text, options: remove.options, facts: [], spoken: 'Docs wants to delete the old garden pages. Shall it?', pick: 1, why: 'x' })
@@ -350,12 +506,23 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       await delivery.choose(turn('no', { table: pages.id }), 1)
       expect(sending.mock.calls).toContainEqual([docs.id, 'No'])
     })
+    it('one whose line names what stood there as it came, which is another, tells only what it asked itself', async () => {
+      const { n } = reader.write(docs, 'agent', 'Open the beta?'), dir = folder()
+      reader.write(docs, 'agent', `${remove.text}\n- Yes\n- No`, { state: 'asking', question: remove })
+      const shows_ = askedDigest('Open the beta?', ['Yes', 'No']), { screen: _, ...line } = open(docs, 'Open the beta?', ['Yes', 'No'])
+      new Book(dir).write('decisions', { ...line, message: n, screen: remove.id, shows: shows_ })
+      decisions.stop()
+      decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+      delivery = openDelivery({ reader, decisions, devices })
+      await delivery.choose(turn('yes', { table: line.id }), 0)
+      expect(devices.abouts.at(-1)!.screen).toEqual({ words: shows_ })
+    })
     it('each of two that ask the same is looked at by its own message', async () => {
       const also = reader.write(docs, 'agent', `${roof}\n- Yes\n- No`), d = open(site, 'Is that one to be used?', ['Yes', 'No'], [{ agent: docs.id, message: also.n }])
       reader.write(site, 'tool', 'Bash: ls')
       reader.change(docs, { state: 'asking', question: { id: 'q7', text: roof, options: ['Yes', 'No'] } })
       await delivery.choose(turn('yes', { table: d.id }), 0)
-      expect(devices.sends.map((one) => [one.agentId, one.question?.option])).toEqual([[site.id, undefined], [docs.id, 'Yes']])
+      expect(devices.sends.map((one, i) => [one.agentId, devices.abouts[i]?.option])).toEqual([[site.id, undefined], [docs.id, 'Yes']])
     })
   })
 

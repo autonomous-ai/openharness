@@ -280,7 +280,7 @@ export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): P
   const both = `Two agents ask this. ${d.spoken}`
   const isLong = unspeakable(both) || (!stiff(d.spoken, d) && stiff(both, d))
   const [message] = (await reader.read(seen.agent.id, { before: seen.message + 1, limit: 1 })).filter((m) => m.n === seen.message)
-  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, ...(message && { saw: sawOf(message) }) }, /^(?:two|both|three)\b/i.test(d.spoken) || isLong ? d.spoken : both)
+  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, ...(message && { saw: sawOf(message, seen.agent.conversation) }) }, /^(?:two|both|three)\b/i.test(d.spoken) || isLong ? d.spoken : both)
   if (!joined) return { code: [`The check says it is the same choice as ${d.id}, but the person is being asked that now, or it is closed, so it stands by itself.`] }
   if (own) decisions.close(own, 'moved_on', { outcome: `Put together with ${d.id}: one answer for both.` })
   return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }
