@@ -299,10 +299,12 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
   time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
   talk is on, Chief waits until it can speak and checks that there is still time.
-  “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
-  Should I tell Shop to wait?” A yes tells Shop to wait on that plan, quoting the plan and the instruction
-  so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
-  two sentences from the look, it quotes the agent and the person instead.
+  For an ordinary plan Chief states the conflict once. “Docs is about to merge, and you said not to.”
+  It offers to tell the agent to wait only for a plan to delete, pay, publish or write outside, give access,
+  or turn off a protection or backup. The same check as for an order reads the agent’s plan. A yes to the offer
+  tells that agent to wait on the named plan, quoting the plan and the instruction. A yes to a statement sends nothing.
+  Chief checks the name, the act and its time. If it cannot use the two sentences from the look, it quotes the
+  agent and the person instead.
   A greeting gives a count only. If a warning comes first, it takes the place of the introduction.
   Chief remembers which warning it spoke, even after a restart. If nobody answered a timed warning, it repeats
   it once on their return while the agent can still be stopped. It never repeats an expired plan.
@@ -1118,6 +1120,9 @@ When the model reports counts, the trace and log give each turn’s cache hits, 
 include tokens used to create a cache entry. A turn with tools counts each request once. The size held by the conversation
 comes from the latest request, with the existing estimate when the model gives no count.
 
+A spoken mode change takes effect when Chief can tell the person meant it. If it cannot tell, it stays silent and
+keeps the current mode. A later yes cannot change it.
+
 ## Watching it
 
 `harness chief watch` opens a page that shows Chief's brain at work, live and back seven days: every step whole, in the
@@ -1125,10 +1130,11 @@ order it happened, and each decision from the message it came from to what came 
 thought, what it wrote, and what code did with that are four different things on it, and nothing is summed up by a model.
 The person marks a step right or wrong; Chief is tested and trained on the marks.
 
-Chief keeps this log only for who looks at it: where there is no `steps/`, no step is written (`store.ts`). The first `harness chief watch`
-turns it on, from then on, and `harness chief watch off` ends that and deletes the log, both at every computer of theirs: it is a line of
-`settings.jsonl`, so one that is off does the same once it is back ([One Chief, every computer](#one-chief-every-computer)). The steps they
-marked stay, with what was said in them (`marks.jsonl`). `harness chief forget` deletes all of it.
+A fresh account keeps no steps. Opening `harness chief watch` starts the log and records the look in
+`settings.jsonl` on the person's computers. An open page renews that time on its existing heartbeat.
+After seven days without a look, each computer stops writing and deletes its log when it starts or reaches
+the next day file. An offline computer checks on its return. The steps they marked stay in `marks.jsonl`.
+`harness chief forget` deletes all of it.
 
 - **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
@@ -1189,14 +1195,10 @@ marked stay, with what was said in them (`marks.jsonl`). `harness chief forget` 
 Whether Chief is good enough is counted on the person's own computer (`harness chief counts day|week`, `counts.ts`): numbers
 and fixed words only, which they may pass on. Three of them need the person:
 
-- **Every send to an agent**, beside what was heard and what Chief had said before it (`sends.ts`), read from `talk.jsonl`,
-  where all of it is already: nothing is kept twice. Code marks one to look at where it may be wrong: a word of theirs may have
-  been misheard, it answers a question that was not before them, it has words they did not say or hear, it has words of what
-  Chief had said (an agent's, perhaps, that Chief only quoted) and they said other or more than a yes, others spoke in the room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
-  week's, with their words and the agent's, on this computer alone, escaped so that nothing in them moves the cursor or turns the
-  order of letters; `right <id>` or `wrong <id>` keeps their word on it as a
-  line of `marks.jsonl`. "Words sent to the wrong agent, or that they didn't say" is a number only once every send to look at
-  is judged.
+- **Every send to an agent** is counted from `talk.jsonl` (`sends.ts`). The count flags a possible mishearing,
+  an answer to a different question, words the person did not say or hear, other people in the room,
+  an immediate correction or uncertain delivery. Previous marks in `marks.jsonl` still count.
+  The number of wrong sends stays unknown while a doubtful send has no mark.
 - **They didn't have to check**: an agent they opened in a Harness window for two seconds or more, typed nothing in and answered
   nothing on, is a time they looked for themselves (`opened.ts`). One that Chief wrote to meanwhile counts as unknown, and an
   agent opened outside Harness is not seen.
@@ -1219,14 +1221,14 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `journal.jsonl`: each line that left the page, as it stood there, with its project and the time of its fact ([What left the page](#what-left-the-page)) | as Think writes the page | about 300 bytes each; how many a week is not measured yet | a year, and the oldest first past 64 MB; of each computer's last line its number stays |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
-| `settings.jsonl`: each Pro's loudness, by a digest of its mac, and whether the log of the steps is kept | as they ask for another, or watch | 120 bytes each | kept |
+| `settings.jsonl`: each Pro's loudness, by a digest of its mac, the mode and the last look at the log | as they ask for another, or watch | 120 bytes each | kept |
 | `quiet.jsonl`: whether Chief is to be quiet, a line each time they hold a light or say so | as they do | 100 bytes each | 30 days; the last line of each computer is kept |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 1,000 at most, `imported` | about 3.5 KB each, 1.5 KB from before | kept: Chief learns from it. `harness chief forget` |
 | `past.json`: how far back Chief looked on each computer, and at how many answers | as it goes, once ([how](decision-model.md#how-it-builds-itself)) | 1 KB | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number); of what went to an agent its first line | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
-| `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken, once somebody has watched | about 100 MB a busy day | 7 days, and the oldest first past 500 MB; `harness chief watch off` |
-| `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself; and their word on a send (`send:<id>`, [Counting it](#counting-it)) | when they do | about 20 KB each; 100 bytes a send | kept, with `decisions.jsonl` |
+| `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken, once somebody has watched | about 100 MB a busy day | 7 days, and the oldest first past 500 MB. The log ends after 7 days without a look |
+| `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself; and earlier marks on sends (`send:<id>`, [Counting it](#counting-it)) | when they do | about 20 KB each; 100 bytes a send | kept, with `decisions.jsonl` |
 | `opened/<day>.jsonl`, 0700 and 0600: which agent they opened in a Harness window, when, how long, and whether they typed or answered there; whether they were there ([Counting it](#counting-it)). No word, and on this computer alone | as they go to an agent and leave it, and as they come and go | 100 bytes a line | 30 days; it goes with the folder on forget |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
 | `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
@@ -1261,7 +1263,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
 | `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over, and there whether others spoke in it (`many`), never what. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
-| `settings.jsonl`: how loud each Pro speaks, and whether the log of the steps is kept ([Watching it](#watching-it)), a line each time the person says so | Every line. The newest stands: for the Pro it is about, wherever that is plugged in, and for the log at every computer. |
+| `settings.jsonl`: how loud each Pro speaks, and the last look at the log ([Watching it](#watching-it)), and the mode | Every line. The newest stands: for the Pro it is about, wherever that is plugged in, and for the log at every computer. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |
 | `page.json` | Project by project, also at a Chief that thinks (`shared/pages.ts`): the form that was written with the other in sight. Two that were written apart stand there both, the newest line first, until Think writes that project as one, which it is asked for at once. A project taken off is off, unless it was written meanwhile. Of each agent the further of the two marks: the lines that were made of it came along. |
 

@@ -1,6 +1,9 @@
 import type { Decision } from '../../types.js'
 import { plain, saysNot, shares, type Tongue } from '../heard.js'
 import { stamp } from '../page.js'
+import type { Lasts } from '../effect.js'
+import { lastingOf } from '../lasting.js'
+import type { Stands } from '../brief.js'
 import { holdsLimit } from '../second.js'
 import { sentences } from '../speech.js'
 import { holdsBack } from '../words.js'
@@ -32,10 +35,11 @@ function checked(name: string, warning: NonNullable<Decision['warning']>, when: 
   if (![act, instruction].every((line) => /^[^.!?\n]+\.$/u.test(line) && line.length <= 140)) return
   const vi = tongue === 'vi'
   if (vi ? !instruction.startsWith('Trước đó đã dặn ') : !instruction.startsWith('You said ')) return
-  if (did ? /^(?:will|sẽ|is going to)\s/iu.test(act) : !/^(?:will|sẽ tự)\s/iu.test(act)) return
+  if (did ? /^(?:will|sẽ|is going to|is about to)\s/iu.test(act) : !/^(?:will|is about to|sẽ tự)\s/iu.test(act)) return
   if (/\b(?:you|your|they|them|we|must|should|won't|not|never)\b/iu.test(act) || /(?:^| )(?:anh|chị|em|tôi|bạn|mình|không|chưa)(?= )/iu.test(act)) return
   const said = did ?? plan
-  if (!said || !shares(act.replace(/\d+/g, ''), said) || !shares(instruction, against)) return
+  const short = !did && instruction === 'You said not to.' && saysNot(against)
+  if (!said || !shares(act.replace(/^is about to /u, '').replace(/\d+/g, ''), said) || (!short && !shares(instruction, against))) return
   const reported = did ? times(did) : []
   const expected = reported.length ? reported : when ? [when] : []
   if (times(instruction).length) return
@@ -44,10 +48,10 @@ function checked(name: string, warning: NonNullable<Decision['warning']>, when: 
     return action.slice(0, -1) + (vi ? ' lúc ' : ' at ') + expected[0] + '. ' + instruction
   }
   if (times(act).join() !== expected.join()) return
-  return action + ' ' + instruction
+  return short ? action.slice(0, -1) + ', and you said not to.' : action + ' ' + instruction
 }
 
-export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
+export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = false): string {
   const warning = d.warning!
   const { did, plan } = warning
   const against = restriction(warning.against)
@@ -60,8 +64,21 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')
-  const question = did ? reportQuestion(name, tongue) : vi ? `Nhắn ${name} chờ nhé?` : `Should I tell ${name} to wait?`
-  return words + ' ' + question
+  if (did) return words + ' ' + reportQuestion(name, tongue)
+  if (!ask) return words
+  return words + (vi ? ` Nhắn ${name} chờ nhé?` : ` Should I tell ${name} to wait?`)
+}
+
+/** The question and the offer must agree, including when a private plan is read aloud. Judge the agent's plan alone:
+ * what they had forbidden, or a word invented by the look, cannot make a different act weighty. */
+export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal): Promise<{ text: string; stands: Stands }> {
+  const { did, plan } = d.warning!
+  const named = plan !== undefined && lastingOf(plan) !== undefined
+  const ask = !did && !!plan && (lasts ? await lasts({ chosen: plan, isNamed: named }, signal) === true : named)
+  const stands: Stands = did ? { tells: true, replyTo: d.id } : ask
+    ? { offer: { agent: d.agent, words: tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
+    : { tells: true }
+  return { text: warningSaid(d, name, tongue, ask), stands }
 }
 
 export const reportQuestion = (name: string, tongue: Tongue): string =>

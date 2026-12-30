@@ -3,19 +3,18 @@
  * the UTC day, a line a step. A step added to later is a second line with its id: read as laid over the first. A day past
  * PART_BYTES goes on in `<day>.1.jsonl`, so that also the oldest of one very busy day can go.
  *
- * They are kept only for who looks at them: `steps/` being there is what turns them on. `harness chief watch` says so, and `off` the
- * opposite, in a line of `settings.jsonl` ([sayKept]), which goes to every computer of the person's as Chief's other lines do, to one that
- * is off once it is back; there `steps/` is made or deleted by the newest of them (shared/share.ts).
+ * A look at the page starts the log on the person's computers. The last look is a line of settings.jsonl.
+ * The next start or day file ends it after seven days without a look, including after a restart.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, chmod, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openTeller } from './live.js'
 import { openPace } from './pace.js'
 import { processExists } from '../../lib/processLiveness.js'
 import { atomicWriteJson } from '../../lib/secureState.js'
-import { Book } from '../shared/book.js'
+import { Book, type Line } from '../shared/book.js'
 import type { Log, Step, Trace } from '../types.js'
 
 export const KEEP_DAYS = 7
@@ -26,20 +25,37 @@ export const WAITING_BYTES = 32 * 1024 * 1024
 
 export const stepsFolder = (folder: string): string => join(folder, 'steps')
 
-/** From now on Chief keeps its steps in [folder]: somebody watches it. */
+/** A look was made here or on a peer. */
 export function keepSteps(folder: string): void { mkdirSync(stepsFolder(folder), { recursive: true, mode: 0o700 }) }
 /** It keeps none any more, and those there are go. */
 export function dropSteps(folder: string): void { rmSync(stepsFolder(folder), { recursive: true, force: true, maxRetries: 3 }) }
 
-/** Whether Chief keeps its steps from now on, at every computer of theirs: done here, and written down for the others. */
-export function sayKept(folder: string, is: boolean): void {
+const lastLook = (book: Book): Line | undefined => {
+  let last: Line | undefined
+  book.news('settings', (line) => {
+    if (typeof line.steps !== 'boolean') return
+    if (!last || line.w > last.w || (line.w === last.w && line.on > last.on)) last = line
+  })
+  return last
+}
+
+export const hasLook = (line: Pick<Line, 'w'> & { steps: boolean }, now: number): boolean =>
+  line.steps && Date.parse(line.w) > now - KEEP_DAYS * 86_400_000
+
+/** Renew the existing setting only from the watch page. An older off is still respected. */
+export function sayKept(folder: string): void {
   const book = new Book(folder)
-  let last: string | undefined
-  // After whatever was said before, by whichever clock.
-  book.news('settings', ({ steps, w }) => { if (typeof steps === 'boolean' && !(last !== undefined && last > w)) last = w })
-  book.write('settings', { steps: is }, last)
-  if (is) keepSteps(folder)
-  else dropSteps(folder)
+  book.write('settings', { steps: true }, lastLook(book)?.w)
+  keepSteps(folder)
+}
+
+/** No setting is inferred from a missing folder. Old folders with no look line date from the folder itself. */
+export function expireSteps(folder: string, now: number): void {
+  const dir = stepsFolder(folder)
+  if (!existsSync(dir)) return
+  const look = existsSync(join(folder, 'settings.jsonl')) ? lastLook(new Book(folder)) : undefined
+  const fresh = look ? hasLook({ w: look.w, steps: look.steps === true }, now) : statSync(dir).mtimeMs > now - KEEP_DAYS * 86_400_000
+  if (!fresh) dropSteps(folder)
 }
 
 /** The day and part a file of steps is, or null for another file. */
@@ -82,6 +98,15 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
     broken = true
   }
 
+  let checked = ''
+  const check = (at: number): void => {
+    const day = new Date(at).toISOString().slice(0, 10)
+    if (checked === day) return
+    expireSteps(folder, at)
+    checked = day
+  }
+  try { check(now()) } catch (error) { fault(error) }
+
   async function tidy(): Promise<void> {
     const first = new Date(now() - (days - 1) * 86_400_000).toISOString().slice(0, 10)
     const files = await Promise.all((await stepsFiles(dir)).map(async (name) => ({ name, size: (await stat(join(dir, name))).size })))
@@ -96,8 +121,9 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
 
   /** The file to write in now. No folder is made here: Chief's own is the process's (chief/main.ts), and `steps/` is for who watches. */
   async function file(): Promise<{ path: string; size: number }> {
-    const day = new Date(now()).toISOString().slice(0, 10)
+    const at = now(), day = new Date(at).toISOString().slice(0, 10)
     if (!open || open.day !== day || open.size >= part) {
+      check(at)
       const last = (await stepsFiles(dir)).map((name) => stepsFile(name)!).filter((one) => one.day === day).at(-1)
       const size = last ? (await stat(join(dir, nameOf(day, last.part)))).size : 0
       open = last && size < part ? { day, part: last.part, size } : { day, part: last ? last.part + 1 : 0, size: 0 }
