@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
-import { PACE, type Pace } from './computer.js'
+import { LEAVE, PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { Kept } from './kept.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
@@ -506,7 +506,7 @@ describe('time', () => {
     other.call(far, 'Bash', { command: 'git push' })
     far.row.activity = { state: 'unknown' }
     other.screens.set(far.id, { activity: 'needs_input' })
-    await until(() => expect(reader!.agent(far.id)).toMatchObject({ state: 'asking', question: { text: 'Allow this? Bash git push' } }))
+    await until(() => expect(reader!.agent(far.id)).toMatchObject({ state: 'asking', question: { text: LEAVE, options: [], isLeave: true } }))
   })
 })
 
@@ -616,9 +616,9 @@ describe('another computer', () => {
     other.call(agent, 'Bash', { command: 'git push' })
     agent.row.activity = { state: 'unknown' }
     other.screens.set(agent.id, { activity: 'needs_input' })
-    await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking', question: { text: 'Allow this? Bash git push' } }))
+    await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking', question: { text: LEAVE, options: [], isLeave: true } }))
     expect(changes.at(-1)).toMatchObject({ ended: true, agent: { state: 'asking' } })
-    expect((await kept(agent.id)).at(-1)).toBe('agent: Allow this? Bash git push')
+    expect((await kept(agent.id)).at(-1)).toBe(`agent: ${LEAVE}`)
     agent.row.activity = { state: 'working' }
     await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'working' }))
     expect(reader!.agent(agent.id)!.question).toBeUndefined()
@@ -1134,7 +1134,7 @@ describe('a question on its screen', () => {
     await until(() => expect(there(agent).slice(-2)).toEqual(['person: No', 'agent: Kept.']))
   })
 
-  it('is written from the screen when its history has none: a permission', async () => {
+  it('is written from the screen when its history has none: a permission, with no command in it', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
     await open()
@@ -1142,7 +1142,8 @@ describe('a question on its screen', () => {
     here.call(agent, 'Bash', { command: 'git push --force' })
     here.questions.set(agent.id, { requestId: 'p1', questions: [{ q: 'Do you want to proceed?', options: ['Yes', 'No'] }], permission: { command: 'git push --force' } })
     here.push(agent, 'commander_question', { requestId: 'p1' })
-    await until(async () => expect((await kept(agent.id)).at(-1)).toBe('agent: Do you want to proceed?\ngit push --force\n- Yes\n- No'))
+    await until(async () => expect((await kept(agent.id)).at(-1)).toBe(`agent: ${LEAVE}`))
+    expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking', question: { id: 'p1', text: LEAVE, options: [], isLeave: true } })
     here.questions.clear()
     here.say(agent, 'Pushed.')
     here.push(agent, 'commander_question_close', { requestId: 'p1' })

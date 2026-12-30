@@ -17,6 +17,8 @@ import { led, SAYS_YES, ofATalk } from './words.js'
 
 /** Others that open within this are told in the same opening. */
 export const GATHER_MS = 20_000
+/** Leave to run a command is let be for so long: they may be at that computer, and answer it there. */
+export const LEAVE_MS = 2 * 60_000
 /** Not within this of a talk. */
 const AFTER_MS = 60_000
 /** And not twice within this with what they have heard of, or with news. A decision they never heard of is said as it comes: one that
@@ -85,12 +87,14 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, isLeave = () => false, isIdea = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
   /** It is no decision, but what came of an order of theirs. */
   isNews?: (id: string) => boolean
+  /** It is leave to run a command that a screen asks: news, told once [LEAVE_MS] after it came, with those due near it. */
+  isLeave?: (id: string) => boolean
   /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
   isIdea?: (id: string) => boolean
   /** What became of a piece of news, or an idea, that was told already. */
@@ -129,7 +133,7 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
       const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
-      return returned || isFirst(id) ? 0 : came.get(id)! + GATHER_MS
+      return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
     }
     const was = raised(id)
     // Once: whoever goes for a coffee every half an hour is not asked the same each time.
@@ -165,7 +169,8 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
       return rest()
     }
     // With the first of them goes all that came up meanwhile.
-    const ids = all.filter((id) => (isNews(id) ? dueAt(id) < Infinity : !raised(id)) || dueAt(id) <= at)
+    // Leave to run a command not as long as that: what is near it.
+    const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at)
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)

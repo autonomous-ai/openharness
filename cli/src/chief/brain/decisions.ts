@@ -187,9 +187,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   }
 
   /** One question has two ids: it is read from the conversation, and a second later from the screen. With nothing written since
-   *  the message it is in, what stands there is still that one. */
-  const isSame = (agent: ChiefAgent, message: number, screen: string): boolean =>
-    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || agent.last <= message)
+   *  the message it is in, what stands there is still that one. Not leave to run a command ([Decision.isAtKeyboard]): that is
+   *  never in the conversation, and the next one, with nothing written between, is another. */
+  const isSame = (agent: ChiefAgent, message: number, screen: string, isAtKeyboard?: boolean): boolean =>
+    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || !isAtKeyboard && agent.last <= message)
 
   type Standing = 'waits' | 'said' | 'away' | 'moved_on' | 'left' | 'unseen'
   /**
@@ -204,7 +205,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (agent.state === 'gone') return 'moved_on'
     if (isIdea(d)) return 'waits'
     if (!message) return 'unseen'
-    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen)) return agent.answered > message ? 'said' : 'waits'
+    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen, d.isAtKeyboard)) return agent.answered > message && !d.isAtKeyboard ? 'said' : 'waits'
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
     return !d.screen && Date.parse(agent.at) <= Date.parse(d.t) ? 'unseen' : 'left'
   }
@@ -276,10 +277,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const d = save({
       id: `d${++last}-${book.me.slice(0, 3)}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
-      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
+      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && !agent.question.isLeave === !decision.isAtKeyboard && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
-      pick: decision.pick, ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
+      pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
     }, why)
     tell()
     return d
@@ -387,7 +388,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const { question } = agent
     if (agent.state !== 'asking' || !question) return
     for (const d of decisions.values()) {
-      if (d.agent !== agent.id || !isOpen(d) || d.screen === undefined || d.screen === question.id || (d.screen && !isSame(agent, d.message, d.screen))) continue
+      if (d.agent !== agent.id || !isOpen(d) || d.screen === undefined || d.screen === question.id || (d.screen && !isSame(agent, d.message, d.screen, d.isAtKeyboard))) continue
       screens.set(d.id, question.id)
       decisions.set(d.id, { ...d, screen: question.id })
     }

@@ -6,6 +6,7 @@ import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { LATER_MS, openDecisions, outweighs, type Decisions } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
+import { LEAVE } from '../listen/computer.js'
 
 let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
 let lights: number[]
@@ -203,6 +204,28 @@ describe('what no longer waits, with no model', () => {
     reader.write(site, 'person', 'Blue')
     await settled()
     expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 0 })
+  })
+
+  // Two of them, one after the other: each its own row, and the first never stands for the second (part 8).
+  it('of leave to run a command, goes as that one closes, though another opens in the same second', async () => {
+    const leave = (id: string): Partial<ChiefAgent> => ({ state: 'asking', question: { id, text: LEAVE, options: [], isLeave: true } })
+    const { n } = reader.write(site, 'agent', 'Publishing it now.', leave('p1'))
+    const first = decisions.add({ kind: 'access', agent: site.id, message: n, question: LEAVE, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
+    expect(first.screen).toBe('p1')
+    reader.change(site, leave('p2'))
+    await vi.advanceTimersByTimeAsync(10_000)
+    await settled()
+    expect(decisions.get(first.id)!.how).toBe('moved_on')
+  })
+
+  it('of another kind, opened while leave to run a command stands on the screen, is not that one\'s and stays when it goes', async () => {
+    const { n } = reader.write(site, 'agent', 'Blue or white for the banner?', { state: 'asking', question: { id: 'p1', text: LEAVE, options: [], isLeave: true } })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
+    expect(d.screen).toBeUndefined()
+    reader.change(site, { state: 'working', question: undefined })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await settled()
+    expect(decisions.get(d.id)!.how).toBeUndefined()
   })
 
   it('stays when its question is read from the screen too, under another id, and goes with the next question', async () => {

@@ -90,6 +90,9 @@ export interface Pace {
   rest: number
 }
 
+/** What Chief keeps of an agent's request to run a command: never the command (a misheard yes would run what nobody read). */
+export const LEAVE = 'It waits for leave to run a command.'
+const LEAVE_ASKED: Asked = { words: LEAVE, options: [], text: LEAVE }
 export const PACE: Pace = { look: 3_000, list: 30_000, soon: 50, settle: 2_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, accounts: 300_000, rest: 300_000 }
 
 export interface ComputerDeps {
@@ -581,7 +584,7 @@ export class Computer {
     if (!f.frame) return
     const question = f.onScreen ?? f.inHistory, state = stateIn(f.frame)
     f.agent.state = question && state !== 'stopped' ? 'asking' : state
-    if (question && state !== 'stopped') f.agent.question = { id: question.id, text: question.asked.words, options: question.asked.options }
+    if (question && state !== 'stopped') f.agent.question = { id: question.id, text: question.asked.words, options: question.asked.options, ...(question.asked === LEAVE_ASKED && { isLeave: true as const }) }
     else delete f.agent.question
   }
 
@@ -701,10 +704,10 @@ export class Computer {
     for (const [agentId, payload] of payloads) {
       const f = this.agents.get(agentId), id = string(payload.requestId)
       if (!f || !id || f.onScreen?.id === id) continue
-      const command = string((payload.permission as { command?: unknown } | undefined)?.command)
-      const asked = questionIn(payload) ?? questionIn({ question: string(payload.line) })
+      // Leave to run a command is answered on that computer: its command is neither kept nor said.
+      const asked = payload.permission ? LEAVE_ASKED : questionIn(payload) ?? questionIn({ question: string(payload.line) })
       if (!asked) continue
-      f.onScreen = { id, asked: command && !asked.words.includes(command) ? { ...asked, words: `${asked.words}\n${command}`, text: asked.text.replace(asked.words, `${asked.words}\n${command}`) } : asked }
+      f.onScreen = { id, asked }
       f.isDue = true
       this.setState(f)
       this.read(f)
@@ -781,8 +784,8 @@ export class Computer {
     if (this.isClosed || this.agents.get(f.agent.id) !== f) return
     f.inHistory = standing?.asked ? { id: standing.id, asked: standing.asked } : null
     if (f.waits && !f.inHistory) {
-      const words = f.waits.dialog || (standing ? `Allow this? ${standing.call}` : 'It waits on you.')
-      f.onScreen = { id: `screen:${standing?.id ?? words}`, asked: { words, options: [], text: words } }
+      const words = f.waits.dialog || (standing ? LEAVE : 'It waits on you.')
+      f.onScreen = { id: `screen:${standing?.id ?? words}`, asked: !f.waits.dialog && standing ? LEAVE_ASKED : { words, options: [], text: words } }
     }
     const { agent } = f, timed = this.timed(f, frame, past, heardAt), first = Date.parse(timed[0]?.at ?? '') || startedAt
     await this.settleAnswers(f, said, timed, startedAt - (f.readAt ?? 0) < NEAR_MS ? ANSWERED_MS : ANSWERED_LATE_MS)

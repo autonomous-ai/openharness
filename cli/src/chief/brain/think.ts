@@ -33,6 +33,8 @@ import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unse
 import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, writtenSince } from './still.js'
+import { leaveSaid } from './speech.js'
+import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import { openWaits } from './waits.js'
@@ -402,6 +404,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
    *  read by anyone, so that is looked at now. */
   const isItsStarters = (a: ChiefAgent) => !!a.startedBy && a.person === 0 && a.state === 'idle'
 
+  /** The screens whose leave to run a command has its row: one each, however often Listen tells it. */
+  const leaves = new Set<string>()
+  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by where it is answered, with nothing to choose. */
+  const openLeave = (agent: ChiefAgent, screen: string, messages: ChiefMessage[]) => {
+    const key = `${agent.id} ${screen}`
+    if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
+    leaves.add(key)
+    const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([nameOf(agent)], agent.machineName, tongue ?? 'en'),
+      pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+  }
+
   const take = ({ agent, messages, ended, older }: ChiefChange) => {
     const { id } = agent
     memory.hear(id, messages)
@@ -421,6 +435,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if ((!messages.length && !isNew) || isOld(agent) || (isFirst && isElsewhere(agent))) return
     const had = hold(id)
     had.messages = newest([...had.messages, ...messages])
+    // Leave to run a command is answered on its computer: its row is code's, and no look reads its screen for it.
+    const leave = agent.state === 'asking' && agent.question?.isLeave ? agent.question : undefined
+    if (leave) openLeave(agent, leave.id, had.messages)
     const isOver = ended || agent.state !== 'working'
     const isTold = messages.some((m) => m.from === 'person' || m.from === 'other')
     for (const l of looksAt(id)) {
@@ -440,7 +457,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
       const step = stopped(agent, had.messages, isLooked, circle && !isOver ? circleOf(id) : undefined)
       if (isLooked && circle && !isOver) startLook(agent, 'circle', agent.last, step)
-      else if (isLooked && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
+      else if (isLooked && !leave && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
       marks.set(id, mark(agent))
     }
     // What it writes while it works on for long is news for the page too, with no look: at its end it is looked at with all of it.
@@ -450,7 +467,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       stops.set(id, trace({ kind: 'message', title: `${nameOf(agent)} works on: ${gist(untold.findLast((m) => m.from === 'agent')!.text)}`, agent: id, in: wrote(untold), code: ['It has worked for long without a stop: what it wrote meanwhile is news for the page.'] }))
     }
     if (agent.state !== 'stopped') for (const m of messages.filter((one) => one.from === 'agent' && asks(one.text)).slice(-ASKED_MOST)) askedIn(agent, m)
-    if (messages.length) for (const d of decisions.all()) if (openFor(d, id)) waits.weigh(d.id, id, isTold || isOver)
+    if (messages.length) for (const d of decisions.all()) if (openFor(d, id) && !d.isAtKeyboard) waits.weigh(d.id, id, isTold || isOver)
     schedule()
   }
 

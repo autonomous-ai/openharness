@@ -4,11 +4,11 @@ import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number }
-let urgent: Set<string>, news: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+let urgent: Set<string>, news: Set<string>, leaves: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), around: () => around, begun: () => begun,
+  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -30,6 +30,7 @@ beforeEach(() => {
   begun = { raised: new Map(), at: 0, until: 0, times: 0 }
   urgent = new Set()
   news = new Set()
+  leaves = new Set()
   said = []
   held = []
   isTaken = true
@@ -38,6 +39,20 @@ beforeEach(() => {
 afterEach(() => { opening.close(); vi.useRealTimers() })
 
 describe('Chief begins a talk', () => {
+  // Leave to run a command is answered on its computer: it is let be for two minutes, then told with those that come up with it, and once (part 8).
+  it('tells of leave to run a command after two minutes, with another that came up meanwhile, and never again', async () => {
+    const leave = (id: string): void => { news.add(id); leaves.add(id); opens(id) }
+    leave('l1')
+    await pass(10_000)
+    leave('l2')
+    await pass(109_000)
+    expect(said).toEqual([])
+    await pass(2_000)
+    expect(said).toEqual([{ ids: ['l1', 'l2'] }])
+    await pass(5 * HOUR)
+    expect(said).toHaveLength(1)
+  })
+
   it('as a decision opens, once for all that open within twenty seconds', async () => {
     opens('a')
     await pass(15_000)

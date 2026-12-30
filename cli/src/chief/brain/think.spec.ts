@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Step, Trace } from '../types.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
+import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
@@ -231,6 +232,17 @@ describe('a look', () => {
     // What it wrote is news all the same.
     expect(agents(asked.at(-1))).toEqual(expect.arrayContaining(['api', 'shut']))
     expect(await turn(3)).toBeUndefined()
+  })
+
+  // Leave to run a command is answered on its computer: Chief tells where, asks nothing, and never says the command (part 8).
+  it('opens a request to run a command by itself, said by where to answer it, never looked at, and once', async () => {
+    const leave = { state: 'asking' as const, machineName: 'MacBook', question: { id: 'p1', text: LEAVE, options: [], isLeave: true as const } }
+    const { turn, looked, made } = open(kept({ shop: [[-9, 'person', 'publish it'], [0, 'agent', 'I need to run git push --force origin main to publish this.']] }, { shop: leave }))
+    await turn(0)
+    await turn(1)
+    expect(looked).toEqual([])
+    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "On your MacBook, review shop's request to run a command." })])
+    expect(JSON.stringify(made)).not.toContain('git push')
   })
 
   it('is taken again when the question on its screen is another, and not when Listen tells the same one twice', async () => {
