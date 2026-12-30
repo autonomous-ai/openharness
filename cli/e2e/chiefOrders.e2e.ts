@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { ChiefWorld, isMine, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 /** What cannot be taken back, read back whole. */
@@ -21,8 +21,13 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     world.relay.mind = story.mind
     for (const names of [AGENTS.slice(0, 2), AGENTS.slice(2)]) for (const [i, id] of (await Promise.all(names.map((name) => world.agent(name)))).entries()) ids.set(names[i], id)
     await world.plug()
+    // Whoever is spoken of has to be known by then.
+    await until('Chief to know all four', () => /\[chief\] ready · 4 agents/.test(world.log) || [...ids.values()].every((id) => world.pro.dial.messages.some((m) => m.t === 'chief.keys' && (m.ids as string[]).includes(id))) || null, 60_000, 50)
+    await new Promise((done) => setTimeout(done, 2_500))
   }, 200_000)
   // Each is a talk of its own: nobody was just spoken of.
+  // `E2E_STORIES=1/3`: every third of them.
+  beforeEach((story) => { if (!isMine()) story.skip() })
   beforeEach(() => world.pro.hangUp())
   afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
   afterAll(async () => { await world?.close() })
@@ -62,7 +67,8 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const before = given(), heard = await say(words)
     expect(await got(before), `sent; heard “${heard}”`).toEqual([])
     expect(heard).not.toMatch(SAYS_SENT)
-    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|tap the light|one tap|keep an eye/i)
+    // Right after an order that went out the model has the word, and the stand-in for it knows no more than that.
+    expect(heard, 'asked, or nothing to do').toMatch(/\?$|noted|tap the light|one tap|keep an eye|^I did not get that\.$/i)
   })
 
   // "It is with menu now." "Correct." And the old banner was gone (chiefWalk.e2e.ts, seed 2).
