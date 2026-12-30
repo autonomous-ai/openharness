@@ -6,7 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { HeardThere } from './line/whose.js'
-import type { Paused } from './pause.js'
+import { openPause, type Paused } from './pause.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -237,6 +237,48 @@ describe('it is read again as the silence grows', () => {
     talk.line({ heard: { id: 'v1', text: 'Tell Site to' } })
     expect(await devices.says()).toMatchObject({ text: 'Tell Site to… what?' })
     expect(devices.sends).toEqual([])
+  })
+})
+
+// At half a second one whole sentence in ten reads as half, and "Did Site stop" was met with "Did Site stop… what?" (2026-12-31).
+describe('whether it was half goes by the longest silence of up to five seconds that was read', () => {
+  const SAID = 'did Site stop', TALK = { past: [] }
+  /** What it was read as, by the silence, in the order in which that came. */
+  const read = async (...came: Array<[ms: number, chance: number]>) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const is = new Map<number, (chance: number) => void>(), pause = openPause(({ silentMs }) => new Promise((done) => { is.set(silentMs, done) }), devices, async () => undefined)
+    pause.at('v1', { said: SAID, talk: TALK }, 500)
+    for (const [ms, chance] of came) {
+      for (let i = 0; i < 24 && !is.has(ms); i++) await vi.advanceTimersByTimeAsync(500)
+      is.get(ms)!(chance)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    return { pause, is }
+  }
+  it.each<[string, boolean, Array<[number, number]>]>([
+    ['whole once they were silent for longer', false, [[500, 0.3], [1_500, 0.8]]],
+    ['half through five seconds, whatever it reads like after twelve', true, [[500, 0.1], [1_500, 0.1], [3_000, 0.2], [5_000, 0.3], [8_000, 0.4], [12_000, 0.9]]],
+    ['half, and nothing more was read', true, [[500, 0.1]]],
+    ['whole, and an earlier silence that was read late says less', false, [[1_500, 0.8], [500, 0.3]]],
+  ])('%s: %s', async (_, isHalf, came) => { expect((await read(...came)).pause.isHalf('Did Site stop?')).toBe(isHalf) })
+  it('the same words at another pause go on where they were, and other words are not half by them', async () => {
+    const { pause, is } = await read([500, 0.1])
+    pause.at('v2', { said: SAID, talk: TALK })
+    expect([pause.isHalf(SAID), pause.isHalf('did Shop stop')]).toEqual([true, false])
+    is.delete(500)
+    pause.at('v3', { said: 'did Shop stop', talk: TALK })
+    expect([pause.isHalf(SAID), pause.isHalf('did Shop stop')]).toEqual([false, false])
+  })
+  it('a question that reads as whole at the second look is answered, and not asked for its rest', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    talk.line({ perhaps: { id: 'v1', text: 'did Site stop', silentMs: 500 } })
+    asked[0]!.is(0.3)
+    await vi.advanceTimersByTimeAsync(1_000)
+    asked[1]!.is(0.8)
+    await vi.advanceTimersByTimeAsync(0)
+    vi.useRealTimers()
+    talk.line({ heard: { id: 'v1', text: 'did Site stop' } })
+    expect((await devices.says()).text).not.toMatch(/what\?/)
   })
 })
 

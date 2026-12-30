@@ -20,8 +20,8 @@ export interface Pause {
   aside(aside: { id: string; n: number; text: string; isBefore?: true }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
-  /** What they said last was more likely the half of something than all of it, as it read when they had just stopped. After twelve seconds the model lets go of
-   *  "Tell the cook to" too, and it is half a sentence all the same. */
+  /** What they said last was more likely the half of something than all of it, as it read after up to five seconds: at the first look one whole sentence in ten
+   *  reads as half, and after twelve seconds the model lets go of "Tell the cook to" too, which is half a sentence all the same. */
   isHalf(said: string): boolean
 }
 
@@ -29,13 +29,15 @@ export interface Pause {
 const EVEN = 0.5
 /** The silences at which it is read, as long as it reads as half. Of 101 half sentences two were let go within three seconds, and six within eight. */
 export const SILENCES = [500, 1_500, 3_000, 5_000, 8_000, 12_000] as const
+const EARLY_MS = 5_000
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
 export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined): Pause {
   let now: { said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
-  /** How the last words read at the first silence that was read. */
-  let first: { said: string; at: number; chance: number } | undefined
+  /** How their words read at the longest silence of up to five seconds. At half a second one whole sentence in ten reads as half, and from ten on the model lets go of
+   *  everything, as its prompt says: what it read until then tells which it was. */
+  let early: { said: string; at: number; chance: number } | undefined
   const over = (): void => {
     clearTimeout(now?.next)
     now?.stop.abort()
@@ -48,7 +50,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       // One that comes behind a later one says less than that.
       if (chance === undefined || now !== its || n < (its.last?.at ?? 0)) return
       its.last = { at: n, chance }
-      if (first?.said !== its.said || n < first.at) first = { said: its.said, at: n, chance }
+      if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance }
       if (chance >= EVEN) clearTimeout(its.next)
       void devices.through(its.id, chance)
     }, () => { /* the next one comes at its time */ })
@@ -62,7 +64,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
         return
       }
       over()
-      first = undefined
+      early = undefined
       now = { said: asked.said, before: asked.talk.before?.text, id, stop: new AbortController(), since: performance.now() - silentMs }
       reads(now, asked, 0)
     },
@@ -76,6 +78,6 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
         if (odds !== undefined && now === its) void devices.aside(id, n, isTheirAside(odds))
       }, () => { /* the devices know what to do where nobody tells */ })
     },
-    isHalf: (said) => first !== undefined && first.chance < EVEN && plain(first.said) === plain(said),
+    isHalf: (said) => early !== undefined && early.chance < EVEN && plain(early.said) === plain(said),
   }
 }
