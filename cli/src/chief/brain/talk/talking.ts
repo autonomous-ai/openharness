@@ -181,7 +181,9 @@ export interface Answering extends Turn {
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
 export interface Before extends Stands { text: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
-export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
+export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
+/** It put something of its own to them: a yes is to that, and not to the question before it. */
+export const putsOwn = ({ offer, crowd, which, things, again, leaves }: Stands = {}): boolean => [offer, crowd, which, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
 export const standsOf = ({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, whom, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, whom, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, replyTo }).filter(([, one]) => one !== undefined))
 
@@ -270,7 +272,7 @@ export interface State {
   /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
   /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */
-  table?: { id: string; at: number; kept?: string }
+  table?: { id: string; at: number; kept?: string; /** The line to them broke since. */ broke?: true }
   /** What the talk before this one had asked last, or what was put to them since they spoke: a yes is not to that, and it is put to them again. */
   askedLast?: { id: string; at: number }
   /** When a call beside the Pro was last heard. */
@@ -297,6 +299,9 @@ export interface State {
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
+  /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). */
+  hushed?: { until: number; isTold?: true }
+  isQuiet(): boolean
   isLocked: boolean
   /** What an agent had written was refused by the model server: until then none of it is quoted to Talk. */
   bareUntil: number

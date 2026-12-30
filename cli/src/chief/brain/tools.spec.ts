@@ -99,7 +99,7 @@ describe('who may use what', () => {
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
-    expect(await names('talk')).toEqual(['read_agent', 'search', 'look_back', 'decide', 'tell', 'later', 'remember'])
+    expect(await names('talk')).toEqual(['read_agent', 'search', 'look_back', 'decide', 'tell', 'later', 'quiet', 'remember'])
     saying('tell Site to stop')
     expect(await use('think', 'tell', { agents: ['Site'], message: 'Stop.', words: 'tell Site to stop' })).toMatchObject({ refused: true })
     expect(await use('talk', 'write_page', { project: 'Site', text: '' })).toMatchObject({ refused: true })
