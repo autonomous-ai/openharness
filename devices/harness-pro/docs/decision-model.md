@@ -27,8 +27,8 @@ begins with Advice; who has come to trust it goes to Auto.
 All of these, else it is brought as in Advice. Code holds them, right before the words go:
 
 1. The mode is Auto now, the decision is open, nobody has answered, and its agent still waits for it.
-2. Their own model picked (`by: 'own'`), at least as sure as `auto.sure` of the night that made it: from there up it had nine in ten right of the
-   decisions it had never seen.
+2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
+   is made): from there up it had nine in ten right of decisions it had never seen.
 3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
 4. Nothing that cannot be taken back: no kind of `FINAL_KINDS`, and no option or question with a word of `FINAL` (`brain/heard.ts`): deletes, payments,
    publishing, what goes out to people, access. No permission prompt of an agent either.
@@ -59,28 +59,51 @@ what they answer each day  --------------------------------------> guessed befor
 2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
    its options, written from what stood there before they answered; then which option that was, and whether their words really say so, read twice where
    it is unsure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
-3. **When.** It begins with Chief, by itself, the newest first, and stops at 1,000 decisions: six hundred to learn from give what more do, and four
-   hundred to hold it against. Four at once while nobody talks and the model is quick; one word of the person's stops it. A restart goes on where it was.
-4. **Train** (`training/`). As the reading is over, and each night after that with 20 new calls or more. Used where it was right more often than
-   recalling on calls neither had seen. Then `auto.sure` is found, on the newest 200, which the model that is used has not seen.
-5. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
+   Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
+   it had 57, so what is held against the unsure ones says little.
+3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
+   answers. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
+   computer that takes the thinking over. A computer that is off is waited for, a week at most.
+4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again at
+   twice as many; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than
+   recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
+   calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
+5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
+   whose reading is sure: from the surest down, as far as nine in ten were right, over 50 at least. Else there is none, and Auto takes nothing.
+6. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
 
-Until there is a model, or where it does not answer, Chief picks with their nearest past calls beside the question (`decide/recall.ts`).
+What Auto would have taken of 1,007 calls of one person that the model had never seen, each period by the bar of the other: 45 in 100. Where the reading
+was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; with the unsure ones counted too, 372 of 452, 82 in 100.
+
+## The pick
+
+Each decision has one (`pick`), written down before the person answers, so that each is also a test of it. It is never asked of a look, and no look sees it.
+
+- **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
+  mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
+  right, and recalling 521 (44 to 22, p 0.009).
+- **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
+  same with the 16 past calls most like it beside the question, of the same kind first and then by the words they share, each with what they chose and
+  said. Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
+- **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 513 of the 678
+  right. It is asked by itself (`decide/proposes.ts`): one word, and where that is not sure two thoughts with the options in opposite orders.
+- Its why is a call of its own after that, which is shown no past call. A pick of their own model has none: asked why, Chief says that it goes by what
+  they chose before.
 
 ## The card, over HTTP
 
 `training/serve.py`. `Authorization: Bearer <their key>`: 32 bytes made from their relay key (`HMAC-SHA256(relay key, "chief own model")`, base64url), so
-each of their computers has the same and nobody types one. The first `PUT` with a new key makes that person. Its address is `<relay>/own`, or `own.url` in
-the key file.
+each of their computers has the same and nobody types one. The first `PUT` with a new key makes that person. Its address is `<relay>/own`, with the
+relay key as `xi-api-key`, or `own.url` in the key file.
 
 | | |
 |---|---|
-| `PUT /v1/calls` | their decisions, one a line, whole each time, 10 MB at most, only the fields that `training/dataset.py` names. 202, and it learns. The same again: 200, and nothing is done. |
-| `GET /v1/state` | `{"state":"none"\|"learning"\|"ready","calls":1000,"right":331,"of":400,"recalled":318,"auto":{"sure":0.93,"share":0.46,"right":0.93}}`. `auto` is null where nothing reaches nine in ten. |
-| `POST /v1/chat/completions` | one letter, as today: 401 no such key, 409 none in use, 503 busy. |
+| `PUT /v1/calls` | `{"zone":"Europe/Paris","calls":[…]}`: every line of their decisions, whole each time, 10 MB at most, only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 401 no such key, 507 no room for one more person. |
+| `GET /v1/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`: `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. |
+| `POST /v1/chat/completions` | one letter with its chances, and `alone`: the bar's `sure`, or null. 404 where there is none in use. |
 
-One learns at a time, on the second card; the first one answers meanwhile. Their decisions are gone from there as the learning ends; what stays is
-the adapter and numbers.
+One learns at a time, on the second card where there is one; the first one answers meanwhile. Their decisions are gone from there as the learning ends;
+what stays is the adapter and numbers. Chief keeps nothing of its own about it: what the server says is where it stands.
 
 ## On the cable, and between the processes
 
@@ -100,6 +123,5 @@ the adapter and numbers.
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
 | `decisions.jsonl`: with those that were read out of old sessions, `imported`, 1,000 at most | once | 1.5 KB each | with the rest of it |
-| `past.json`: how far back each computer is read | as it goes | 1 KB | kept: it says that it is done |
-| `own.json`: what `GET /v1/state` said last, and up to which call it was sent | after each | 300 bytes | replaced |
+| `past.json`: how far back each computer is read, and how many answers were | as it goes | 1 KB | kept: it says that it is done |
 | on the card, `people/<digest of their key>/`: the calls while it learns; the adapter, `runs.jsonl` | each night | 5 MB; 200 MB | the calls as the learning ends; an older adapter with the next |

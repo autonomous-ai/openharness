@@ -663,7 +663,7 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
-- **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 40 of 200".
+- **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 1,040 answers read".
 - **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
   is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
@@ -710,9 +710,8 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
-| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
-| `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
-| `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
+| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 1,000 at most, `imported` | about 3.5 KB each, 1.5 KB from before | kept: Chief learns from it. `harness chief forget` |
+| `past.json`: how far back Chief looked on each computer, and at how many answers | as it goes, once ([how](decision-model.md#how-it-builds-itself)) | 1 KB | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -1032,71 +1031,16 @@ of one, and it is no past call to recall: `pick` is always the yes.
 
 ## Learning
 
-**From the first day** Chief's pick is made with the person's own past calls beside the question: the 16 most like it, of
-the same kind first and then by the words they share, each with its options, what they chose and what they said
-(`decide/recall.ts`, about 2,500 tokens). Fewer than 16: all there are. On real calls that was what the person then chose 35
-times of 51, and the look's pick 24: 14 calls that only it had right, against 3 (p 0.01).
+Chief learns how the person decides, from the first day and by itself: [the personal decision model](decision-model.md), a part of its own
+(`cli/src/chief/decide/`, `devices/harness-pro/training/`). What the rest of Chief has to know of it:
 
-- What the agent itself proposes is its first fact, before all others: it says more than any other (who goes by it alone has
-  513 of 678 calls of one person right, recalling 521). It is asked by itself (`decide/proposes.ts`): one word of the model, from the
-  end of the agent's message, the question and the options, and one thought where that word is less than 60% sure.
-- It is asked for one letter, once for each order of the options and all at once; the mean of the logs is the pick, there within
-  a second or two. Three thoughts, which took 20 to 60 seconds, were right as often (521 and 523 of 678). Its why is a call of its
-  own after that.
-- It is a call of its own, once the decision is open: `pick` is the look's until it comes, and it is written only while there
-  is no answer. `beside` says how many past calls it saw.
-- The looks, which say whether to bring something, never see a past call.
-- The person hears it only when they ask, as Chief's view and never as "you usually". The reason for a pick that is not the
-  look's comes from a call that is shown no past call. When they ask why, Chief says that it also went by what they chose
-  before.
-- Every decision they take is one more, through Chief or at a keyboard, on every computer of theirs.
-
-**Chief looks back, once** (`decide/past.ts`), as somebody new has no past calls, and their first weeks would be the look's
-pick. In what their agents and they wrote in the 30 days before Chief first ran, on each of their computers, it finds where
-an agent ended its turn on something to settle and the person's own next words settled it. For everyone, with no switch.
-
-- From each computer's own search index (`listen/past.ts`), stopped agents too. Never what another agent, a schedule, a
-  program or a guest wrote, and never what they chose on an agent's screen, which that index does not have.
-- Two calls to the model make a decision of it. The first is shown what stood there before they answered, and writes the
-  question, the options and the facts. The second is shown the answer too, and says which option that was. None of them, or
-  several: it is dropped. So no question is written by one who knew the answer.
-- Kept with `"imported": true`, `how` typed, no `pick`, and an id that the same answer has on every computer (`p…`). The
-  store gives them for the pick alone (`Decisions.past`): they are in no list, light, count or talk. Whoever watches sees one
-  line, "Looked back: 51 calls you made before".
-- The newest first, until the pick has 70 calls of theirs to go by, those they made with Chief among them, or 280 answers
-  were looked at. More add little: with 35 past calls the pick was right 344 times of 600, with 70 347, with 140 345, and
-  with 560 362 (three made-up people).
-- It costs no talk and no look. A call of it begins once nothing else that Chief asks of the model was under way or due for
-  five seconds: no look, no Think, no talk from its first word to its last (`Reasoned.behind`, `underWay` in
-  `brain/reason.ts`). The person's voice stops one that runs. Two answers at once while the model is as fast as usual, one
-  while nobody can tell, and none while it is slow or does not answer (`pace.ts`).
-- A restart goes on where it was. A slow model, or one or a computer out of reach, is tried again every ten minutes; a
-  computer that stays away for a month is left.
-- By the Chief that thinks. Where another computer's has done it, it is done.
-- When a pass went wrong, `PASS` in `decide/past.ts` is raised: at its next start Chief takes back all that the older one
-  brought in, for every computer, and does it anew. What was brought in by hand stays.
-
-**A model of their own**, where there is one, picks before all others. On 678 calls of one person that nothing had been chosen by
-it was right 543 times, and recalling 521 (44 to 22, p 0.009).
-
-- Chief asks it (`decide/own.ts`) in the very words it was trained on: recalling's, with no past call. One letter back, once for
-  each order of the options, all at once; the mean of the logs is the pick. It has five seconds, and nobody waits for it. Not
-  there, not trained yet (409), busy (503), slow or with no letter: recalling, as without one.
-- Its pick is `pick` as soon as it is there, and recalling's is kept beside it, so that each morning tells which of the two is
-  right more often. It gives no reason: `why` is recalling's or the look's where that picked the same, and empty where neither
-  did. Asked why, Chief says that it goes by what they chose before.
-- It decides nothing: Chief only proposes.
-
-**Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
-([how](../training/README.md)). It learns from the older three fifths of their calls and is held against recalling on the
-newest two, which neither has seen. Where it is surely better there (the exact paired test, p 0.05 or less), one trained the
-same way on all of them is what the pick is made with. `night.log` has a line of each.
-
-- It is asked with what was known when the decision opened, as it stood before they answered: kind, day and hour,
-  question, options, what the agent itself proposes, facts, and what Chief said. Never with `pick`, which it would copy.
-- It answers with `call`. `later`, `moved_on` and an answer that is none of the options teach it nothing.
-- A call from before Chief, brought in, counts like any other: somebody new has no others.
-- Under 100 calls nothing is trained, and recalling goes on.
+- Each decision has `pick`, what Chief would take, written down before they answer: by a model of their own, or while there is none by the
+  16 past calls most like it. The looks, which say whether to bring something, never see a past call or a pick.
+- The mode on DECISIONS says what becomes of it: in Advice they hear it, in Auto Chief takes what it is sure of, in Ask they decide alone.
+- Every decision they take teaches it, through Chief or at a keyboard, on every computer of theirs. `later`, `moved_on`, an idea of Chief's
+  own and what Auto took do not.
+- What they had decided before Chief was there is in the same file, with `"imported": true` and an id `p…`, for the pick alone
+  (`Decisions.past`): it is in no list, light, count or talk.
 
 ## Trying it
 
@@ -1122,6 +1066,6 @@ A test computer needs its own Pro, Claude Code, and its own relay key in `~/.con
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs`, our own model under
 `/qwen` and DeepSeek's under `/deepseek/anthropic`; no code holds it, as this repository is public. With no such file Chief asks
 through the sign-in, which needs a server that has Chief, and has Qwen4 alone. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
-127.0.0.1 alone. A model of the tester's own is in the same file, `"own": {"key":"…","url":"https://…"}`, with a key of its own
-that opens this person's and no other; it is read each time it is asked, so one that is there from today on needs no new start.
+127.0.0.1 alone. Where a model of the tester's own is not at the relay
+(`/own`), the same file says where, `"own": {"url":"https://…"}`; it is read each time it is asked, so one that is there from today on needs no new start.
 Never commit a key or use another tester's.
