@@ -24,8 +24,10 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 - Red without a fault, above a load of about 40: `watch/page.spec.ts` (a hook's time runs out), `pairs.spec.ts`, and stories whose log has `no_word` or a clip "not
   taken": the stand-ins for voice and recognizer have 1.5 s. Look at `uptime` first, then at the first failure only: stories of a file share their agents.
 - A story run that is stopped from outside leaves its agents and their terminals behind, and a Mac has 511 terminals: let it end by itself, or end what it started.
-- Not in the repository: the nets. 1,882 everyday sentences, each said in six situations with a stand-in model, one line for each of 32,295 rows (what went to whom,
-  what was said, what a "Yes." after it does), compared by commit in about four minutes. They found more than the specs did. They are in a zip that Ken and Diego have been given.
+- The net: `npx tsx src/chief/brain/testing/net.ts --out <file>`, about seven minutes with half a Mac's cores. 1,890 made-up sentences, English and Vietnamese
+  (`netWords.ts`), each said in six situations with a model that does nothing and one that takes everything for a yes, and "Yes.", "No." or an order behind each:
+  56,700 rows of what went to whom and what was said, and a list by kind of what looks like a word nobody meant, to be read by eye. `--against <file>` prints what is
+  not as at an earlier commit. It is no gate. The first one, of 1,882 other sentences, is not in the repository.
 
 ## How to change something here without sending what nobody meant
 1. Compare the reader before and after over a long list of sentences: the old file beside the new one, every exported function, print what differs. Twenty seconds.
@@ -49,7 +51,7 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
 5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,
    no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
-7. **Never run:** a net with a yes, a no or an order behind each of the 1,882 sentences. The one before each of them found 184 wrong sends in its first hour.
+7. **The net's list is to be read by eye** (`brain/testing/net.ts`, above): run it before and after a change to what is sent, and read what differs.
 
 ## Measured, and dropped
 - A list of the words that may follow a yes ("not", "keep", "if"): 17 of 165 sentences gave an idea away ("Yes, but not now."). Only what is surely a limit passes.
