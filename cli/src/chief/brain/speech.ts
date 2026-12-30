@@ -464,6 +464,16 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is said when there is no answer to give. */
 export const SAID = {
   ...AWAY, ...SHORT,
+  ruleLasting: { en: 'Got it. From now on, ', vi: 'Đã rõ. Từ nay, ' },
+  ruleTimed: { en: 'Got it. ', vi: 'Đã rõ. ' },
+  ruleUntil: { en: ' until ', vi: ' đến ' },
+  noDeploys: { en: 'No deploys', vi: 'Không deploy' },
+  ruleHowLong: { en: 'How long should I keep that rule?', vi: 'Giữ quy tắc này đến khi nào?' },
+  ruleDay: { en: 'Until {day} starts or until {day} ends?', vi: 'Đến đầu {day} hay hết {day}?' },
+  ruleNone: { en: 'Nothing kept.', vi: 'Không lưu quy tắc nào.' },
+  ruleSame: { en: 'Nothing changed.', vi: 'Vẫn như cũ.' },
+  ruleDropped: { en: 'I dropped that rule.', vi: 'Đã bỏ quy tắc đó.' },
+  ruleNoExpiry: { en: 'No rules have expired.', vi: 'Chưa có quy tắc nào hết hạn.' },
   /** To "Take your time.", while it reads the agents of somebody new. */
   reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },

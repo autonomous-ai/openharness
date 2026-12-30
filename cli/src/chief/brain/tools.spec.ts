@@ -365,6 +365,13 @@ describe('Talk', () => {
 
   it.each([
     ['Deploy the site', 'Deploy the site'],
+    ['Remember to send the report', 'send the report'],
+    ['Nhớ gửi báo cáo', 'gửi báo cáo'],
+    ['Don’t send it today', 'Don’t send it'],
+    ['Đừng mở nó tối nay', 'Đừng mở nó'],
+    ['Never send this', 'Never send this'],
+    ['Always ask Docs before sending', 'always ask before sending'],
+    ['Hôm nay đừng mở Site', 'đừng mở'],
     ['I never get any sleep, haha', 'never get any sleep'],
     ['Never deploy again! Just kidding.', 'Never deploy again'],
     ['Đừng bao giờ deploy, đùa thôi', 'Đừng bao giờ deploy'],
@@ -391,7 +398,7 @@ describe('Talk', () => {
     saying(heard)
     const saved = await use('talk', 'remember', { words })
     expect(saved.refused).toBe(false)
-    expect(saved.text).toContain('midnight')
+    expect(saved.text).toContain(heard.startsWith('Hôm') ? 'nửa đêm' : 'midnight')
     expect(notes.rules()).toEqual([heard])
     vi.setSystemTime(new Date(2026, 11, 31))
     expect(notes.rules()).toEqual([])

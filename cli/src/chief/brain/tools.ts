@@ -323,7 +323,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         if (old !== undefined && (takenBack(heard) || isShaky(heard, turn.unsure) || !takesBack(heard, old, notes.rules().length))) throw new Refused('They did not clearly take that rule back. Nothing was changed.')
         // A quote can miss a limit, or the words that take the whole thing back.
         const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
-        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), turn.unsure) : undefined
+        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure) : undefined
         if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. Only keep a rule with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)

@@ -130,7 +130,7 @@ export function timeIn(text: string, now: number): number | undefined {
 }
 
 const ASKED_LATER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'], 'not now')}(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)`, 'u')
-type End = { until: number; said: string }
+type End = { until: number; said: Record<Tongue, string> }
 type Day = { day: string; vi: string; start: End; end: End }
 
 /** A rule has no default hour. Keep the two instants as they stood when the person spoke. */
@@ -144,18 +144,19 @@ export function ruleEnd(text: string, now: number): End | Day | 'unclear' | unde
   if (clock && (limited || today || tomorrow)) {
     const until = timeIn(text, now)
     if (until === undefined || until <= now) return 'unclear'
-    return { until, said: new Date(until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) }
+    const time = new Date(until)
+    return { until, said: { en: time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), vi: time.toLocaleTimeString('vi-VN', { hour: 'numeric', minute: '2-digit' }) } }
   }
-  if (today && !tomorrow && weekday < 0) return { until: at(plus(now, 1), 0), said: 'midnight' }
+  if (today && !tomorrow && weekday < 0) return { until: at(plus(now, 1), 0), said: { en: 'midnight', vi: 'nửa đêm' } }
   if (tomorrow && !today && weekday < 0) {
     const through = !limited || says(said, 'through|end of|ends|hết')
-    return { until: at(plus(now, through ? 2 : 1), 0), said: through ? 'tomorrow ends' : 'tomorrow starts' }
+    return { until: at(plus(now, through ? 2 : 1), 0), said: through ? { en: 'tomorrow ends', vi: 'hết ngày mai' } : { en: 'tomorrow starts', vi: 'đầu ngày mai' } }
   }
   if (weekday >= 0 && limited && !today && !tomorrow) {
     const day = DAYS[weekday][0].toUpperCase() + DAYS[weekday].slice(1)
     const days = (weekday - new Date(now).getDay() + 7) % 7
-    const start = { until: at(plus(now, days), 0), said: `${day} starts` }
-    const end = { until: at(plus(now, days + 1), 0), said: `${day} ends` }
+    const start = { until: at(plus(now, days), 0), said: { en: `${day} starts`, vi: `đầu ${DAYS_VI[weekday]}` } }
+    const end = { until: at(plus(now, days + 1), 0), said: { en: `${day} ends`, vi: `hết ${DAYS_VI[weekday]}` } }
     if (says(said, 'through|end of|ends|hết|cuối')) return end
     if (says(said, 'start of|begins|starts|đầu|bắt đầu')) return start
     return { day, vi: DAYS_VI[weekday], start, end }

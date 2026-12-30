@@ -100,18 +100,88 @@ afterEach(async () => {
 
 describe('a rule of their own', () => {
   it.each([
+    'Remember to send the report', 'Nhớ gửi báo cáo',
+    'Don’t send it today', 'Đừng mở nó tối nay',
+    'Don’t send this today', 'Don’t send that today', 'Don’t send them today', 'Đừng gửi cái đó hôm nay',
+    'Never send it', 'Always ask Docs before sending', 'Đừng mở Site hôm nay',
+  ])('leaves a single job or a named agent to ordinary Talk: %s', async heard => {
+    mind = () => 'Okay.'
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(asked.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['Never trust a Monday', 'No, I was joking'],
+    ['Đừng bao giờ tin thứ hai', 'Không, anh đùa thôi'],
+  ])('drops only the rule just said back in %s', async (heard, reply) => {
+    notes.addRule('Always ask before sending')
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual(['Always ask before sending', heard])
+    expect(devices.clips.at(-1)?.text).toContain(heard)
+    hear(reply)
+    await answered()
+    expect(notes.rules()).toEqual(['Always ask before sending'])
+  })
+
+  it('a later joke does not remove a standing rule', async () => {
+    hear('Never trust a Monday')
+    await answered()
+    mind = () => 'Okay.'
+    await say('What is Site doing?')
+    hear('No, I was joking')
+    await answered()
+    expect(notes.rules()).toEqual(['Never trust a Monday'])
+  })
+
+  it('does not drop a rule that was already there', async () => {
+    notes.addRule('Never trust a Monday')
+    hear('Never trust a Monday')
+    await answered()
+    hear('No, I was joking')
+    await answered()
+    expect(notes.rules()).toEqual(['Never trust a Monday'])
+  })
+
+  it('speaks Vietnamese for a question about a rule and the answer that settles it', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear('Đừng deploy đến thứ sáu')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đến đầu thứ sáu hay hết thứ sáu?')
+    hear('Hết thứ sáu')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã rõ. Không deploy đến hết thứ sáu.')
+    expect(notes.rules()).toEqual(['Đừng deploy đến thứ sáu'])
+  })
+
+  it('says the end of a rule in Vietnamese only when asked', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear('Hôm nay đừng deploy')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã rõ. Không deploy đến nửa đêm.')
+    vi.setSystemTime(new Date(2026, 11, 31))
+    hear('Quy tắc nào đã hết hạn?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toContain('31 tháng 12')
+    expect(devices.clips.at(-1)?.text).toContain('Hôm nay đừng deploy')
+  })
+  it.each([
     ['From now on, check the build', 'check the build'],
     ['Always ask before deploying', 'Always ask before deploying'],
     ['Never deploy on a Friday', 'Never deploy on a Friday'],
-    ['Remember to check the build', 'check the build'],
+    ['Remember to check every build', 'check every build'],
+    ['Remember to always check the build', 'always check the build'],
     ['Từ nay luôn kiểm tra bản build', 'luôn kiểm tra bản build'],
     ['Đừng bao giờ deploy vào thứ sáu', 'Đừng bao giờ deploy vào thứ sáu'],
-    ['Nhớ kiểm tra bản build', 'kiểm tra bản build'],
+    ['Nhớ kiểm tra bản build mỗi ngày', 'kiểm tra bản build mỗi ngày'],
   ])('keeps and says back %s without asking a model', async (heard, rule) => {
     hear(heard)
     await answered()
     expect(notes.rules()).toEqual([rule])
-    expect(devices.clips.at(-1)?.text).toBe(`Got it. From now on, ${rule}.`)
+    const prefix = /[ừớĐ]/u.test(heard) ? 'Đã rõ. Từ nay, ' : 'Got it. From now on, '
+    expect(devices.clips.at(-1)?.text).toBe(`${prefix}${rule}.`)
     expect(asked).toEqual([])
   })
 
@@ -119,7 +189,7 @@ describe('a rule of their own', () => {
     vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
     hear(heard)
     await answered()
-    expect(devices.clips.at(-1)?.text).toBe('Got it. No deploys until midnight.')
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Hôm') ? 'Đã rõ. Không deploy đến nửa đêm.' : 'Got it. No deploys until midnight.')
     expect(notes.rules()).toEqual([heard])
     vi.setSystemTime(new Date(2026, 11, 31))
     expect(notes.rules()).toEqual([])
@@ -137,11 +207,11 @@ describe('a rule of their own', () => {
     hear(heard)
     await answered()
     expect(notes.rules()).toEqual([])
-    expect(devices.clips.at(-1)?.text).toBe('Until Friday starts or until Friday ends?')
+    expect(devices.clips.at(-1)?.text).toBe(day === 1 ? 'Until Friday starts or until Friday ends?' : 'Đến đầu thứ sáu hay hết thứ sáu?')
     hear(answer)
     await answered()
     expect(notes.rules()).toEqual([heard])
-    expect(devices.clips.at(-1)?.text).toContain('Friday')
+    expect(devices.clips.at(-1)?.text).toContain(day === 1 ? 'Friday' : 'thứ sáu')
     vi.setSystemTime(new Date(2027, 0, day, 0, 0, 0, -1))
     expect(notes.rules()).toEqual([heard])
     vi.setSystemTime(new Date(2027, 0, day))
@@ -157,7 +227,7 @@ describe('a rule of their own', () => {
     hear(heard)
     await answered()
     expect(notes.rules()).toEqual([heard])
-    expect(devices.clips.at(-1)?.text).toContain('Friday')
+    expect(devices.clips.at(-1)?.text).toContain(heard.startsWith('Đừng') ? 'thứ sáu' : 'Friday')
     vi.setSystemTime(new Date(2027, 0, day))
     expect(notes.rules()).toEqual([])
   })
@@ -183,11 +253,11 @@ describe('a rule of their own', () => {
     hear(heard)
     await answered()
     expect(notes.rules()).toEqual([])
-    expect(devices.clips.at(-1)?.text).toBe('How long should I keep that rule?')
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Tạm') ? 'Giữ quy tắc này đến khi nào?' : 'How long should I keep that rule?')
     hear(answer)
     await answered()
     expect(notes.rules()).toEqual([heard])
-    expect(devices.clips.at(-1)?.text).toBe('Got it. No deploys until midnight.')
+    expect(devices.clips.at(-1)?.text).toBe(heard.startsWith('Tạm') ? 'Đã rõ. Không deploy đến nửa đêm.' : 'Got it. No deploys until midnight.')
     vi.setSystemTime(new Date(2026, 11, 31))
     expect(notes.rules()).toEqual([])
   })

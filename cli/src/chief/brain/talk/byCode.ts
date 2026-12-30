@@ -96,7 +96,7 @@ const SAYS_YES = /^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u
 const BEGINS_ANEW = /^(?:(?:and|so|oh|also|well|hey|wait|but|listen|look|okay|ok|rồi|à|mà) ?)*(?:(?:you know what|guess what|one more thing|another thing|by the way|còn nữa|à mà)?)$/u
 
 export function openByCode(talk: Talking): ByCode {
-  let pending: Clarification | undefined
+  let pending: Clarification | { said: string; words: string } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string): string => {
     const last = talk.past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && talk.now() - Date.parse(one.t) < LATELY_MS)
@@ -287,7 +287,7 @@ export function openByCode(talk: Talking): ByCode {
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     const { asked, heard } = turn
-    const clarification = pending
+    const previous = pending
     pending = undefined
     const did = async (line: string, doing: () => Promise<unknown>): Promise<true> => {
       turn.early?.drop()
@@ -306,22 +306,36 @@ export function openByCode(talk: Talking): ByCode {
     // A reply belongs only to the question just asked. Nothing is left to answer later.
     if (!turn.isGuess && !turn.isWhose && (!turn.forRoom || turn.isDoubt) && !turn.spoken && !turn.signal.aborted) {
       const words = turn.whole ?? heard
-      if (/^(?:(?:what|which) rules (?:have )?expired|(?:những )?quy tắc nào (?:đã )?hết hạn)$/u.test(plain(words))) {
-        const expired = talk.notes.expired().map(({ rule, until }) => rule + ' — ' + stamp(until).slice(0, -6))
-        return did('they ask about rules that ended', () => talk.finish(turn, expired.join('. ') || 'No rules have expired.'))
+      const { tongue } = talk
+      if (previous && 'said' in previous && previous.said === turn.before && !isShaky(words, turn.unsure) &&
+          /^(?:(?:no|không) )?(?:i was (?:just )?(?:joking|kidding)|just kidding|that was a joke|(?:anh |em |tôi |mình )?(?:chỉ )?(?:đùa|nói đùa|nói chơi)(?: thôi)?)$/u.test(plain(words))) {
+        const number = talk.notes.rules().indexOf(previous.words) + 1
+        if (number && talk.notes.dropRule(number)) {
+          turn.did = true
+          return did('they take back the rule just said to them', () => talk.finish(turn, SAID.ruleDropped[tongue]))
+        }
       }
+      if (/^(?:(?:what|which) rules (?:have )?expired|(?:những )?quy tắc nào (?:đã )?hết hạn)$/u.test(plain(words))) {
+        const expired = talk.notes.expired().map(({ rule, until }) => {
+          const day = tongue === 'vi' ? new Date(until).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' }) : stamp(until).slice(0, -6)
+          return rule + ' — ' + day
+        })
+        return did('they ask about rules that ended', () => talk.finish(turn, expired.join('. ') || SAID.ruleNoExpiry[tongue]))
+      }
+      const clarification = previous && 'question' in previous ? previous : undefined
       const reply = clarification && turn.before === clarification.question
       if (reply || (!turn.forRoom && !asked && (turn.isOurs || turn.isMine || !talk.past.length))) {
         const rule = reply && clarification
           ? !isShaky(words, turn.unsure) && !words.includes('?') ? clarification.answer(words) : undefined
-          : readRule(words, talk.now(), turn.unsure)
-        if (!rule && reply) return did('no clear answer to the question about the rule', () => talk.finish(turn, 'Nothing kept.'))
+          : readRule(words, turn.since, talk.reader.agents(), turn.unsure)
+        if (!rule && reply) return did('no clear answer to the question about the rule', () => talk.finish(turn, SAID.ruleNone[tongue]))
         if (rule && 'question' in rule) {
           pending = rule
           return did('they have not said how long it holds', () => talk.finish(turn, rule.question))
         }
         if (rule) {
-          if (!talk.notes.addRule(rule.words, rule.until)) return did('no new rule', () => talk.finish(turn, 'Nothing changed.'))
+          if (!talk.notes.addRule(rule.words, rule.until)) return did('no new rule', () => talk.finish(turn, SAID.ruleSame[tongue]))
+          pending = rule
           turn.did = true
           return did('they give a rule in their own words', () => talk.finish(turn, rule.said))
         }

@@ -759,6 +759,10 @@ export function ruleWords(heard: string, unsure?: string[]): string | undefined 
   const rule = words.slice(lead?.[0].length ?? 0).trim()
   const body = plain(rule)
   if (!body || /^(?:when|where|why|how|if|whether|lúc|khi|nếu|không biết|never mind|never heard|never seen|never on|always been|always a|always the|always wanted|always thought)(?: |$)/u.test(body)) return undefined
+  // A thing already in the conversation belongs to that turn. "Remember to" can be a single job.
+  if (has('it|that|this|them|nó|cái đó|cái này|cái đấy').test(body)) return undefined
+  if (lead && /^(?:remember to|(?:ghi )?nhớ)$/u.test(plain(lead[0])) &&
+      !has('always|never|every|each time|daily|weekly|monthly|on (?:mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|luôn|bao giờ|mỗi|hàng ngày|hằng ngày|hàng tuần|hằng tuần|ngày nào cũng|lần nào cũng').test(body)) return undefined
   if (lead || /^(?:always|never|luôn(?: luôn)?|(?:đừng|không) bao giờ) \S/u.test(body)) return rule
   // A timed instruction can stand on its own. A bare "not today" is also an answer to a question.
   const directive = /^(?:(?:today|hôm nay|for now|tạm thời) )?(?:no|do not|don t|đừng|không|cấm|chớ) \S/u
