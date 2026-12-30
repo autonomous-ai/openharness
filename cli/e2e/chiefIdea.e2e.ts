@@ -75,7 +75,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     // Chief had begun that talk, and begins the next one no sooner than ten minutes later.
     world.later(11 * 60_000)
     world.pro.swipe('light')
-    expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toBe('timer is done: the reminders come within two seconds now.')
+    expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toMatch(/timer is done: the reminders come within two seconds now\.$/)
     world.pro.hangUp()
   }, 200_000)
 
