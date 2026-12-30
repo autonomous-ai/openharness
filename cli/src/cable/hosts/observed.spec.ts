@@ -39,6 +39,7 @@ import type { OpenTarget } from './open.js'
 import { createOrcaAdapter, MAX_TEXT, type OrcaDeps } from './orca.js'
 import { createOrcaChatAdapter } from './orcaChat.js'
 import { type Fresh, FRESH_WITHIN_MS, type Nested, type NestedPlace, type OuterLookup } from './outer.js'
+import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import { appRoots, learnApps, type ProcessName, scannedApps } from './scannedApp.js'
 import { pagesOf } from './select.js'
 import { createTabsAdapter, type TabApp, type TabTty } from './tabs.js'
@@ -1444,6 +1445,59 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.list()[0].app).toBe('ghostty')
     expect(src.otherApp(id)).toBeUndefined()
     expect(src.otherApp('observed:unknown')).toBeUndefined()
+  })
+
+  // A Claude Code tab in Windsurf: its bundle id is dropped as no editor's of ours (ownHints), and the walk reads it (#6463).
+  it("otherApp from the caller's parents when its hints name nothing, for that caller alone", async () => {
+    const apps = vi.fn(async (pids: readonly number[], _rows?: readonly ProcessName[], others?: Map<number, DialOtherApp>) => {
+      if (pids[0] === 100) others?.set(100, 'windsurf')
+      return new Map<number, string>()
+    })
+    const { src, ev } = setup({ apps })
+    const tab = { hostHints: { __CFBundleIdentifier: 'com.exafunction.windsurf', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }
+    src.ingest(ev('session-start', tab))
+    const id = src.list()[0].id
+    await src.placing(id)
+    expect(src.list()[0].app).toBe('terminal')
+    expect(src.otherApp(id)).toBe('windsurf')
+    src.ingest(ev('turn-start', { ...tab, callerPid: 200 }))
+    expect(src.otherApp(id)).toBe('unknown')
+    await src.placing(id)
+    expect(src.otherApp(id)).toBe('unknown')
+    // A hint that names one wins.
+    src.ingest(ev('turn-start', { hostHints: { TERM_PROGRAM: 'zed' } }))
+    expect(src.otherApp(id)).toBe('zed')
+  })
+
+  it('placing waits for the lookups of its place, one after another, and is none when none runs', async () => {
+    const steps: Array<() => void> = []
+    const step = (): Promise<void> => new Promise((resolve) => { steps.push(resolve) })
+    const { src, ev } = setup({
+      served: async () => { await step(); return [undefined] },
+      apps: async (pids) => { await step(); return new Map([[pids[0], 'codex']]) },
+    })
+    expect(src.placing('observed:unknown')).toBeUndefined()
+    src.ingest(ev('turn-start', { engine: 'codex' }))
+    const id = src.list()[0].id
+    let placed = false
+    const placing = src.placing(id)!.then(() => { placed = true })
+    await flushed()
+    steps[0]()
+    await flushed()
+    // No daemon: its hints name no app, so its parents are walked.
+    expect([steps.length, placed]).toEqual([2, false])
+    steps[1]()
+    await placing
+    expect(src.list()[0].app).toBe('codex')
+    expect(src.placing(id)).toBeUndefined()
+  })
+
+  it('placing ends when a lookup fails', async () => {
+    const { src, ev } = setup({ served: async () => { throw new Error('no') } })
+    src.ingest(ev('turn-start', { engine: 'codex' }))
+    const id = src.list()[0].id
+    await src.placing(id)
+    expect(src.placing(id)).toBeUndefined()
   })
 
   it('scanOpen hands every owner it read to scanned, once a scan', async () => {

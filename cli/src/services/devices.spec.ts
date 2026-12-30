@@ -27646,6 +27646,38 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  // Its hints name no app, so its parents are walked: counted at the prompt, it was `unknown` a moment before its page (#6463).
+  it('a hooked agent whose place is still looked up counts once it is known, once', async () => {
+    let land!: (apps: Map<number, string>) => void
+    readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    const add = vi.spyOn(DialUsageFile.prototype, 'add')
+    onTestFinished(() => { add.mockRestore() })
+    const hooked = () => add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app)_/.test(name))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    readers.apps.mockClear()
+    port.observed(hook('session-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { hostHints: {} }))
+    expect(hooked()).toEqual([])
+    land(new Map([[readers.apps.mock.calls[0][0][0], 'vscode']]))
+    await eventually(() => expect(hooked()).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_placed']))
+    await port.stop()
+    expect(hooked()).toHaveLength(2)
+  })
+
+  it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {
+    readers.apps.mockImplementationOnce(() => new Promise(() => {}))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.observed(hook('turn-start', { hostHints: {} }))
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    expect(await counted(port)).toMatchObject({ dial_hooked_claude_other: 1, dial_other_app_unknown_agents: 1 })
+  })
+
   // herdr strips the outer terminal's variables but its bundle id from its panes: Alacritty's names no page of its own,
   // and the agent is on herdr's page.
   it('a hooked agent in herdr in Alacritty counts as placed on herdr\'s page, not on the Other page', async () => {

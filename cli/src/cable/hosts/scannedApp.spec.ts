@@ -155,6 +155,23 @@ describe('scannedApps on macOS', () => {
     expect(await scannedApps([1000, 1100], d)).toEqual(new Map())
   })
 
+  // The counts of the Other page (#6463): the raw id stops at the fixed list, as a hint's does.
+  it('hands back the product of the fixed list nearest above a session in no listed app, and none beside a listed one', async () => {
+    const d = deps([
+      [100, 90, 'claude'], [90, 1, '/Applications/Windsurf.app/Contents/MacOS/Electron'],
+      [200, 190, 'claude'], [190, 1, '/Applications/Made Up.app/Contents/MacOS/made-up'],
+      [300, 290, 'claude'], [290, 280, '/Applications/Windsurf.app/Contents/MacOS/Electron'], [280, 1, GHOSTTY],
+      [400, 390, 'claude'], [390, 380, '/Applications/Unread.app/Contents/MacOS/unread'],
+      [380, 1, '/Applications/Windsurf.app/Contents/MacOS/Electron'],
+    ], {
+      '/Applications/Windsurf.app': 'com.exafunction.windsurf', '/Applications/Made Up.app': 'com.example.made-up',
+      '/Applications/Ghostty.app': 'com.mitchellh.ghostty',
+    })
+    const others = new Map<number, string>()
+    expect(await scannedApps([100, 200, 300, 400], { ...d, others })).toEqual(new Map([[300, 'ghostty']]))
+    expect(others).toEqual(new Map([[100, 'windsurf']]))
+  })
+
   it('a session under Warp Preview is in Warp', async () => {
     const d = deps([[1000, 990, 'claude'], [990, 980, '/bin/zsh'], [980, 1, '/Applications/WarpPreview.app/Contents/MacOS/preview']],
       { '/Applications/WarpPreview.app': 'dev.warp.Warp-Preview' })
