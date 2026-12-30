@@ -24,8 +24,9 @@ const DAY_MS = 86_400_000
 /** How many agents that nobody saw go have their words taken after one list: each is written down, and told of to the other
  *  computers, of the last 200 alone (shared/statesFile.ts). */
 const LOST_MOST = 50
-/** A cloud agent's id (lib/cloudAgents.ts `cloudHarnessIn`). */
-const CLOUD_ID = /^cloud_/
+/** An agent that the daemon's files never have: a cloud one (lib/cloudAgents.ts `cloudHarnessIn`), or one outside Harness, whose id is
+ *  made of its conversation (cable/hosts/observed.ts `observedAgentId`, a UUID of version 5; Harness's own are of version 4). */
+const UNFILED_ID = /^cloud_|^[0-9a-f]{8}-[0-9a-f]{4}-5/
 /** What an agent's row in a list weighs, and how much of lists the daemon is asked for a second. */
 const ROW_BYTES = 2_000
 const LIST_BYTES_A_SECOND = 20_000
@@ -605,7 +606,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     try {
       // A list with none of the daemon's own may come from one that has not read its registry.
       const listed = new Set(frames.map(({ id }) => id)), isRead = frames.some((frame) => !isCloud(frame)), left = isRead ? remains() : null
-      if (isRead) gone = own.kept().filter((id) => !(listed.has(id) || followed.has(id) || CLOUD_ID.test(id)) && (unrecorded.has(id) ? isUnheard(id) : left && !left.has(id)))
+      if (isRead) gone = own.kept().filter((id) => !(listed.has(id) || followed.has(id) || UNFILED_ID.test(id)) && (unrecorded.has(id) ? isUnheard(id) : left && !left.has(id)))
     } catch (error) { sayOnce(`[chief] listen: the words of agents that nobody saw go were not looked for · ${errorKind(error)}`) }
     lost = new Map(gone.map((id) => [id, lost.get(id) ?? tick()]))
     for (const [id] of [...lost].filter(([id, since]) => isLong(id, since)).slice(0, LOST_MOST)) if (forget(id)) lost.delete(id)
