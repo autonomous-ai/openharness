@@ -23,6 +23,8 @@ export interface ChiefMessage {
   cut?: true
   /** Of `agent`: told in passing, between two calls of its turn (listen/history.ts). What a turn ends with is its answer. */
   update?: true
+  /** Of `agent`: read off its screen, before its history had it or because that never does. The same question may follow from there. */
+  onScreen?: true
   /** Of `other`: words that answer nothing and are learnt from by nobody, as the agent still waits: a program's, a hook's or a
    *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/computer.ts
    *  `settleGuests`). */
@@ -134,6 +136,8 @@ export interface PastAnswer {
 
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
 export interface Reader {
+  /** Listen also reads conversations in other apps. Only then can Chief say so. */
+  readonly readsOutside?: boolean
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
   /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */
@@ -245,6 +249,8 @@ export interface ChiefClip {
   /** The clip goes on: the next one under the same [id] adds to it, and each is spoken as it comes. The last has none, and
    *  may have no text. One `said` tells the end of them all. */
   more?: true
+  /** They told Chief to be quiet, and so it is until then at every computer of theirs, once this is said. */
+  quiet?: string
 }
 
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
@@ -270,8 +276,9 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
+   *  tells their end. [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs.
+   *  [question]: the one on its screen that they answer. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; rests?: true; question?: OnScreen }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
   /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. [forThem]: they are Chief's own, in the mode
    *  Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
   take(id: string, forThem?: true): Promise<boolean>
@@ -296,6 +303,10 @@ export type Tone = (typeof TONES)[number]
 
 /** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
 export interface Saw { at: string; text: string }
+
+/** The question open on an agent's screen that the person answers, as Chief read it. [option]: the choice, where they said no more than that. It is picked
+ *  in that very question alone. */
+export interface OnScreen { id: string; text: string; option?: string }
 
 /**
  * A line of `decisions.jsonl`. Of the lines with an id, from every computer of the person's, the one that says what they
@@ -370,6 +381,8 @@ export interface Decision {
   beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */
   call?: number | null
+  /** They heard Chief's pick on this decision before making their call. */
+  afterView?: true
   words?: string
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, the agent `moved_on` without it, or Chief took it itself, in their name (`auto`, decide/auto.ts): that is no
@@ -412,8 +425,9 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
-   *  leaves for its maker. A mind that is left out runs on this one. */
-  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'>>>
+   *  leaves for its maker. A mind that is left out runs on this one. [isOurs]: one Harness chose, through its own relay: only such a one
+   *  falls back to this one where it fails. One the person chose stops there instead, and nothing goes where they did not choose. */
+  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'> & { isOurs?: true }>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnPlace | undefined
 }
@@ -464,7 +478,7 @@ export interface Step {
   prompt?: string
   /** What the model made of it, whole, each time it was asked: three for a look. [waited]: before the model was given it,
    *  apart from [ms]; [first]: from then to its first word. */
-  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; failed?: string; strayed?: boolean }>
+  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; usage?: { hit?: number; missed?: number; written?: number }; failed?: string; strayed?: boolean }>
   /** What code did with that, a line each: the rule that held, what it changed, held back or refused. */
   code?: string[]
 }

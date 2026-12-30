@@ -17,7 +17,17 @@ describe('a time in their words', () => {
     ['at half past five', day(0, 17, 30)], ['at quarter to six', day(0, 17, 45)], ['tomorrow at half past nine', day(1, 9, 30)], ['tomorrow at nine thirty', day(1, 9, 30)], ['in half a minute', NOW + 30_000], ['in 30 seconds', NOW + 30_000], ['in one minute', NOW + 60_000],
     ['mười lăm phút nữa', hours(0.25)], ['hai mươi phút nữa', hours(1 / 3)], ['hai mươi lăm phút nữa', hours(25 / 60)], ['một tiếng rưỡi nữa', hours(1.5)], ['mai 9 giờ rưỡi', day(1, 9, 30)], ['mai mười giờ', day(1, 10)],
   ])('"%s"', (words, time) => { expect(new Date(timeIn(words, NOW)!).toString()).toBe(new Date(time).toString()) })
-  it.each(['yes', 'open it', 'how is Site', 'the first one', 'at Site', 'one more', 'mở đi', 'bản hai'])('"%s" is none', (words) => { expect(timeIn(words, NOW)).toBeUndefined() })
+  // Weeks and months away, which had been "in an hour".
+  it.each([
+    ['next month', [2027, 0, 1]], ['next year', [2027, 0, 1]], ['not this month', [2027, 0, 1]], ['in the new year', [2027, 0, 2]], ['next quarter', [2027, 0, 1]], ['in March', [2027, 2, 1]], ['not before May', [2027, 4, 1]], ['in December', [2026, 11, 31]],
+    ['on the 5th', [2027, 0, 5]], ['on the fifteenth', [2027, 0, 15]], ['January 5th', [2027, 0, 5]], ['the 3rd of February', [2027, 1, 3]], ['at the end of the month', [2026, 11, 31]], ['next weekend', [2027, 0, 9]], ['at the weekend', [2027, 0, 2]],
+    ['in a month', [2027, 0, 29]], ['in two months', [2027, 1, 28]], ['in a few weeks', [2027, 0, 19]], ['in a couple of weeks', [2027, 0, 12]], ['in half a year', [2027, 5, 29]], ['in a year', [2027, 11, 29]],
+    ['tháng sau', [2027, 0, 1]], ['sang năm', [2027, 0, 1]], ['hai tháng nữa', [2027, 1, 28]], ['ngày 5', [2027, 0, 5]], ['cuối tháng', [2026, 11, 31]],
+  ] as Array<[string, [number, number, number]]>)('"%s" is that day', (words, [year, month, date]) => { expect(new Date(timeIn(words, NOW)!).toString()).toBe(new Date(year, month, date, 9).toString()) })
+  it('a day in another year is said with it, where it is far off', () => {
+    expect([timeIn('in a year', NOW)!, timeIn('next month', NOW)!, timeIn('in March', NOW)!].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['on December 29, 2027', 'on Friday at 9', 'on March 1'])
+  })
+  it.each(['on the first page', 'the March prices', 'put the Christmas page first', 'the weekend page', 'at the second try', 'the next month view', 'the new year page', 'the end of the month report', 'I march on', 'yes', 'it may be late', 'open it', 'how is Site', 'the first one', 'at Site', 'one more', 'mở đi', 'bản hai'])('"%s" is none', (words) => { expect(timeIn(words, NOW)).toBeUndefined() })
   it('that is over already is the next one like it', () => {
     const night = new Date(2026, 11, 29, 22, 0).getTime()
     expect(timeIn('tonight', night)).toBe(night + 3_600_000)

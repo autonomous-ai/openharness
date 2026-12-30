@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
-import { around, beside } from './beside.js'
+import { beside } from './beside.js'
+import { around } from './outward.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -31,6 +32,13 @@ describe('beside a question', () => {
     ago(3, site, 'agent', 'The export is ready: 940 of the 975 rows came over.')
     ago(1, docs, 'agent', 'The guide is half written.')
     expect(await lines('is my export ready?')).toEqual(['they wrote to Site: "Get the export ready, please."', 'Site wrote to them: "The export is ready: 940 of the 975 rows came over."'])
+  })
+
+  it('has no code of what was written, beside the words or around them', async () => {
+    ago(2, site, 'agent', `The export needs this:\n\`\`\`sh\nexport ROWS=975\n\`\`\`\n${Array.from({ length: 80 }, (_, i) => `    echo "export row ${i}";`).join('\n')}\nThe export is ready.`)
+    const found = (await lines('is my export ready?')).join('\n')
+    expect(found).toContain('The export needs this: [code left out]')
+    expect(found).not.toMatch(/ROWS|echo/)
   })
 
   it('is no more than six, the closest: not what has one common word of it', async () => {
@@ -132,10 +140,10 @@ describe('in a talk', () => {
 
   it('stands right before what they said', async () => {
     ago(3, site, 'agent', 'The export is ready: 940 of the 975 rows came over.')
-    const given = await says('is my export ready?')
+    const given = await says('how did my export go?')
     expect(given).toContain(FOUND)
     expect(given.lastIndexOf('940 of the 975')).toBeGreaterThan(given.indexOf(FOUND))
-    expect(given.lastIndexOf('They said: "is my export ready?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
+    expect(given.lastIndexOf('They said: "how did my export go?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
   })
 
   it('also where they ask Chief whether it did it', async () => {

@@ -13,6 +13,7 @@ import 'package:harness/accounts/account_lines.dart'
         kRemove,
         kRemoving,
         kSwitch,
+        nowLine,
         removeError,
         removeLine,
         removeTitle,
@@ -2003,9 +2004,9 @@ const _leftInPrompt = (
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
-/// paused; a switch that waits, for the turn or for an open question ([_waitsAtMenu]), with commands its Now stops or
-/// can't count, goes on, may not have gone on (one that went through says nothing, #5852), or left a command running that
-/// its Now didn't stop; and each reason for none.
+/// paused; a switch that waits, for the turn or for an open question ([_waitsAtMenu]), goes on, may not have gone on (one
+/// that went through says nothing, #5852), or was made by a Now that left a command running or lost what waited; and each
+/// reason for none.
 const _atMenu = 'at-menu';
 const _waitsAtMenu = 'waiting-at-menu';
 final _accountStates = () {
@@ -2042,13 +2043,16 @@ final _accountStates = () {
     'none-paused': {...state('none', to: null), 'paused': true},
     'waiting': state('waiting', stop: null),
     _waitsAtMenu: state('waiting', stop: null),
-    'waiting-commands': state('waiting', stop: null, commands: 2),
-    'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
     'moved-command-left': {
       ...state('moved', commands: 2),
       'stoppedTurn': true,
       'survivors': 1,
+    },
+    'moved-now-lost': {
+      ...state('moved'),
+      'messageLost': true,
+      'commandNotRun': true,
     },
     'moved-in-doubt': state('moved', why: 'unsure'),
     for (final why in const [
@@ -2197,27 +2201,30 @@ class _AccountsElements extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final (title, lines, line, choices) in [
+            for (final (title, lines, line, costs, choices) in [
               (
                 'Use Work on Mac Studio',
                 ['61% used · resets in 3h 11m'],
                 "11 agents are running on other accounts. Moving them keeps their conversations, but uses some of Work's quota.",
+                null,
                 [('New only', MoveWay.newOnly), ('Move all', MoveWay.whenIdle)],
               ),
               (
                 'Move 6 agents to Work?',
                 ['Mac Studio'],
                 '2 are working. Background commands stop; each agent is told to start them again.',
+                nowLine(6),
                 [('When idle', MoveWay.whenIdle), ('Now', MoveWay.now)],
               ),
             ])
               SizedBox(
                 width: 420,
-                height: 270,
+                height: 310,
                 child: MoveAllPrompt(
                   title: title,
                   lines: lines,
                   line: line,
+                  nowLine: costs,
                   choices: choices,
                 ),
               ),

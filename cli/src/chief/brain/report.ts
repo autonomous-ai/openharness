@@ -50,7 +50,7 @@ export type Line = Pick<Exchange, 't' | 'heard' | 'sent' | 'landed'>
  *  is over, and has the agent's own sentence for it, `says`, which is true whatever stands there. It once said "is done" to "I did
  *  not touch the photo" (chief-review). */
 export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string }
-const HOW: Record<News['how'], Record<Tongue, string>> = {
+export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
   says: { en: 'says', vi: 'báo' },
 }
@@ -89,7 +89,7 @@ const COURTESY = /[^.!?\n]*\b(?:let me know if|happy to|feel free|if you(?:['’
 const FILE = /\b[\w-]+\.(?:jpe?g|png|webp|gif|svg|pdf|csv|xlsx?|docx?|pptx?|html?|css|mp[34]|mov|zip|txt|log|sql|xml|env)\b/i
 const unsaid = (text: string, order: string): string | undefined => unspeakable(`${text}?`) ?? (FILE.test(text) ? 'it holds the name of a file' : notPlain(text, order))
 /** All they wanted was that it stops or waits: "it has stopped" is no news. "Stop showing the old prices" is work. */
-const HALTS = /^(?:please )?(?:(?:stop|wait|pause|hold(?: on| off)?)(?: (?:it|everything|that|this|there|working|now|please|for (?:now|today|me|a (?:bit|while|moment|minute))|the \p{L}+|(?:until|till) .+))*|(?:tạm )?(?:dừng|ngưng|chờ|đợi|nghỉ)(?: (?:lại|đi|hết|làm|nhé|(?:cho )?(?:tới|đến) .+))*)$/u
+export const HALTS = /^(?:please )?(?:(?:stop|wait|pause|hold(?: on| off)?)(?: (?:it|everything|that|this|there|working|now|please|for (?:now|today|me|a (?:bit|while|moment|minute))|the \p{L}+|(?:until|till) .+))*|(?:tạm )?(?:dừng|ngưng|chờ|đợi|nghỉ)(?: (?:lại|đi|hết|làm|nhé|(?:cho )?(?:tới|đến) .+))*)$/u
 /** It has only understood, and done nothing yet. */
 const HEARD = /^(?:got it|understood|noted|ok(?:ay)?|sure|will do|on it|right|đã hiểu|rõ rồi|vâng|dạ)\b/iu
 const HEARD_LETTERS = 160
@@ -101,15 +101,16 @@ const ENDED: Partial<Record<string, News['how']>> = { yes: 'done', part: 'part',
 const inside = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
 
 /** What the model wrote, or why that is not said. [words]: the agent's own since the order. */
-export function readReport(written: string, { order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | { not: 'not done' | 'unreadable' | 'unsayable'; why: string } {
+export function readReport(written: string, { order, words, all: every = words, tongue }: { order: string; words: string; /** With what it wrote before them. */ all?: string; tongue: Tongue }): News | { not: 'not done' | 'nothing' | 'unreadable'; why: string } | { not: 'unsayable'; why: string; is: News['how'] } {
   const found = jsonIn(written)
   if (!found) return { not: 'unreadable', why: 'what it wrote is not in the form it was asked for' }
   if (found.done === 'no') return { not: 'not done', why: 'by the agent\'s words it is not done' }
+  if (found.done === 'nothing') return { not: 'nothing', why: 'none of the agent\'s words are of that' }
   const how = ENDED[String(found.done)]
   if (!how) return { not: 'unreadable', why: 'it did not say whether it is done' }
-  const no = (why: string): { not: 'unsayable'; why: string } => ({ not: 'unsayable', why })
+  const no = (why: string): { not: 'unsayable'; why: string; is: News['how'] } => ({ not: 'unsayable', why, is: how })
   const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', own = all.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
-  const what = inside(sayable(own, SAID_LETTERS)).replace(/[.!\s]+$/, ''), source = `${words}\n${order}`
+  const what = inside(sayable(own, SAID_LETTERS)).replace(/[.!\s]+$/, ''), source = `${every}\n${order}`
   if (!what) return no('it gave no sentence')
   if (own.length > SAID_LETTERS || what.endsWith('…')) return no('too long to say in one breath')
   if (what.includes('?')) return no('it asks instead of telling')
@@ -141,11 +142,11 @@ const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"
 /** An order, and what its agent wrote since, the newest last. [given]: the order as the agent got it. */
 export interface Ended { who: string; heard: string; given: string; since: string[]; tongue: Tongue }
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
-export async function writeReport({ who, heard, given, since, tongue }: Ended, { reason, signal, log, agent, trace = untraced }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace }): Promise<{ news?: News; step?: string; isLater?: boolean }> {
-  const last = since.at(-1) ?? '', about = { order: given.split('\n')[0], words: last, tongue }
+export async function writeReport({ who, heard, given, since, tongue }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
+  const last = since.at(-1) ?? '', about = { order: given.split('\n')[0], words: last, ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
   const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
   if (!reason) return { news: ownReport(about) }
-  const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: 'report', in: text })
+  const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: name, in: text })
   /** Its end, for whoever watches. */
   const over = (news: News | undefined, code: string, run: { out: string; thought?: string; tokens?: number; failed?: string }): { news?: News; step?: string; isLater?: boolean } => {
     trace({ id: step, title: news ? `What came of it: ${reportSaid([{ agent: who, news }], new Map([[who, who]]), tongue)}` : `Nothing is told of it: ${heard}`, ms: Date.now() - from, code: [code], runs: [{ ms: Date.now() - from, ...run }] })
@@ -153,18 +154,19 @@ export async function writeReport({ who, heard, given, since, tongue }: Ended, {
   }
   const slow = new AbortController(), late = setTimeout(() => slow.abort(), SENTENCE_MS)
   try {
-    const written = await Promise.race([reason({ system: prompt('report'), text, signal: AbortSignal.any([signal, slow.signal]) }), new Promise<never>((_, no) => { slow.signal.addEventListener('abort', () => no(new LookFailed('timeout')), { once: true }) })])
+    const written = await Promise.race([reason({ system: prompt(name), text, signal: AbortSignal.any([signal, slow.signal]) }), new Promise<never>((_, no) => { slow.signal.addEventListener('abort', () => no(new LookFailed('timeout')), { once: true }) })])
     const read = readReport(written.text, about)
     const run = { out: written.text, ...(written.thought && { thought: written.thought }), ...(written.tokens && { tokens: written.tokens }) }
     if ('how' in read) return over(read, 'held to the agent\'s own words', run)
     log(`report: ${read.not}`)
-    if (read.not === 'not done') return over(undefined, read.why, run)
+    if (read.not === 'not done' || read.not === 'nothing') return { ...over(undefined, read.why, run), not: read.not }
+    if (isAsked) return { ...over(undefined, `${read.why}: its own words may be of something else, so none are said`, run), ...(read.not === 'unsayable' && { not: read.is }) }
     const own = ownReport(about)
     return { ...over(own, `${read.why}: ${own ? 'so the agent\'s own are said' : 'nor can the agent\'s own be said'}`, run), isLater: !own }
   } catch (error) {
     const failed = error instanceof LookFailed ? error.kind : errorKind(error)
     if (!signal.aborted) log(`report: no sentence of the model's: ${failed}`)
-    if (signal.aborted) return over(undefined, 'the agent went on, so this is not told', { out: '', failed })
+    if (signal.aborted || isAsked) return over(undefined, 'the agent went on, so this is not told', { out: '', failed })
     const own = ownReport(about)
     return { ...over(own, `the model gave none (${failed}): ${own ? 'so the agent\'s own words are said' : 'nor can the agent\'s own words be said'}`, { out: '', failed }), isLater: !own }
   } finally { clearTimeout(late) }

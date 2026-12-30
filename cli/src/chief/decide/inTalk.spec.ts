@@ -25,7 +25,7 @@ const session: Session = {
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
 const say = async (text: string): Promise<ChiefClip> => { talk.line({ heard: { id: `v${++voices}`, text } }); return devices.says() }
 const tap = async (d: Decision): Promise<ChiefClip> => { talk.line({ touch: 'next', decision: d.id }); return devices.says() }
-const BETA = { question: 'Open it to everyone tonight?', spoken: 'The beta is ready. Open it to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], yes: 0, no: 1 }
+const BETA = { question: 'Open it tonight?', spoken: 'The beta is ready. Open it tonight?', options: ['Yes, open it', 'No, keep it closed'], yes: 0, no: 1 }
 const DAYS = { question: 'Now, or on Monday?', spoken: 'Site is ready. Open it now, or on Monday?', options: ['Open it now', 'Open it on Monday'] }
 /** One that is open, and what its own model picked. */
 const open = (agent: ChiefAgent, d: Partial<Decision> & Pick<Decision, 'question' | 'spoken' | 'options'>, pick: number, more: Partial<Decision> = {}): Decision => {
@@ -60,7 +60,7 @@ const got = (at = -1): string => devices.sends.at(at)?.text ?? ''
 
 describe('what they hear', () => {
   it('is the question, and behind it what Chief would do; with the question alone nothing else', async () => {
-    expect((await tap(open(site, BETA, 1))).text).toBe("Open it to everyone tonight? I'd keep it closed.")
+    expect((await tap(open(site, BETA, 1))).text).toBe("Open it tonight? I'd keep it closed.")
     await talk.close()
     start('ask')
     expect((await tap(open(docs, DAYS, 1))).text).toBe('Open it now, or on Monday?')
@@ -81,7 +81,7 @@ describe('what they hear', () => {
   })
   it('is said again with the question, and when they could not hear it', async () => {
     await tap(open(site, BETA, 1))
-    expect((await say('Say that again?')).text).toBe("Open it to everyone tonight? I'd keep it closed.")
+    expect((await say('Say that again?')).text).toBe("Open it tonight? I'd keep it closed.")
     await say('Yes.')
     expect(got()).toMatch(/^No, keep it closed\n/)
   })
@@ -91,7 +91,7 @@ describe('a bare yes', () => {
   it('takes it, and they hear which went where the question would have had another for it', async () => {
     await tap(open(site, BETA, 1))
     expect((await say('Yes.')).text).toBe('Keeping it closed.')
-    expect(devices.sends).toEqual([{ agentId: site.id, text: 'No, keep it closed\n\nThat is my answer to "The beta is ready. Open it to everyone tonight?" Chief had added: "I\'d keep it closed." What I said aloud to Chief: "Yes."' }])
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'No, keep it closed\n\nThat is my answer to "The beta is ready. Open it tonight?" Chief had added: "I\'d keep it closed." What I said aloud to Chief: "Yes."' }])
     expect(decisions.all()[0]).toMatchObject({ call: 1, how: 'said', words: 'Yes.' })
     await tap(open(docs, DAYS, 1))
     expect((await say('Okay.')).text).toBe('Opening it on Monday.')
@@ -182,7 +182,7 @@ describe('their own words', () => {
   it('stand over it', async () => {
     await tap(open(site, BETA, 1))
     await say('Open it.')
-    expect(got()).toBe('Yes, open it\n\nThat is my answer to "The beta is ready. Open it to everyone tonight?" What I said aloud to Chief: "Open it."')
+    expect(got()).toBe('Yes, open it\n\nThat is my answer to "The beta is ready. Open it tonight?" What I said aloud to Chief: "Open it."')
   })
   it('"now" is the one of the two that says it', async () => {
     await tap(open(docs, DAYS, 1))
@@ -240,12 +240,12 @@ describe('they cut in', () => {
     try { Date.now = () => at + seconds * 1_000; talk.line({ said: { id: clip.id, ok: false } }) } finally { Date.now = now }
   }
   it('before it was said: a yes is to the question alone', async () => {
-    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with all the pages you asked for. Do you want to open it to everyone in the shop tonight?' }, 1), 2)
+    await cutsIn(open(site, { ...BETA, spoken: 'The beta is ready, with all the pages you asked for. Do you want to open it in the big shop window tonight?' }, 1), 2)
     await say('Yes.')
     expect(got()).toMatch(/^Yes, open it\n/)
   })
   it('while it was: a yes is said back, as they may not have heard it', async () => {
-    await cutsIn(open(site, BETA, 1), 2.4)
+    await cutsIn(open(site, BETA, 1), 1.8)
     expect((await say('Yes.')).text).toMatch(/keep it closed.*\?$/i)
     expect(devices.sends).toEqual([])
   })
@@ -266,7 +266,7 @@ describe('the mode, by voice', () => {
     expect((await say('Go to auto.')).text).toBe("Auto. I ask only where I'm not sure.")
     expect(modes.get()).toBe('auto')
     expect((await say('Which mode are you in?')).text).toBe("Auto. I ask only where I'm not sure.")
-    expect((await say('Just ask me.')).text).toBe('Just the question, then. Open it to everyone tonight?')
+    expect((await say('Just ask me.')).text).toBe('Just the question, then. Open it tonight?')
     expect(modes.get()).toBe('ask')
     await say('Yes.')
     expect(got()).toMatch(/^Yes, open it\n/)
@@ -307,7 +307,7 @@ describe('what Chief took for them by itself', () => {
   beforeEach(() => { shop = reader.add('Shop') })
   it('comes first in the next talk, in one breath, before what waits', async () => {
     took(docs, PAGE, 0); took(shop, LAMP, 1)
-    expect((await tap(open(site, BETA, 1))).text).toBe("I took two for you: Shop hangs it on Monday, and Docs goes with topics. Open it to everyone tonight? I'd keep it closed.")
+    expect((await tap(open(site, BETA, 1))).text).toBe("I took two for you: Shop hangs it on Monday, and Docs goes with topics. Open it tonight? I'd keep it closed.")
     // Their yes is to what was asked, and the news is told once.
     expect((await say('Yes.')).text).toBe('Keeping it closed.')
     expect(devices.sends.map((one) => one.agentId)).toEqual([site.id])

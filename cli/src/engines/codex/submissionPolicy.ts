@@ -16,6 +16,13 @@ export const policy: SubmissionPolicy = {
   // A No or an Esc to its approval ends the turn and puts a message typed into it back in the box, unsent: measured with
   // 0.180.0 through Harness (__fixtures__/aborted-message-back-*). Claude Code 2.1.358 sends such a message as its next turn.
   abortGivesBack: true,
+  // Any command but those it runs while a turn runs: the others it refuses there (`'/review' is disabled while a task is in
+  // progress`), putting it back in the box or dropping it, as it does custom prompts and words it has no command for.
+  // Measured with 0.180.0, typed into its pane at work (#6398).
+  refusedWhileBusy: new RegExp(`^/(?!(?:${['agents', 'approve', 'archive', 'config', 'copy', 'daemon', 'diff', 'exit', 'experimental',
+    'feedback', 'goal', 'hooks', 'ide', 'keymap', 'logout', 'mcp', 'memories', 'mention', 'model', 'new', 'permissions', 'persistent',
+    'pets', 'plugins', 'presets', 'ps', 'pwd', 'quit', 'raw', 'rc', 'rename', 'side', 'skills', 'status', 'statusline', 'stop',
+    'subagents', 'theme', 'title', 'tui', 'vim', 'voice', 'warnings'].join('|')})(?!\\S))[\\w:-]+(?!\\S)`),
 }
 
 /**

@@ -4,6 +4,9 @@
  * does it (services/devicesChief.ts), as it runs Chief and reaches the other computers. With none there is no Chief here:
  * one is started for the other computers' sake, and where that cannot be, the folder is deleted from here.
  */
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { CHIEF_HELD_FILE } from '../cable/chiefHeld.js'
 import { env } from '../config/env.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { wakeDevices } from '../devices/notice.js'
@@ -71,7 +74,11 @@ async function forget({ folder, out, ask, wake, hasOthers }: ChiefCommandDeps): 
     while ((answer = await ask()) === 'none' && Date.now() < until) await new Promise((done) => setTimeout(done, 100))
   }
   if (answer === 'none') {
-    await holding(at, () => { new Book(at).forget() }, HOLD_MS)
+    await holding(at, () => {
+      new Book(at).forget()
+      // Beside the accounts' folders, as the devices keep it (services/devices.ts).
+      rmSync(join(at, '..', '..', CHIEF_HELD_FILE), { force: true })
+    }, HOLD_MS)
     if (!hasOthers()) { out('Chief has forgotten everything.'); return 0 }
     out('Chief has forgotten everything on this computer. Harness is not running here, so your other computers were not told: start it with `harness start`, then run this again.')
     return 1

@@ -699,11 +699,13 @@ describe('PaneDelivery into the core\'s session input, with a working agent', ()
       }
       now = at
     }
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller: SessionInputController = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: () => agentRow(engine), validateRuntime: async () => true,
       inject: async (_target, text, delivery) => {
         if (delivery && now < draftFor) return DRAFT
         typed.push(text)
+        // Claude Code's prompt hook says it took them a moment after (core/main.ts `onPromptHook`).
+        if (engine === 'claude') setTimeout(() => controller.promptTaken('h1'))
         return true
       },
       sendKey: async () => true,

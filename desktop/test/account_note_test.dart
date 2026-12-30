@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_lines.dart' show nowLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -665,7 +666,7 @@ void main() {
       await pane.tap('Now');
       expect(find.byType(Dialog), findsNothing);
       expect(pane.computer.switches, [
-        {'agentId': 'a1', 'action': 'now', 'mayEnd': 0},
+        {'agentId': 'a1', 'action': 'now', 'mayEnd': 0, 'stopsWork': true},
       ]);
       await pane.frame({'show': 'moving', 'from': 'default', 'to': 'work'});
       expect(pane.shown, 'Switching to Work…');
@@ -686,7 +687,7 @@ void main() {
   );
 
   testWidgets(
-    'Now names the background commands it stops, sends that many, and says what outlived it',
+    'Now says what it costs, whatever the agent runs, sends how many commands that is, and says what outlived it',
     (tester) async {
       final pane = _Pane(tester);
       await pane.open({
@@ -695,19 +696,22 @@ void main() {
         'to': 'work',
         'commands': 1,
       });
-      expect(pane.buttons, ['Now · stops 1 command', 'Cancel']);
+      expect(pane.buttons, ['Now', 'Cancel']);
+      expect(find.text(nowLine()), findsOneWidget);
       await pane.frame({
         'show': 'waiting',
         'from': 'default',
         'to': 'work',
         'commands': 2,
       });
-      expect(pane.buttons, ['Now · stops 2 commands', 'Cancel']);
-      await pane.tap('Now · stops 2 commands');
+      expect(pane.buttons, ['Now', 'Cancel']);
+      expect(find.text(nowLine()), findsOneWidget);
+      await pane.tap('Now');
       expect(pane.computer.switches.single, {
         'agentId': 'a1',
         'action': 'now',
         'mayEnd': 2,
+        'stopsWork': true,
       });
       await pane.frame({
         'show': 'moved',
@@ -767,22 +771,30 @@ void main() {
   );
 
   testWidgets(
-    "Now where its commands can't be counted says it stops them, and sends none",
+    'after a Now its line says the waiting message that was lost, also back on the old account; a smooth one says nothing (#6398)',
     (tester) async {
       final pane = _Pane(tester);
-      await pane.open({
-        'show': 'waiting',
-        'from': 'default',
-        'to': 'work',
-        'uncounted': true,
-      });
-      expect(pane.buttons, ['Now · stops its commands', 'Cancel']);
-      await pane.tap('Now · stops its commands');
-      expect(pane.computer.switches.single, {
+      const way = {'from': 'default', 'to': 'work'};
+      await pane.open({...way, 'show': 'waiting'});
+      await pane.tap('Now');
+      await pane.frame({...way, 'show': 'moving'});
+      await pane.frame({...way, 'show': 'moved', 'messageLost': true});
+      expect(pane.shown, 'On Work · A waiting message was lost. | Dismiss');
+      await pane.tap('Dismiss');
+      expect(pane.computer.switches.last, {
         'agentId': 'a1',
-        'action': 'now',
-        'mayEnd': 0,
+        'action': 'dismissLeft',
       });
+      // The next one goes through whole.
+      await pane.frame({...way, 'show': 'moved'});
+      expect(pane.line, isNull);
+      await pane.frame({..._refused('went_back'), 'messageLost': true});
+      expect(
+        pane.shown,
+        'Work did not start. Still on System default. A waiting message was lost. | Switch to Work | Not now',
+      );
+      await pane.tap('Not now');
+      expect(pane.computer.switches.last['action'], 'cancel');
     },
   );
 
@@ -1214,6 +1226,7 @@ void main() {
             'agentId': 'a1',
             'action': 'now',
             'mayEnd': 0,
+            'stopsWork': true,
           }, reason: engine);
         }
       }

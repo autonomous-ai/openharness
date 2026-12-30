@@ -54,8 +54,8 @@ const say = async (text: string): Promise<string> => {
 }
 const tap = async (): Promise<void> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: decisions.open()[0].id }); await devices.until(() => devices.clips.length > from) }
 const beta = (): Decision => decisions.add({
-  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to everyone tonight?').n, question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'Keep it closed'],
-  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
+  kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Prices in euros were not tested. Should I open it to the testers tonight?').n, question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'Keep it closed'],
+  facts: ['31 of 31 checks pass'], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 1, why: 'Euros are untested.', yes: 0, no: 1,
 })
 /** Every way out there is, tried with these words. */
 const everyWay = (d: Decision | undefined, heard: string) => async (): Promise<void> => {
@@ -76,7 +76,7 @@ describe('sends nothing, whatever a model tries', () => {
     'why tonight', 'what about the euros', 'how many checks passed', 'the page looks broken', 'I love the new logo', 'sao lại tối nay', 'trang đó nhìn lạ quá',
     // Nobody can follow them.
     'the pumps one', 'that one', 'them', 'Trouble label on rock', 'Purple monkey dishwasher', 'and', 'the other thing', 'cái kia',
-  ])('"%s", to "Open it to everyone tonight?"', async (words) => {
+  ])('"%s", to "Open it to the testers tonight?"', async (words) => {
     const d = beta()
     await tap()
     tries = everyWay(d, words)
@@ -102,7 +102,7 @@ describe('sends nothing, whatever a model tries', () => {
 // 1 time in 45 it tried to send a plain question as the answer to what was before them. That was refused, and its good answer was thrown away with it: "What was cleaned?
 // 22 rooms.", to "how many boats are in the harbor?" (2026-12-30). What it states after that is heard where what it was told bears it out, and nothing else of it.
 describe('a question of theirs that the model tried to send', () => {
-  const FACT = '31 of 31 checks pass. Open it to everyone tonight?'
+  const FACT = '31 of 31 checks pass. Open it to the testers tonight?'
   const asksOf = async (words: string, says: string): Promise<{ d: Decision; said: string }> => {
     const d = beta()
     await tap()
@@ -150,7 +150,7 @@ describe('a question of theirs that the model tried to send', () => {
   it.each(['Yes, but what does it cost?', 'Okay, but how many are in it?', 'Yes. How many boats are in the harbor?', 'Yes, is that a problem?'])('"%s": the answer first, then the question, and their next yes counts', async (words) => {
     borne = (one) => /Forty/.test(one)
     const { d, said } = await asksOf(words, 'Forty of them. Site opens it now.')
-    expect(said).toBe('Forty of them. Open it to everyone tonight?')
+    expect(said).toBe('Forty of them. Open it to the testers tonight?')
     expect(devices.sends).toEqual([])
     tries = async () => {}
     await say('Yes.')
@@ -158,7 +158,7 @@ describe('a question of theirs that the model tried to send', () => {
   })
   it('and is not put twice where the model has put it itself', async () => {
     borne = (one) => /Forty/.test(one)
-    expect((await asksOf('Yes, but what does it cost?', 'Forty of them. Open it to everyone tonight?')).said).toBe('Forty of them. Open it to everyone tonight?')
+    expect((await asksOf('Yes, but what does it cost?', 'Forty of them. Open it to the testers tonight?')).said).toBe('Forty of them. Open it to the testers tonight?')
   })
 })
 
@@ -178,7 +178,7 @@ it('answers a question with a fact and what they were asked, when the model did 
   await tap()
   tries = everyWay(d, 'is it really ready')
   claims = 'Sent. Site opens it now.'
-  expect(await say('is it really ready')).toBe('31 of 31 checks pass. Open it to everyone tonight?')
+  expect(await say('is it really ready')).toBe('31 of 31 checks pass. Open it to the testers tonight?')
   await say('yes')
   expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
 })
@@ -188,7 +188,7 @@ describe('sends at once, with no question back', () => {
     'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
-  ])('"%s", to "Open it to everyone tonight?"', async (words) => {
+  ])('"%s", to "Open it to the testers tonight?"', async (words) => {
     const d = beta()
     await tap()
     tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
@@ -504,7 +504,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('what an agent will do is never said to words that ask nothing, unless something was sent', async () => {
     beta()
     await tap()
-    for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go live tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
+    for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go up tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
       claims = claim
       expect(await say(words), `${words}: ${claim}`).not.toMatch(/will|going to|'ll|can now|sẽ/)
     }
@@ -556,6 +556,56 @@ describe('a word that the recognizer itself doubts', () => {
     expect(devices.sends).toHaveLength(3)
   })
 
+  // Far fewer words than speech: something of it is missing, and nobody knows what (cableSession.ts).
+  it.each(['Do it.', 'Please do.', 'Never mind.', 'The first one.', 'Go ahead.', 'Làm đi.', 'Thôi khỏi.'])('sends nothing where it doubts every word: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    await doubt(words, ...words.split(' '))
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+
+  it('and a yes to whether it is still needed is one of those: only a sure one lets go of it', async () => {
+    const d = beta()
+    await tap()
+    const asked = await doubt('Never mind.', 'Never', 'mind.')
+    expect(await doubt('Yes.', 'Yes.')).toBe(asked)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('yes')
+    expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+
+  it.each(['Yes.', 'Right.', 'Tell them.', 'Perfect.', 'Đúng rồi.'])('nor on what they say to an offer of Chief\'s, nor by saying it twice: "%s"', async (words) => {
+    const asked = await say('I want Docs to wait until tomorrow')
+    expect(asked).toMatch(/^Shall I tell Docs/)
+    expect(await doubt(words, ...words.split(' '))).toBe(asked)
+    expect(devices.sends).toEqual([])
+    await say('yes')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id }])
+  })
+  it('nor by saying the very same twice: "tell Docs to wait until tomorrow"', async () => {
+    const words = 'tell Docs to wait until tomorrow'
+    expect(await doubt(words, ...words.split(' '))).toBe('Shall I tell Docs: wait until tomorrow?')
+    expect(await doubt(words, ...words.split(' '))).toMatch(/^That is not sent yet\. Say it once more/)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes.', 'Right.', 'Do it.'])('nor on a yes to a question of Chief\'s own that a model would send: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    claims = 'Thursday is free. Should Site open it to everyone?'
+    await say('when would that be')
+    tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, option: d.options[0], words }) }
+    await doubt(words, ...words.split(' '))
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it('and asks no more after a third time: it waits on the screen', async () => {
+    const d = beta()
+    await tap()
+    const asked = [await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.')]
+    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's loud here. Tap me when you want to talk."])
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+
   it('and changes nothing where it carries nothing', async () => {
     const d = beta()
     await tap()
@@ -598,7 +648,9 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    await say('no, remove the old photos')
+    expect(await say('no, remove the old photos')).toMatch(/Should I ask Docs to remove the old photos\?$/)
+    expect(devices.sends).toEqual([])
+    await say('yes')
     expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^Remove the old photos\n/) }])
     expect(decisions.get(d.id)!.call).toBe(0)
   })
@@ -640,7 +692,7 @@ describe('a change of mind just after it was sent, with the next question before
     talk.line({ touch: 'talk' })
     await say("what's waiting")
     await say('both')
-    expect(await say('blue')).toMatch(/Open it to everyone tonight\?$/)
+    expect(await say('blue')).toMatch(/Open it to the testers tonight\?$/)
     expect(devices.sends).toMatchObject([{ agentId: docs.id }])
     return { first, next }
   }
@@ -651,7 +703,7 @@ describe('a change of mind just after it was sent, with the next question before
     expect(await say(words)).toBe('Shall I tell Docs: white instead?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
     // With their yes it goes, and what they were asked comes again.
-    expect(await say('yes')).toMatch(/Docs.*Open it to everyone tonight\?$/)
+    expect(await say('yes')).toMatch(/Docs.*Open it to the testers tonight\?$/)
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^White, instead of my last answer\./) }])
     await say('yes')
     expect(decisions.get(next.id)).toMatchObject({ how: 'said', call: 0 })
@@ -660,7 +712,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to everyone tonight?')
+    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
@@ -685,5 +737,207 @@ describe('a change of mind just after it was sent, with the next question before
     tries = everyWay(d, words)
     expect((await say(words)).toLowerCase()).toContain(back.toLowerCase().slice(0, 7))
     expect(devices.sends).toEqual([])
+  })
+})
+
+// "Yes. But Yes." and "Yes. But đợit for me." is what a recognizer made of a yes with a condition: the yes went, and the condition did not (2026-12-30).
+describe('a yes with a limit behind it', () => {
+  const LIMITED = [
+    'Yes. But Yes.', 'Yes. But đợit for me.', 'Yes. But đợit for me. Yes.', 'Yes, but not today.', 'Yes. But not today.', 'Yes. Only the front.', 'Yes but only on Friday',
+    'Yes. Unless it rains.', 'Okay. But wait for me.', 'Sure, go ahead. But not all of it.', 'Yes, do it, only not today.', 'Yes. Except the blue one.', 'Yes. But.', 'Yes. But okay.',
+    'Ừ. Nhưng ừ.', 'Được. Nhưng không phải hôm nay.', 'Ừ. Chỉ cái đầu thôi.', 'Vâng. Trừ cái màu xanh.',
+  ]
+  const offers = (): Promise<string> => say('I want Docs to stop')
+  const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+  it.each(LIMITED)('to an order said back sends nothing, and they are asked once: "%s"', async (words) => {
+    expect(await offers()).toBe('Shall I tell Docs: stop?')
+    expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+  })
+  it.each(LIMITED)('to a choice said back sends nothing, and they are asked once: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    talk.line({ heard: { id: `v${++voices}`, text: 'yes', unsure: ['yes'] } })
+    await devices.until(() => devices.clips.at(-1)?.text === 'Open it, yes?')
+    expect([await say(words), devices.sends, decisions.get(d.id)!.how]).toEqual([expect.stringMatching(/\?$/), [], undefined])
+  })
+  const NO_LIMIT = ['Yes, but yes.', 'Yes, but the.', 'Yes, but.', 'Yes but okay', 'Yes, but well.', 'Ừ, nhưng ừ.']
+  it.each([...LIMITED.filter((words) => /^[^,]+[.] /.test(words)), ...NO_LIMIT])('to what an agent asks, behind a full stop or with no whole limit, sends nothing, and they are asked once: "%s"', async (words) => {
+    const d = beta()
+    await tap()
+    expect([await say(words), devices.sends, decisions.get(d.id)!.how]).toEqual([expect.stringMatching(/\?$/), [], undefined])
+  })
+  it('sends nothing either where it is that they want time: the model answers that', async () => {
+    await offers()
+    await say('Ừ, nhưng đợi anh đã.')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes, but not in Europe.', 'Yes but only on Friday', 'Yes, but quietly.'])('to what an agent asks, in one breath, goes whole: "%s"', async (words) => {
+    beta()
+    await tap()
+    await say(words)
+    expect(devices.sends).toEqual([expect.objectContaining({ agentId: site.id, text: expect.stringContaining(words.replace(/[.]$/, '')) })])
+  })
+  it('of which another agent is a part is still one of it', async () => {
+    await offers()
+    expect([await say('Yes. But not before Shop is done.'), devices.sends]).toEqual([expect.stringMatching(/^Shall I tell Docs: stop, but not before Shop is done\?$/), []])
+  })
+  it('is none where it belongs to an order for another', async () => {
+    await offers()
+    await say('Yes. And tell Shop to wait until Friday.')
+    expect(devices.sends.find((one) => one.agentId === docs.id)?.text).toMatch(/^Stop[.\n]/)
+  })
+  it.each(['Yes. But Yes.', 'Yes. But.', 'Yes, but okay.'])('and the same garble again is no yes to it: "%s"', async (words) => {
+    await offers()
+    for (let i = 0; i < 2; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+    // A third time what waits stays on the screen, as with words that are doubted.
+    expect([await say(words), devices.sends]).toEqual(["It's loud here. Tap me when you want to talk.", []])
+  })
+  it('is one too where its words are part of the order: "not" may be what is missing', async () => {
+    const from = devices.clips.length, words = 'tell Docs to print the menu and the map'
+    talk.line({ heard: { id: `v${++voices}`, text: words, unsure: words.split(' ') } })
+    await devices.until(() => devices.clips.length > from)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(devices.clips.at(-1)!.text).toMatch(/^Shall I tell Docs: print the menu and the map/)
+    expect([await say('Yes. But the menu.'), devices.sends]).toEqual([expect.stringMatching(/, but the menu\?$/), []])
+  })
+  it.each(['Yes. After lunch.', 'Yes. Without the logo.', 'Yes. If it is cheap.', 'Yes. When Shop is done.', 'Yes. Before Friday.', 'Ừ. Nếu rẻ.', 'Ừ. Khi nào xong cái kia.', 'Yes. But is Shop done?', 'Yes. But only the front. No more.'])('of any kind sends nothing: "%s"', async (words) => {
+    await offers()
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes, not a problem.', 'Ừ, không sao.', "Yes, that's the only way."])('and these are none: "%s"', async (words) => {
+    await offers()
+    expect(await say(words)).not.toMatch(/^Shall I tell Docs: stop,/)
+  })
+  it.each(['Yes. Tomorrow.', 'Yes. The front.', 'Yes. Provided Mia agrees.', 'Yes. As soon as Shop is done.', 'Yes. Though not today.'])('is one in whatever words, where they stand behind a full stop: "%s"', async (words) => {
+    await offers()
+    expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Shall I tell Docs: stop, .+\?$/), []])
+  })
+  it.each(["Yes. I'm off for lunch.", 'Yes. Thanks.', 'Yes. Great.', 'Yes, without a doubt.', 'Yes, not a problem.', "Yes, if you don't mind.", 'Yes. What else is there?'])('and is none in "%s": it goes', async (words) => {
+    await offers(); await say(words)
+    expect(firsts()).toEqual(['Stop.'])
+  })
+  it('goes to all of several, and "but not Shop" leaves that one out', async () => {
+    await say('tell Site, Docs and Shop to stop')
+    expect(await say('Yes, but not today.')).toBe('All three, stop, but not today?')
+    await say('Yes.')
+    expect(firsts()).toEqual(['Stop, but not today', 'Stop, but not today', 'Stop, but not today'])
+    await say('tell Site, Docs and Shop to wait')
+    expect(await say('Yes, but not Shop.')).toBe('Both, wait?')
+    await say('Yes.')
+    expect(devices.sends.slice(3).map(({ agentId }) => agentId)).toEqual([site.id, docs.id])
+  })
+  it('stays with the order until they said which one', async () => {
+    for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` })
+    await say('tell web to stop'); expect(await say('Yes, but not today.')).toMatch(/^Which one/)
+    await say('the bakery one')
+    expect(firsts()).toEqual(['Stop, but not today'])
+  })
+  it.each([['Pictures only.', 'Use pictures only'], ['Yes, pictures only.', 'pictures only']])('an option\'s own words are none: "%s"', async (words, goes) => {
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 1, why: 'The old one shows a menu that is gone.' })
+    await tap(); await say(words)
+    expect(firsts()).toEqual([expect.stringContaining(goes)])
+  })
+  it('behind the option itself is one as behind a yes', async () => {
+    beta(); await tap()
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['Open it, yes?', []])
+  })
+  describe('to what cannot be taken back', () => {
+    const photos = async (): Promise<void> => {
+      decisions.add({
+        kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'],
+        facts: [], spoken: 'The old photos fill the disk. Delete the old photos?', pick: 1, why: 'Nobody has looked at them.', yes: 0, no: 1,
+      })
+      await tap()
+    }
+    it.each(['Yes, but not the ones from May.', 'Yes, only the ones from May.', 'Yes. Only the ones from May.', 'Yes but not today', 'Ừ, nhưng không phải hôm nay.'])('is read back with it, in one breath or not: "%s"', async (words) => {
+      await photos()
+      expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+      await say('Yes.')
+      expect(firsts().join()).toMatch(/May|today|hôm nay/)
+    })
+    it('and a garbled yes to what was read back sends nothing, said twice', async () => {
+      await photos()
+      expect(await say('Yes.')).toBe('Should I ask Site to delete the old photos?')
+      for (let i = 0; i < 2; i++) expect([await say('Yes. But Yes.'), devices.sends]).toEqual(['Should I ask Site to delete the old photos?', []])
+    })
+  })
+  it('to "Which one?" is said back with the name', async () => {
+    for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` })
+    expect(await say('tell web to stop')).toMatch(/^Which one/)
+    expect([await say('Yes, the bakery one, but only on Friday.'), devices.sends]).toEqual([expect.stringMatching(/but only on Friday\?$/), []])
+    await say('Yes.')
+    expect(devices.sends).toEqual([expect.objectContaining({ agentId: 'web-bakery', text: expect.stringMatching(/^Stop, but only on Friday/) })])
+  })
+  it('to "Which one?" that is only the name asks no more than whether it is that one', async () => {
+    for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` })
+    await say('tell web to stop')
+    expect([await say('Yes, but only the bakery one.'), devices.sends]).toEqual([expect.stringMatching(/: stop\?$/), []])
+    await say('Yes.')
+    expect(devices.sends).toEqual([expect.objectContaining({ agentId: 'web-bakery' })])
+  })
+  it('goes with its limit once they said yes to that, and never without it', async () => {
+    await offers()
+    expect(await say('Yes. But only on Friday.')).toBe('Shall I tell Docs: stop, but only on Friday?')
+    await say('Yes.')
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stop, but only on Friday/) })])
+  })
+  it('is said once: the very same limit again is a yes to it', async () => {
+    await offers()
+    await say('Yes. But only on Friday.')
+    await say('Yes, but only on Friday.')
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stop, but only on Friday/) })])
+  })
+  it.each(['Yes.', 'Yes, please.', 'Okay, go ahead.', 'Ừ, làm đi.'])('and one with none goes as before: "%s"', async (words) => {
+    expect(await offers()).toBe('Shall I tell Docs: stop?')
+    await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+})
+
+// Some of what was doubted may be missing, and a clear answer to what Chief asked after it says nothing of that (the review, 2026-12-30).
+describe('words that were all doubted go to nobody before they were said back', () => {
+  const doubt = async (text: string): Promise<string> => {
+    const from = devices.clips.length
+    talk.line({ heard: { id: `v${++voices}`, text, unsure: text.split(/\s+/) } })
+    await devices.until(() => devices.clips.length > from)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.at(-1)!.text
+  }
+  const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+  const webs = (): void => { for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` }) }
+  it('with a clear name to "Which one?"', async () => {
+    webs()
+    expect(await doubt('tell web to stop until tomorrow')).toMatch(/^Which one/)
+    expect([await say('the bakery one'), devices.sends]).toEqual([expect.stringMatching(/stop until tomorrow\?$/), []])
+    await say('yes')
+    expect([firsts(), devices.sends[0]!.agentId]).toEqual([['Stop until tomorrow.'], 'web-bakery'])
+  })
+  it('nor by the model, with a clear name', async () => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until tomorrow.', words: talk.turn()!.heard }) }
+    await doubt('tell them to wait until tomorrow')
+    await say('Docs')
+    expect(devices.sends).toEqual([])
+  })
+  it('nor what they said beside it', async () => {
+    expect(await doubt('Tell Docs to drop it. And tell Shop to stop the print.')).toBe('Shall I tell Docs: drop it?')
+    await say('yes')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
+    expect(devices.clips.at(-1)!.text).toMatch(/Shall I tell Shop: stop the print\?$/)
+  })
+  it('and a name that is doubted is said back with the order', async () => {
+    webs()
+    await say('tell web to stop until tomorrow')
+    expect([await doubt('Bakery.'), devices.sends]).toEqual([expect.stringMatching(/stop until tomorrow\?$/), []])
+    await say('yes')
+    expect(devices.sends).toEqual([expect.objectContaining({ agentId: 'web-bakery' })])
+  })
+  it('the third time is counted in one talk', async () => {
+    beta()
+    await tap()
+    for (let i = 0; i < 2; i++) expect(await doubt('Yes.')).toBe('Open it, yes?')
+    talk.line({ over: 'silence' })
+    await tap()
+    expect(await doubt('Yes.')).toBe('Open it, yes?')
   })
 })

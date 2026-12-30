@@ -89,12 +89,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
 
   it('sees an answer at the keyboard: the light goes out, and nothing is sent', async () => {
     tellIfFailed()
-    await asks(site, 'The price page is done. Should it go live today?', { ...BETA, question: 'Put the price page live today?', spoken: 'The price page is done. Put it live today?' })
+    await asks(site, 'The price page is done. Should it go up today?', { ...BETA, question: 'Put the price page up today?', spoken: 'The price page is done. Put it up today?' })
     const greens = world.pro.greens
-    world.desk.window.send('message', { agentId: site, content: 'Yes, put it live' })
+    world.desk.window.send('message', { agentId: site, content: 'Yes, put it up' })
     await world.pro.light(0)
     await until('the record', () => world.decisions().at(-1)?.how === 'typed' || null, 10_000, 100)
-    expect(world.decisions().at(-1)).toMatchObject({ how: 'typed', words: 'Yes, put it live' })
+    expect(world.decisions().at(-1)).toMatchObject({ how: 'typed', words: 'Yes, put it up' })
     expect(world.pro.greens).toBe(greens)
   })
 
@@ -230,6 +230,24 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(0)
   })
 
+  it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
+    tellIfFailed()
+    const since = world.pro.heard.length
+    await world.daemon.microphone(true)
+    try {
+      await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      // Long past the twenty seconds after which it would have begun.
+      await new Promise((done) => setTimeout(done, 45_000))
+      expect(world.pro.heard).toHaveLength(since)
+    } finally { await world.daemon.microphone(false) }
+    // It looks again a minute after it last did.
+    const brought = await world.pro.says(since, 120_000, 'what waited')
+    expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    world.tell('Not now')
+    await world.given(site, 'Not now')
+    await world.pro.light(0)
+  })
+
   it('shows three decisions, brings the one that is touched, and each agent gets its own answer', async () => {
     tellIfFailed()
     const [docs, shop] = [await world.agent('docs'), await world.agent('shop')]
@@ -250,7 +268,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     since = world.pro.heard.length
     world.tell('Next.')
     expect((await world.pro.says(since)).text).toBe('The guide is written. Publish it now, or wait?')
+    // That cannot be taken back: it goes at their yes to the whole of it.
+    since = world.pro.heard.length
     world.tell('Publish it')
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect(world.allGiven(docs)).toEqual([])
+    world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)
     await world.pro.light(1)
     since = world.pro.heard.length

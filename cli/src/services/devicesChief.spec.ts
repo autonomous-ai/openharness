@@ -30,7 +30,7 @@ function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [ro
     machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
     linked: (id) => id !== 'theirs',
     ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
-    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), places: () => ({ claude: [], codex: [] }), log: (line) => { logged.push(line) }, ...over,
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), forgot: vi.fn(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), quiet: vi.fn(), places: () => ({ claude: [], codex: [] }), log: (line) => { logged.push(line) }, ...over,
   })
   return { sharing, logged, asked, told }
 }

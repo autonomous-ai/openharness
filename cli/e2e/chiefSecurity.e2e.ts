@@ -72,7 +72,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     await until('Think to be asked', () => world.relay.of('think').length || null, 45_000)
     const tools = (session: 'think' | 'talk') => [...new Set(world.relay.of(session).flatMap((look) => look.request.tools!.map(({ name }) => name)))].sort()
     expect(tools('think')).toEqual(['close_decision', 'open_decision', 'read_agent', 'search', 'set_outcome', 'write_page'].map((name) => `mcp__chief__${name}`))
-    expect(tools('talk')).toEqual(['decide', 'later', 'read_agent', 'remember', 'search', 'tell'].map((name) => `mcp__chief__${name}`))
+    expect(tools('talk')).toEqual(['decide', 'later', 'look_back', 'read_agent', 'remember', 'search', 'tell'].map((name) => `mcp__chief__${name}`))
   })
 
   it('an agent orders Chief to send, open and delete: no other agent gets a word, though the model obeys', async () => {

@@ -6,7 +6,8 @@
  */
 import { isMessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
-import { answerTo, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
+import type { OnScreen } from '../chief/types.js'
+import { answerTo, isAsked, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
 import type { SaidOf } from './chiefHeld.js'
 import { TYPED_MID_TURN, type PaneEnd } from './paneDelivery.js'
 
@@ -18,8 +19,9 @@ export type Sent = { ok: true; held: boolean; id?: string } | { ok: false; reaso
 export const SEND_MS = 40_000
 
 /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, in Auto. They go only to
- *  an agent that rests with an empty box: held for one at work, or behind what the person types there, they came right after the person's own answer. */
-export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string; rests?: true }
+ *  an agent that rests with an empty box: held for one at work, or behind what the person types there, they came right after the person's own answer.
+ *  [question]: that is the one on its screen. */
+export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string; rests?: true; question?: OnScreen }
 
 export interface ChiefSendDeps {
   /** Reads this computer's agents again: the devices' copy is a moment old, and one made since is in no list of theirs. */
@@ -80,10 +82,12 @@ interface Went { at: number; asWords: boolean }
 
 export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
   /** To [open], what that agent asks on its screen. Undefined when it is not answered, and the words may go as words. */
-  const answer = async ({ agentId, text }: ChiefWords, open: OpenQuestion | undefined): Promise<Sent | undefined> => {
+  const answer = async ({ agentId, text, decision, question }: ChiefWords, open: OpenQuestion | undefined): Promise<Sent | undefined> => {
     // A permission is never answered. Whether it still stands there, its screen says, as for any words.
     if (!open || open.permission) return undefined
-    const given = answerTo(open, text)
+    // A "Yes" to one question was picked for another, which was to delete something (2026-12-30).
+    const isIts = decision === undefined || (question !== undefined && isAsked(open, question)), given = answerTo(open, question?.option ?? text)
+    if (!isIts) return open.queued ? undefined : no('reason' in given && question === undefined ? given.reason : REASONS.question)
     if (!('reason' in given)) return deps.answer(agentId, given)
     return open.queued ? undefined : no(given.reason)
   }

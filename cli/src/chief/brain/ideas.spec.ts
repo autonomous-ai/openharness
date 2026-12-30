@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Presence, Step, Trace } from '../types.js'
 import { isIdea } from './check.js'
@@ -90,6 +91,18 @@ describe('what Chief thinks up by itself', () => {
     expect(held[0]).toContain('| 30 Dec 09:00, Checkout: The page is done. By the way, an order is lost when the card')
     expect(steps.map(({ title }) => title)).toEqual(['Ideas: Lost orders', 'Worth bringing: Lost orders', `An idea of its own, ${d!.id}: Lost orders`])
     if (process.platform !== 'win32') expect(statSync(join(dir, 'ideas.json')).mode & 0o777).toBe(0o600)
+  })
+
+  it('is told no key, no code and a few sentences of a message, the question of one that asks whole', async () => {
+    const written = KEYS.map(([name, key]) => ({ name, key, line: `${name} is set with ${key} for the cart and the menu, both of them.` }))
+    for (const { line } of written) reader.write(checkout, 'person', line)
+    reader.write(checkout, 'other', `Use this:\n\`\`\`sh\nexport CART_TOKEN=${KEYS[0]![1]}\n\`\`\``)
+    reader.write(checkout, 'agent', `The total:\n    const total = items.reduce((a, b) => a + b, 0);\n    return total;\n${'The cart keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
+    await look(await open())
+    const told = asked[0]!.split('\n')
+    expect(written.filter(({ name, key }) => told.find((line) => line.includes(`${name} is set with`))?.includes(key.slice(-12))).map(({ name }) => name)).toEqual([])
+    expect(asked[0]).not.toMatch(/reduce|CART_TOKEN/)
+    expect(asked[0]).toMatch(/\n {2}\| .*Shall I ship the cart\?\n/)
   })
 
   it.each([

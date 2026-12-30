@@ -48,7 +48,7 @@ const sends = (): string[] => devices.sends.map(({ agentId, text }) => `${agentI
 
 describe('goes to the agent that asks at once, in their words', () => {
   it.each([
-    ["I'll leave it up to Mia. Work with Mia on the menu.", 'Mia'], ["That's Mia's call.", 'Mia'], ['Ask Mia.', 'Mia'], ['work with Mia on it', 'Mia'], ['Whatever Mia says.', 'Mia'], ["Just message Mia directly. She's the owner for all of the menus.", 'Mia'],
+    ["I'll leave it up to Mia. Work with Mia on the menu.", 'Mia'], ["That's Mia's call.", 'Mia'], ['Ask Mia.', 'Mia'], ['work with Mia on it', 'Mia'], ['Whatever Mia says.', 'Mia'], ["Just talk to Mia directly. She's the owner for all of the menus.", 'Mia'],
     ["it's up to Mia", 'Mia'], ['let Mia decide', 'Mia'], ['Mia decides that', 'Mia'], ['check with Mia first', 'Mia'], ['No, talk to Mia about it.', 'Mia'], ['leave that to Mia please', 'Mia'], ['have Mia look at it first', 'Mia'], ['okay, run it by Mia', 'Mia'],
     ['Leave it to my sister', 'your sister'], ['để Mia quyết đi', 'Mia'], ['hỏi Mia đi', 'Mia'], ['cái đó để Mia lo', 'Mia'], ['tuỳ Mia', 'Mia'],
   ])('"%s"', async (words, who) => {

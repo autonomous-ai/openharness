@@ -197,7 +197,35 @@ function forgetOld(home: string): void {
 /** Chief's own tools by their plain names. */
 const toolName = (name: unknown): string => String(name).replace(/^mcp__chief__/, '')
 
+const FIELDS = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'] as const
+type Counts = Partial<Record<typeof FIELDS[number], number>>
+
+/** The stream may repeat the running counts in a delta or in the result. Only distinct requests add up. */
+function count(into: Counts, source: Counts | undefined, add = false): void {
+  for (const field of FIELDS) {
+    const n = source?.[field]
+    if (n === undefined || !Number.isSafeInteger(n) || n < 0) continue
+    const had = into[field] ?? 0
+    into[field] = add ? had + n : Math.max(had, n)
+  }
+}
+
+function usageOf({ prior, current }: Turn): Run['usage'] {
+  const all = { ...prior }
+  count(all, current, true)
+  const { input_tokens: input, cache_creation_input_tokens: created, cache_read_input_tokens: hit, output_tokens: written } = all
+  if (input === undefined && created === undefined && hit === undefined && written === undefined) return undefined
+  return {
+    ...(hit !== undefined && { hit }),
+    ...((input !== undefined || created !== undefined) && { missed: (input ?? 0) + (created ?? 0) }),
+    ...(written !== undefined && { written }),
+  }
+}
+
 interface Turn {
+  /** What was used in this turn, across any tool calls, and in the latest request alone. */
+  prior: Counts
+  current: Counts
   text: string
   onText?: AskOptions['onText']
   onWords?: (soFar: string) => void
@@ -329,12 +357,18 @@ export function openSession(options: SessionOptions): Session {
     if (message.type === 'stream_event') {
       const event = message.event
       if (turn && (event?.type === 'message_start' || event?.type === 'content_block_start')) turn.isNew = true
-      if (event?.type === 'message_start') {
-        const used = event.message?.usage ?? {}
-        from.tokens = (used.input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0)
-        if (turn) { turn.said = ''; turn.usesTool = false }
-      } else if (event?.type === 'message_delta') {
-        from.tokens += event.usage?.output_tokens ?? 0
+      if (event?.type === 'message_start' || event?.type === 'message_delta') {
+        if (!turn) return
+        if (event.type === 'message_start') {
+          count(turn.prior, turn.current, true)
+          turn.current = {}
+          turn.said = ''
+          turn.usesTool = false
+        }
+        count(turn.current, event.type === 'message_start' ? event.message?.usage : event.usage)
+        // The conversation holds only the last request, not the sum of all the times it was read.
+        const current = turn.current
+        from.tokens = FIELDS.reduce((sum, field) => sum + (current[field] ?? 0), 0)
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
         if (turn) turn.usesTool = true
         const vain = !turn || turn.settled || turn.strays ? undefined : turn.begins?.vain?.(toolName(event.content_block.name))
@@ -388,7 +422,7 @@ export function openSession(options: SessionOptions): Session {
   }
   const runOf = (of: Turn, more: Partial<Run> = {}): Run => ({
     ...(of.thought.length && { thought: of.thought.join('\n') }), tools: of.tools, out: of.wrote.join('\n') || of.said, ms: of.since ? Date.now() - of.since : 0,
-    ...(of.since - of.at > WAITED_MS && { waited: of.since - of.at }), ...(of.first && { first: of.first - of.since }), ...more,
+    ...(of.since - of.at > WAITED_MS && { waited: of.since - of.at }), ...(of.first && { first: of.first - of.since }), usage: usageOf(of), ...more,
   })
 
   /** Claude Code said the turn is over, answered or not. */
@@ -397,9 +431,16 @@ export function openSession(options: SessionOptions): Session {
     const done = turn
     turn = null
     if (!done) return
+    // Some relays report the counts only in the final result, for the turn as a whole.
+    count(done.prior, done.current, true)
+    done.current = {}
+    count(done.prior, result.usage)
+    const usage = usageOf(done)
+    const reported = usage ? ' ' + Object.entries(usage).map(([key, n]) => `${key}=${n}`).join(' ') : ''
     // A server that counts no tokens still fills: about three letters each, in any language.
     const tokens = Math.max(from.tokens, Math.round(from.letters / 3))
     const took = Date.now() - done.since
+    if (done.settled && reported) log(`${name}: stopped after ${took} ms${reported}`)
     if (done.strays && !done.settled) {
       const { strays, begins, vain } = done
       if (strays === 'before' && done.strayed++ === 0 && claude === from) {
@@ -413,14 +454,15 @@ export function openSession(options: SessionOptions): Session {
       }
       failures = 0
       options.took?.(true)
+      if (reported) log(`${name}: stopped after ${took} ms${reported}`)
       done.settle({ text: strays === 'after' ? done.said : '', tokens, run: runOf(done, { tokens, ...(strays === 'before' && { strayed: true }) }) })
     }
     if (!done.settled) {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
       if (!failed) options.took?.(true)
-      log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})`
-        : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held`)
+      log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})${reported}`
+        : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held${reported}`)
       done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })
     }
     if (tokens > holds || failures >= FAILURES || result.terminal_reason === 'prompt_too_long') {
@@ -476,7 +518,7 @@ export function openSession(options: SessionOptions): Session {
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, onWords, begins, strayed: 0, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, onWords, begins, prior: {}, current: {}, strayed: 0, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true

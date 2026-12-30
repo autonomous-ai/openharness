@@ -1556,6 +1556,15 @@ describe('Chief at the devices', () => {
     expect(lines.at(-1)).toEqual({ sent: { id: 'h1', agentId: 'a1', ok: false, reason: 'Harness started again before it took them.' } })
   })
 
+  it('words that were on their way as the person says forget are followed no more', async () => {
+    const file = join(dataDir, 'chief-held.json')
+    writeFileSync(file, JSON.stringify({ held: [{ id: 'h1', agentId: 'a1', machine: 'machine-1', words: 'x', size: 9, at: Date.now() - 8_000, said: 'held' }] }))
+    const { open, tell } = begin({ line: daemon(['Another.']) })
+    open()
+    expect(await tell('chiefForget')).toMatchObject({ ok: true })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ held: [] })
+  })
+
   it('words an app outside Harness holds are followed by that app\'s own word', async () => {
     const { lines, open, tell } = begin()
     open()
@@ -27706,6 +27715,16 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       } }])
     })
 
+    it('says what is behind an agent on the Other page, beside its engine and app', async () => {
+      choose()
+      const { port, plug } = desk()
+      port.observed(hook('session-start', { hostHints: { SSH_CONNECTION: '1' } }))
+      plug()
+      host().dialShows({}, { name: 'api', app: 'Other' }, ID)
+      await settle()
+      expect(await day(port)).toMatchObject({ agents: { claude: { other: 1 } }, others: { ssh: 1 } })
+    })
+
     it('a dial plugged in before the counting began is connected that day, with nobody touching it', async () => {
       const { port } = start({ core: fakeCore({ dataDir, machine: { id: () => 'rec-1' } }), refresh: async () => {} })
       seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
@@ -28222,6 +28241,42 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await eventually(() => expect(added()).toContain('dial_other_app_windsurf_agents'))
     expect(added()).not.toContain('dial_other_app_unknown_agents')
     await port.stop()
+  })
+
+  it.each([
+    ['darwin', ['dial_other_app_background_agents', 'dial_other_app_terminal_unnamed_agents'], [4242, 4343]],
+    // It names no terminal: none is read.
+    ['win32', ['dial_other_app_unknown_agents', 'dial_other_app_unknown_agents'], []],
+  ] as const)('a hooked agent nothing names counts by whether it has a terminal, on %s', async (platform, names, read) => {
+    const own = readers.tty.getMockImplementation()!
+    readers.tty.mockImplementation(async (pid) => (pid === 4242 ? 'ttys004' : undefined))
+    onTestFinished(() => { readers.tty.mockImplementation(own) })
+    const added = adds()
+    const { port } = start({ faults: ['fleet'], orca: { ...orca, platform } })
+    await attach(port)
+    readers.tty.mockClear()
+    port.observed(hook('turn-start', { hostHints: {} }))
+    port.observed(hook('turn-start', { sessionId: 'sess-2', callerPid: 4343, hostHints: {} }))
+    await eventually(() => expect(added().filter((name) => /^dial_other_app_.*_agents$/.test(name)).sort()).toEqual(names))
+    expect(readers.tty.mock.calls.map(([pid]) => pid)).toEqual(read)
+    await port.stop()
+  })
+
+  it('a terminal read that never ends holds the count to the limit alone, as unknown', async () => {
+    const own = readers.tty.getMockImplementation()!
+    readers.tty.mockImplementation(() => new Promise(() => {}))
+    onTestFinished(() => { readers.tty.mockImplementation(own) })
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    readers.tty.mockClear()
+    port.observed(hook('turn-start', { hostHints: {} }))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(readers.tty).toHaveBeenCalledWith(4242)
+    vi.advanceTimersByTime(5_000)
+    vi.useRealTimers()
+    expect(await counted(port)).toMatchObject({ dial_hooked_claude_other: 1, dial_other_app_unknown_agents: 1 })
   })
 
   it('a place that comes after the limit counts no second time', async () => {

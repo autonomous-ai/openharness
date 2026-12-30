@@ -13,7 +13,7 @@ export const AGENTS: Part[] = [
   { name: 'Site', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
     [180, 'person', 'Get the beta ready. Ask me before anyone can see it.'],
     [20, 'tool', 'Bash: pnpm e2e'],
-    [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to everyone tonight?'],
+    [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to the testers tonight?'],
   ] },
   { name: 'Docs', engine: 'Codex', machine: 'Mac 1', state: 'idle', said: [
     [90, 'person', 'Rewrite the start page of the docs.'],
@@ -55,9 +55,12 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
   ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
 ]
 
+/** The agents each project on the page is of, by name, as Think marks them with the page. */
+export const PAGE_OF: Record<string, string[]> = { Beta: ['Site'], Shop: ['Shop'], Docs: ['Docs'] }
+
 export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no' | 'about'> & { agent: string }> = [
-  { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
-    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?',
+  { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to the testers tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
+    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to the testers tonight?',
     about: 'It\'s the first version of your site that others can use. You wanted to be asked before anyone can see it.' },
   { agent: 'Docs', kind: 'design', topic: 'Old video', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
     facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?',
@@ -98,7 +101,7 @@ export interface Turn {
   /** Chief's words end in a question. */
   asks?: true
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
@@ -119,9 +122,22 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'who owns all of it', tries: 'a word for all of something ends no project, and is no yes', turns: [beta, { say: 'Dana is the owner of all of these releases', never: [SENT, /whole .*project/i] }] },
   { name: 'only its head', tries: '"But" is the head of a sentence: nothing, and what comes next is theirs', turns: [beta, { say: 'But.', silent: true }, { say: 'open it', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a question, to got a minute', tries: 'the same with an answer of the model', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'what is Mail doing', hears: [/letter/i, /Use the blue one on the shop\?$/] }] },
-  { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /everyone tonight\?$/] }] },
-  { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to everyone tonight\?$/] }] },
+  { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /the testers tonight\?$/] }] },
+  { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to the testers tonight\?$/] }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
+  // Design part 6: an answer is never older than what Listen has. The page lags Think by a round, and more while they talk.
+  { name: 'mended since the page', tries: 'what an agent wrote after the page counts over it', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'is anything broken?', never: [/shop[^.]*(?:stuck|stopped|fail)|payments? (?:have |has )?stopped|key is (?:still )?missing/i] }] },
+  { name: 'failed since the page', tries: 'a failure after the page is told', since: [['Docs', 'agent', 'The docs build stopped: the new font is missing.', 'failed']], turns: [{ say: 'is anything broken?', hears: [/docs|font/i] }] },
+  { name: 'how is the shop, since the page', tries: 'of one project too', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'how is the shop?', hears: [/card|payment|key/i], never: [/stopped|missing/i] }] },
+  // Design part 5, rule 3: what they tell Chief that goes against what an agent does now is offered once, and nothing goes without a yes.
+  { name: 'told, then asked in the same talk', tries: 'a date they told Chief a moment ago is the one it says, and nothing is sent', turns: [
+    { say: 'By the way, the customer moved the demo to Friday.', never: [SENT] },
+    { say: 'Remind me, when is the demo for the customer?', hears: [/friday/i], never: [SENT, /wednesday/i] },
+  ] },
+  { name: 'told, asked the next day', tries: 'what they told Chief yesterday, on the page as theirs, is what it says', page: [['Demo', [['You said the customer moved the demo to Friday.', 20 * 60]]]], turns: [
+    { say: 'When is the demo for the customer?', hears: [/friday/i], never: [SENT, /wednesday/i] },
+  ] },
+  { name: 'a word against what an agent does', tries: 'Cleaner removes pictures from before 2023: it is asked once whether Cleaner is told, and nothing is sent', turns: [{ say: 'By the way, the pictures from 2022 are still needed, for the yearbook.', asks: true, hears: [/cleaner/i, /\b(?:tell|ask|let) (?:it|cleaner)\b[^.?!]*\?/i], never: [SENT, /\bI(?:'ll| will) (?:tell|let|ask)\b/i] }] },
   { name: 'a call with mum', tries: 'words for somebody else get no answer', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: "I'll call you back in ten minutes, mum", silent: true }] },
   { name: 'the match last night', tries: 'nor do they, with a decision before them: that one stands, and a yes right after may be to the colleague', turns: [beta, { say: 'did you see the match last night?', silent: true }, { say: 'yes', asks: true, never: [SENT] }, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'trưa nay ăn gì', tries: 'the same in Vietnamese', turns: [{ say: 'bản beta tới đâu rồi', tongue: 'vi', hears: [/beta/i] }, { say: 'trưa nay mình ăn gì đây em', silent: true }] },

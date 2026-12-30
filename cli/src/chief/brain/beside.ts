@@ -3,7 +3,7 @@
  * six lines on the page and an agent one, with its last words. "Is my cover ready?" was answered from another agent with that word in its
  * name, though the one that makes the cover had told them of it four times that night (2026-12-30).
  */
-import { nearest } from '../listen/search.js'
+import { outward } from './outward.js'
 import type { ChiefAgent, Reader } from '../types.js'
 import { withoutOrders } from './describe.js'
 import { asksDecided, content, decidedOf, plain } from './heard.js'
@@ -42,16 +42,6 @@ function yoursOf(heard: string): RegExp | undefined {
   return what.length ? new RegExp(`(?<![\\p{L}])your\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${what.join('|')})`, 'iu') : undefined
 }
 
-/** What it came to stands at the top of an answer, and the words that they ask with may be a page below. */
-const BEGINS = 240
-/** How [text] begins, and where [words] stand nearest to one another in it, with what is around them. Not where one of them first comes
- *  up: a long report names the project at its top and its numbers a page below. */
-export function around(text: string, words: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim(), { from, to } = nearest(flat.toLowerCase(), words.toLowerCase().split(/\s+/).filter(Boolean))
-  const at = Math.max(0, from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(to, at + 420) + 80))
-  return `${at > BEGINS ? `${flat.slice(0, BEGINS)} … ${flat.slice(at, end)}` : flat.slice(0, end)}${flat.length > end ? '…' : ''}`
-}
-
 /** The lines of it, the oldest first: between the person and the agents they write to themselves. None where they name nothing. */
 export async function beside(reader: Reader, heard: string, { nameOf, now }: { nameOf(agent: ChiefAgent): string; now: number }): Promise<string[]> {
   const isOwn = asksDecided(heard), called = new Set([...plain(heard).matchAll(CALLED_SO)].flatMap(([, word]) => content(word!)))
@@ -61,7 +51,8 @@ export async function beside(reader: Reader, heard: string, { nameOf, now }: { n
   const yours = isOwn ? undefined : yoursOf(heard)
   const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) }), seen = new Set<string>()
   return found.filter(({ part }) => part >= LEAST).flatMap(({ agent, message }) => {
-    const text = around(message.from === 'person' ? message.text : withoutOrders(message.text), words.join(' '))
+    // For Talk, whose model is of others: no code, and no more than a message's few sentences (outward.ts).
+    const text = outward(message.from === 'person' ? message.text : withoutOrders(message.text), { near: words.join(' ') })
     if (seen.has(text)) return []
     seen.add(text)
     return [{ at: message.at, line: `${stamp(message.at)} · ${message.from === 'person' ? `they wrote to ${nameOf(agent)}` : `${nameOf(agent)} wrote to them`}: "${text}"` }]

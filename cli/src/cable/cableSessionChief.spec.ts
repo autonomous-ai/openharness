@@ -72,6 +72,7 @@ function deskOf() {
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
     voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
+    quiet: { isQuiet: () => false, held: vi.fn(), told: vi.fn() },
   })
   return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
@@ -153,14 +154,14 @@ describe('which boards are told of Chief', () => {
     expect(port.of('chief.')).toEqual([])
   })
 
-  it('each welcome says it again, and only a greeting anew starts from nothing', async () => {
+  // Whether Chief is quiet is the person's record, shared by their computers (chief/shared/share.ts), never what a Pro says of itself.
+  it('each welcome says it again, and what a Pro says of how it is set changes nothing', async () => {
     const { port, greet, states } = await plugged()
     await greet()
     port.say({ t: 'chief.control', op: 'quiet', id: 0 })
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
     await greet()
     expect(port.of('chief.ready')).toHaveLength(2)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
     await greet({ ...PRO, fw: '0.1.41' })
     expect(port.of('chief.ready')).toHaveLength(3)
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
@@ -231,6 +232,30 @@ describe('what the person says to Chief', () => {
     expect(port.of('chief.end')).toEqual([{ t: 'chief.end' }])
     expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
     expect(logged.join('\n')).not.toContain('europe')
+  })
+
+  // Its voice.end lost on the cable: frames of the Pro's are not acknowledged, and the light thought for a minute with nothing to come
+  // (chief-computer.md point 4, chief-firmware.md point 3). The Pro sends its sound the whole time it records, a second of it held at
+  // most: two seconds of none, and it is over there. Neither `last` nor `over` tells it: both may come before that recording's voice.end
+  // ("nor does a word begin a talk by itself", below).
+  it('a recording whose voice.end never comes is over here once no sound at all came from the Pro for two seconds (not two seconds of a silent room), and what they said is heard', async () => {
+    const { port, greet, notes, logged, transcribe } = await plugged()
+    await greet()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(1_500)
+    port.pcm(Buffer.concat(heardClip()))
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(transcribe).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
+    expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
+    expect(logged).toContainEqual(expect.stringMatching(/Chief's recording .*no sound for 2 s/))
+    // Its voice.end, should it come after all, ends nothing more.
+    port.say({ t: 'voice.end', uploadId: 'u1' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([transcribe.mock.calls.length, notes()]).toEqual([1, [WORDS]])
   })
 
   it('is heard whatever they record after it: a note to an agent, or more to Chief, in the order it was said', async () => {
@@ -519,6 +544,230 @@ async function streamed(over: Partial<CableHost> = {}, to?: string) {
   }
   return { ...all, say, sound, streams, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
 }
+
+// "Yes, … but not today." said to a Pro whose language is Vietnamese was "Yes," to the stream, and an agent had it (2026-12-30).
+describe('a note to Chief with far more speech in it than words', () => {
+  /** A second and more of speech in five words, the last three behind a pause. */
+  const whole = spoken('a sentence with pauses', { rms: 2_400, room: 270 }), yes = spoken('a hiss at its end', { rms: 2_400, room: 270 })
+  const noted = (lines: ChiefLine[]) => lines.flatMap((line) => 'heard' in line ? [line.heard] : [])
+  const said = async (second: string | undefined, text = 'Yes,', sound = whole) => {
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions): Promise<Transcription> => {
+      if (second === undefined) throw new Error('down')
+      return says(second)
+    })
+    const all = await streamed({ transcribe })
+    await all.sound(sound)
+    all.say({ type: 'partial', text, final: true, start: 0, end: sound.length / 32_000 })
+    await settle()
+    all.over()
+    all.say({ type: 'done', text })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    return { ...all, transcribe, heard: noted(all.lines)[0]! }
+  }
+
+  it('is asked of the second transcriber, whose words are the ones that count', async () => {
+    const { heard, logged, transcribe } = await said('Yes, but not today.')
+    expect(heard).toMatchObject({ text: 'Yes, but not today.' })
+    expect(heard.unsure).toBeUndefined()
+    expect(transcribe.mock.calls.map(([pcm, , , , options]) => [pcm.equals(whole), options?.fallback])).toEqual([[true, true]])
+    expect(logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(/ spoken=1\d{3} /)
+    expect(logged.join('\n')).not.toContain('Yes')
+  })
+
+  it.each([['makes nothing of it', ''], ['makes no more of it', 'Yes.'], ['is down', undefined]])('is doubted, every word of it, where that one %s: Chief asks back', async (_name, second) => {
+    const { heard } = await said(second)
+    expect(heard.text).toMatch(/^Yes[,.]$/)
+    expect(heard.unsure).toEqual([heard.text])
+  })
+
+  it('is no yes at the pause either, where every word was sure', async () => {
+    const all = await streamed({ transcribe: async () => says('Yes, but not today.') })
+    await all.sound(whole)
+    all.say({ type: 'partial', text: 'Yes,', final: true, start: 0, end: whole.length / 32_000 })
+    await settle()
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    await vi.waitFor(() => expect(all.lines.some((line) => 'perhaps' in line)).toBe(true))
+    all.over()
+    await settle()
+    expect(noted(all.lines)).toEqual([])
+    all.say({ type: 'done', text: 'Yes,' })
+    await vi.waitFor(() => expect(noted(all.lines).map(({ text }) => text)).toEqual(['Yes, but not today.']))
+  })
+
+  it('is one too where the words end at a pause and somebody speaks behind it, however many they are', async () => {
+    const all = await streamed({ transcribe: async () => says('Send it to the whole team today, but not to them.') })
+    await all.sound(whole)
+    all.say({ type: 'partial', text: 'Send it to the whole team today,', final: true, start: 0, end: 1 })
+    await settle()
+    all.over()
+    all.say({ type: 'done', text: 'Send it to the whole team today,' })
+    await vi.waitFor(() => expect(noted(all.lines).map(({ text }) => text)).toEqual(['Send it to the whole team today, but not to them.']))
+  })
+
+  // Somebody spoke behind them, and the second transcriber may be the very first one again, where the server has no other.
+  it.each([['no more', 'Send it to the whole team today.', true], ['more', 'Send it to the whole team today, but not to them.', false]])(
+    'and is doubted where the second one makes out %s than was known', async (_name, second, isDoubted) => {
+      const all = await streamed({ transcribe: async () => says(second) })
+      await all.sound(whole)
+      all.say({ type: 'partial', text: 'Send it to the whole team today,', final: true, start: 0, end: 1 })
+      await settle()
+      all.over()
+      all.say({ type: 'done', text: 'Send it to the whole team today,' })
+      await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+      expect(noted(all.lines)[0]!.unsure).toEqual(isDoubted ? second.split(' ') : undefined)
+    })
+
+  it('is one too where the stream breaks off, and another transcriber has only the rest of it', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions) => says(options?.fallback ? 'Yes, but not today.' : ''))
+    const all = await streamed({ transcribe })
+    await all.sound(whole)
+    all.say({ type: 'partial', text: 'Yes,', final: true, start: 0, end: whole.length / 32_000 })
+    await settle()
+    all.streams[0]!.terminate()
+    await settle()
+    all.over()
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]).toMatchObject({ text: 'Yes, but not today.' })
+    expect(all.logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(/ spoken=1\d{3} /)
+  })
+
+  it('is no yes at its end, however sure it was at the pause before that', async () => {
+    const all = await streamed({ transcribe: async () => says('Yes, but not today.') })
+    const first = Buffer.concat([yes, unspoken(450, 270)])
+    await all.sound(first)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: first.length / 32_000 })
+    await vi.waitFor(() => expect(all.lines.some((line) => 'perhaps' in line)).toBe(true))
+    // Less than a second of sound, so nobody has looked at it anew.
+    all.port.pcm(Buffer.concat([spoken('two syllables', { rms: 2_400, room: 270 }), yes]))
+    all.over()
+    await settle()
+    expect(noted(all.lines)).toEqual([])
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines).map(({ text }) => text)).toEqual(['Yes, but not today.']))
+  })
+
+  it.each([['a short yes', 'Yes.', yes], ['a whole sentence', 'Yes, but not today.', whole]])('%s is as quick as ever: nobody else is asked', async (_name, text, sound) => {
+    const { heard, transcribe } = await said('never asked', text, sound)
+    expect(heard).toMatchObject({ text })
+    expect(heard.unsure).toBeUndefined()
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+})
+
+// "Yes, … but not today." again: the Pro's ear took what came after the pause for nothing, and ended the recording inside of it (2026-12-30).
+describe('a note to Chief that the Pro ended while they still spoke', () => {
+  // So little more that the words are not too few for it.
+  const yes = spoken('a hiss at its end', { rms: 2_400, room: 270 }), more = spoken('one syllable', { rms: 2_400, room: 270 })
+  const quiet = (ms: number) => unspoken(ms, 270)
+  const noted = (lines: ChiefLine[]) => lines.flatMap((line) => 'heard' in line ? [line.heard] : [])
+  /** [then] comes after half a second in which nobody spoke, of which the Pro told; [resumes]: it heard them go on. */
+  const said = async (then: Buffer, { resumes = false, over = {} }: { resumes?: boolean; over?: Partial<CableHost> } = {}) => {
+    const all = await streamed(over)
+    const before = Buffer.concat([yes, quiet(450)])
+    await all.sound(before)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: before.length / 32_000 })
+    await vi.waitFor(() => expect(all.lines.some((line) => 'perhaps' in line)).toBe(true))
+    if (resumes) all.port.say({ t: 'chief.control', op: 'resume' })
+    all.port.pcm(then)
+    all.over()
+    await settle()
+    const early = noted(all.lines).length
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    return { ...all, early, heard: noted(all.lines)[0]! }
+  }
+
+  it('is doubted, every word of it: Chief asks back, and nothing goes out on the words that were sure', async () => {
+    const { early, heard } = await said(Buffer.concat([quiet(100), more, quiet(50)]))
+    expect([early, heard.text, heard.unsure]).toEqual([0, 'Yes.', ['Yes.']])
+  })
+
+  it('and so is what another transcriber makes of it', async () => {
+    const { greet, lines, note, port } = await plugged({ transcribe: async () => says('Yes.') })
+    await greet()
+    note(null)
+    await vi.waitFor(() => expect(noted(lines)).toHaveLength(1))
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u2' })
+    port.pcm(Buffer.concat([yes, quiet(450)]))
+    port.say({ t: 'chief.control', op: 'pause' })
+    port.pcm(Buffer.concat([quiet(100), more]))
+    port.say({ t: 'voice.end', uploadId: 'u2' })
+    await vi.waitFor(() => expect(noted(lines).at(-1)).toMatchObject({ text: 'Yes.', unsure: ['Yes.'] }))
+  })
+
+  it.each<[string, Buffer]>([['the pause was one', quiet(600)], ['a tap ended it sooner', quiet(20)]])('is as sure and as quick as ever where %s', async (_name, then) => {
+    const { early, heard } = await said(then)
+    expect([early, heard.text, heard.unsure]).toEqual([1, 'Yes.', undefined])
+  })
+
+  it.each<[string, Buffer, string[] | undefined]>([['they had just gone on', Buffer.concat([more, quiet(50)]), ['Yes.']], ['they were done', quiet(100), undefined]])(
+    'and where the computer itself says that no word came for a while: %s', async (_name, then, unsure) => {
+      const all = await streamed(), before = Buffer.concat([yes, quiet(1_000)])
+      await all.sound(before)
+      all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: 0.4 })
+      all.say({ type: 'partial', text: '', final: true, start: 0.4, end: before.length / 32_000 })
+      await vi.waitFor(() => expect(all.port.of('chief.heard').at(-1)).toEqual({ t: 'chief.heard', over: true }))
+      all.port.say({ t: 'chief.control', op: 'resume' })
+      all.port.pcm(then)
+      all.over()
+      all.say({ type: 'done', text: 'Yes.' })
+      await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+      expect(noted(all.lines)[0]!.unsure).toEqual(unsure)
+      expect(all.logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(unsure ? / ended=over cut=1 / : / ended=over cut=0 /)
+    })
+
+  // The Pro takes the first word it is told of for half a second old, and tells of a pause at once: the word may still sound.
+  it.each<[string, boolean]>([['ends there', false], ['goes on behind it', true]])('is told by what is behind the word, where the pause was told in the middle of it: it %s', async (_name, isMore) => {
+    const all = await streamed(), word = spoken('one syllable', { rms: 2_400, room: 270 }), half = 9_600
+    await all.sound(word.subarray(0, half))
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: half / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.port.pcm(Buffer.concat([word.subarray(half), quiet(350), ...(isMore ? [more] : [])]))
+    all.over()
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]!.unsure).toEqual(isMore ? ['Yes.'] : undefined)
+  })
+
+  it('is one where the next word had just begun as the first was made out', async () => {
+    const all = await streamed(), begins = 3_200, before = Buffer.concat([yes, quiet(300), more.subarray(0, begins)])
+    await all.sound(before)
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: before.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.port.pcm(more.subarray(begins))
+    all.over()
+    all.say({ type: 'done', text: 'Yes.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]!.unsure).toEqual(['Yes.'])
+  })
+
+  // The Pro says that they go on only where its own ear hears them.
+  it('is not one where the words of it were all made out', async () => {
+    const all = await streamed(), first = Buffer.concat([yes, quiet(450)]), rest = Buffer.concat([quiet(100), more, quiet(400)])
+    await all.sound(first)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: 'Yes,', final: true, start: 0, end: first.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.pcm(rest)
+    await settle()
+    all.say({ type: 'partial', text: 'but not now.', final: true, start: first.length / 32_000, end: (first.length + rest.length) / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(2))
+    all.over()
+    all.say({ type: 'done', text: 'Yes, but not now.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]).toMatchObject({ text: 'Yes, but not now.' })
+    expect(noted(all.lines)[0]!.unsure).toBeUndefined()
+  })
+
+  it('is not one where the Pro heard them go on', async () => {
+    const { heard } = await said(Buffer.concat([quiet(100), more, quiet(50)]), { resumes: true })
+    expect(heard.unsure).toBeUndefined()
+  })
+})
 
 describe('a note to Chief that is only the room', () => {
   /** Chief is told that nothing was made out, and the Pro that its microphone is open again. */

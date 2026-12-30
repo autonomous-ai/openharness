@@ -2,16 +2,24 @@
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
 import type { Decision } from '../../types.js'
+import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { toldOf } from '../deliver.js'
+import { ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
+import { keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
+import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
+
+/** More than this nobody follows by ear: it is looked at on the computer. */
+const MOST_WHOLE = 260
 
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
@@ -32,6 +40,8 @@ export interface AsksBack {
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
   /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. [isAll]: whatever the model took it for. */
   askOptions(turn: Answering, d: Decision, isAll?: true): Promise<void>
+  askSecond(turn: Answering, second: Second): Promise<void>
+  askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
   /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
@@ -114,14 +124,44 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), both = typeof is !== 'number' || !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
     return both ? talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true }) : askWhether(turn, d)
   }
+  /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
+  const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to }: Second): Promise<void> => {
+    const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
+    turn.code.push('that cannot be taken back: the whole of it is read back first, and goes with their next yes')
+const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'
+    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !isIdea(d) && { d }), ...(option !== undefined && { option }), heard: d && isIdea(d) ? [(d.order ?? '').replace(/[.!…]+$/u, ''), limit].filter(Boolean).join(', ') : heard }, talk.tongue)
+    const text = read(words_, option_)
+    // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
+    const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== text), option = isMore ? undefined : option_
+    const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : words_, key = isMore ? keyOf(agents, words, decision) : key_
+    if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
+    const stands: Stands = d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
+    return talk.finish(turn, text, { ...stands, second: { key, agents }, ...((d ?? turn.asked) && { asks: (d ?? turn.asked)!.id }), heardBySession: true })
+  }
   const askNeeded = (turn: Answering, d: Decision): Promise<void> => {
     const { before, put, isBack, stands } = turn
     const isJustSaid = put !== undefined || isBack === true || [stands.leaves, stands.later, stands.offer?.decision].includes(d.id) || plain(before).includes(plain(questionsIn(d.spoken) || d.spoken))
     return talk.finish(turn, needlessSaid(isJustSaid ? undefined : d.topic, talk.tongue), { leaves: d.id, asks: d.id, heardBySession: true })
   }
+  /** What the order of an idea holds beside what they heard, in its very words, and whether there is such. [to]: whom they gave the idea to. */
+  const askUnheard = async (turn: Answering, d: Decision, to?: string): Promise<boolean> => {
+    const more = unsaidOfIdea(d, toldOf(d, turn))
+    if (more === undefined) return false
+    turn.code.push('its agent would be asked for more than they heard: that is said back first, and nothing is sent')
+    if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.look[talk.tongue], { asks: d.id, heardBySession: true })
+    else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
+    return true
+  }
+  /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
+  const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
+    const { text, option } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
+    turn.code.push("it is an idea of Chief's own: what they may have meant is asked back, and nothing is sent")
+    await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { option, how: 'back' } }) })
+  }
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
   const askOptions = async (turn: Answering, d: Decision, isAll?: true): Promise<void> => {
+    if (isIdea(d)) return askIdea(turn, d)
     if (talk.lean.has(d.id)) return askNeeded(turn, d)
     if (turn.meant !== undefined && !isAll) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.
@@ -167,5 +207,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords }
 }

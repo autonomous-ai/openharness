@@ -175,18 +175,7 @@ void main() {
   test('a switch made at once says it stopped the turn, and what outlived it (#5869)', () {
     final waiting = _agent({'show': 'waiting', 'to': 'lab', 'commands': 2})
         .accountState!;
-    expect(
-      (waiting.commands, waiting.mayEnd, waiting.uncounted),
-      (2, 2, false),
-    );
-    // Where its commands can't be counted (Windows).
-    final uncounted = _agent({
-      'show': 'waiting',
-      'to': 'lab',
-      'uncounted': true,
-    }).accountState!;
-    expect((uncounted.uncounted, uncounted.mayEnd), (true, 0));
-    expect(uncounted.withTo('other').uncounted, isTrue);
+    expect((waiting.commands, waiting.mayEnd), (2, 2));
     final moved = _agent({
       'show': 'moved',
       'from': 'work',
@@ -204,7 +193,7 @@ void main() {
       {'show': 'moved', 'stoppedTurn': true},
       {'show': 'moved', 'stoppedTurn': true, 'commands': 2, 'survivors': 0},
       {'show': 'moved', 'stoppedTurn': true, 'survivors': -1},
-      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2', 'uncounted': 'yes'},
+      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2'},
     ]) {
       expect(_agent(said).accountState, isNull, reason: '$said');
     }
@@ -214,8 +203,33 @@ void main() {
     const now = {...plain, 'stoppedTurn': true};
     expect(same(plain, now), isTrue);
     expect(same(now, {...now, 'survivors': 1}), isFalse);
-    const waits = {'show': 'waiting', 'to': 'lab'};
-    expect(same(waits, {...waits, 'uncounted': true}), isFalse);
+  });
+
+  test('a switch says what waited and was not sent again (#6398)', () {
+    const plain = {'show': 'moved', 'from': 'work', 'to': 'lab'};
+    final back = {...plain, 'show': 'refused', 'why': 'went_back'};
+    (bool, bool)? left(Object? said) => switch (_agent(said).accountState) {
+      final state? => (state.messageLost, state.commandNotRun),
+      null => null,
+    };
+    bool same(Object? a, Object? b) =>
+        AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+    for (final (field, said) in const [
+      ('messageLost', (true, false)),
+      ('commandNotRun', (false, true)),
+    ]) {
+      // Of a switch that went through it is what its row is there for.
+      expect(left({...plain, field: true}), said);
+      expect(left({...back, field: true}), said);
+      expect(same(back, {...back, field: true}), isFalse, reason: field);
+      final other = _agent({...plain, field: true}).accountState!.withTo('x');
+      expect((other.messageLost, other.commandNotRun), said);
+      // Only a true is one.
+      for (final unread in const <Object?>[null, false, 'true', 1]) {
+        expect(left({...plain, field: unread}), isNull, reason: '$unread');
+        expect(left({...back, field: unread}), (false, false));
+      }
+    }
   });
 
   test('none says when only a Pause kept an account from being offered', () {

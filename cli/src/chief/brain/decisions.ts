@@ -16,7 +16,10 @@ import { askedToo } from './too.js'
 import { asks, asksSame, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
-export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
+export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'> & {
+  /** Its message is the question that stands on its agent's screen now. */
+  isShown?: boolean
+}
 
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
@@ -41,6 +44,8 @@ export interface Decisions {
   isAnswering(id: string): boolean
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
   sending(agent: string, text: string): void
+  /** The person heard Chief's pick while this decision still waited for their call. */
+  heardView(id: string): void
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
@@ -139,8 +144,9 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   weighs?: (d: Decision) => number
 }): Promise<Decisions> {
   const decisions = new Map<string, Decision>()
-  /** Where the message each decision saw is in what this computer read, and which question on a screen here it is about. */
-  const places = new Map<string, number>(), screens = new Map<string, string>()
+  const viewed = new Set<string>()
+  /** Where the message each decision saw is in what this computer read, and which question on a screen here it is about. [shown]: that one's words and choices. */
+  const places = new Map<string, number>(), screens = new Map<string, string>(), shown = new Map<string, string>()
   let last = 0
 
   const followers = new Set<(open: Decision[]) => void>()
@@ -181,23 +187,29 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     plainly.delete(next.id)
     if (before && !outweighs(next, before)) return
     const kept = here(next)
+    if (!isOpen(kept) || kept.call !== undefined) viewed.delete(kept.id)
     decisions.set(kept.id, kept)
     if (isNews && !kept.imported) changed?.(kept, before, 'on another computer')
   }
 
   const save = (d: Decision, why?: string): Decision => {
     const before = decisions.get(d.id)
-    const kept = here(book.write('decisions', clean(d, reader.machines().length > 1 ? reader.agent(d.agent) : undefined), before?.w))
+    // A view alone writes no decision. Only their call carries it, whether spoken or typed.
+    const answered = d.call !== undefined || d.how === 'typed'
+    const line = answered && viewed.has(d.id) ? { ...d, afterView: true as const } : d
+    const kept = here(book.write('decisions', clean(line, reader.machines().length > 1 ? reader.agent(d.agent) : undefined), before?.w))
+    if (answered || !isOpen(kept)) viewed.delete(kept.id)
     decisions.set(kept.id, kept)
     changed?.(kept, before, why)
     return kept
   }
 
+  const wordsOf = ({ text, options }: NonNullable<ChiefAgent['question']>): string => [text, ...options].join('\n')
   /** One question has two ids: it is read from the conversation, and a second later from the screen. With nothing written since
-   *  the message it is in, what stands there is still that one. Not leave to run a command ([Decision.isAtKeyboard]): that is
+   *  the message it is in, or in the same words, what stands there is still that one. Not leave to run a command ([Decision.isAtKeyboard]): that is
    *  never in the conversation, and the next one, with nothing written between, is another. */
-  const isSame = (agent: ChiefAgent, message: number, screen: string, isAtKeyboard?: boolean): boolean =>
-    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || !isAtKeyboard && agent.last <= message)
+  const isSame = (agent: ChiefAgent, message: number, { id, screen, isAtKeyboard }: Decision): boolean =>
+    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || !isAtKeyboard && (agent.last <= message || wordsOf(agent.question) === shown.get(id)))
 
   type Standing = 'waits' | 'said' | 'away' | 'moved_on' | 'left' | 'unseen'
   /**
@@ -212,7 +224,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (agent.state === 'gone') return 'moved_on'
     if (isIdea(d)) return 'waits'
     if (!message) return 'unseen'
-    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen, d.isAtKeyboard)) return agent.answered > message && !d.isAtKeyboard ? 'said' : 'waits'
+    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d)) return agent.answered > message && !d.isAtKeyboard ? 'said' : 'waits'
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
     return !d.screen && Date.parse(agent.at) <= Date.parse(d.t) ? 'unseen' : 'left'
   }
@@ -288,11 +300,13 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const d = save({
       id: `d${++last}-${book.me.slice(0, 3)}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
-      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && !agent.question.isLeave === !decision.isAtKeyboard && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
+      // What its agent wrote after it is another question's: "Yes" to an older one was picked for that (2026-12-30).
+      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && (decision.isAtKeyboard ? agent.question.isLeave : !agent.question.isLeave && (decision.isShown || agent.last <= decision.message)) && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
       pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
     }, why)
+    if (d.screen && agent?.question) shown.set(d.id, wordsOf(agent.question))
     tell()
     return d
   }
@@ -399,8 +413,9 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const { question } = agent
     if (agent.state !== 'asking' || !question) return
     for (const d of decisions.values()) {
-      if (d.agent !== agent.id || !isOpen(d) || d.screen === undefined || d.screen === question.id || (d.screen && !isSame(agent, d.message, d.screen, d.isAtKeyboard))) continue
+      if (d.agent !== agent.id || !isOpen(d) || d.screen === undefined || d.screen === question.id || (d.screen && !isSame(agent, d.message, d))) continue
       screens.set(d.id, question.id)
+      shown.set(d.id, wordsOf(question))
       decisions.set(d.id, { ...d, screen: question.id })
     }
   }
@@ -474,6 +489,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       }
     },
     sending(agent, text) { ours.push({ agent, text, at: now() }) },
+    heardView(id) {
+      const d = decisions.get(id)
+      if (d && isOpen(d) && d.call === undefined) viewed.add(id)
+    },
     called(id, { call, words, reason, sent = [] }) {
       const d = decisions.get(id)
       // One that Chief took for them is theirs once their own answer to it arrived ("no, open it now"), and stays as it was where it did not.

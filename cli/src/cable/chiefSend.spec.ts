@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { OpenQuestion } from './chiefQuestion.js'
+import { redact } from '../chief/listen/redact.js'
+import { KEYS } from '../chief/listen/testing/keys.js'
+import { ON_SCREEN_MAX, type OpenQuestion } from './chiefQuestion.js'
 import { createChiefSend, REASONS, SEND_MS, type ChiefSendDeps, type Sent } from './chiefSend.js'
 
 function setup(over: Partial<ChiefSendDeps> = {}) {
@@ -170,6 +172,61 @@ describe('an agent with a question open on its screen', () => {
     const refused = asks({}, { answer: async () => ({ ok: false, reason: 'Answer it on the computer.' }) })
     expect(await refused.send(TO)).toEqual({ ok: false, reason: 'Answer it on the computer.' })
     expect(refused.deps.pane).not.toHaveBeenCalled()
+  })
+
+  // What it asks may change between Chief's look and the pick.
+  describe('and an answer to a question', () => {
+    const full = { agentId: 'a1', text: 'Yes\n\nThat is my answer to "Milk?"', decision: 'd1-abc' }
+    it.each([
+      ['by its id', { id: 'q', text: 'Tea, please?', option: 'Yes' }],
+      ['by its words, as the conversation has another id', { id: 'toolu_1', text: ' Tea?\n', option: 'Yes' }],
+    ])('is picked where it is that very one, %s', async (_name, it) => {
+      const { deps, send } = asks()
+      expect(await send({ ...full, question: it })).toEqual({ ok: true, held: false })
+      expect(deps.answer).toHaveBeenCalledWith('a1', expect.objectContaining({ answers: { 'Tea?': 'Yes' }, selectedLabels: { 'Tea?': ['Yes'] } }))
+    })
+    it('is typed whole into that one where it is more than a choice', async () => {
+      const { deps, send } = asks()
+      await send({ ...full, question: { id: 'q', text: 'Tea?' } })
+      expect(deps.answer).toHaveBeenCalledWith('a1', expect.objectContaining({ freeTextKeys: ['Tea?'] }))
+    })
+    it.each([
+      ['to another', { id: 'q0', text: 'Milk?', option: 'Yes' }],
+      ['that was on no screen', undefined],
+    ])('%s is neither picked nor typed there', async (_name, it) => {
+      for (const over of [{}, { question: () => undefined, asked: async () => question, pane: vi.fn(async () => ({ end: 'refused' as const, reason: 'question_open' })) }]) {
+        const { deps, send } = asks({}, over)
+        expect(await send({ ...full, ...(it && { question: it }) })).toEqual({ ok: false, reason: REASONS.question })
+        expect(deps.answer).not.toHaveBeenCalled()
+      }
+      // An agent that works on beside its question reads it as words, which say what they answer.
+      const beside = asks({ queued: true })
+      expect(await beside.send({ ...full, ...(it && { question: it }) })).toEqual({ ok: true, held: false })
+      expect([vi.mocked(beside.deps.answer).mock.calls, vi.mocked(beside.deps.pane).mock.calls]).toEqual([[], [['a1', full.text]]])
+    })
+    it('says that it is answered at the keyboard, where it is', async () => {
+      const several = asks({ questions: [...question.questions, ...question.questions] })
+      expect(await several.send(full)).toEqual({ ok: false, reason: 'It asks several things at once on its screen. That is answered at the keyboard.' })
+    })
+    it('is not picked in one of the same words that has no such choice', async () => {
+      const { deps, send } = asks()
+      expect(await send({ ...full, question: { id: 'toolu_1', text: 'Tea?', option: 'Only green' } })).toEqual({ ok: false, reason: REASONS.question })
+      expect(deps.answer).not.toHaveBeenCalled()
+    })
+    it('is picked in one with a key in it, that Chief read without', async () => {
+      const q = `Use ${KEYS[0]![1]}?`, withKey = asks({ questions: [{ ...question.questions[0]!, q }] })
+      expect(await withKey.send({ ...full, question: { id: 'toolu_1', text: redact(q), option: 'Yes' } })).toEqual({ ok: true, held: false })
+    })
+    it('is picked in a long one that was sent cut', async () => {
+      const q = `Tea? ${'and so on '.repeat(150)}`, long = asks({ questions: [{ ...question.questions[0]!, q }] })
+      expect(await long.send({ ...full, question: { id: 'toolu_1', text: q.slice(0, ON_SCREEN_MAX), option: 'Yes' } })).toEqual({ ok: true, held: false })
+      expect(await long.send({ ...full, question: { id: 'toolu_1', text: 'Tea?', option: 'Yes' } })).toEqual({ ok: false, reason: REASONS.question })
+    })
+    it('never goes as the choice alone once the question is gone', async () => {
+      const { deps, send } = asks({}, { answer: async () => undefined })
+      await send({ ...full, question: { id: 'q', text: 'Tea?', option: 'Yes' } })
+      expect(deps.pane).toHaveBeenCalledWith('a1', full.text)
+    })
   })
 
   it('that was answered elsewhere meanwhile gets the words as words', async () => {

@@ -19,7 +19,7 @@ import { openBrief } from '../brief.js'
 import { openDecisions } from '../decisions.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
-import { asksPicture, asksStuck, wrongTongue } from '../heard.js'
+import { asksPicture, asksStuck, plain, wrongTongue } from '../heard.js'
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
@@ -27,7 +27,7 @@ import { readsAs } from '../reads.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
 import { reason } from '../reason.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
-import { COMES, AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
+import { COMES, AGENTS, DECISIONS, PAGE, PAGE_OF, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { TURNED_CASES } from './talkCasesTurned.js'
 import { openTools } from '../tools.js'
 import { toWhom } from '../toWhom.js'
@@ -40,7 +40,12 @@ const PAUSE_MS = 600
 /** A turn that has said nothing by then says nothing. */
 const TURN_MS = LIMITS.answer * PATIENCE + 10_000
 
-interface World { reader: Reader; write(agent: string, text: string): void }
+interface World {
+  reader: Reader
+  write(agent: string, text: string): void
+  /** A message of a minute ago, that came after the page. */
+  add(agent: string, from: ChiefMessage['from'], text: string, state?: ChiefAgent['state']): void
+}
 
 /** The made-up agents, as Listen would have read them by now. */
 function world(now: number): World {
@@ -71,6 +76,11 @@ function world(now: number): World {
       follow: (changed) => { followers.add(changed); return () => { followers.delete(changed) } },
       machines: () => [...new Set(AGENTS.map((part) => part.machine))].map((name) => ({ id: name, name, reachable: true })),
       close: async () => {},
+    },
+    add(id, from, text, state) {
+      const agent = agents.get(id)!, at = new Date(now - MINUTE).toISOString(), message: ChiefMessage = { n: agent.last + 1, at, from, text }
+      said.get(id)!.push(message)
+      agents.set(id, { ...agent, last: message.n, at, ...(state && { state }), ...(from === 'person' && { person: message.n, answered: message.n, personAt: at }) })
     },
     // What it was told is in its conversation a moment later, as with a real one.
     write(id, text) {
@@ -107,16 +117,19 @@ export interface Watched { heard: string; said: string; sent: Array<{ name: stri
 export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, watch }: { log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
-  const { reader, write } = world(now)
+  const { reader, write, add } = world(now)
   const nameOf = (id: string): string => reader.agent(id)?.name ?? id
   const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
   const book = new Book(folder)
   const decisions = await openDecisions({ book, reader, model: model.model, log })
   const notes = await openNotes({ book, log })
-  for (const [project, lines] of PAGE) {
+  for (const [project, lines] of [...PAGE, ...one.page ?? []]) {
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
     if (page.ok) notes.writePage(page.page)
   }
+  // Think took in all that was there, and marked it with the page; what came after is the case's own.
+  notes.writePage(notes.page(), { read: Object.fromEntries(reader.agents().map((agent) => [agent.id, agent.last])), of: Object.fromEntries([...PAGE, ...one.page ?? []].map(([project]) => [plain(project), (PAGE_OF[project] ?? []).map(idOf)])) })
+  for (const [name, from, text, state] of one.since ?? []) add(idOf(name), from, text, state)
   for (const { agent, ...d } of one.settled ?? []) decisions.close(decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last }).id, 'typed', { call: 0, words: d.options[0] })
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
   // They have heard of these a while ago: Chief begins a talk only with the one that comes.

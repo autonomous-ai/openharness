@@ -4,13 +4,48 @@
  * whether that agent is told, and it goes with their yes.
  */
 import type { Decision } from '../types.js'
-import { asksByNo, clauses, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
+import { asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
-import { bareOption } from './speech.js'
+import { bareOption, SAID, sayable } from './speech.js'
 import { holdsBack, led } from './words.js'
 
 /** What was sent last, and the question it answered where it was an answer. */
 export interface Gone { agents: string[]; decision?: Decision }
+
+const CHANGED = /(?:^| )(?:(?:and )?(?:did|have) (?:i|we) change(?:d)? (?:my|our) mind|(?:và )?(?:mình |tôi |anh |chị )?có đổi ý không)(?: |$)/u
+
+const fill = (said: string, by: Record<string, string>): string => said.replace(/\{(\w+)\}/gu, (_, name: string) => by[name] ?? '')
+
+/** Compare the choices on the same question by their words. The option numbers can move. */
+export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue): string | undefined {
+  if (!asksDecided(heard)) return undefined
+  const change = CHANGED.test(plain(heard))
+  const subject = content(plain(decidedOf(heard)).replace(CHANGED, ' ').replace(/^về /u, ''))
+  if (!subject.length) return undefined
+  const answers = decisions.filter(d => (d.how === 'said' || d.how === 'typed') && d.called)
+    .sort((a, b) => a.called!.localeCompare(b.called!) || (a.w ?? '').localeCompare(b.w ?? ''))
+  const names = (text: string): boolean => {
+    const words = content(text)
+    return subject.every(word => words.includes(word))
+  }
+  const named = answers.filter(d => names(d.topic ?? ''))
+  if (!change && !named.length) return undefined
+  const matches = named.length ? named : answers.filter(d => names(d.question))
+  const last = matches.at(-1)
+  if (!last) return SAID.noDecision[tongue]
+  const calls = matches.filter(d => plain(d.question) === plain(last.question) && plain(d.topic ?? '') === plain(last.topic ?? ''))
+  const option = (d: Decision): string => sayable((typeof d.call === 'number' ? d.options[d.call] : d.words) ?? '', 80).replace(/[.!?…]+$/u, '')
+  const chose = option(last)
+  if (!chose) return SAID.noDecision[tongue]
+  const reason = sayable(last.reason ?? '', 90).replace(/[.!?…]+$/u, '')
+  const why = reason ? ' ' + fill(SAID.gaveReason[tongue], { reason: reason.replace(/^The /u, 'the ') }) : ''
+  const answer = fill(SAID.chose[tongue], { option: chose })
+  if (!change) return answer + why
+  if (calls.length === 1) return `${answer} ${SAID.oneDecision[tongue]}${why}`
+  const previous = calls.findLast(d => option(d) && plain(option(d)) !== plain(chose))
+  if (!previous) return fill((calls.length === 2 ? SAID.choseAgain : SAID.choseEachTime)[tongue], { option: chose }) + why
+  return fill(SAID.changedChoice[tongue], { was: option(previous), option: chose }) + why
+}
 /** Whom to tell, in what words, and how that is asked. */
 export interface Change { agents: string[]; words: string; said: string }
 

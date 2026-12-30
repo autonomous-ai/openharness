@@ -144,12 +144,14 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     await leaves()
   }, 360_000)
 
-  // As long as a real voice takes for a sentence, and as short as the stories' does: he tries two seconds after the hold.
+  // As long as a real voice takes for a sentence, and as short as the stories' does. Nothing is said to a hold; as quiet ends, what still
+  // needs them is brought two seconds after it.
   for (const letters of [15, 7]) it(`they have held the light for quiet, and hold it again; his voice says ${letters} letters a second`, async () => {
     await sits(letters)
-    let had = pro.heard.length
-    pro.hold(); const held = await next(had)
-    row(`a hold: "${held.text}"`)
+    pro.hold()
+    const held = await silent(5_000)
+    row(`a hold: ${held.length ? held.join(' | ') : 'nothing is said'}`)
+    expect(held).toEqual([])
     const at = await opens('poster')
     const said = await silent(45_000)
     row(`quiet, something opens, and in ${secs(Date.now() - at)} s he says: ${said.length ? said.join(' | ') : 'nothing'}`)
@@ -157,10 +159,9 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     pro.swipe('right'); await wait(900)
     row(`on DECISIONS: ${pro.screen.hits.filter(({ action }) => action === 'decision').length} row`)
     pro.swipe('left'); await wait(900)
-    had = pro.heard.length
-    pro.hold(); const loud = await next(had), again = Date.now()
-    row(`a second hold: "${loud.text}"`)
+    pro.hold(); const again = Date.now()
     const began = await begins(120_000, 'Chief to bring what waited')
+    row(`a second hold, and in ${secs(began - again)} s: "${pro.heard.at(-1)?.text}"`)
     await talksOver(again, 'that sentence')
     expect(began - again).toBeLessThan(8_000)
   }, 420_000)

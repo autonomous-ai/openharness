@@ -59,7 +59,7 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
         const shown = account.shown.has(agentId) ? undefined : describe()
         if (!shown) return
         account.shown.add(agentId)
-        account.added.push(`${agentId} ${shown.engine}/${shown.host}`)
+        account.added.push(`${agentId} ${shown.engine}/${shown.host}${shown.otherApp ? `/${shown.otherApp}` : ''}`)
       },
       turn: () => { account.added.push('turn') },
     },
@@ -395,6 +395,13 @@ describe('createDialUsage', () => {
     held.runs = undefined
     usage.shown('a')
     expect(count('dial_host_tmux_agents')).toBe(1)
+  })
+
+  it('an agent shown on the Other page tells its account what is behind it', () => {
+    const { usage, account } = rig({ a: { engine: 'claude', host: 'terminal', page: 'terminal', held: false, otherApp: 'ssh' } })
+    usage.attached(true)
+    usage.shown('a')
+    expect(account.added.filter((line) => line.startsWith('a '))).toEqual(['a claude/other/ssh'])
   })
 
   it('an agent shown while its place is looked up counts at the page it lands on, once, by account too', () => {

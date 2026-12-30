@@ -2,7 +2,7 @@
  * A time in their words: "tomorrow at nine", "in an hour", "after lunch", "mai 9 giờ". Read here and not by a model, which gave
  * the tool times that were no times (2026-12-29): "ask me again tomorrow at nine" was refused, and nothing was put off.
  */
-import { plain, type Tongue } from './heard.js'
+import { has, plain, type Tongue } from './heard.js'
 import { led } from './words.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE
@@ -24,6 +24,51 @@ const at = (day: Date, hour: number, minute = 0): number => new Date(day.getFull
 const plus = (now: number, days: number): Date => { const day = new Date(now); day.setDate(day.getDate() + days); return day }
 /** [text] holds one of [words] whole. */
 const says = (text: string, words: string): RegExpExecArray | null => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').exec(text)
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'], SO_MANY = `(?:about )?(${N.slice(1, -1)}|a couple(?: of)?|a few|several|half a|vài)`
+const NTHS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'], NTH = `(\\d{1,2}(?:st|nd|rd|th)|${NTHS.join('|')})`
+const nthOf = (word: string): number => (/^\d/.test(word) ? parseInt(word) : NTHS.indexOf(word) + 1)
+const OF_YEAR = MONTHS.join('|'), BY = '(?:in|until|till|for|before|by|after|next|this|early|late|mid|of)'
+/** What may stand behind a day they name. "The March prices" and "on the first page" name none. */
+const BEHIND = 'please|then|at|around|about|in|on|but|and|or|if|instead|maybe|sometime|some|again|when|because|so|thanks|thank|morning|noon|afternoon|evening|this|next|nhé|nha|đi|em|ạ|thì|mới|hẵng|hãy|làm|rồi|nhưng|lúc|sáng|trưa|chiều|tối|này|giúp|luôn'
+const saysDay = (said: string, words: string, from = '(?:^| )'): RegExpExecArray | null => new RegExp(`${from}(?:${words})(?= (?:${BEHIND})(?: |$)|$)`, 'u').exec(said)
+const ALONE = '^(?:(?:yes|yeah|sure|ok|okay|no|maybe|perhaps|better|do it|then|say|let s say) )*'
+/** The day they name that is weeks or months away: "next month", "in March", "on the 5th", "in two months", "sang năm". It had been taken for "in an hour" (2026-12-30). */
+export function dateIn(text: string, now: number): { day: Date; words: string } | undefined {
+  const said = plain(text), today = new Date(now), year = today.getFullYear(), month = today.getMonth(), on = (found: RegExpExecArray | null, day: (found: RegExpExecArray) => Date): { day: Date; words: string } | undefined => (found ? { day: day(found), words: found[0].trim() } : undefined)
+  /** That month's [date], this year or the next. Of this very month a week from now, or its last day. */
+  const ofMonth = (of: number, date?: number): Date => {
+    if (date === undefined && of === month) return new Date(year, month, Math.max(today.getDate() + 1, Math.min(today.getDate() + 7, new Date(year, month + 1, 0).getDate())))
+    const day = new Date(year, of, date ?? 1)
+    return at(day, 23) > now ? day : new Date(year + 1, of, date ?? 1)
+  }
+  const ofDate = (date: number): Date => (date > today.getDate() ? new Date(year, month, date) : new Date(year, month + 1, date)), quarter = new Date(year, 3 * Math.floor(month / 3) + 3, 1)
+  const inMonths = (n: number): Date => (n < 1 ? plus(now, 15) : new Date(year, month + n, Math.min(today.getDate(), new Date(year, month + n + 1, 0).getDate())))
+  const after = (many: string, unit: string): Date => {
+    const n = many === 'half a' ? 0.5 : /^a couple/.test(many) ? 2 : /few|several|vài/.test(many) ? 3 : number(many) ?? 1
+    return /^(?:week|tuần)/.test(unit) ? plus(now, Math.round(7 * n)) : inMonths(/^(?:month|tháng)/.test(unit) ? n : 12 * n)
+  }
+  return on(says(said, `(?:in|after) ${SO_MANY} (weeks?|months?|years?)`) ?? says(said, `${SO_MANY} (?:more )?(weeks?|months?|years?) from now`) ?? says(said, `${SO_MANY} (tuần|tháng|năm) nữa`), (found) => after(found[1], found[2]))
+    ?? on(saysDay(said, `(?:on )?(?:the )?${NTH} (?:of )?(${OF_YEAR})`), (found) => ofMonth(MONTHS.indexOf(found[2]), nthOf(found[1])))
+    ?? on(saysDay(said, `(?:on )?(${OF_YEAR}) (?:the )?(\\d{1,2}|\\d{1,2}(?:st|nd|rd|th)|${NTHS.join('|')})`), (found) => ofMonth(MONTHS.indexOf(found[1]), nthOf(found[2])))
+    ?? on(saysDay(said, 'ngày (?:mùng |mồng )?(\\d{1,2})(?: tháng (\\d{1,2}))?'), (found) => (found[2] ? ofMonth(Number(found[2]) - 1, Number(found[1])) : ofDate(Number(found[1]))))
+    ?? on(saysDay(said, 'tháng (\\d{1,2})'), (found) => ofMonth(Number(found[1]) - 1))
+    ?? on(saysDay(said, `(?:on|until|till|before|by|after) the ${NTH}`), (found) => ofDate(nthOf(found[1])))
+    ?? on(saysDay(said, `${BY} (?:the )?(?:new year(?: s(?: (?:day|eve))?)?|christmas|holidays)`), () => new Date(month > 6 ? year + 1 : year, 0, 2))
+    ?? on(saysDay(said, '(?:the )?end of (?:the|this) month|cuối tháng(?: này)?'), () => { const last = new Date(year, month + 1, 0); return last.getDate() > today.getDate() ? last : new Date(year, month + 2, 0) })
+    ?? on(saysDay(said, '(?:next|not this) month|tháng (?:sau|tới)'), () => new Date(year, month + 1, 1))
+    ?? on(saysDay(said, '(?:next|not this) quarter|quý (?:sau|tới)'), () => quarter)
+    ?? on(saysDay(said, '(?:next|not this) year|sang năm|năm (?:sau|tới)'), () => new Date(year + 1, 0, 1))
+    ?? on(saysDay(said, 'next weekend|cuối tuần (?:sau|tới)'), () => plus(now, ((8 - today.getDay()) % 7 || 7) + 5))
+    ?? on(saysDay(said, '(?:(?:at|on|over|this) )*(?:the )?weekend|cuối tuần(?: này)?'), () => plus(now, (6 - today.getDay() + 7) % 7 || 7))
+    ?? on(saysDay(said, `${BY} (?:early |late |mid )?(${OF_YEAR})`) ?? saysDay(said, `(${OF_YEAR})`, ALONE), (found) => ofMonth(MONTHS.indexOf(found[1])))
+}
+const ROUND_DATE = has('do|make|start|begin|run|try|it|that|this|one|yes|yeah|sure|ok|okay|no|not|maybe|perhaps|please|then|only|just|better|rather|before|until|till|at|in|on|by|for|after|early|late|again|ask|me|about|let s|sometime|some|time|but|wait|think|i|thôi|để|đợi|chờ|qua|vào|tới|đến|làm|nhé|nha|đi|em|ạ|hãy|ừ')
+/** [text] says such a day and nothing else. */
+export function onlyDate(text: string, now: number): boolean {
+  const found = dateIn(text, now)
+  return found !== undefined && plain(text).replace(found.words, ' ').split(' ').filter(Boolean).every((word) => ROUND_DATE.test(word))
+}
 
 /** The time that [text] names, or undefined. */
 export function timeIn(text: string, now: number): number | undefined {
@@ -49,6 +94,8 @@ export function timeIn(text: string, now: number): number | undefined {
   if (says(said, 'in a (?:bit|while|little)|a bit later|later today|lát nữa|chút nữa|tí nữa')) return now + HOUR
 
   const dayOf = (): { day: Date; isToday: boolean; isNamed: boolean } => {
+    const far = dateIn(text, now)
+    if (far) return { day: far.day, isToday: false, isNamed: true }
     if (says(said, 'the day after tomorrow|ngày kia|ngày mốt|mốt')) return { day: plus(now, 2), isToday: false, isNamed: true }
     if (says(said, 'tomorrow|ngày mai|sáng mai|trưa mai|chiều mai|tối mai|mai')) return { day: plus(now, 1), isToday: false, isNamed: true }
     if (says(said, 'next week|tuần sau|tuần tới')) return { day: plus(now, ((8 - new Date(now).getDay()) % 7) || 7), isToday: false, isNamed: true }
@@ -83,6 +130,41 @@ export function timeIn(text: string, now: number): number | undefined {
 }
 
 const ASKED_LATER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'], 'not now')}(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)`, 'u')
+type End = { until: number; said: Record<Tongue, string> }
+type Day = { day: string; vi: string; start: End; end: End }
+
+/** A rule has no default hour. Keep the two instants as they stood when the person spoke. */
+export function ruleEnd(text: string, now: number): End | Day | 'unclear' | undefined {
+  const said = plain(text)
+  const limited = says(said, 'until|till|through|đến|tới|cho đến|cho tới')
+  const today = says(said, 'today|tonight|hôm nay|tối nay|đêm nay|midnight|nửa đêm')
+  const tomorrow = says(said, 'tomorrow|ngày mai|mai')
+  const weekday = DAYS.findIndex((day, i) => says(said, `${day}|${DAYS_VI[i]}`))
+  const clock = says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text)
+  if (clock && (limited || today || tomorrow)) {
+    const until = timeIn(text, now)
+    if (until === undefined || until <= now) return 'unclear'
+    const time = new Date(until)
+    return { until, said: { en: time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), vi: time.toLocaleTimeString('vi-VN', { hour: 'numeric', minute: '2-digit' }) } }
+  }
+  if (today && !tomorrow && weekday < 0) return { until: at(plus(now, 1), 0), said: { en: 'midnight', vi: 'nửa đêm' } }
+  if (tomorrow && !today && weekday < 0) {
+    const through = !limited || says(said, 'through|end of|ends|hết')
+    return { until: at(plus(now, through ? 2 : 1), 0), said: through ? { en: 'tomorrow ends', vi: 'hết ngày mai' } : { en: 'tomorrow starts', vi: 'đầu ngày mai' } }
+  }
+  if (weekday >= 0 && limited && !today && !tomorrow) {
+    const day = DAYS[weekday][0].toUpperCase() + DAYS[weekday].slice(1)
+    const days = (weekday - new Date(now).getDay() + 7) % 7
+    const start = { until: at(plus(now, days), 0), said: { en: `${day} starts`, vi: `đầu ${DAYS_VI[weekday]}` } }
+    const end = { until: at(plus(now, days + 1), 0), said: { en: `${day} ends`, vi: `hết ${DAYS_VI[weekday]}` } }
+    if (says(said, 'through|end of|ends|hết|cuối')) return end
+    if (says(said, 'start of|begins|starts|đầu|bắt đầu')) return start
+    return { day, vi: DAYS_VI[weekday], start, end }
+  }
+  if (clock || today || tomorrow || limited || says(said, 'for now|for a while|for (?:the next )?\\S+ (?:hours?|minutes?|days?|weeks?)|temporarily|this week|this month|tạm thời|tạm|tuần này|tháng này|trong \\S+ (?:giờ|tiếng|phút|ngày|tuần)')) return 'unclear'
+  return undefined
+}
+
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
@@ -102,6 +184,17 @@ export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(pla
 /** What is said to one who wants it brought back at [time]: when, as it was understood, and [what] by name, so that one heard wrong is heard. */
 export const thenSaid = (time: number, now: number, tongue: Tongue, what = ''): string => { const when = whenSaid(time, now, tongue); return tongue === 'vi' ? `[cheerful] ${when.charAt(0).toUpperCase()}${when.slice(1)} sẽ hỏi lại${what && ` về ${what}`} nhé.` : `[cheerful] I will ask you ${what && `about ${what} `}${when}.` }
 
+/** "Today at 2:05", "yesterday at 9", "on Monday at 9": when something was. */
+export function wasSaid(time: number, now: number, tongue: Tongue): string {
+  const then = new Date(time), days = Math.round((at(new Date(now), 0) - at(then, 0)) / (24 * HOUR)), hour = then.getHours(), minute = then.getMinutes()
+  if (tongue === 'vi') {
+    const clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''} ${hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối'}`
+    return days === 0 ? `lúc ${clock} nay` : days === 1 ? `lúc ${clock} qua` : days < 7 ? `lúc ${clock} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}`
+  }
+  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`, day = DAYS[then.getDay()]
+  return days === 0 ? `today at ${clock}` : days === 1 ? `yesterday at ${clock}` : days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+}
+
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {
   const then = new Date(time), minutes = Math.round((time - now) / MINUTE), seconds = Math.round((time - now) / 1_000)
@@ -111,11 +204,11 @@ export function whenSaid(time: number, now: number, tongue: Tongue): string {
   const days = Math.round((at(then, 0) - at(new Date(now), 0)) / (24 * HOUR)), hour = then.getHours(), minute = then.getMinutes()
   if (tongue === 'vi') {
     const of = hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối', clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''}`
-    return days === 0 ? `${clock} ${of} nay` : days === 1 ? `${clock} ${of} mai` : days < 7 ? `${clock} ${of} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}`
+    return days === 0 ? `${clock} ${of} nay` : days === 1 ? `${clock} ${of} mai` : days < 7 ? `${clock} ${of} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}${days > 180 ? ` năm ${then.getFullYear()}` : ''}`
   }
   const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`
   if (days === 0) return hour >= 18 ? `tonight at ${clock}` : `today at ${clock}`
   if (days === 1) return hour >= 18 ? `tomorrow night at ${clock}` : `tomorrow at ${clock}`
   const day = DAYS[then.getDay()]
-  return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+  return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(days > 180 && { year: 'numeric' }) })}`
 }

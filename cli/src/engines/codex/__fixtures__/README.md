@@ -388,3 +388,11 @@ so the row's end is off the pane. A command's name in the row over its title is 
 is left out, and some words are written over at the same length.
 
 `approval-command-record-0.180.0-90x24.txt`: a command of two rows, read beside the command in Codex's own record (#6258).
+
+## Codex 0.180.0's messages that wait (`message-queue-0.180.0.json`, #6398)
+
+Of 13 real conversations with made-up words: `typed`, what Codex's `history.jsonl` had of them as the engine ended, and
+`conversation`, the rollout's records of turns and of the person's messages. By what became of a message sent mid-turn: it waits
+as the model says nothing (`silent`, `same`, `file`, `pic`, and `review` while the context is compacted), was taken (`think`,
+`six`, `esc`, `tabflush`), is back in the box (`ctrlc`), or was held to a turn's end and typed down again as it was sent, with
+one more waiting (`flush`, `flush2`, `twomid`).

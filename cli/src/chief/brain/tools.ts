@@ -5,6 +5,7 @@
  *
  * One JSON answer to each POST, as MCP's Streamable HTTP transport allows: nothing is pushed, so there is no stream.
  */
+import { asksIn, OTHERS_LETTERS, outward, RAN_LETTERS } from './outward.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -14,14 +15,16 @@ import { oneByOne } from './bring.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
-import { content, plain, takesBack, theirWords } from './heard.js'
+import { content, isShaky, plain, takenBack, takesBack, theirWords } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
-import { around } from './beside.js'
+import { backSaid, daySaid, dayOf, followsPast, namesPast } from './back.js'
+import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
-import { stamp, writeSection } from './page.js'
+import { sectionsOf, stamp, writeSection, type Section } from './page.js'
+import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
 import { putsOff, timeIn } from './when.js'
@@ -70,15 +73,20 @@ const short = (words: string, most: number): string => {
 }
 
 /** One message as either session reads it: its number, when, who wrote it. */
-export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE_LETTERS): string {
+export function messageLine(message: ChiefMessage, agent: string, isOthers = false): string {
   const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
   // As a look reads it (describe.ts): no order to Chief in it, and no line of it can pass for another message.
   const said = message.from === 'person' ? message.text : withoutOrders(message.text)
-  return `#${message.n} ${stamp(message.at)} ${who}: ${short(said, most).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
+  // A model of others reads no code, and a few sentences of a message, the question of one that asks whole (outward.ts).
+  // What an agent ran is said by its first words: that it ran the tests, not the script it gave them.
+  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, message.from === 'tool' ? { most: RAN_LETTERS, flat: true } : { asks: message.from === 'agent' && asksIn(said) })
+  return `#${message.n} ${stamp(message.at)} ${who}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
 /** So many found lines are one answer. */
 const FOUND: Record<Mind, number> = { think: 12, talk: 8, ideas: 8 }
+/** And so many of what left the page: a line is 240 letters at most. */
+const LEFT = 16
 /** Beside so many that have every word, what has only some of them is not shown. */
 const ENOUGH = 3
 
@@ -115,7 +123,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const agent = agentOf(input.agent)
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
-        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent)))
+        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
@@ -142,8 +150,10 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
         const found = (said.length ? said : await reader.search(words, where)).flatMap(({ agent, message, part }) => {
-          const shown = around(message.from === 'person' ? message.text : withoutOrders(message.text), words)
-          return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent)) }]
+          // Masked before it is cut: half a key is no key to the mask. For a model of others the code goes too, before the cut (outward.ts).
+          const said = message.from === 'person' ? message.text : withoutOrders(message.text)
+          const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
+          return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent), session !== 'think') }]
         }).slice(0, most)
         if (!found.length) return `Nobody has written of: ${given}. Try other words.`
         const all = found.filter(({ part }) => part === 1), some = all.length < ENOUGH ? found.filter(({ part }) => part < 1) : []
@@ -151,6 +161,35 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
     },
   ]
+
+  const lookBack = (session: Mind): Tool => ({
+    name: 'look_back',
+    description: 'What was on the page in the last year and is no more, the newest first, each with its day. Only for a question about the past: it never tells how anything is now.',
+    properties: {
+      words: { type: 'string', description: 'One to three words, such as the project. Left out: something of each project.' },
+      from: { type: 'string', description: 'Only from this day on, such as 1 Nov.' },
+      to: { type: 'string', description: 'Only until this day, such as 30 Nov.' },
+    },
+    required: [],
+    looksAt: (input) => `${content(text(input.words)).sort().join(' ') || plain(text(input.words))} from ${dayOf(text(input.from), now()) ?? 0} to ${dayOf(text(input.to), now()) ?? 0}`,
+    async run(input) {
+      const turn = session === 'talk' ? talk?.turn() : undefined, given = text(input.words)
+      if (turn && !namesPast(turn.whole ?? turn.heard) && !turn.followsPast && !followsPast(turn.heard, turn.wish)) throw new Refused('They ask how it is now, and this only tells what was. Answer from the page and the agents.')
+      const from = dayOf(text(input.from), now()), last = dayOf(text(input.to), now()), to = last === undefined ? undefined : new Date(last).setHours(24, 0, 0, 0)
+      const asked = { words: given, most: LEFT, now: now() }, isWithin = from !== undefined || to !== undefined
+      let found = await notes.lookBack({ ...asked, ...(from !== undefined && { from }), ...(to !== undefined && to > (from ?? 0) && { to }) })
+      const isOther = !found.length && isWithin && given !== ''
+      if (isOther) found = await notes.lookBack(asked)
+      if (!found.length) return `Nothing was kept of ${given || 'those days'}. Say so.`
+      if (turn) turn.past = [...turn.past ?? [], ...found]
+      const names = new Set(found.map(({ project }) => project.toLowerCase())), page = sectionsOf(notes.page(), now()).filter(({ project }) => names.has(project.toLowerCase()))
+      return [
+        ...(page.length ? ['How it is now, from the page:', ...page.flatMap(({ project, lines }) => lines.map((line) => `- ${project}: ${line.replace(/^[-*•]\s*/, '')}`))] : []),
+        `${isOther ? 'Nothing was kept of those days. Of other days' : 'What was'}, the newest first. None of it tells how anything is now: say the day with each thing, such as "On ${daySaid(found[0]!.at)}". Of two on the same thing the newer counts.`,
+        backSaid(found),
+      ].join('\n')
+    },
+  })
 
   const think: Tool[] = [
     {
@@ -165,9 +204,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const all = text(input.text).split('\n'), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
         if (isCut && !kept.some((line) => line.trim())) return `Not written. ${cut}`
+        const its = (one: Section): boolean => one.project.toLowerCase() === text(input.project).trim().toLowerCase(), other = notes.unread().find(its)
+        // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
+        if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
         const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
+        notes.give(sectionsOf(page.page, now()).filter(its))
         return isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'
       },
     },
@@ -299,7 +342,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
     {
       name: 'remember',
-      description: 'Keep how they want things done from now on, when they say so ("from now on", "always", "never", "remember"). Or drop a rule they take back.',
+      description: 'Keep a lasting or timed rule only when they say so. Say back what was kept, including its end. Or drop a rule they take back.',
       properties: {
         words: { type: 'string', description: 'The rule in their own words, copied from what they just said.' },
         drop: { type: 'integer', description: 'The number of the rule this takes back or replaces.' },
@@ -308,20 +351,27 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       async run(input) {
         const turn = spokenTurn()
         const drop = count(input.drop, 1, 1_000, 0)
-        const words = text(input.words) ? theirWords(turn.heard, text(input.words)) : undefined
+        const heard = turn.whole ?? turn.heard
+        const words = text(input.words) ? theirWords(heard, text(input.words)) : undefined
         if (text(input.words) && words === undefined) throw new Refused(`They did not say that. words is a part of what they just said: "${turn.heard}"`)
         if (!drop && words === undefined) throw new Refused('Give the rule in words, or the number of one to drop.')
         const old = drop ? notes.rules()[drop - 1] : undefined
-        if (old !== undefined && !takesBack(turn.heard, old, notes.rules().length)) throw new Refused(`They did not take that rule back: "${turn.heard}". Nothing was changed.`)
+        if (old !== undefined && (takenBack(heard) || isShaky(heard, turn.unsure) || !takesBack(heard, old, notes.rules().length))) throw new Refused('They did not clearly take that rule back. Nothing was changed.')
+        // A quote can miss a limit, or the words that take the whole thing back.
+        const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
+        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure) : undefined
+        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. Only keep a rule with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
-        // Taking a rule back is not a rule.
-        const kept = words !== undefined && !(drop && /\b(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)\b/iu.test(words)) ? notes.addRule(words) : false
+        const kept = rule && 'words' in rule && notes.addRule(rule.words, rule.until)
         if (!drop && !kept) throw new Refused('That rule is there already, or the rules are full: then one has to be dropped first.')
         turn.did = true
         if (gone !== undefined) trace({ kind: 'rule', title: `Dropped the rule "${gone}"`, from: [turn.step], code: [kept ? 'their new words take its place' : 'they took it back'] })
-        if (kept) trace({ kind: 'rule', title: `Keeps the rule "${notes.rules().at(-1)}"`, from: [turn.step], code: ['in their own words, for every turn of Think and Talk from now on'] })
-        return kept ? 'Kept. Say so in a few words.' : 'Dropped. Say so in a few words.'
+        if (kept && rule && 'words' in rule) {
+          trace({ kind: 'rule', title: `Keeps the rule "${rule.words}"`, from: [turn.step], code: [rule.said] })
+          return rule.said
+        }
+        return 'Dropped. Say so in a few words.'
       },
     },
   ]
@@ -340,13 +390,17 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       const end = looksNoMore(turn) ? `\n\n${ANSWER_NOW}` : ''
       try {
         const found = await tool.run(input)
-        if (!/^Nobody has written of|Nothing was written/.test(found)) { turn.hasFound = true; (turn.found ??= []).push(found) }
+        if (!/^Nobody has written of|^Nothing was kept|Nothing was written/.test(found)) {
+          turn.hasFound = true
+          // The journal goes in turn.past. Only the other tools supply evidence for the present.
+          if (tool.name !== 'look_back') (turn.found ??= []).push(found)
+        }
         return `${found}${end}`
       } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
     },
   })
 
-  const sets: Record<Mind, Tool[]> = { think: [...reading('think'), ...think], talk: [...reading('talk').map(forAnswer), ...talking], ideas: reading('ideas') }
+  const sets: Record<Mind, Tool[]> = { think: [...reading('think'), ...think], talk: [...[...reading('talk'), lookBack('talk')].map(forAnswer), ...talking], ideas: [...reading('ideas'), lookBack('ideas')] }
   const digest = (token: string): Buffer => createHash('sha256').update(token).digest()
   const keys = (['think', 'talk', 'ideas'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
   const digests = keys.map(({ session, token }) => ({ session, digest: digest(token) }))

@@ -254,7 +254,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       const read = parse<ChiefList>(await readFile(join(folder, 'list.json'), 'utf8').catch(() => ''))
       list = Array.isArray(read?.rows) ? read : null
     },
-    'page.md': async () => { page = await readFile(join(folder, 'page.md'), 'utf8').catch(() => '') },
+    'page.json': async () => { page = parse<{ text?: string }>(await readFile(join(folder, 'page.json'), 'utf8').catch(() => ''))?.text ?? '' },
     'marks.jsonl': async () => {
       for (const mark of await jsonl<Mark>(join(folder, 'marks.jsonl'))) {
         const had = marks.get(mark.step)

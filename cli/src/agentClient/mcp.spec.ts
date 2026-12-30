@@ -313,9 +313,14 @@ describe('harness mcp', () => {
     expect(move.annotations).toEqual({ destructiveHint: false, idempotentHint: true, openWorldHint: false })
     expect(move.inputSchema.required).toEqual(['account'])
     expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine', 'now'])
-    expect(move.description).toBe('Move a Claude Code or Codex agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
+    // Between them: what `now` does (#6398).
+    const start = 'Move a Claude Code or Codex agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
       + 'pick an account with room from harness_accounts, never a paused one, which is refused. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
-      + 'With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.')
+    const end = ' Never switch back and forth. A refusal is final.'
+    expect([move.description.startsWith(start), move.description.endsWith(end)]).toEqual([true, true])
+    const now = move.description.slice(start.length, -end.length)
+    // An agent's stops the turn alone: the person's Now stops all of it.
+    for (const says of [/^With now, /, /turn/, /background/, /refused/, /the person can press Now/]) expect(now).toMatch(says)
     expect(of('harness_list').description).toContain('its account')
     expect(of('harness_list').description).toContain('failed when its last turn did')
     expect(of('harness_wait').description).toContain('A harness that stopped at a usage limit ends the wait, unless it is being switched.')

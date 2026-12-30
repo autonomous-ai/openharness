@@ -14,9 +14,6 @@ type Said = Record<'en' | 'vi', string>
 export const DEVICES = {
   /** With its voice service away: from the sound this computer keeps. */
   out: { en: "[sorry] I've lost my connection. I'll tell you when I'm back.", vi: '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' },
-  /** To a hold of its light, which sets a Pro quiet or ends that: without a word nobody knew what the hold had done, nor how to undo it. */
-  quiet: { en: "[calm] I'm quiet now. Hold again and I'll speak up.", vi: '[calm] Em im lặng nhé. Giữ lần nữa là em nói lại.' },
-  loud: { en: "[cheerful] I'll speak up again.", vi: '[cheerful] Em sẽ lại lên tiếng.' },
   /** Its cable was gone for a moment, in a talk. */
   back: { en: '[sorry] Sorry, I dropped out for a second. Go on.', vi: '[sorry] Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' },
 } as const satisfies Record<string, Said>

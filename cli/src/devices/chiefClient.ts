@@ -25,6 +25,8 @@ export const PAST_WAIT_MS = 85_000
 export const PAST_BYTES = 8 * 1024 * 1024
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
+/** Of a question on a screen that is answered (CHIEF_ON_SCREEN_MAX), so much of its words and of the choice. */
+export const ON_SCREEN_MAX = 1_000
 /** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
 export const ROWS_MAX = 49
 /** And the options they take with each, and so much of one (CHIEF_OPTIONS_MAX, CHIEF_OPTION_MAX). */
@@ -182,11 +184,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefPast', machine, limit, ...(before !== undefined && { before }) }, { timeoutMs: PAST_WAIT_MS, maxBytes: PAST_BYTES })
       return object(answer) && Array.isArray(answer.answers) ? { answers: answer.answers as PastAnswer[], more: answer.more === true } : null
     },
-    async say({ id, text, answers, about, to, voice, ends, more }) {
+    async say({ id, text, answers, about, to, voice, ends, more, quiet }) {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }) },
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) },
         { timeoutMs: answers === undefined ? SAY_WAIT_MS : undefined })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
@@ -199,9 +201,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
-    async send({ agentId, text, machine, decision, rests }) {
+    async send({ agentId, text, machine, decision, rests, question }) {
+      // A choice that is cut is none: then all they said goes.
+      const at = question && { id: question.id.slice(0, ON_SCREEN_MAX), text: question.text.slice(0, ON_SCREEN_MAX), ...(question.option !== undefined && question.option.length <= ON_SCREEN_MAX && { option: question.option }) }
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(rests && { rests }), ...(at && { question: at }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }

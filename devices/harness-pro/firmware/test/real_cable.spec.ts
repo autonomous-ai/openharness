@@ -237,23 +237,23 @@ for (const level of [900, 300, 120]) flow(`a voice as low as ${level}, which the
   await says(world, 6)
 })
 
-flow('a hold sets it quiet with one sentence, a tap works there, and a hold brings his voice back', async (world) => {
-  world.hold()
-  await until(world, SPEAKS, 2_800, 'a hold'); await until(world, RESTS, 6_000, 'after its sentence')
+flow('a hold sets it quiet with no word, a tap works there, and a hold brings his voice back', async (world) => {
+  world.hold(); await world.run(2_800)
+  is(world, RESTS, 'a hold says nothing')
   if (world.say(1, 'Nobody asked.')) throw new Broken('quiet, he begins a talk')
   await world.run(800)
   await begins(world)
   await says(world)
   await until(world, THINKS, 3_000, 'after their words'); await world.run(1_300)
   world.tap(); await until(world, RESTS, 400, 'a tap while it thinks'); await world.run(800)
-  world.hold()
-  await until(world, SPEAKS, 2_800, 'the second hold'); await until(world, RESTS, 6_000, 'after its sentence'); await world.run(800)
+  world.hold(); await world.run(2_800)
+  is(world, RESTS, 'the second hold says nothing')
   say(world, 2, 'Now he may begin.')
   await until(world, SPEAKS, 1_500, 'not quiet any more')
 })
 
-for (const what of ['the sentence of a hold', 'his goodbye', 'what he says']) flow(`${what} is cut by the line to an agent: what they say there is for that one alone, and no talk is left`, async (world) => {
-  if (what === 'the sentence of a hold') world.hold(); else say(world, 1, 'A sentence of some length which they cut in its middle.', what === 'his goodbye' ? { ends: true } : {})
+for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by the line to an agent: what they say there is for that one alone, and no talk is left`, async (world) => {
+  say(world, 1, 'A sentence of some length which they cut in its middle.', what === 'his goodbye' ? { ends: true } : {})
   await until(world, SPEAKS, 2_800, 'he speaks')
   world.swipe(true); await world.run(500)
   const tile = world.of('follow')[0]!

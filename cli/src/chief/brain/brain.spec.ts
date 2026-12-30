@@ -10,6 +10,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** Each session that is open, by its name. */
 const { sessions, opened } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[] }))
+// This computer's own microphone tells nothing here.
+vi.mock('./microphone.js', () => ({ isMicHeld: async () => false }))
 vi.mock('./session.js', async (original) => ({
   ...await original<typeof import('./session.js')>(),
   openSession: ({ name }: { name: string }) => {

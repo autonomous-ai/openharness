@@ -1,0 +1,143 @@
+{
+ "backagain": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:12:49.231Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:12:50.252Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:12:50.956Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:12:50.956Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:12:51.868Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\\nPLAIN queued two\"}"
+ ],
+ "esc": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:17:37.452Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:17:38.466Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:17:39.231Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:17:39.231Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued one\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued two\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<system-reminder>\\nThe user sent their latest message while you were working, before they stopped you, and it waited until now. People press Stop both to end the work and to get a waiting message read at once, so let the message decide. If it bears on how the stopped work itself is done (it corrects the work, sets a condition for it, gives a fact that the work needs, or tells you to go on or to start again), go on with the work as the message says. Where what is left of that work cannot be undone, such as deleting, sending, pushing or cancelling, a fact alone is not enough: go on only if the message corrects the work or tells you to go on. If the message gives a reason to stop, or only adds another request, or says what to do once the work is done, the stopped work stays stopped: do only what the message asks for beyond that work, leave out any step that needs the stopped work done first, and offer to go on with it, once.\\n</system-reminder>\"}}"
+ ],
+ "intoturn": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"TOOLSIX please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:11:32.108Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:11:33.134Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"remove\",\"timestamp\":\"2026-12-28T17:11:35.741Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\",\"reason\":\"absorbed_mid_turn\",\"commandUuid\":\"f20777eb-d3d7-40a6-8596-251d1f78f489\",\"deliveryId\":\"82fde10f-e08b-4d9e-a9ab-fb356c47a694\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"remove\",\"timestamp\":\"2026-12-28T17:11:35.741Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\",\"reason\":\"absorbed_mid_turn\",\"commandUuid\":\"f3856bb9-ddbb-49eb-bc10-01c515c85663\",\"deliveryId\":\"4bdb361b-1954-4332-b8a3-ac7d9151f5b1\"}"
+ ],
+ "kill1s": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:22:13.181Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}"
+ ],
+ "label": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:16:51.020Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN before \\n\\n<pasted_content id=\\\"a8e0\\\">\\nPLAIN paste row 0\\nPLAIN paste row 1\\nPLAIN paste row 2\\nPLAIN paste row 3\\nPLAIN paste row 4\\nPLAIN paste row 5\\nPLAIN paste row 6\\nPLAIN paste row 7\\nPLAIN paste row 8\\nPLAIN paste row 9\\nPLAIN paste row 10\\nPLAIN paste row 11\\nPLAIN paste row 12\\nPLAIN paste row 13\\nPLAIN paste row 14\\nPLAIN paste row 15\\nPLAIN paste row 16\\nPLAIN paste row 17\\nPLAIN paste row 18\\nPLAIN paste row 19\\nPLAIN paste row 20\\nPLAIN paste row 21\\nPLAIN paste row 22\\nPLAIN paste row 23\\nPLAIN paste row 24\\nPLAIN paste row 25\\nPLAIN paste row 26\\nPLAIN paste row 27\\nPLAIN paste row 28\\nPLAIN paste row 29\\n</pasted_content id=\\\"a8e0\\\">\\n\\n after\"}"
+ ],
+ "mixed": [
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:18:44.821Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"<task-notification>\\n<task-id>biy75beof</task-id>\\n<tool-use-id>toolu_fake4x1798478320795</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-mixed-1/60e5057a-e201-4d3a-bd2c-20037428b290/tasks/biy75beof.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:18:47.607Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:18:48.618Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:18:52.430Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<task-notification>\\n<task-id>biy75beof</task-id>\\n<tool-use-id>toolu_fake4x1798478320795</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-mixed-1/60e5057a-e201-4d3a-bd2c-20037428b290/tasks/biy75beof.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:18:52.444Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:18:52.444Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued one\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued two\"}}"
+ ],
+ "mixedheld": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SLOWTURN please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:20:44.083Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"<task-notification>\\n<task-id>bnhefgiev</task-id>\\n<tool-use-id>toolu_fake4x1798478440044</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-mixedheld-1/e3d206e1-873a-44db-ac45-f8d3f6f55af8/tasks/bnhefgiev.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:20:46.843Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:20:47.860Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"SLOWTURN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:20:51.657Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<task-notification>\\n<task-id>bnhefgiev</task-id>\\n<tool-use-id>toolu_fake4x1798478440044</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-mixedheld-1/e3d206e1-873a-44db-ac45-f8d3f6f55af8/tasks/bnhefgiev.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:20:51.695Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:20:51.695Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued one\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SLOWTURN queued two\"}}"
+ ],
+ "nextturn": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SLOWTURN please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:10:43.532Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:10:44.546Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:10:50.147Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:10:50.147Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued one\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued two\"}}"
+ ],
+ "notice": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SHORTBG please\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:14:48.736Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"<task-notification>\\n<task-id>bc1j8xkth</task-id>\\n<tool-use-id>toolu_fake4x1798478084701</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-notice-1/c2d5f40c-e9f4-4c54-939e-88eae8489105/tasks/bc1j8xkth.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}"
+ ],
+ "noticelast": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SHORTBG please\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SLOWTURN please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:19:42.448Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"STREAMTEXT please\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:19:42.857Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"<task-notification>\\n<task-id>bql9qrtza</task-id>\\n<tool-use-id>toolu_fake4x1798478378833</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-noticelast-1/91326931-b454-4ff6-af05-bb537e775d78/tasks/bql9qrtza.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:19:44.359Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:19:50.468Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}"
+ ],
+ "noticewaits": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"SHORTBG please\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:15:40.543Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"<task-notification>\\n<task-id>bmgufymtc</task-id>\\n<tool-use-id>toolu_fake4x1798478136519</tool-use-id>\\n<output-file>/tmp/claude-0/-root-w-ops-noticewaits-1/5cbba517-472b-43ad-b882-5ab57ccd6f9a/tasks/bmgufymtc.output</output-file>\\n<status>completed</status>\\n<summary>Background command \\\"Made-up command\\\" completed (exit code 0)</summary>\\n</task-notification>\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:15:40.815Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}"
+ ],
+ "picture": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:17:14.060Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN look [Image #1] at it\"}"
+ ],
+ "quickkill": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN hello\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}"
+ ],
+ "quickterm": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:21:33.657Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}"
+ ],
+ "removed": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:13:19.489Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:13:20.498Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:13:21.205Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:13:21.205Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}"
+ ],
+ "sendnow": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:18:10.260Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:18:11.276Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:18:12.097Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"dequeue\",\"timestamp\":\"2026-12-28T17:18:12.097Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued one\"}}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"PLAIN queued two\"}}"
+ ],
+ "sixlines": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:16:29.270Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN six line 0\\nPLAIN six line 1\\nPLAIN six line 2\\nPLAIN six line 3\\nPLAIN six line 4\\nPLAIN six line 5\"}"
+ ],
+ "slash": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:22:35.927Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"/compact\"}"
+ ],
+ "takenback": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:12:21.736Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:12:22.752Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:12:23.457Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"popAll\",\"timestamp\":\"2026-12-28T17:12:23.457Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}"
+ ],
+ "twins": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"TOOLSIX please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:13:51.289Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN same words\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"remove\",\"timestamp\":\"2026-12-28T17:13:54.917Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN same words\",\"reason\":\"absorbed_mid_turn\",\"commandUuid\":\"393da6f1-4c48-438f-8d87-7bcdf9f46633\",\"deliveryId\":\"0975bacb-db13-45ff-847a-95fa0b9d5164\"}",
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:14:02.129Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN same words\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:14:03.149Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN same words\"}"
+ ],
+ "waits": [
+  "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"STREAMTEXT please\"}}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:10:20.999Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued one\"}",
+  "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-28T17:10:22.008Z\",\"sessionId\":\"00000000-0000-4000-8000-000000000000\",\"content\":\"PLAIN queued two\"}"
+ ]
+}

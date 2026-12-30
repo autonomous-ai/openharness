@@ -37,11 +37,11 @@ const say = async (text: string): Promise<string> => {
 }
 const puts = async (): Promise<void> => {
   const d = decisions.add({
-    kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, keep it closed'],
-    facts: [], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+    kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, keep it closed'],
+    facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
   })
   talk.line({ touch: 'next', decision: d.id })
-  await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
+  await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to the testers')))
 }
 
 /** What the model gives instead of an answer. */
@@ -161,7 +161,7 @@ it('and a conversation that was begun anew meanwhile is told all of it with that
   asked = []
   expect(await say('how long does it take to open')).toBe('Seven minutes, for a hard one.')
   expect(asked).toHaveLength(2)
-  for (const text of asked) for (const part of ['how long does it take to open', 'Open the beta to everyone?']) expect(text).toContain(part)
+  for (const text of asked) for (const part of ['how long does it take to open', 'Open the beta to the testers?']) expect(text).toContain(part)
   expect(asked[1]!.length).toBeGreaterThan(asked[0]!.length)
   expect(asked[1]).toMatch(/\n\nThey (?:heard nothing|speak to you)[^]*$/)
   // One that goes on is told no more than that.
@@ -169,7 +169,7 @@ it('and a conversation that was begun anew meanwhile is told all of it with that
   mind = async () => (times++ ? '<say>[calm] Eight.</say>' : '<say></say>')
   await say('and how long does it take to close')
   expect(asked[1]).toMatch(/^They (?:heard nothing|speak to you)/)
-  expect(asked[1]).not.toContain('Open the beta to everyone?')
+  expect(asked[1]).not.toContain('Open the beta to the testers?')
 })
 it('asks the model once more first: that is an answer of its own', async () => {
   let times = 0
@@ -179,7 +179,7 @@ it('asks the model once more first: that is an answer of its own', async () => {
 })
 it('puts no question again as the answer to theirs', async () => {
   await puts()
-  mind = async () => '<say>[curious] Open it to everyone tonight?</say>'
+  mind = async () => '<say>[curious] Open it to the testers tonight?</say>'
   await say('what happens when it rains')
   expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
 })

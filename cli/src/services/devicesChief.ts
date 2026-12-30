@@ -19,7 +19,7 @@ const LIST_MS = 3_000
 const LIST_FRESH_MS = 45_000
 
 /** As Share is given them, and what tells it of the account's computers. */
-export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'changed' | 'volume' | 'over' | 'log'>> {
+export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'forgot' | 'changed' | 'volume' | 'over' | 'quiet' | 'log'>> {
   dataDir: string
   /** This computer's id in the account, empty while nobody is signed in or it is not known yet. */
   self(): string
@@ -36,6 +36,9 @@ export type Forgotten = { ok: true; later: string[] } | { ok: false }
 export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWent' | 'chiefCame' | 'chiefWent' | 'wrote' | 'acted' | 'talks' | 'take' | 'heard' | 'listed' | 'back' | 'gone' | 'stop'> {
   setVolume(pro: string, level: number): void
   volumeOf(pro: string): number | undefined
+  isQuiet(): boolean
+  held(is: boolean): void
+  told(until: string): void
   mayBegin(): boolean
   forget(): Promise<Forgotten>
   /** What the person answered in old sessions on that computer (chief/decide/collect.ts). Null: it does not answer now, or still reads. */
@@ -82,6 +85,9 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     wrote: (to) => run((share) => share.wrote(to)),
     volumeOf: (pro) => share?.volumeOf(pro),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
+    isQuiet: () => share?.isQuiet ?? false,
+    held: (is) => run((share) => { share.held(is).catch(failed) }),
+    told: (until) => run((share) => { share.told(until).catch(failed) }),
     acted: () => there((share) => share.acted()),
     talks: (on) => {
       isTalking = on

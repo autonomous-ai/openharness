@@ -116,7 +116,7 @@ describe('codexServed', () => {
       800: { tty: 'ttys012', cwd: '/work/tmux' },
     })
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }, { pid: 900, cwd: '/work/none' }, { pid: 900, cwd: '/work/tmux' },
-      { pid: 900 }], d)).toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }, {}, { clients: [{ pid: 800 }] }, {}])
+      { pid: 900 }], d)).toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }, {}, { clients: [{ pid: 800 }] }, { unread: true }])
   })
 
   it('places a session at the app when every TUI on a terminal in its folder is in that one app, with no tab', async () => {
@@ -143,7 +143,7 @@ describe('codexServed', () => {
     // Another user's Codex, whose folder lsof may not read, beside the one in /work/app.
     const d = deps([...TERMINAL_TUI, ...ITERM_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)],
       { 500: { tty: 'ttys005', cwd: '/work/app' }, 600: { tty: 'ttys009' } })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{ unread: true }])
   })
 
   it('counts only a TUI on a terminal: Harness\'s own `codex queue` runs on none', async () => {
@@ -168,7 +168,7 @@ describe('codexServed', () => {
     const d = deps([...TERMINAL_TUI, ...ITERM_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)],
       { 500: { tty: 'ttys005', cwd: '/work/app' }, 600: { tty: 'ttys009', cwd: '/work/app' } })
     d.tty.mockImplementation(async (pid: number) => { if (pid === 600) throw new Error('ps failed'); return 'ttys005' })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toEqual([{ unread: true }])
     const odd = deps([...TERMINAL_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], { 500: { tty: 'console', cwd: '/work/app' } })
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }], odd)).toEqual([{ client: { app: 'terminal-app', pid: 500 } }])
   })
@@ -216,7 +216,7 @@ describe('codexServed', () => {
     expect([d.processes, d.cwds, d.tty].map((read) => read.mock.calls.length)).toEqual([1, 1, 2])
     const many = Array.from({ length: MAX_CLIENTS + 1 }, (_, i) => row(1000 + i, 12, BREW, 'codex'))
     const crowded = deps([...TERMINAL_TUI, ...many, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], { 500: { tty: 'ttys005', cwd: '/work/app' } })
-    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], crowded)).toEqual([{}])
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], crowded)).toEqual([{ unread: true }])
     expect(crowded.cwds).not.toHaveBeenCalled()
     expect(crowded.tty).not.toHaveBeenCalled()
   })
@@ -338,7 +338,7 @@ describe('codexServed on Windows', () => {
 
   it('its folder unread, none; two TUIs there in VS Code, VS Code with no tab; a `codex queue` among them, no app, both beside', async () => {
     const unread = winDeps([...vscodeTui(), daemon(421, 5)], {})
-    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], unread)).toEqual([{}])
+    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], unread)).toEqual([{ unread: true }])
     // Ken's VM, 2026-11-27 (#4663 step 10): two VS Code terminals in one folder. VS Code holds whichever is the client.
     const second = [win(410, 401, 6, 'pwsh.exe'), win(440, 410, 7, NODE, `"${NODE}" ${NPM}\\bin\\codex.js`), win(441, 440, 8, NATIVE)]
     const two = winDeps([...vscodeTui(), daemon(421, 5), ...second], { 420: 'C:\\work\\dial', 440: 'C:\\work\\dial' })
@@ -353,7 +353,7 @@ describe('codexServed on Windows', () => {
   it('a second TUI whose folder could not be read, an elevated one: none, never the one in the folder', async () => {
     const elevated = [win(410, 401, 6, 'pwsh.exe'), win(440, 410, 7, NODE, `"${NODE}" ${NPM}\\bin\\codex.js`), win(441, 440, 8, NATIVE)]
     const d = winDeps([...vscodeTui(), daemon(421, 5), ...elevated], { 420: 'C:\\work\\dial' })
-    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], d)).toEqual([{}])
+    expect(await codexServed([{ pid: 430, cwd: 'C:\\work\\dial' }], d)).toEqual([{ unread: true }])
   })
 
   it('the daemon\'s parent is the first TUI, in Windows Terminal: the client in VS Code places it', async () => {

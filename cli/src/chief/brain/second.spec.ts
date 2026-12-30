@@ -1,0 +1,372 @@
+/** What cannot be taken back goes at a second, fresh yes, to the whole of it read back: an answer, an order and an idea of Chief's own alike. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery, type Turn } from './deliver.js'
+import { openNotes } from './notes.js'
+import { wholeSaid, type Second } from './second.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, site: ChiefAgent, docs: ChiefAgent
+/** The model, which takes everything for a yes when it is [eager]. */
+let eager: (() => Promise<unknown>) | undefined
+beforeEach(async () => {
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices()
+  ;[site, docs] = ['Site', 'Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  eager = undefined
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }, close: async () => {} }, log: () => {}, bears: async () => [] })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+
+let voices = 0
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `s${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.length > from ? devices.clips.at(-1)!.text.replace(/^\[\w+\] /, '') : ''
+}
+const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+  return d
+}
+const sent = (): string[] => devices.sends.map((one) => one.text)
+
+describe('the whole of it, read back', () => {
+  it.each([
+    ['Publish the guide?', 'Yes', 'Yes', 'Should I ask Docs to publish the guide?'],
+    ['Publish the guide?', 'Yes', 'Yes, but without the video', 'Should I ask Docs to publish the guide, but without the video?'],
+    ['Delete the old photos?', 'Yes', 'Yes, but not the ones from May', 'Should I ask Docs to delete the old photos, but not the ones from May?'],
+    ['Delete the old photos?', 'Delete them, but not the ones from May', 'Yes', 'Delete the old photos: should I ask Docs to delete them, but not the ones from May?'],
+    ['Delete the old photos, or only some?', 'Yes, all of them', 'Yes', 'Should I ask Docs to delete the old photos, all of them?'],
+    ['Shall I make the guide public?', 'Yes', 'yes, only in Europe', 'Should I ask Docs to make the guide public, only in Europe?'],
+    ['Delete the old photos, or keep them?', 'Delete them', 'Delete them', 'Should I ask Docs to delete the old photos?'],
+    ['What about the old photos?', 'Delete them all', 'Delete them all', 'About the old photos: should I ask Docs to delete them all?'],
+    ['Should the old recordings be deleted?', 'Yes', 'Yes', 'Should I ask Docs to have the old recordings deleted?'],
+    ['Should it go live today?', 'Yes', 'Yes', 'The page is done. Should I ask Docs to let it go live today?'],
+    ['Publish it now?', 'Yes, publish it', 'Yes', 'The page is done. Should I ask Docs to publish it now?'],
+    ['Đăng thực đơn mùa đông tối nay không?', 'Có', 'Có', 'Bảo Docs đăng thực đơn mùa đông tối nay, đúng không?'],
+  ])('"%s", "%s", "%s"', (question, option, heard, whole) => {
+    const spoken = / it /.test(question) ? `The page is done. ${question}` : question
+    expect(wholeSaid('Docs', { d: { question, spoken, options: [option, 'No'] }, option: 0, heard }, /[đĐ]/.test(question) ? 'vi' : 'en')).toBe(whole)
+  })
+})
+
+describe('an answer', () => {
+  it('goes at the second yes, and not at the first', async () => {
+    const d = await ask('Publish the guide?')
+    expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide?')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect([sent(), decisions.get(d.id)!.call]).toEqual([['Yes\n\nThat is my answer to "Publish the guide?"'], 0])
+  })
+  it.each(['No.', 'Wait.', 'Not yet.', 'Never mind.', 'Hmm.', 'What does it say?', 'Is it tested?', 'Bless you.'])('and "%s" to what was read back sends no yes', async (words) => {
+    await ask('Publish the guide?'); await say('Yes.')
+    eager = async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.whole ?? turn.heard, clear: true }) }
+    await say(words)
+    expect(sent().filter((one) => /^(?:Yes|Publish)/.test(one))).toEqual([])
+  })
+  it('a change begins it again, whole', async () => {
+    await ask('Publish the guide?'); await say('Yes.')
+    expect(await say('Yes, but not all of it.')).toBe('Should I ask Docs to publish the guide, but not all of it?')
+    expect(await say('Yes, but without the video.')).toBe('Should I ask Docs to publish the guide, but not all of it, but without the video?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toContain('not all of it, but without the video')
+  })
+  it('and one yes is enough for what can be taken back, or for the option that leaves it', async () => {
+    await ask('Merge the branch?'); await say('Yes.'); expect(sent()).toHaveLength(1)
+    await ask('Delete the old photos?', { kind: 'delete' }); await say('No.'); expect(sent()).toHaveLength(2)
+  })
+  it('a model that is sure of it changes nothing', async () => {
+    const d = await ask('Delete the old photos?', { kind: 'delete' })
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.heard, clear: true }) }
+    for (const words of ['Yes, mum.', 'Those can go.', 'Get them off my disk.']) { await say(words); expect(sent(), words).toEqual([]) }
+  })
+})
+
+describe('an order', () => {
+  it.each([['Tell Site to delete the old photos.', 'Should I ask Site to delete the old photos?'], ['Ask Docs to publish the guide.', 'Should I ask Docs to publish the guide?'], ['Tell Site and Docs to publish the prices.', 'Should I ask Site and Docs to publish the prices?']])('"%s" is read back, and goes at their yes', async (order, back) => {
+    expect(await say(order)).toBe(back)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toHaveLength(order.includes(' and ') ? 2 : 1)
+  })
+  it('a no sends nothing, and an ordinary one goes at once', async () => {
+    await say('Tell Site to delete the old photos.'); await say('No.')
+    expect(sent()).toEqual([])
+    await say('Tell Site to merge the branch.')
+    expect(sent()).toHaveLength(1)
+  })
+  it('a change begins it again, whole', async () => {
+    await say('Tell Site to delete the old photos.')
+    expect(await say('Yes, but not the ones from May.')).toBe('Should I ask Site to delete the old photos, but not the ones from May?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toContain('not the ones from May')
+  })
+})
+
+describe("an idea of Chief's own", () => {
+  it('goes at the second yes', async () => {
+    const d = await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
+    expect(await say('Yes.')).toBe('Should I ask Site to delete the old videos?')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Yes.')
+    expect([sent().length, decisions.get(d.id)!.how]).toEqual([1, 'said'])
+    expect(sent()[0]).toContain('Delete the old videos.')
+  })
+})
+
+describe('that yes is fresh, and to just that', () => {
+  it.each(['Yes.', 'Yeah.', 'Yes, please.', 'Yes, do it.', 'Go ahead.', 'Okay.', 'Do it.', 'Sure.', 'Ừ.', 'Yes, publish the guide.', 'Yes, thanks.', 'Yes, that is right.'])('"%s" is one', async (words) => {
+    await ask('Publish the guide?'); await say('Yes.'); await say(words)
+    expect(sent()).toHaveLength(1)
+  })
+  it('one to another question that came between is none', async () => {
+    const d = await ask('Publish the guide?'); await say('Yes.')
+    await ask('Use the dark green?', { agent: site.id })
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect([sent()[0], decisions.get(d.id)!.how]).toEqual([expect.stringContaining('dark green'), undefined])
+  })
+  it('put again later, it needs both once more', async () => {
+    const d = await ask('Publish the guide?'); await say('Yes.'); await say('Not now.')
+    const from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide?')
+    expect(sent()).toEqual([])
+  })
+  it('both of two that ask the same are named', async () => {
+    const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', 'Publish the prices?').n, question: 'Publish the prices?', options: ['Yes', 'No'], facts: [], spoken: 'Publish the prices?', pick: 0, why: '', yes: 0, no: 1 })
+    expect(decisions.join(d.id, { agent: site.id, message: reader.write(site, 'agent', 'Publish the prices?').n }, d.spoken)).toBeDefined()
+    const from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    expect(await say('Yes.')).toBe('Should I ask Docs and Site to publish the prices?')
+    await say('Yes.')
+    expect(sent()).toHaveLength(2)
+  })
+  it('what is too long to follow by ear is looked at on the computer, and no yes sends it', async () => {
+    await ask('Publish the guide?')
+    const limit = Array.from({ length: 12 }, (_, at) => `not page ${at + 1} of the winter list`).join(' and ')
+    expect(await say(`Yes, but ${limit}.`)).toBe('There is more in that than I can say. Look at it on the computer first.')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it("a limit of theirs to an idea is read back, and goes with it", async () => {
+    await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
+    const back = await say('Yes, but only the big ones.')
+    expect(sent()).toEqual([])
+    if (/^Should I/.test(back)) { expect(back).toBe('Should I ask Site to delete the old videos, but only the big ones?'); await say('Yes.'); expect(sent()[0]).toContain('only the big ones') }
+  })
+  it('an idea given to another names that one', async () => {
+    await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
+    expect(await say('Give it to Docs.')).toBe('Should I ask Docs to delete the old videos?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
+  })
+  it.each(['Publish it on Monday.', 'Publish it, but only in Europe.', 'Put it online tomorrow.'])('"%s" as their answer waits for it too', async (words) => {
+    const d = await ask('Publish the guide?')
+    eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
+    expect(await say(words)).toMatch(/^(?:Should I ask Docs to|Shall I tell Docs: ) ?p/)
+    expect(sent()).toEqual([])
+  })
+})
+
+it.each(['Yes, and tell Shop to wait.', 'Tell Shop to wait, and yes.', 'Yes. Tell Shop to wait.'])('"%s": the order for another goes, and the answer is read back', async (words) => {
+  await ask('Publish the guide?')
+  const back = await say(words)
+  expect(sent()).toHaveLength(1)
+  expect(sent()[0]).toMatch(/^wait/i)
+  expect(back).toMatch(/Should I ask Docs to publish the guide\?$/)
+  await say('Yes.')
+  expect(devices.sends.at(-1)!.agentId).toBe(docs.id)
+  expect(sent()).toHaveLength(2)
+})
+
+describe('what they say to what was read back', () => {
+  const VIDEOS: Partial<Decision> = { kind: 'idea', message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' }
+  const GUIDE = 'Should I ask Docs to publish the guide'
+  it.each([
+    // A limit is part of it from then on.
+    ['Yes, but not the prices.', `${GUIDE}, but not the prices?`], ['No, on Monday.', `${GUIDE}, on Monday?`], ['Without the video.', `${GUIDE}, without the video?`], ['Only in Europe.', `${GUIDE}, only in Europe?`], ['Yes, tomorrow.', `${GUIDE}, tomorrow?`],
+    // What is no limit is none: it is asked as it was.
+    ['Yes, mum.', `${GUIDE}?`], ['Yes, she is here.', `${GUIDE}?`],
+  ])('"%s"', async (words, back) => {
+    await ask('Publish the guide?'); await say('Yes.')
+    expect(await say(words)).toBe(back)
+    expect(sent()).toEqual([])
+  })
+  it('an order for another beside their yes goes to that one, and the yes is the second', async () => {
+    await ask('Publish the guide?'); await say('Yes.')
+    await say('Yes, and tell Shop to wait.')
+    expect(devices.sends.map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]]).sort()).toEqual([['Docs', 'Yes'], ['Shop', 'Wait.']])
+  })
+  it.each(['No, tell Docs.', 'Yes, tell Docs as well.', 'No, Docs.'])('another agent that they name in "%s" is no limit for the first', async (words) => {
+    await say('Tell Site to delete the old photos.')
+    expect(await say(words)).not.toMatch(/ask Site to .*Docs/)
+    expect(sent()).toEqual([])
+  })
+  it('words of their own that are no yes are read back as they are', async () => {
+    await ask('Publish the guide?')
+    expect(await say('Ask Mia, she knows.')).toBe('To "Publish the guide?" should I tell Docs: ask Mia, she knows?')
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Ask Mia, she knows\./)])
+  })
+  it.each([[['Yes.', 'Yes, but only the big ones.']], [['Yes, but only the big ones.']]])('a limit to an idea goes with it: %j', async (says) => {
+    await ask('Your disk fills up. Shall I have Site delete the old videos?', { ...VIDEOS, agent: site.id })
+    let back = ''
+    for (const one of says) back = await say(one)
+    expect(back).toBe('Should I ask Site to delete the old videos, but only the big ones?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toContain('only the big ones')
+  })
+})
+describe('what has gone when all of it is said', () => {
+  const KEEP: Partial<Decision> = { options: ['Yes, keep them', 'No, delete them'] }, MERGE: Partial<Decision> = { options: ['Yes, merge it', 'No, wait'] }
+  const played = async (says: string[], question?: string, more: Partial<Decision> = {}): Promise<string[]> => {
+    if (question) await ask(question, more)
+    for (const one of says) await say(one)
+    return sent().map((one) => one.split('\n')[0]!)
+  }
+  it.each([
+    // A no in front of what was read back, or a piece of it, is no yes to it.
+    ['Publish the guide?', {}, ['Yes, but not the prices.', 'No, the prices.']], ['Publish the guide?', {}, ['Yes.', 'No, Docs.']],
+    // One saying is not enough, whatever stands around the act.
+    ['Merge the branch?', MERGE, ['Yes, but delete the old one first.']], ['Merge the branch?', MERGE, ['No, but publish the prices.']], ['Keep the old photos?', {}, ['No.']],
+    ['Publish the guide?', {}, ['No, on Monday.']], ['Publish it to the shop or to staging?', { options: ['The shop', 'Staging'], yes: undefined, no: undefined }, ['The shop.']],
+    ['Shall I have Site delete the old videos?', { kind: 'idea', message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Get the old videos off the disk.' }, ['Yes.']],
+    // What came in between takes it away.
+    ['Publish the guide?', {}, ['Yes.', 'How is Site?', 'Yes.']],
+  ] as Array<[string, Partial<Decision>, string[]]>)('"%s" %j %j: nothing', async (question, more, says) => { expect(await played(says, question, more)).toEqual([]) })
+  it.each([
+    [['Tell Site to delete the old photos.', 'Yes, but not the ones from May.', 'No, the ones from May.']], [['Tell Site to delete the old photos.', 'Yes, the.']], [['Tell Site to delete the old photos.', 'No, keep them.', 'Yes.']],
+    [['Tell Site, Docs and Shop to delete the old photos.']], [['Tell Site to merge the branch, but delete the old photos first.']], [['Tell Site to stop testing and just delete the photos.']], [['Tell Site to permanently delete the old photos.']],
+    [['Tell Site to test it on staging, then publish the guide.']], [['Tell Site to push it to production.']], [['Tell Site to email Mia the prices.']],
+  ])('%j: nothing', async (says) => { expect(await played(says)).toEqual([]) })
+  it.each(['all but the big ones', 'but keep the ones from May', 'but leave out May', 'half of them', 'but ask Mia first'])('the limit "%s" is never left out', async (limit) => {
+    expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
+  })
+  it('a yes to what was read back is to that, though an option is called "Yes"', async () => {
+    expect(await played(['No.', 'Yes.'], 'Keep the old photos?', { options: ['Yes', 'No, delete them'] })).toEqual(['No, delete them'])
+  })
+  it('and so is a yes to "do you mean no?"', async () => { expect(await played(['Yes.', 'Nope.', 'Yes.'], 'Delete the old photos?')).toEqual(['No']) })
+  it('"No, keep them" is the other answer', async () => { expect((await played(['Yes.', 'No, keep them.'], 'Delete the old photos?', { options: ['Delete them', 'Keep them'] })).join()).not.toMatch(/delete/i) })
+  it('two acts beside each other are read back as one, and go at one yes', async () => {
+    await ask('Publish the guide?')
+    expect(await say('Yes, and delete the drafts.')).toBe('Should I ask Docs to publish the guide and delete the drafts?')
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes and delete the drafts/)])
+  })
+  it('its contrary is not put behind a limit', async () => {
+    await ask('Publish the guide?'); await say('Yes, but without the video.')
+    expect(await say('No, with the video.')).toBe('Nothing goes to Docs. What should I say instead?')
+    expect(await played(['Yes.'])).toEqual([])
+  })
+  it('letting go of it on its screen never picks what deletes', async () => {
+    reader.change(docs, { state: 'asking', question: { id: 'q1', text: 'Keep the old photos?', options: KEEP.options! } })
+    expect(await played(['Never mind.'], 'Keep the old photos?', KEEP)).toEqual(['Yes, keep them'])
+    expect(devices.sends.at(-1)!.question).toEqual({ id: 'q1', text: 'Keep the old photos?' })
+  })
+  it('"Shall I tell Docs: …?" of their own words is the read-back already', async () => {
+    expect(await say('I think Docs could just call Mia')).toBe('Shall I tell Docs: call Mia?')
+    expect((await played(['Yes.'])).join()).toMatch(/^Call Mia/i)
+  })
+  // What was read back with their words goes with them, also where the model takes it for a plain yes.
+  it.each([
+    ['Delete the old photos?', {}, 'Delete the ones from May.'], ['Delete the old photos?', { options: ['Yes, delete them', 'No, keep them'] }, 'Delete the photos from May.'], ['Publish the guide?', {}, 'Yes, when Shop is done.'],
+  ] as Array<[string, Partial<Decision>, string]>)('"%s" %j "%s" goes as it was read back', async (question, more, words) => {
+    const d = await ask(question, more)
+    eager = async () => { const turn = talk.turn(); if (turn && decisions.open().length) await delivery.decide(turn, { decision: d.id, option: d.options[0]!, words: turn.whole ?? turn.heard, clear: true }) }
+    expect(await played([words])).toEqual([])
+    expect(await played(['Yes.'])).toEqual([words])
+  })
+  it.each(['Yes, on Monday.', 'Do it on Monday.', 'Yes, tonight.', 'Give it to Site, but only the big ones.'])('an idea goes with "%s", whichever of its sentences tells the act', async (words) => {
+    await ask('Shall I have Site delete the old videos?', { kind: 'idea', message: 0, agent: site.id, options: ['Yes, do it', 'No, leave it'], order: 'Get the old videos off the disk.' })
+    await say(words); expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent().join()).toMatch(/Monday|tonight|only the big ones/)
+  })
+  it.each([
+    [['Tell Site to delete the old photos and publish the guide.', 'Yes, delete them.']], [['Bảo Site xoá mấy ảnh cũ.', 'Ừ, nhưng trừ ảnh tháng năm.', 'Ừ, ảnh tháng năm.']], [['Bảo Site đăng bài mới, nhưng không có giá.', 'Ừ, có giá.']],
+    [['Tell Site to merge the branch and after that delete it.']], [['Tell Site to put the guide without the video online.']], [['Tell Site to deploy it from staging to production.']], [['Tell Site to publish the guide with Docs.']],
+    [['Tell Site to send the notes to Docs and Mia.']], [['Tell Site and Docs to post it to Shop.']],
+  ])('%j: a part of it, or one saying, sends nothing', async (says) => { expect(await played(says)).toEqual([]) })
+  it.each(['it is only the old ones from May', 'they are only the big ones', 'it has to be Monday'])('nor is "%s" mere talk', async (limit) => {
+    expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
+  })
+  it('letting go of it never picks what goes on with it', async () => {
+    docs.state = 'asking' as never
+    expect((await played(['Never mind.'], 'Merge the branch?', { options: ['Yes, merge it', 'No, delete it'] })).join()).not.toMatch(/merge|delete/i)
+  })
+  it.each(['No, never.', 'No, leave them.', 'No, thank you very much.', 'No, I will do it myself.'])('"%s" is a plain no', async (no) => {
+    await say('Tell Site to delete the old photos.')
+    expect(await say(no)).not.toMatch(/\?$/)
+    expect(await played(['Yes.'])).toEqual([])
+  })
+  it('the no of an idea ends it', async () => {
+    const d = await ask('Shall I have Site delete the old videos?', { kind: 'idea', message: 0, agent: site.id, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
+    expect(await played(['Yes.', 'No, leave it.'])).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeDefined()
+  })
+})
+
+// "Yes. The ones from Shop.", to a deletion read back: the talk took the "Yes" for the answer, and all of it was deleted (2026-12-30). So whoever sends looks at all they said.
+describe('there is one door, and every sender goes through it', () => {
+  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: 'Shall I?', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
+  const photos = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'delete', agent: docs.id, message: reader.write(docs, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'], facts: [], spoken: 'Delete the old photos?', pick: 0, why: '', yes: 0, no: 1, ...more })
+  const idea = (): Decision => photos({ kind: 'idea', order: 'Delete the old photos.' })
+  /** Each way to an agent, as the talk or the model calls it. */
+  const WAYS: Record<string, () => (turn: Turn) => Promise<{ ok: boolean }>> = {
+    choose: () => { const d = photos(); return (turn) => delivery.choose(Object.assign(turn, { table: d.id }), 0) },
+    'choose, an idea': () => { const d = idea(); return (turn) => delivery.choose(Object.assign(turn, { table: d.id }), 0) },
+    'decide, an option': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id }), { decision: d.id, option: 'Yes, delete them', words: turn.heard, clear: true }) },
+    'decide, their own words': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id, isOffered: true, earlier: 'Delete the ones from May.' }), { decision: d.id, words: 'Delete the ones from May.' }) },
+    change: () => { const d = photos({ pick: 1 }); decisions.took(d.id, 1, [{ agent: docs.id, ok: true }]); return (turn) => delivery.change(turn, d.id, { option: 0 }) },
+    entrust: () => { const d = idea(); return (turn) => delivery.entrust(Object.assign(turn, { table: d.id }), d.id, site.id) },
+    handOver: () => { const d = idea(); return (turn) => delivery.handOver(Object.assign(turn, { table: d.id }), d.id) },
+    // Read back it stands as an offer, or as an order for many (asksBack.ts).
+    tell: () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs'], message: 'Delete the old photos.', words: turn.heard }),
+    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
+  }
+  it('and these are all of them: a new one is walked here too', () => {
+    // [again] sends what had their yes already, and [letGo] never picks what deletes (above).
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'letGo'])].sort())
+  })
+  it.each(Object.keys(WAYS))('%s', async (way) => {
+    const go = WAYS[way]!()
+    let waits: Second | undefined
+    const onSecond = (second: Second): void => { waits = second }
+    expect([(await go(turnOf('Yes.', { onSecond }))).ok, sent()]).toEqual([false, []])
+    expect(waits).toBeDefined()
+    const second = { key: waits!.key, agents: waits!.agents }, before = 'Should I ask Docs to delete the old photos?'
+    for (const whole of ['Yes. The ones from Shop.', 'Yes. As soon as Shop is done.', 'Yes. But Yes.', 'Yes, but not today.', 'Yes. Tomorrow.', 'Ừ. Nhưng không phải hôm nay.']) {
+      expect([whole, (await go(turnOf('Yes.', { onSecond, second, before, whole }))).ok, sent()]).toEqual([whole, false, []])
+    }
+    for (const unsure of [['Yes.'], ['yes']]) expect([(await go(turnOf('Yes.', { onSecond, second, before, unsure }))).ok, sent()]).toEqual([false, []])
+    expect((await go(turnOf('Yes.', { onSecond, second, before, whole: 'Yes. Thanks.' }))).ok).toBe(true)
+    expect(sent().length).toBeGreaterThan(0)
+  })
+  it.each(['Yes. The ones from Shop.', 'Yes. Shop first.', 'Yes. Provided Shop agrees.', 'Yes. As soon as Shop is done.'])('and in the talk "%s" is read back with it', async (words) => {
+    await say('Tell Docs to delete the old photos.')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/^Should I ask Docs to delete the old photos, .+\?$/), []])
+  })
+  it('the same limit again is the yes to it, and does not pile up', async () => {
+    await say('Tell Docs to delete the old photos.')
+    expect(await say('Yes, but not the ones from May.')).toBe('Should I ask Docs to delete the old photos, but not the ones from May?')
+    await say('Yes, but not the ones from May.')
+    expect(sent()).toEqual([expect.stringMatching(/^Delete the old photos, but not the ones from May/)])
+  })
+})

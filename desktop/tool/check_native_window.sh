@@ -16,8 +16,9 @@ set -euo pipefail
 #       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards),
 #       --posted-keys (a ⌘ key another app posts, on events made by the check),
 #       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by),
-#       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held) or
-#       --clipboard-reader (ClipboardReader.swift alone: private pasteboards whose owners answer late).
+#       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held),
+#       --clipboard-reader (ClipboardReader.swift alone: private pasteboards whose owners answer late) or
+#       --frame-guard (FrameGuard.swift alone: a Metal queue held back, and the pinned Flutter's own class).
 #
 # The SDK is the argument, else this checkout's Flutter-Generated.xcconfig, else the flutter on PATH.
 desktop_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,7 +53,7 @@ if [[ -z "$mode" ]]; then
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
   for check in --window-zoom --history --history-performance --tab-performance --menu-copy --posted-keys \
-    --move-to-applications --stall-log --clipboard-reader --clipboard-picture; do
+    --move-to-applications --stall-log --clipboard-reader --clipboard-picture --frame-guard; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -99,6 +100,7 @@ case "$mode" in
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   --stall-log) check_source="$desktop_dir/tool/stall_log_checks.swift" ;;
   --clipboard-reader) check_source="$desktop_dir/tool/clipboard_reader_checks.swift" ;;
+  --frame-guard) check_source="$desktop_dir/tool/frame_guard_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
 if [[ "$mode" == --clipboard-picture ]]; then
@@ -113,6 +115,8 @@ elif [[ "$mode" == --stall-log ]]; then
   link_flags=(-Xlinker -export_dynamic)
 elif [[ "$mode" == --clipboard-reader ]]; then
   cat "$desktop_dir/macos/Runner/ClipboardReader.swift" > "$check_dir/main.swift"
+elif [[ "$mode" == --frame-guard ]]; then
+  cat "$desktop_dir/macos/Runner/FrameGuard.swift" > "$check_dir/main.swift"
 else
   cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
   cat "$desktop_dir/macos/Runner/ClipboardReader.swift" >> "$check_dir/main.swift"

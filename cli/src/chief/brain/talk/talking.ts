@@ -16,6 +16,7 @@ import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
+import type { Late } from './late.js'
 import type { Order } from '../undone.js'
 import type { Says } from './says.js'
 import type { AsksBack } from './asksBack.js'
@@ -168,7 +169,7 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -181,6 +182,8 @@ export interface TalkOptions {
   session: Session
   /** A call with room to think, for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
+  /** The same with no room to think, for whoever waits to hear how it stands (askedFor.ts). */
+  standing?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
@@ -205,6 +208,8 @@ export interface TalkOptions {
   onLive?: () => boolean
   /** They heard there what that agent had written until then: it is told. */
   heardThere?: (agent: string, at: string) => boolean
+  /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
+  isMicHeld?: () => Promise<boolean>
   log: Log
   now?: () => number
   limits?: Limits
@@ -290,7 +295,10 @@ export interface State {
   short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  late: Late
   byes: number
+  /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
+  garbled: { in: string; times: number }
   closed: boolean
   /** From their first word on, looks give way. */
   speaking?: { release: () => void; late: NodeJS.Timeout }

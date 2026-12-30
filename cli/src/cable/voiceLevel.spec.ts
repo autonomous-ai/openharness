@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { PITCHES, spoken, TAPS, unspoken, type Family, type Tap } from './__fixtures__/voiceClips.js'
-import { VoiceLevel } from './voiceLevel.js'
+import { isTooFew, VoiceLevel } from './voiceLevel.js'
 
 const pcm = (...samples: number[]) => {
   const b = Buffer.alloc(samples.length * 2)
@@ -237,5 +237,37 @@ describe('VoiceLevel speech', () => {
     expect(speech(tone(ms, 0))).toBe(false)
     // Over the bar's 300, under the gate's mean of 600.
     for (const fan of [500, 700]) expect(speech(unspoken(ms, fan)), `a fan of ${fan}`).toBe(false)
+  })
+})
+
+describe('for how long somebody spoke', () => {
+  it('is the same whether it is asked for as it goes or once at the end', () => {
+    const clip = Buffer.concat([unspoken(700, 270), spoken('a sentence with pauses', { rms: 1_500, room: 270 }), spoken('two syllables', { rms: 3_300, room: 270 }), unspoken(900, 270)])
+    const asked = new VoiceLevel(16_000)
+    for (let at = 0; at < clip.length; at += 3_200) {
+      asked.add(clip.subarray(at, at + 3_200))
+      const once = new VoiceLevel(16_000)
+      once.add(clip.subarray(0, at + 3_200))
+      expect(asked.read()).toEqual(once.read())
+    }
+  })
+
+  const spokenIn = (clip: Buffer, from = 0) => { const level = new VoiceLevel(16_000); level.add(clip); return level.spokenFrom(from) }
+
+  it('is the words alone, whatever room and pauses are round them', () => {
+    for (const room of [110, 270, 380]) for (const pitch of PITCHES) for (const rms of [2_000, 3_300]) {
+      expect(spokenIn(spoken('one syllable', { rms, room, pitch })), `${rms} in ${room}`).toBeLessThanOrEqual(280)
+      // Nine syllables of 1,520 ms, with 2.3 s of pauses between them.
+      const long = spokenIn(spoken('a sentence with pauses', { rms, room, pitch }))
+      expect(long).toBeGreaterThan(1_000)
+      expect(long).toBeLessThanOrEqual(1_520)
+    }
+    expect(spokenIn(Buffer.concat([spoken('one syllable', { rms: 3_300, room: 270 }), unspoken(3_000, 270)]), 1_500)).toBe(0)
+    expect(spokenIn(unspoken(3_000, 270))).toBe(0)
+  })
+
+  it.each([['Yes.', 580, false], ['Yes,', 960, true], ['Ừ.', 360, false], ['Ừ', 1_060, true], ['No, leave it.', 1_120, false], ['', 380, false],
+    ['はい。', 700, false], ['了解', 800, false], ['9:30.', 1_400, false], ['Yes, but not today.', 1_420, false]])('"%s" in %i ms: too few is %s', (text, ms, is) => {
+    expect(isTooFew(text, ms)).toBe(is)
   })
 })

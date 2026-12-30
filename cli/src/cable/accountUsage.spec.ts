@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURNS_MAX, ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE,
+  DIAL_OTHER_APPS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURNS_MAX, ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE,
   ACCOUNT_USAGE_FILE_MAX_BYTES, ACCOUNT_USAGE_PAIRS_MAX, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT,
   type AccountUsageDay,
 } from '../lib/dialUsageContract.js'
@@ -418,6 +418,27 @@ describe('AccountUsageFile', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('names what is behind each agent on the Other page, once an agent, and never one with a page', () => {
+    choose()
+    const { usage } = open()
+    usage.dials([PRO])
+    usage.agent('a1', () => ({ engine: 'claude', host: 'orca', otherApp: 'zed' }))
+    flush()
+    expect(accounts()['m-a']!.days[TODAY]).not.toHaveProperty('others')
+    for (let i = 0; i < 2; i++) usage.agent('a2', () => ({ engine: 'claude', host: 'other', otherApp: 'ssh' }))
+    usage.agent('a3', () => ({ engine: 'codex', host: 'other', otherApp: 'ssh' }))
+    usage.agent('a4', () => ({ engine: 'codex', host: 'other' }))
+    flush()
+    expect(accounts()['m-a']!.days[TODAY]).toMatchObject({
+      agents: { claude: { orca: 1, other: 1 }, codex: { other: 2 } }, others: { ssh: 2, unknown: 1 } })
+    // Kept over a restart.
+    const again = open()
+    again.usage.dials([PRO])
+    again.usage.agent('a5', () => ({ engine: 'claude', host: 'other', otherApp: 'background' }))
+    again.usage.close()
+    expect(accounts()['m-a']!.days[TODAY]!.others).toEqual({ ssh: 2, unknown: 1, background: 1 })
+  })
+
   it('a new start day the same day counts its agents anew', () => {
     choose('m-a', '2026-12-20')
     const { usage } = open()
@@ -551,12 +572,14 @@ describe('AccountUsageFile', () => {
     const file = JSON.parse(readFileSync(path(), 'utf8')) as { accounts: Accounts }
     const day = file.accounts['m-a']!.days[TODAY]!
     Object.assign(Object.values(day.dials)[0]!.counts, { email: 1, used: 7, open_ok: -1, open_failed: 'x' })
-    Object.assign(day, { note: 'words', agents: { claude: { orca: 1, secret: 1 }, mine: { orca: 1 } } })
+    Object.assign(day, { note: 'words', agents: { claude: { orca: 1, secret: 1 }, mine: { orca: 1 } },
+      others: { ssh: 2, mine: 1, zed: -1, rio: 'x' } })
     file.accounts['m-a']!.days['2027-06-01'] = day
     writeFileSync(path(), JSON.stringify(file))
     const { usage } = open(); usage.count(usage.dial(), 'rings'); usage.dials([PRO]); usage.count(usage.dial(), 'rings'); usage.close()
     expect(only().counts).toEqual({ connected: 1, rings: 2 })
     expect(accounts()['m-a']!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
+    expect(accounts()['m-a']!.days[TODAY]!.others).toEqual({ ssh: 2 })
     expect(Object.keys(accounts()['m-a']!.days)).toEqual([TODAY])
     expect(readFileSync(path(), 'utf8')).not.toMatch(/words|email|mine/)
   })
@@ -567,6 +590,7 @@ describe('AccountUsageFile', () => {
     const agents = Object.fromEntries(DIAL_USAGE_ENGINES.map((e) => [e, Object.fromEntries(DIAL_USAGE_HOSTS.map((h) => [h, DIAL_USAGE_AGENTS_MAX]))]))
     const days = Object.fromEntries(Array.from({ length: 14 }, (_, i) => new Date(NOW - i * DAY).toISOString().slice(0, 10)).map((day) => [day, {
       day, system: 'windows', cli: '0.7.99', turns: 50, agents,
+      others: Object.fromEntries(DIAL_OTHER_APPS.map((name) => [name, DIAL_USAGE_MAX_COUNT])),
       dials: Object.fromEntries([0, 1, 2, 3].map((d) => [`${d}`.repeat(16), { board: 'round', firmware: '0.1.62', earlier: true, counts }])),
     }]))
     const full = { version: 1, accounts: Object.fromEntries(['m0', 'm1', 'm2'].map((m) => [m, { startDay: '2026-12-01', secret: 'a'.repeat(64), days }])) }

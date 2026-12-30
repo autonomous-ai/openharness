@@ -129,12 +129,12 @@ it('a clock that was wrong does not hold the sends back', async () => {
 it('sends no other account\'s days, none from before the start day and nothing but the known names', async () => {
   await going([], '2026-12-15')
   const odd = { ...aDay('2026-12-19'), PRIVATE_CANARY: 'x', cli: 'PRIVATE_CANARY', agents: { claude: { PRIVATE_CANARY: 1 }, PRIVATE_CANARY: { terminal: 1 } },
-    dials: { [DIAL]: { board: 'pro', firmware: 'PRIVATE_CANARY', serial: 'PRIVATE_CANARY', counts: { used: 1, PRIVATE_CANARY: 4 } }, PRIVATE_CANARY: {} } }
+    others: { ssh: 1, PRIVATE_CANARY: 1 }, dials: { [DIAL]: { board: 'pro', firmware: 'PRIVATE_CANARY', serial: 'PRIVATE_CANARY', counts: { used: 1, PRIVATE_CANARY: 4 } }, PRIVATE_CANARY: {} } }
   writeFileSync(file(), JSON.stringify({ version: 1, accounts: {
     mine: { startDay: '2026-12-15', secret: SECRET, days: { '2026-12-14': aDay('2026-12-14'), '2026-12-19': odd } },
     theirs: { startDay: '2026-12-14', secret: SECRET, days: { '2026-12-18': aDay('2026-12-18') } } } }))
   await sender.tick()
-  expect(bodies[0].days).toEqual([{ day: '2026-12-19', system: 'macos', cli: 'unknown', turns: 0, agents: { claude: {} },
+  expect(bodies[0].days).toEqual([{ day: '2026-12-19', system: 'macos', cli: 'unknown', turns: 0, agents: { claude: {} }, others: { ssh: 1 },
     dials: { [DIAL]: { board: 'pro', firmware: 'unknown', counts: { used: 1 } } } }])
   expect(JSON.stringify([bodies, log])).not.toMatch(/PRIVATE_CANARY|abab/)
 })

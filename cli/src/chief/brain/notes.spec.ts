@@ -1,7 +1,7 @@
 // How the person wants things done: their words, whichever computer they said them at, and whatever they wrote in the file.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { NOTE_BYTES, openNotes, type Notes } from './notes.js'
 import { PAGE_MOST } from './page.js'
@@ -9,7 +9,7 @@ import { folder } from './testing/fakes.js'
 
 let at: string, notes: Notes, clock: number
 const now = (): number => clock += 1_000
-const open = (dir = at) => openNotes({ book: new Book(dir, now), log: () => {} })
+const open = (dir = at) => openNotes({ book: new Book(dir, now), log: () => {}, now: () => clock })
 const file = (dir = at) => readFileSync(join(dir, 'rules.md'), 'utf8')
 const hand = (text: string, dir = at) => writeFileSync(join(dir, 'rules.md'), text)
 /** What the devices process does with what is new on [from]. */
@@ -22,6 +22,70 @@ const give = (from: string, to: string): void => {
 beforeEach(async () => { clock = Date.parse('2026-12-29T03:00:00Z'); at = folder(); notes = await open() })
 
 describe('the rules', () => {
+  it('a deadline is one instant on both computers, even without another sync or a restart', async () => {
+    const there = folder('bbbbbbbb'), other = await open(there)
+    const until = clock + 30_000
+    expect(notes.addRule('No deploys today', until)).toBe(true)
+    notes.addRule('Always check the build')
+    give(at, there)
+    other.shared()
+    const history = readFileSync(join(at, 'rules.jsonl'), 'utf8')
+    expect(JSON.parse(history.split('\n')[0]).until).toBe(until)
+    clock = until - 1
+    expect(other.rules()).toEqual(['No deploys today', 'Always check the build'])
+    clock = until
+    expect(notes.rules()).toEqual(['Always check the build'])
+    expect(other.rules()).toEqual(notes.rules())
+    notes.shared()
+    expect(file()).toBe('- Always check the build\n')
+    expect((await open()).rules()).toEqual(notes.rules())
+    expect(readFileSync(join(at, 'rules.jsonl'), 'utf8')).toBe(history)
+  })
+
+  it('dates a temporary line added by hand once, at the next local midnight', async () => {
+    clock = new Date(2026, 11, 30, 23, 50).getTime()
+    hand('- Hôm nay đừng deploy\n')
+    notes.shared()
+    expect(notes.rules()).toEqual(['Hôm nay đừng deploy'])
+    const until = new Date(2026, 11, 31).getTime()
+    expect(notes.expired()).toEqual([])
+    clock = until
+    expect(notes.rules()).toEqual([])
+    expect((await open()).expired()).toEqual([{ rule: 'Hôm nay đừng deploy', until }])
+  })
+
+  it('a copy in another time zone reads the original midnight even on a short day', async () => {
+    const there = folder('bbbbbbbb')
+    try {
+      vi.stubEnv('TZ', 'America/New_York')
+      clock = new Date(2026, 2, 8, 0, 30).getTime()
+      hand('- No deploys today\n')
+      notes.shared()
+      const until = Date.parse('2026-03-09T04:00:00Z')
+      give(at, there)
+      vi.stubEnv('TZ', 'Asia/Ho_Chi_Minh')
+      const other = await open(there)
+      clock = until - 1
+      expect(other.rules()).toEqual(['No deploys today'])
+      clock = until
+      expect(other.rules()).toEqual([])
+      expect(other.expired()).toEqual([{ rule: 'No deploys today', until }])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('a stale copy of the editable file cannot renew an expired line', async () => {
+    const until = clock + 10_000
+    notes.addRule('Hôm nay đừng deploy', until)
+    const saved = file()
+    clock = until
+    notes.shared()
+    hand(saved + '- Always ask first\n')
+    notes.shared()
+    expect(notes.rules()).toEqual(['Always ask first'])
+    expect(notes.addRule('Hôm nay đừng deploy', clock + 10_000)).toBe(true)
+    expect(notes.rules()).toEqual(['Always ask first', 'Hôm nay đừng deploy'])
+  })
+
   it('stand while their file cannot be read, or is gone as an editor saves it', async () => {
     notes.addRule('Never ship on a Friday.')
     rmSync(join(at, 'rules.md'))
@@ -116,10 +180,8 @@ describe('the page', () => {
   it('is written whole, and is another computer\'s once that one came', () => {
     expect(notes.page()).toBe('')
     notes.writePage('Site: ready')
-    expect(readFileSync(join(at, 'page.md'), 'utf8')).toBe('Site: ready')
-    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live' })
-    expect(notes.page()).toBe('Site: ready')
-    notes.shared()
+    expect(new Book(at).page()!.text).toBe('Site: ready')
+    new Book(at).takePage({ w: '2099-01-01T00:00:00.000Z', text: 'Site: live', at: {} })
     expect(notes.page()).toBe('Site: live')
     expect(() => notes.writePage('x'.repeat(PAGE_MOST + 1))).toThrow('too long')
     expect(existsSync(join(at, 'rules.jsonl'))).toBe(false)
@@ -130,5 +192,30 @@ describe('the page', () => {
     const { w } = new Book(at).page()!
     notes.writePage('Site: ready')
     expect(new Book(at).page()!.w).toBe(w)
+  })
+
+  it('goes with its marks, also where only those move, and is not written again where nothing does', async () => {
+    const at = folder(), book = new Book(at), notes = await openNotes({ book, log: () => {} })
+    expect(notes.marks()).toEqual({})
+    let writes = 0
+    book.wrote = () => { writes++ }
+    notes.writePage('Site: ready', { read: { site: 7 }, of: { site: ['site'] } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    notes.writePage(notes.page(), { read: { site: 8 } })
+    expect(notes.marks()).toEqual({ read: { site: 8 }, of: { site: ['site'] } })
+    expect(writes).toBe(2)
+  })
+
+  it('leaves what is on it no more in the journal, with no key in it, and is written also where that cannot be', async () => {
+    const key = `tvly-${'c3D4'.repeat(8)}`, journal = () => readFileSync(join(at, 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => { const { on: _, n: __, w: ___, ...rest } = JSON.parse(line) as Record<string, unknown>; return rest })
+    // As it stood on the page before the mask knew that key.
+    writeFileSync(join(at, 'page.md'), `## Shop\n- The key ${key} is in (29 Dec 09:00)\n- Billing waits (29 Dec 09:00)\n`)
+    notes.shared()
+    notes.writePage('## Shop\n- Billing waits (29 Dec 09:00)\n')
+    expect(journal()).toEqual([{ at: new Date(2026, 11, 29, 9).toISOString(), project: 'Shop', text: 'The key [secret] is in' }])
+    rmSync(join(at, 'journal.jsonl')); mkdirSync(join(at, 'journal.jsonl'))
+    const said: string[] = [], other = await openNotes({ book: new Book(at, now), log: (line) => said.push(line) }).catch(() => undefined)
+    other?.writePage('## Shop\n- Live (29 Dec 10:00)\n')
+    if (other) { expect(new Book(at).page()!.text).toContain('Live'); expect(said.join()).toMatch(/journal/); expect(said.join()).not.toMatch(/Billing/) }
   })
 })

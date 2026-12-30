@@ -133,11 +133,11 @@ describe('in a talk', () => {
   }
   const puts = async (): Promise<void> => {
     beta = decisions.add({
-      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, wait'],
-      facts: [], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
+      facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })
     talk.line({ touch: 'next', decision: beta.id })
-    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to the testers')))
   }
 
   it('says nothing to the room, and opens the microphone for no longer', async () => {

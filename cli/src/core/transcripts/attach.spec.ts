@@ -728,7 +728,7 @@ describe('attaching a session', () => {
     expect(p.remote.retry).toHaveBeenCalledWith(s)
     expect(p.remote.install).not.toHaveBeenCalled()
     expect(p.deps.emit).not.toHaveBeenCalled()
-    expect(marks.read(s.sessionId)).toEqual({ offset: 20, engineStarted: true })
+    expect(marks.read(s.sessionId)).toEqual({ offset: 20, engineStarted: true, at: expect.any(Number) })
   })
 
   it.each([false, true])('retains a binding and retries a failed worker prepare, with an existing tail: %s', async held => {
@@ -936,13 +936,13 @@ describe('attaching a session', () => {
       // The relaunched engine answered a message before this attach: a whole turn after the mark.
       const s = session('claude', transcript([history, { ...CLAUDE_PROMPT, uuid: 'after' }, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' }, uuid: 'a1' }]))
       const mark = Buffer.byteLength(history) + 1
-      read.mockReturnValueOnce({ offset: mark, engineStarted: true })
+      read.mockReturnValueOnce({ offset: mark, engineStarted: true, at: Date.now() })
       expect(await run.attach.attachSession(s)).toBe(true)
       expect(read).toHaveBeenCalledWith(s.sessionId)
       // The tail starts where the engine's own writing began, so its turn reaches every window live.
       expect(vi.mocked(run.deps.watcher.addSession).mock.calls[0][1]).toEqual({ fromOffset: mark })
       // A mark is for the next attach only: taken even by an attach that only makes sure the tail runs.
-      read.mockReturnValueOnce({ offset: mark, engineStarted: true })
+      read.mockReturnValueOnce({ offset: mark, engineStarted: true, at: Date.now() })
       expect(await run.attach.attachSession(s)).toBe(true)
       expect(read).toHaveBeenCalledTimes(2)
     })
@@ -1012,7 +1012,7 @@ describe('attaching a session', () => {
       // what the first-turn rule asks, but its engine was relaunched on it, so it is history.
       const lines = [CLAUDE_PROMPT, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' }, uuid: 'a1' }]
       const s = session('claude', transcript(lines))
-      const read = vi.fn((_sessionId: string): RelaunchMark | undefined => ({ offset: statSync(s.transcriptPath!).size, engineStarted: true }))
+      const read = vi.fn((_sessionId: string): RelaunchMark | undefined => ({ offset: statSync(s.transcriptPath!).size, engineStarted: true, at: Date.now() }))
       const run = setup({ relaunchMarks: { read, complete: vi.fn() } })
       await run.attach.attachSession(s, false, false, true)
       expect(run.deps.emit).not.toHaveBeenCalled()
@@ -1029,11 +1029,11 @@ describe('attaching a session', () => {
       const s = session('claude', transcript([CLAUDE_PROMPT]))
       const size = statSync(s.transcriptPath!).size
       // A daemon restart marks every conversation, and an engine that kept running is still in that turn.
-      const survived = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: size, engineStarted: false }) } })
+      const survived = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: size, engineStarted: false, at: Date.now() }) } })
       await survived.attach.attachSession(s)
       expect(vi.mocked(survived.deps.emit).mock.calls.some((call) => call[2]?.resumed)).toBe(true)
       // A resume, or a restore that rebuilt the pane, started a new engine: that turn died with the old one.
-      const restarted = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: size, engineStarted: true }) } })
+      const restarted = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: size, engineStarted: true, at: Date.now() }) } })
       await restarted.attach.attachSession(s)
       expect(restarted.deps.emit).not.toHaveBeenCalled()
       expect(log.mock.calls.some(([line]) => String(line).includes('left the turn open at attach as history'))).toBe(true)
@@ -1042,7 +1042,7 @@ describe('attaching a session', () => {
       expect(survived.normalizers.liveParsers.get(s.sessionId)?.turnOpen).toBe(true)
       // Codex's own normalizer, likewise.
       const codex = session('codex', transcript([{ open: true }]))
-      const resumed = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: statSync(codex.transcriptPath!).size, engineStarted: true }) } })
+      const resumed = setup({ relaunchMarks: { complete: vi.fn(), read: () => ({ offset: statSync(codex.transcriptPath!).size, engineStarted: true, at: Date.now() }) } })
       await resumed.attach.attachSession(codex)
       expect(resumed.normalizers.liveParsers.get(codex.sessionId)?.turnOpen).toBe(false)
     })
@@ -2539,7 +2539,9 @@ it.each(['store-hold', 'binding', 'removed'])('keeps an initial worker reader on
 })
 
 describe('a turn the core followed when Harness started a new engine under it', () => {
-  const ABORTED = { type: 'turn_ended' as const, payload: { aborted: true } }
+  const ABORTED = { type: 'turn_ended' as const, payload: { aborted: true as const } }
+  /** Told by the time of the restart. */
+  const THEN = { at: expect.any(Number) }
   /** The core's turn as the funnel keeps it, by when it opened: an end told ends it. */
   const following = () => {
     const turn: { startedAt?: number } = { startedAt: 1 }
@@ -2565,7 +2567,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     const pi = relaunched('pi')
     await pi.run.attach.attachSession(pi.s)
     expect(pi.open).toHaveBeenCalledWith(pi.s, expect.objectContaining({ abandonAt: expect.any(Number) }))
-    expect(pi.run.deps.emit).toHaveBeenCalledExactlyOnceWith(pi.s.sessionId, [ABORTED])
+    expect(pi.run.deps.emit).toHaveBeenCalledExactlyOnceWith(pi.s.sessionId, [ABORTED], THEN)
     expect(logged(log, 'ended the turn its engine was replaced in · abandoned')).toHaveLength(1)
     await pi.run.attach.attachSession(pi.s)
     expect(vi.mocked(pi.run.deps.emit).mock.calls.some((call) => call[2]?.resumed)).toBe(false)
@@ -2573,7 +2575,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     // Command Code writes a turn only once it ends: its fold left no turn open, and the core's is still running.
     const cc = relaunched('commandcode', FINISHED)
     await cc.run.attach.attachSession(cc.s)
-    expect(cc.run.deps.emit).toHaveBeenCalledExactlyOnceWith(cc.s.sessionId, [ABORTED])
+    expect(cc.run.deps.emit).toHaveBeenCalledExactlyOnceWith(cc.s.sessionId, [ABORTED], THEN)
     // A transcript that cannot be read has not grown: a row with no file yet, or none on disk.
     for (const transcriptPath of [undefined, '/nowhere/session.jsonl']) {
       const marks = createRelaunchMarks(), core = following()
@@ -2581,7 +2583,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
       const s = session('grok', transcriptPath)
       marks.note(s.sessionId, 0, true)
       await run.attach.attachSession(s)
-      expect(run.deps.emit, String(transcriptPath)).toHaveBeenCalledExactlyOnceWith(s.sessionId, [ABORTED])
+      expect(run.deps.emit, String(transcriptPath)).toHaveBeenCalledExactlyOnceWith(s.sessionId, [ABORTED], THEN)
     }
   })
 
@@ -2603,7 +2605,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(resume.run.deps.settled).not.toHaveBeenCalled()
   })
 
-  it.each([['claude', CLAUDE_PROMPT], ['codex', { open: true }]] as const)('%s: a new engine under a running turn changes nothing at attach', async (engine, prompt) => {
+  it.each([['claude', CLAUDE_PROMPT], ['codex', { open: true }]] as const)('%s: a new engine under a running turn closes that turn once and tells its end once', async (engine, prompt) => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const closes: Array<ReturnType<typeof vi.fn>> = []
     const wrapped: AttachDeps['liveFor'] = (name) => {
@@ -2616,7 +2618,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(closes).toHaveLength(1)
     expect(closes[0]).toHaveBeenCalledExactlyOnceWith('abandoned')
     expect(run.normalizers.liveParsers.get(s.sessionId)?.turnOpen).toBe(false)
-    expect(run.deps.emit).not.toHaveBeenCalled()
+    expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith(s.sessionId, [ABORTED], THEN)
   })
 
   // A core restarted under a turn: its end reached the core while the attach still held the fold that had it open
@@ -2714,7 +2716,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const { run, s, marks } = relaunched('pi')
     await run.attach.attachSession(s)
-    expect(ends(run)).toEqual([[s.sessionId, [ABORTED]]])
+    expect(ends(run)).toEqual([[s.sessionId, [ABORTED], THEN]])
     expect(marks.read(s.sessionId)).toBeUndefined()
     // The new engine announces its session again: a reset attach, with no mark, of a transcript that still ends in the
     // turn its old engine died in.
@@ -2741,11 +2743,11 @@ describe('a turn the core followed when Harness started a new engine under it', 
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const core = following()
     const s = session('pi', transcript([{ events: [started('old')], open: true }]))
-    const mark = { offset: statSync(s.transcriptPath!).size, engineStarted: true }
+    const mark = { offset: statSync(s.transcriptPath!).size, engineStarted: true, at: Date.now() }
     const run = setup({ relaunchMarks: { read: () => mark, complete: vi.fn() }, emit: core.emit, turnStarted: core.turnStarted })
     await run.attach.attachSession(s)
     await run.attach.attachSession(s, true)
-    expect(ends(run)).toEqual([[s.sessionId, [ABORTED]]])
+    expect(ends(run)).toEqual([[s.sessionId, [ABORTED], THEN]])
     // A second restart noted while the first one's attach still reads.
     const twice = relaunched('pi')
     let finish!: () => void
@@ -2756,7 +2758,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     finish()
     await first
     await twice.run.attach.attachSession(twice.s, true)
-    expect(ends(twice.run)).toEqual([[twice.s.sessionId, [ABORTED]]])
+    expect(ends(twice.run)).toEqual([[twice.s.sessionId, [ABORTED], THEN]])
     expect(twice.marks.size).toBe(0)
   })
 
@@ -2794,7 +2796,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     // Superseded: a record the new engine wrote reached the stream while its pane was read.
     if (result === 'superseded') vi.spyOn(run.others.streams, 'closeIf').mockResolvedValueOnce(false)
     await run.attach.attachSession(s)
-    expect(ends(run)).toEqual(result === 'accepted' ? [[s.sessionId, [ABORTED]]] : [])
+    expect(ends(run)).toEqual(result === 'accepted' ? [[s.sessionId, [ABORTED], THEN]] : [])
     run.attach.forget(s.sessionId)
   })
 })

@@ -37,7 +37,7 @@ async function buildOf(version: string): Promise<string> {
 const matter = (topic: string, question: string, options = ['Yes', 'Not now']) => ({
   words: `${topic}: all is ready. ${question}`, spoken: `${topic}. ${question}`, open: { kind: 'ship', topic, question: `${topic}: ${question}`, options, spoken: `${topic}. ${question}` },
 })
-const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Order the longer one?'), MAC = matter('Mac 5', 'Restart it tonight?')
+const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Use the longer one?'), MAC = matter('Mac 5', 'Restart it tonight?')
 
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
@@ -106,12 +106,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(shop, BUTTON.words)
     await it.plug()
     const first = await it.pro.says(0, 60_000)
-    expect(first.text).toMatch(/^Hi, I'm Chief\. I've read your 3 agents\. Two things need you, (?:the )?(?:phone prices|button edge) first\. Got a minute\?$/)
+    expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you.")
     expect(await goesOn(it, 'What can you do?')).toMatch(/^I'm Chief\. I read along with your agents/)
     expect(await goesOn(it, 'And what is waiting?')).toMatch(/phone prices|button edge/i)
     it.pro.hangUp()
     await sleep(1_000)
-    expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(/Put them up today\?|Use the longer one\?/)
     expect(await goesOn(it, 'Yes.')).toMatch(SAYS_SENT)
     expect(it.pro.heard.filter(({ text }) => /^Hi, I'm Chief/.test(text)), 'how often it said who it is').toHaveLength(1)
   }, { isNew: true })
@@ -120,7 +120,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.agent('site')
     await it.plug()
     it.pro.touch()
-    expect(await goesOn(it, 'Hello?')).toMatch(/^Hi, I'm Chief\. (?:I've read your agent, and nothing needs you right now|I'm still reading your agent)\./)
+    expect(await goesOn(it, 'Hello?')).toMatch(/^Hi, I'm Chief\. I read your conversations with agents in Harness\. (?:Nothing needs you right now|I'm still reading)\.$/)
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 
@@ -170,7 +170,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(site, BUTTON.words)
     await it.pro.light(1)
     const touched = Date.now()
-    expect(await hears(it, () => it.pro.touch())).toContain('Order the longer one?')
+    expect(await hears(it, () => it.pro.touch())).toContain('Use the longer one?')
     const after = it.pro.heard.at(-1)!.began - touched
     expect(after).toBeGreaterThan(2_400)
     expect(after).toBeLessThan(5_000)
@@ -211,7 +211,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(heard.text, 'both in one').toMatch(/two/i)
     expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
     // Yes: it brings the first. That is no yes to what waits.
-    expect(await goesOn(it, 'Yes, what is it?')).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect(await goesOn(it, 'Yes, what is it?')).toMatch(/Put them up today\?|Use the longer one\?/)
     expect([site, shop].flatMap((agent) => it.allGiven(agent)), 'sent by a yes to “got a minute”').toEqual([])
     expect(it.pro.waiting).toBe(2)
   })
@@ -248,6 +248,104 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   // Four ways to be a nuisance (the lead, 2026-12-29): twice for one thing within the hour, over their words or right after "sent", with the
   // question itself in place of a "got a minute?", and more than once in ten minutes.
   const begun = (it: ChiefWorld): number => it.pro.talks.filter(({ by }) => by === 'chief').length
+  // The clock moves on the daemon alone. A touch after the jump lets Chief look again without waiting for a real timer.
+  const timedChoice = async (world: ChiefWorld, mind: StoryMind, agent: string, topic: string, minutes: number) => {
+    const finish = await world.works(agent)
+    const words = `In ${minutes} minutes I merge ${topic} unless you say no.`
+    mind.brings.push({ when: words, open: {
+      kind: 'other', topic, question: `Merge ${topic}?`, spoken: `Merge ${topic}?`, options: ['Yes, merge it', 'No, wait'],
+    } })
+    await world.writes(agent, words)
+    const decision = await until(`a deadline for ${topic}`, () => world.decisions().find((d) => d.agent === agent && d.due) ?? null, 60_000, 50)
+    expect(decision.due).toBeDefined()
+    return { finish, end: Date.parse(decision.due!) }
+  }
+
+  const atWarning = async (world: ChiefWorld, end: number) => {
+    const shift = end - Date.now() - 15 * MINUTE
+    expect(shift).toBeGreaterThan(0)
+    world.later(shift)
+    world.pro.swipe('light')
+    const clip = await world.pro.says(0, 60_000, 'a warning before the choice is made')
+    const left = end - clip.began - shift
+    expect(left).toBeLessThanOrEqual(15 * MINUTE)
+    expect(left).toBeGreaterThan(14 * MINUTE)
+    return clip.text
+  }
+
+  story('a working agent’s deadline is said once, fifteen minutes before it acts', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    const { end } = await timedChoice(it, mind, site, 'Phone prices', 30)
+    await it.pro.light(1)
+    expect(begun(it)).toBe(0)
+    expect(await atWarning(it, end)).toMatch(/phone prices.*by \d\d:\d\d/i)
+    await until('the talk to end', () => it.pro.talk === null || null, 40_000, 50)
+    await it.back(20 * MINUTE)
+    expect(begun(it)).toBe(1)
+  }, { clock: true })
+
+  story('a choice settled before the warning is never spoken of on return', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    const { finish } = await timedChoice(it, mind, site, 'Phone prices', 30)
+    await it.pro.light(1)
+    mind.settles.push({ when: 'The prices are settled', is: 'moot' })
+    await finish('The prices are settled. I merged them already.')
+    await it.pro.light(0)
+    await it.back(35 * MINUTE)
+    expect(begun(it)).toBe(0)
+    expect(it.pro.heard).toEqual([])
+  }, { clock: true })
+
+  story('two nearby deadlines come in one sentence, the earlier first', async (it, mind) => {
+    const site = await it.agent('site'), shop = await it.agent('shop')
+    await it.plug()
+    it.pro.swipe('light')
+    await timedChoice(it, mind, shop, 'Button edge', 40)
+    const { end } = await timedChoice(it, mind, site, 'Phone prices', 30)
+    await it.pro.light(2)
+    const words = await atWarning(it, end)
+    expect(words).toMatch(/two things.*phone prices.*by \d\d:\d\d/i)
+    expect(words.match(/[.!?]/g)).toHaveLength(1)
+    expect(begun(it)).toBe(1)
+  }, { clock: true })
+
+  for (const minutes of [20, 8]) {
+    story(`after a tap shut, a deadline in ${minutes} minutes ${minutes === 8 ? 'can speak' : 'waits'} within the ten minutes`, async (it, mind) => {
+      const site = await it.agent('site')
+      await it.plug()
+      it.pro.touch()
+      await until('the microphone to open', () => it.pro.isListening || null, 15_000, 50)
+      it.pro.hangUp()
+      await until('the tap to end the talk', () => it.pro.talks.at(-1)?.over === 'tap' || null, 15_000, 50)
+      const shut = it.pro.talks.at(-1)!.overAt!
+      const { end } = await timedChoice(it, mind, site, 'Phone prices', minutes)
+      await it.pro.light(1)
+      const since = it.pro.heard.length
+      const shift = 6 * MINUTE
+      it.later(shift)
+      it.pro.swipe('light')
+      if (minutes === 8) {
+        const clip = await it.pro.says(since, 45_000, 'the deadline inside the ten minutes')
+        expect(clip.text).toMatch(/phone prices/i)
+        expect(clip.began + shift).toBeLessThan(end)
+        expect(clip.began + shift - shut).toBeLessThan(10 * MINUTE)
+      } else {
+        await until('the tap to hold the opening', () => it.why().includes('they tapped the last talk shut') || null, 45_000, 100)
+        expect(begun(it)).toBe(0)
+        it.later(5 * MINUTE)
+        it.pro.swipe('light')
+        const clip = await it.pro.says(since, 45_000, 'a warning after the ten minutes')
+        expect(clip.text).toMatch(/phone prices/i)
+        expect(clip.began + shift + 5 * MINUTE - shut).toBeGreaterThanOrEqual(10 * MINUTE)
+      }
+      expect(begun(it)).toBe(1)
+    }, { clock: true })
+  }
+
   story('Chief begins once in an hour for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
     const site = await it.agent('site')
     await it.plug()

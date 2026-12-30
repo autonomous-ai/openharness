@@ -31,6 +31,8 @@ export interface Piece {
   ends?: true
   /** The clip goes on after this. */
   more?: boolean
+  /** They told Chief to be quiet until then: at every computer of theirs once this is said. */
+  quiet?: string
 }
 export interface Voice {
   /** What Chief is saying now, or was about to. */
@@ -53,7 +55,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
 
   return {
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
-    say({ text, answers, from, decision, code = [], ends, more }, on) {
+    say({ text, answers, from, decision, code = [], ends, more, quiet }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
@@ -76,7 +78,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         if (clip.isOver) return false
-        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }) })
+        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         if (took) return true
         clip.isOver = true
         its.end()

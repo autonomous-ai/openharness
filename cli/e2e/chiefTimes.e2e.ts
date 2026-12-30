@@ -65,7 +65,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
 
   it('begins to speak soon after their last word', async () => {
     failure()
-    story.brings.push({ when: 'Should I open it', open: { kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', facts: ['All 31 checks pass'] } })
+    story.brings.push({ when: 'Should I open it', open: { kind: 'ship', question: 'Open the beta to the testers tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', facts: ['All 31 checks pass'] } })
     story.hears.push(
       { when: /what is going on/i, answer: ['The sale page went up this morning, and the first four orders came in. Next is the sign-in page, which still fails on two phones.'] },
       { when: /how is site/i, answer: (look) => [lastWords(look, 'site')] },

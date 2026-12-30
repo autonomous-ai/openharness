@@ -73,8 +73,6 @@ const ownSaid = (what: keyof typeof DEVICES, lang: string): string => DEVICES[wh
 /** They touch a Pro whose Chief is out: it may be back by then, and they may touch it again and again. */
 const LOOK_MS = 1_000
 const OUT_AGAIN_MS = 60_000
-/** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
-const QUIET_SAID_MS = 2_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */
 const ROWS_MAX = 49
 const ROWS_A_FRAME = 12
@@ -142,6 +140,10 @@ export interface ChiefDeskDeps {
   connected(): void
   /** The last one here is gone. */
   left(): void
+  /** Whether Chief is to be quiet, the same at every computer of the person's (chief/shared/share.ts): a hold of a light here
+   *  writes it, and so does "be quiet". A computer that started or woke begins nothing either until it has heard the others
+   *  (`mayBegin`): one may have been set quiet meanwhile. */
+  quiet: { isQuiet(): boolean; held(is: boolean): void; told(until: string): void }
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
   /** They touched a Pro while Chief is out: whether its voice is back is looked into at once. Resolves once that is known. */
@@ -199,6 +201,13 @@ export class ChiefDesk {
     }
   }
 
+  /** No Pro here for seven days (services/chiefWeek.ts): Chief's process stops, and the next Pro starts it. */
+  rest(): void {
+    if (this.pros.size) return
+    this.process?.stop()
+    this.process = undefined
+  }
+
   left(pro: ChiefPro): void {
     if (!this.pros.delete(pro)) return
     this.changed()
@@ -207,7 +216,8 @@ export class ChiefDesk {
 
   stop(): void {
     this.stopped = true
-    for (const pro of [...this.pros]) pro.close()
+    // Harness ends on purpose: each Pro is told at once, or a tap opens its microphone for nobody until it finds out by itself.
+    for (const pro of [...this.pros]) { pro.gone(false); pro.close() }
     this.process?.stop()
     this.process = undefined
   }
@@ -244,6 +254,16 @@ export class ChiefDesk {
   /** Whether a Pro took the clip: the one it answers, else the one a talk is on at. Where Chief begins one it is on the Pro
    *  they touched last, and on no other. */
   say(clip: ChiefClip): boolean {
+    const taken = this.place(clip)
+    // "Be quiet": its answer is said in full, and then the rest goes quiet, here and at the other computers.
+    if (clip.quiet !== undefined) {
+      const until = clip.quiet
+      void (taken && [...this.pros].find((pro) => pro.says === clip.id)?.saying || Promise.resolve()).then(() => this.deps.quiet.told(until))
+    }
+    return taken
+  }
+
+  private place(clip: ChiefClip): boolean {
     if (this.outSince !== undefined) return false
     const pros = [...this.pros], on = pros.find((pro) => pro.says === clip.id)
     if (on) return on.add(clip)
@@ -262,7 +282,7 @@ export class ChiefDesk {
   /** As `say`; but of what Chief begins a talk with, once it sounds, or never will: taken alone it had counted as said, and the voice or the
    *  cable failed before anybody heard a word of it. */
   begin(clip: ChiefClip): boolean | Promise<boolean> {
-    // "I'll speak up again." is on: he begins right behind it. Refused for that he came a minute later.
+    // A sentence of the devices' own is on: he begins right behind it. Refused for that, he came a minute later (2026-12-30).
     const aside = [...this.pros].map((pro) => pro.aside).find((over) => over !== undefined)
     if (aside) return aside.then(() => this.begin(clip))
     const isOn = [...this.pros].some((pro) => pro.talks)
@@ -358,8 +378,17 @@ export class ChiefDesk {
 
   changed(): void {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && awake.every((pro) => pro.quiet) })
+    // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still.
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && this.deps.quiet.isQuiet() })
   }
+
+  /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
+   *  nothing is said of it. */
+  quieted(): void {
+    if (this.deps.quiet.isQuiet()) for (const pro of this.pros) pro.leaves('lost')
+    this.changed()
+  }
+
 
   /** They asked for another loudness of [pro], here or at another computer, and it is kept. */
   volumeHeard(pro: string): void {
@@ -387,7 +416,7 @@ interface Clip {
   /** The frame of it that is on its way goes again. */
   lost?(): void
   after?(): void
-  /** The devices say it themselves, and Chief is told of no such clip. `isAside`: to a touch, that Chief is out or how it is set now, which
+  /** The devices say it themselves, and Chief is told of no such clip. `isAside`: to a touch, that Chief is out, which
    *  begins no talk and is said on a quiet Pro too. */
   own?: { isAside: boolean }
   /** It is not said before `go`: the Pro heard a voice as it came, which may be the room's, and what that said is not known yet. */
@@ -416,7 +445,6 @@ export class ChiefPro {
   asleep: boolean
   /** An image goes over to it, or may: it shows that alone and starts again, so what Chief began now nobody would hear. */
   private isUpdating: boolean
-  quiet = false
   /** The screen it shows, as it says itself, and when they last touched it or spoke to it. */
   private screen: 'light' | 'live' | 'decisions' | undefined
   private touchedAt = -Infinity
@@ -463,7 +491,6 @@ export class ChiefPro {
   private isWordless = false
   /** Until when an open microphone may be one that has heard nothing yet. */
   private listens = 0
-  private quietSaid: NodeJS.Timeout | undefined
   private readonly touches: number[] = []
 
   constructor(private readonly desk: ChiefDesk, private readonly port: ChiefPort) {
@@ -490,16 +517,16 @@ export class ChiefPro {
   /** Until the one sentence of its own is over that it says now, as a hold of its light gets it. */
   get aside(): Promise<void> | undefined { return this.clip?.own?.isAside ? this.clip.over : undefined }
   get sounds(): Promise<boolean> { return this.clip!.begun }
+  /** Until what it says now is over. */
+  get saying(): Promise<void> | undefined { return this.clip?.over }
 
   // ── what the Pro shows ────────────────────────────────────────────────────────────────────────────────────────
 
-  /** After each welcome, and as Chief's process comes: a Pro whose session started again knows nothing, and says it is
-   *  quiet only if it is. Never while Chief is not there: its light would take a touch that nobody answers. */
+  /** After each welcome, and as Chief's process comes: a Pro whose session started again knows nothing. Never while Chief is not
+   *  there: its light would take a touch that nobody answers. */
   async ready(): Promise<void> {
     if (!this.desk.there) return
     this.isGone = false
-    clearTimeout(this.quietSaid)
-    this.quietSaid = setTimeout(() => this.setQuiet(false), QUIET_SAID_MS).unref()
     // First, so that nothing is said before it.
     await this.tellVolume()
     await this.port.send({ t: 'chief.ready', ...(this.port.lines && { lines: true }) })
@@ -618,10 +645,10 @@ export class ChiefPro {
   }
 
   /** It goes on at another Pro. */
-  leaves(): void {
+  leaves(by: 'elsewhere' | 'lost' = 'elsewhere'): void {
     if (!this.talk) return
     void this.port.send({ t: 'chief.over' })
-    this.over('elsewhere')
+    this.over(by)
   }
 
   /** Nobody says or thinks anything more, but for a clip that [isNextOnItsWay]. Of a talk Chief is told once. */
@@ -658,7 +685,6 @@ export class ChiefPro {
     if (this.talk) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
     this.over('lost')
-    clearTimeout(this.quietSaid)
     this.desk.left(this)
   }
 
@@ -975,13 +1001,13 @@ export class ChiefPro {
         return
       case 'quiet':
       case 'voice':
-        clearTimeout(this.quietSaid)
-        this.setQuiet(op === 'quiet')
-        // From firmware 0.1.6424 on, where a hold of the light ends a talk whichever way it sets the Pro. Without `by` it only says how it is set.
+        // From firmware 0.1.6424 on, where a hold of the light ends a talk whichever way it sets the Pro. Without `by` it only says how it
+        // is set, and the record says whether Chief is quiet: it may have been ended at another Pro.
         if (by !== 'hold') return
         this.here()
         this.over('lost')
-        this.say({ id: ownId(), text: ownSaid(this.quiet ? 'quiet' : 'loud', this.port.lang()), ends: true }, { isAside: true })
+        // For all of the person's Pros, and nothing is said of it.
+        this.desk.deps.quiet.held(op === 'quiet')
         return
       case 'wakeDisplay':
         // A touch on a dark glass. Nothing else lights a locked computer's display.
@@ -995,13 +1021,6 @@ export class ChiefPro {
     this.touches.push(now)
     if (this.touches.length > TOUCHES_PER_SECOND) this.touches.shift()
     return true
-  }
-
-  private setQuiet(quiet: boolean): void {
-    if (this.quiet === quiet) return
-    this.quiet = quiet
-    if (quiet) this.over('lost')
-    this.desk.changed()
   }
 
   // ── thinking ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1094,7 +1113,7 @@ export class ChiefPro {
     if (to !== undefined) return !talking && !this.lightThinks
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.
-    return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.quiet || own?.isAside === true) && !talking
+    return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.desk.deps.quiet.isQuiet() || own?.isAside === true) && !talking
   }
 
   /** Nobody is to hear the clip any more. [isUntold]: the Pro does not know that. With half of a clip it would wait for the rest, for 25

@@ -164,6 +164,7 @@ import { MachineListCache } from '../device/machineList.js'
 import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
 import { writtenLately } from '../lib/writtenLately.js'
+import { ChiefWeek } from './chiefWeek.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
@@ -539,6 +540,7 @@ function observedSource(
     log,
     actions,
     apps: (pids, rows, others) => learnApps(pids, rows, undefined, undefined, undefined, others),
+    ...(platform !== 'win32' && { terminal: (pid: number) => readTtyName(pid) }),
     ptyOwner: ptyOwnerOf,
     // Asked for Claude Code's sessions alone (observed.ts), and read only inside its own records folders.
     record: (owner) => readRecord(owner, { records: places.claude.records() }),
@@ -799,7 +801,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const who = cableHost.describe(agentId)
     if (!who) return undefined
     const row = registry.entries().find((e) => e.agent.id === agentId)?.agent
-    return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
+    return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false,
+      otherApp: observed?.otherApp(agentId) }
   }
   /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person, a Harness agent's
    *  by its cards, as a window open fills none of its rows (#6372), or another machine's turn running. Called only at a
@@ -1898,12 +1901,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
     },
     connected: () => part.call('chief', () => {
+      chiefWeek.came()
       chiefSharing.proCame()
       void voiceWatch.look()
       keptVoice.greeted()
       void keptVoice.prepare()
     }),
-    left: () => part.call('chief', () => chiefSharing.proWent()),
+    left: () => part.call('chief', () => {
+      chiefSharing.proWent()
+      // Its week counts from now: a Pro plugged in for days was here all that time.
+      keptVoice.greeted()
+      chiefWeek.left()
+    }),
     here: () => part.call('chief', () => chiefSharing.acted()),
     talking: (is) => part.call('chief', () => chiefSharing.talks(is)),
     mayBegin: () => chiefSharing.mayBegin(),
@@ -1911,6 +1920,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     look: () => voiceWatch.look(),
     soon: () => chiefLine.warm(),
     volumes: { of: (pro) => chiefSharing.volumeOf(pro) ?? LEVEL_MAX, set: (pro, level) => chiefSharing.setVolume(pro, level) },
+    quiet: { isQuiet: () => chiefSharing.isQuiet(), held: (is) => chiefSharing.held(is), told: (until) => chiefSharing.told(until) },
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -1918,6 +1928,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
+    forgot: (until) => part.call('chief', () => chiefHeld.forget(Date.parse(until))),
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
@@ -1926,6 +1937,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       claude: [...claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR), ...[...readLinkedPaths(), ...orcaHomes.get().claude].map((home) => join(home, 'projects'))],
       codex: [...codexHomeRoots(env.CODEX_HOME), ...readLinkedCodexHomes(), ...readFormerCodexHomes(core.dataDir), ...orcaHomes.get().codex],
     }),
+    quiet: () => part.call('chief', () => chief.quieted()),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
@@ -1944,6 +1956,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
     look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
+  })
+  /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
+  let chiefSending = 0
+  const chiefWeek = new ChiefWeek({
+    lastPro: () => statSync(join(core.dataDir, CHIEF_VOICE_FOLDER), { throwIfNoEntry: false })?.mtimeMs ?? 0,
+    hasPro: () => chief.hasPro,
+    isBusy: () => chiefSending > 0,
+    rest: () => part.call('chief', () => {
+      log('[chief] rests: no Pro here for seven days')
+      chief.rest()
+    }),
   })
   const chiefSend = createChiefSend({
     refresh,
@@ -3298,7 +3321,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('chief', () => {
       chiefSharing.resume()
       // Harness started again with the Pro unplugged: what the agents ask in the night is known in the morning.
-      if (writtenLately(join(core.dataDir, CHIEF_VOICE_FOLDER))) chief.run()
+      if (writtenLately(join(core.dataDir, CHIEF_VOICE_FOLDER))) { chief.run(); chiefWeek.started() }
     })
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
@@ -5530,15 +5553,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { now = chief.volume(level) })
         return now
       },
-      send: chiefSend,
+      send: (words) => { chiefSending++; return chiefSend(words).finally(() => { chiefSending-- }) },
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
-      forget: () => {
-        part.call('chief', () => chiefHeld.forget())
-        return chiefSharing.forget()
-      },
+      forget: () => chiefSharing.forget(),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
@@ -6321,6 +6341,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its process ends with the devices, which it cannot do anything without.
       part.call('chief', () => {
         chiefSharing.stop()
+        chiefWeek.close()
         chief.stop()
         chiefHeld.stop()
         chiefLine.stop()

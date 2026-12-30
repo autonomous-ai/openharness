@@ -3,7 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
+import type { PageMarks } from '../../shared/book.js'
 import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
+import { plain } from '../heard.js'
+import { sectionsOf } from '../page.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -15,6 +18,7 @@ export const folder = (letters = 'aaaaaaaa'): string => {
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
   readonly said = new Map<string, ChiefMessage[]>()
+  readsOutside = false
   away: string[] = []
   private readonly followers = new Set<(change: ChiefChange) => void>()
 
@@ -85,7 +89,7 @@ export class FakeDevices implements Devices {
   readonly rows: ChiefRow[][] = []
   get lights(): number[] { return this.rows.map((rows) => rows.length) }
   readonly clips: ChiefClip[] = []
-  readonly sends: Array<{ agentId: string; text: string }> = []
+  readonly sends: Array<{ agentId: string; text: string; question?: { id: string; text: string; option?: string } }> = []
   /** How often nothing was said to what was heard. */
   ends = 0
   /** And how often of those they were not listened to for longer: noise, or words for somebody else. */
@@ -142,8 +146,8 @@ export class FakeDevices implements Devices {
   model(out: boolean): void { this.outs.push(out); this.wake() }
   /** Of each that was sent, whether it was to go only while its agent rests. */
   readonly resting: Array<true | undefined> = []
-  async send(to: { agentId: string; text: string; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
-    this.sends.push({ agentId: to.agentId, text: to.text })
+  async send(to: { agentId: string; text: string; rests?: true; question?: { id: string; text: string; option?: string } }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
+    this.sends.push({ agentId: to.agentId, text: to.text, ...(to.question && { question: to.question }) })
     this.resting.push(to.rests)
     this.wake()
     return this.taking(to)
@@ -158,3 +162,7 @@ export class FakeDevices implements Devices {
   }
   private wake(): void { for (const done of this.waiting.splice(0)) done() }
 }
+
+/** Marks of a page that took in all [reader] has, each project on it of no agent: where nothing is newer than the page (fresh.ts). */
+export const takenIn = (reader: Reader, page: string): PageMarks =>
+  ({ read: Object.fromEntries(reader.agents().map((one) => [one.id, one.last])), of: Object.fromEntries(sectionsOf(page, Date.now()).map((one) => [plain(one.project), []])) })

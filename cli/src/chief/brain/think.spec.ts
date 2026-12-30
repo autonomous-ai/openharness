@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import type { PageMarks } from '../shared/book.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,11 +8,13 @@ import type { Decisions, NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
 import { LEAVE } from '../listen/computer.js'
 import { clock, type Kept } from './testing/kept.js'
-import type { Notes } from './notes.js'
+import { Book } from '../shared/book.js'
+import { openNotes, type Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
 import { holdLooks } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
+import type { Told, ToldChief } from './toldChief.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
 const MINUTE = 60_000
@@ -114,7 +117,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
     settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
   } as unknown as Decisions
-  const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
+  let marks: PageMarks = {}
+  const notes = { page: () => page, writePage: (text: string, given?: PageMarks) => { page = text; marks = { ...marks, ...given } }, marks: () => marks, rules: () => rules, apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes
   think = openThink({
     folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
     ask: {
@@ -1031,9 +1035,11 @@ describe('what the session is told', () => {
       [1, 'person', 'thanks'],
     ] })
     const reached: string[] = []
-    const { turn, asked } = open(of, { folder, reached: (to) => reached.push(to) })
+    const { turn, asked, notes } = open(of, { folder, reached: (to) => reached.push(to) })
     await turn(0)
     expect(asked[0]).not.toContain('Friday, not Wednesday')
+    // The page's mark stops before what was left out: Talk tells it as news (fresh.ts).
+    expect(notes.marks().read).toEqual({ film: 0 })
     const seen = () => JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8'))
     expect(seen().read.film ?? 0).toBe(0)
     expect(seen().gaps).toEqual({ film: 1 })
@@ -1043,6 +1049,7 @@ describe('what the session is told', () => {
     expect(asked.at(-1)).toContain('thanks')
     expect(seen().told.film).toBe(15)
     expect(seen().gaps).toEqual({})
+    expect(notes.marks().read).toEqual({ film: 15 })
     expect(Date.parse(reached.at(-1)!)).toBeGreaterThanOrEqual(START + MINUTE)
   })
 
@@ -1260,7 +1267,7 @@ describe('for whoever watches', () => {
     const steps: Array<Parameters<Trace>[0]> = []
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
-      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
+      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', marks: () => ({}), writePage: () => {}, rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
       session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
@@ -1498,6 +1505,97 @@ describe('by itself', () => {
     expect(logged).toContain('[chief] think: no answer (timeout), told again later')
   })
 
+  it('sees a timed choice while the agent works and counts from its words, even if the look lands later', async () => {
+    const choice = 'In ten minutes I take A unless you say no'
+    const answer: Answer = {
+      ...yes, kind: 'other', asks: 'which', question: 'Take A?', spoken: 'I will take A in ten minutes. Take A?',
+      options: ['Take A', 'Stop'], pick: 0, pick_why: 'A is ready', why: 'A will be taken', facts: [], due: 'in ten minutes',
+    }
+    const { go, turn, asked, looked, made } = open(kept({ film: [
+      [0, 'agent', choice], [3, 'tool', 'Checking the list'], [4, 'tool', 'Reading the plan'],
+    ] }), { looks: () => [answer, answer, answer] })
+    go(0)
+    await turn(3)
+    expect(looked).toEqual([expect.stringContaining(choice)])
+    expect(asked).toEqual([expect.stringContaining(choice)])
+    expect(made).toHaveLength(1)
+    expect(made[0]).toMatchObject({ message: 1, due: new Date(START + 10 * MINUTE).toISOString() })
+    await turn(4)
+    expect(made).toHaveLength(1)
+  })
+
+  it('does not open a choice whose window closed before it was read', async () => {
+    const { turn, made } = open(kept({ film: [[0, 'agent', 'In 2 minutes I take A unless you say no']] }), { looks: () => three(3) })
+    await turn(3)
+    expect(made).toEqual([])
+  })
+
+  it('tells the page of an expired choice it first heard while the agent still worked', async () => {
+    const choice = "I'll go with A at 5 pm unless I hear from you."
+    const { turn, asked, made } = open(kept({ film: [
+      [210, 'agent', choice], [211, 'tool', 'Reading the plan'],
+    ] }), { looks: () => three(3) })
+    await turn(210)
+    expect(made).toEqual([])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain(choice)
+    expect(asked[0]).toContain('For #1 it said it would at 29 Dec 17:00. Nothing from it since.')
+    await turn(211)
+    expect(asked).toHaveLength(1)
+  })
+
+  it.each([
+    ['a limit', 'failed', [55, 'tool', 'Preparing A'], [61, 'harness', 'Reached the limit']],
+    ['a crash', 'failed', [58, 'agent', 'Still checking'], [61, 'harness', 'Stopped on a failure']],
+    ['closure', 'stopped', [59, 'tool', 'Preparing A'], [61, 'person', 'Thanks']],
+  ] as const)('does not count %s as work after the promised time', async (_, state, before, after) => {
+    const { turn, asked, made } = open(kept({ film: [
+      [50, 'agent', 'In ten minutes I take A unless you say no'], [...before], [...after],
+    ] }, { film: { state } }), { looks: (text) => three(text.includes('The message to judge is #1.') ? 3 : 0) })
+    await turn(61)
+    expect(made).toEqual([])
+    expect(asked[0]).toContain('For #1 it said it would at 29 Dec 15:00. Nothing from it since.')
+    expect(asked[0]).not.toContain('The agent settled #1')
+  })
+
+  it.each(['agent', 'tool'] as const)('counts a later %s message as work after the promised time', async (from) => {
+    const { turn, asked, made } = open(kept({ film: [
+      [50, 'agent', 'In ten minutes I take A unless you say no'], [61, from, 'Checking A'],
+    ] }, { film: { state: 'idle' } }), { looks: () => three(0) })
+    await turn(61)
+    expect(made).toEqual([])
+    expect(asked[0]).toContain('The agent settled #1 at 29 Dec 15:00')
+  })
+
+  it('does not open a choice that expired while its looks ran', async () => {
+    const { go, turn, looked, made } = open(kept({ film: [
+      [0, 'agent', 'In ten minutes I take A unless you say no'], [1, 'tool', 'Reading the plan'],
+    ] }), { looks: () => three(3) })
+    go(0)
+    await turn(10)
+    expect(looked).toHaveLength(1)
+    expect(made).toEqual([])
+  })
+
+  it('uses the time of a conditional choice even if the look leaves it out', async () => {
+    const { turn, made, asked } = open(kept({ shop: [
+      [0, 'agent', "I'll put it live in half an hour unless you tell me not to."], [1, 'tool', 'Checking the list'],
+    ] }), { looks: () => three(3) })
+    await turn(0)
+    expect(asked).toHaveLength(1)
+    expect(made).toHaveLength(1)
+    expect(made[0].due).toBe(new Date(START + 30 * MINUTE).toISOString())
+  })
+
+  it('does not give an untimed choice the time suggested by a look', async () => {
+    const { turn, made } = open(kept({ shop: [[0, 'agent', 'I will put it live unless you say no'], [1, 'tool', 'Checking the list']] }), {
+      looks: () => three(3).map((answer) => ({ ...answer, due: 'in ten minutes' })),
+    })
+    await turn(0)
+    expect(made).toHaveLength(1)
+    expect(made[0].due).toBeUndefined()
+  })
+
   it('is told of one that works on for long ten minutes after it wrote something, with no look, and the look at its end reads all of it', async () => {
     const it_ = open(kept({ lead: [
       [-30, 'person', 'Get the new version ready'], [-14, 'agent', 'The first half is done. Unplug it whenever you like.'], [-13, 'tool', 'Bash: npm test'], [-3, 'tool', 'Bash: ls'],
@@ -1689,5 +1787,82 @@ describe('by itself', () => {
     expect(second.looked.flatMap(agents)).toEqual(['ada'])
     expect(second.asked).toHaveLength(1)
     expect(second.asked[0]).toMatch(/=== ada[^]*\| Two\./)
+  })
+})
+
+// Design part 5: what the person told Chief is for the page, in a round of its own where nothing else is new.
+describe('what the person told Chief', () => {
+  const told = (heard: string): Told => ({ lines: [{ t: '2026-12-30T08:00:00.000Z', heard, went: [] }], upTo: 3 })
+  it('is told in a round, and its mark moves once that round is taken', async () => {
+    let said: Told | undefined = told('The demo has moved to Friday.')
+    const had: number[] = []
+    const toldChief: ToldChief = { since: () => said, part: (one) => `WHAT THE PERSON TOLD CHIEF\n- "${one.lines[0]!.heard}"`, had: (one) => { had.push(one.upTo); said = undefined }, due: () => said !== undefined }
+    const { turn, asked } = open(kept({}), { toldChief })
+    await turn(1)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('- "The demo has moved to Friday."')
+    expect(had).toEqual([3])
+    await turn(2)
+    expect(asked).toHaveLength(1)
+  })
+  it('comes within a minute of the talk\'s end, with nothing else new', async () => {
+    vi.useFakeTimers({ now: START })
+    let said: Told | undefined
+    const toldChief: ToldChief = { since: () => said, part: () => 'WHAT THE PERSON TOLD CHIEF', had: () => { said = undefined }, due: () => said !== undefined }
+    const { go, asked } = open(kept({}), { ...live, toldChief })
+    await go(0)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(asked).toEqual([])
+    said = told('The demo has moved to Friday.')
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(asked).toEqual(['WHAT THE PERSON TOLD CHIEF'].map((part) => expect.stringContaining(part)))
+  })
+  it('is told again where the round gave no answer', async () => {
+    const had: number[] = []
+    const toldChief: ToldChief = { since: () => told('The demo has moved to Friday.'), part: () => 'WHAT THE PERSON TOLD CHIEF', had: (one) => had.push(one.upTo), due: () => true }
+    const { turn } = open(kept({}), { toldChief, answer: () => { throw new SessionFailed('timeout') } })
+    await expect(turn(1)).rejects.toThrow()
+    expect(had).toEqual([])
+  })
+})
+
+describe('a page that two computers wrote', () => {
+  const page = (projects: Record<string, string>): string => Object.entries(projects).map(([name, line]) => `## ${name}\n- ${line} (29 Dec 13:00)\n`).join('\n')
+  const two = async (more: Parameters<typeof open>[1] = {}) => {
+    const book = new Book(mkdtempSync(join(folder, 'here-')), () => START), there = new Book(mkdtempSync(join(folder, 'there-')), () => START)
+    const notes = await openNotes({ book, log: () => {}, now: () => START })
+    notes.writePage(page({ Shop: 'It sells', Docs: 'They wait' }))
+    there.takePage(book.page()!)
+    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.']] }), { notes, ...more })
+    /** What the other computer wrote comes. */
+    const comes = (projects: Record<string, string>): void => { there.page(); there.writePage(page(projects)); book.takePage(there.page()!) }
+    return { ...at, notes, comes }
+  }
+  it('is told where the other wrote, with the next that is new, and once', async () => {
+    const { turn, asked, comes } = await two()
+    await turn(1)
+    comes({ Shop: 'It sells', Docs: 'They are out' })
+    expect(await turn(2)).toBeUndefined()
+    await turn(6)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toMatch(/WRITTEN ON ANOTHER COMPUTER meanwhile[^]*Docs\n- They are out/)
+    expect(asked[1]).not.toContain('It sells')
+  })
+  it('is written as one at once where both wrote the same project, and asked for again only where the model gave no answer', async () => {
+    let fails = 1
+    const { turn, asked, comes, notes } = await two({ answer: async (text) => { if (text.includes('WRITTEN ON TWO') && fails-- > 0) throw new SessionFailed('timeout'); return 'ok' } })
+    await turn(1)
+    notes.page()
+    notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' }))
+    comes({ Shop: 'It is shut', Docs: 'They wait' })
+    await turn(1.5).catch(() => {})
+    await turn(2)
+    const told = asked.slice(1)
+    expect(told).toHaveLength(2)
+    for (const one of told) expect(one).toMatch(/WRITTEN ON TWO COMPUTERS[^]*Shop\n- It (?:is shut|sells well) [^]*- It (?:is shut|sells well)/)
+    expect(told[1]).not.toContain('- They wait')
+    expect(await turn(3)).toBeUndefined()
+    notes.writePage(page({ Shop: 'It sells, and is shut at night', Docs: 'They wait' }))
+    expect(notes.apart()).toEqual([])
   })
 })

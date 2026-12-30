@@ -22,6 +22,9 @@ export interface SubmissionPolicy {
    * `steering` from the release `steeringSince` ([major, minor]) on.
    */
   readonly busyInput: { readonly mode: 'native_queue' | 'native_input'; readonly steeringSince?: readonly [number, number] }
+  /** It writes a message down only once its prompt hook ran, which the core hears: a restart waits for that word, as for a
+   *  write into its pane, and stopped before it the message was in no file (#6398). Absent: it says nothing as it takes one. */
+  readonly takesByPromptHook?: true
   /** Its code is asked, right after a message's Enter, which key comes next (`nextKey`). Absent: never asked, no wait. */
   readonly keyAfterEnter?: true
   /**
@@ -29,6 +32,9 @@ export interface SubmissionPolicy {
    * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
    */
   readonly opensList?: RegExp
+  /** What a message typed while a turn runs looks like where the engine may refuse it there and put it back in its box, unsent:
+   *  never taken as that turn's follow-up, its box is read as for one typed at rest (#6398). */
+  readonly refusedWhileBusy?: RegExp
   /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
   readonly abortGivesBack?: true
   /** The keys that clear its box whole, pressed in turn [clearKeyGapMs] apart, and only right after a read of exactly the words

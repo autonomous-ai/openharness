@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MODES, type ChiefLine, type ChiefRow } from '../chief/types.js'
-import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS } from '../devices/chiefClient.js'
+import { createChiefClient, KEYS_MAX, ON_SCREEN_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import {
-  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_OPTION_MAX, CHIEF_OPTIONS_MAX, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
+  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_OPTION_MAX, CHIEF_OPTIONS_MAX, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_ON_SCREEN_MAX, CHIEF_SEND_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
   chiefHandlers, chiefStream, NOT_NOW, openDevicesListener, REFUSED, type ChiefActs, type DevicesListener, type ListenerHandler, type ListenerStream, type StreamEnd,
 } from './devicesListener.js'
 
@@ -267,6 +267,15 @@ describe('Chief\'s messages', () => {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
     expect(did.send).toHaveBeenCalledTimes(2)
+    // With the question on its screen that they answer, and the choice.
+    const question = { id: 'q1', text: 'Tea?' }
+    for (const it of [question, { ...question, option: 'Yes' }]) {
+      await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', question: { ...it, extra: 1 } })
+      expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', question: it })
+    }
+    for (const bad of [null, 'q1', {}, { ...question, id: '' }, { ...question, text: 7 }, { ...question, option: 7 }, { ...question, text: 'a'.repeat(1_001) }]) {
+      expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', question: bad })).toBe(REFUSED)
+    }
   })
 
   it('what Chief wrote is told with how far it has thought, a time or nothing', () => {
@@ -315,8 +324,10 @@ describe('Chief\'s messages', () => {
     // A control letter is six bytes once escaped.
     const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), to: 'a'.repeat(47), voice: 'v'.repeat(64), ends: true }
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
-    const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128) }
-    expect(Buffer.byteLength(JSON.stringify(furthest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
+    const most = '\u0001'.repeat(CHIEF_ON_SCREEN_MAX)
+    const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128), decision: 'd'.repeat(24), question: { id: most, text: most, option: most } }
+    expect(Buffer.byteLength(JSON.stringify(furthest))).toBeLessThanOrEqual(CHIEF_SEND_MAX_BYTES)
+    expect(ON_SCREEN_MAX).toBe(CHIEF_ON_SCREEN_MAX)
     expect(SEND_WAIT_MS).toBeGreaterThan(CHIEF_SEND_MS)
     expect(KEYS_MAX).toBe(CHIEF_KEYS_MAX)
   })
@@ -365,6 +376,12 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })
     expect(await client.send({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
     expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })
+    // The question on its screen that this answers, and the choice, which is whole or none.
+    const question = { id: 'q1', text: 'Tea?', option: 'Yes' }, long = 'a'.repeat(ON_SCREEN_MAX + 1)
+    await client.send({ agentId: 'a1', text: 'Ship it.', decision: 'd1', question })
+    expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', decision: 'd1', question })
+    await client.send({ agentId: 'a1', text: 'Ship it.', decision: 'd1', question: { id: long, text: long, option: long } })
+    expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', decision: 'd1', question: { id: long.slice(1), text: long.slice(1) } })
     open.close()
     await vi.waitFor(() => expect(chief.isOpen()).toBe(false))
   })

@@ -190,7 +190,7 @@ describe('the hints kept of each outside agent (#6332)', () => {
     expect(nowhere.logs.join()).not.toContain(tmpdir())
   })
 
-  it('keeps every name the hook sends but the multiplexers\'', () => {
+  it('keeps every name the hook sends but the multiplexers\' and the one for the counts', () => {
     const literal = /const HOST_HINTS = \[([^\]]*)\]/.exec(readFileSync(new URL('../../../hook/notify.mjs', import.meta.url), 'utf8'))?.[1]
     const listed = [...literal!.matchAll(/'([^']+)'/g)].map((match) => match[1])
     const { kept } = start(aFile())
@@ -198,6 +198,6 @@ describe('the hints kept of each outside agent (#6332)', () => {
       kept.keep('claude', index + 1, 'ps:1', { [name]: 'x' })
       return !kept.names([index + 1])
     })
-    expect(refused).toEqual(['HERDR_PANE_ID', 'ZELLIJ', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE'])
+    expect(refused).toEqual(['HERDR_PANE_ID', 'ZELLIJ', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'SSH_CONNECTION'])
   })
 })

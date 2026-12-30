@@ -7,6 +7,29 @@ const OVER_ROOM = 2
 const ROOM_SHARE = 0.1
 /** A voice is as loud as a fifth of a second of it is, in the loudest second: a "No." is that long, and a bang or keys beside the Pro are not. */
 const SECOND_FRAMES = 50, STEP_FRAMES = 10, LOUD_FRAMES = 10
+/** How long somebody spoke is counted in frames that stand well over the room, and are no quieter beside the voice than its own soft
+ *  words are: others in an office are both. A click is shorter than three. */
+const SPOKEN_OVER_ROOM = 3, SPOKEN_OF_VOICE = 0.3, SPOKEN_FRAMES = 3
+/** Two syllables of one word are no further apart. */
+const GAP_FRAMES = 8
+/** A word has sounded for as long before it is made out: what began later is the next one, which nobody has made out. */
+const MADE_OUT_MS = 200
+/** Slow speech takes this long for a letter, and for a short word a while more; a digit is said as a word, and a letter of a script
+ *  that is not written by its sounds as a syllable or two. Of 435 made-up answers and orders in seven voices, at 110 to 230 words a minute,
+ *  none took longer, in a quiet room or in an office; "Yes," for "Yes, but not today." did each time (2026-12-30). */
+const LETTER_MS = 100, WORD_MS = 400, SIGN_LETTERS = 4
+/** Speech behind the last word that is known to be over: more than the end of that word. */
+export const AFTER_WORDS_MS = 400
+
+/** [text] has far fewer words than can take [spokenMs] to say: some of them were not made out. */
+export function isTooFew(text: string, spokenMs: number): boolean {
+  return spokenMs > WORD_MS + LETTER_MS * lettersOf(text)
+}
+/** How many letters it takes to write what is said in [text]: a digit or a sign is a word of its own. */
+export function lettersOf(text: string): number {
+  const letters = text.normalize('NFC').match(/\p{L}/gu) ?? [], signs = text.match(/[\p{N}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) ?? []
+  return letters.length + SIGN_LETTERS * signs.length
+}
 
 /**
  * How loud one capture was: the peak and RMS of 16-bit little-endian mono PCM, in sample units (0..32768), the share of
@@ -49,6 +72,9 @@ export class VoiceLevel {
   private frameSquares = 0
   private frameSamples = 0
   private readonly frameRms: number[] = []
+  /** The loudest of the seconds that are whole, and where the first one begins that is not. */
+  private loudSoFar = 0
+  private loudFrom = 0
 
   constructor(rate: number) {
     this.block = Math.floor(rate / 100)
@@ -72,9 +98,10 @@ export class VoiceLevel {
     this.samples += samples
   }
 
-  /** [clip] is per mille, to two decimals. [loud]: how loud the voice in it was, however long nobody spoke before or after. */
-  read(): { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number } {
-    if (this.samples === 0) return { peak: 0, rms: 0, clip: 0, heard: false, speech: false, loud: 0 }
+  /** [clip] is per mille, to two decimals. [loud]: how loud the voice in it was, however long nobody spoke before or after. [spoken]: for
+   *  how many ms somebody spoke in it. */
+  read(): { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; spoken: number } {
+    if (this.samples === 0) return { peak: 0, rms: 0, clip: 0, heard: false, speech: false, loud: 0, spoken: 0 }
     return {
       peak: this.peak,
       rms: Math.round(Math.sqrt(this.squares / this.samples)),
@@ -82,14 +109,44 @@ export class VoiceLevel {
       heard: this.heard,
       speech: this.heard || this.spoke(),
       loud: Math.round(this.loudest()),
+      spoken: this.spokenFrom(0),
     }
   }
 
-  private loudest(): number {
-    let most = 0
-    for (let from = 0; from < this.frameRms.length; from += STEP_FRAMES) {
-      most = Math.max(most, this.frameRms.slice(from, from + SECOND_FRAMES).sort((a, b) => b - a)[LOUD_FRAMES - 1] ?? 0)
+  /** For how many ms somebody spoke, from [fromMs] on, and behind the word that was made out as the sound was at [wordMs]. */
+  spokenFrom(fromMs: number, wordMs?: number): number {
+    const bar = this.spokenBar()
+    if (wordMs !== undefined) fromMs = Math.max(fromMs, this.wordEndMs(wordMs, bar))
+    let frames = 0, run = 0
+    for (let i = Math.max(0, Math.ceil(fromMs / 20)); i <= this.frameRms.length; i++) {
+      if ((this.frameRms[i] ?? 0) > bar) run++
+      else {
+        if (run >= SPOKEN_FRAMES) frames += run
+        run = 0
+      }
     }
+    return frames * 20
+  }
+
+  /** A word that was made out as the sound was at [ms] may still sound then: where it ends. 0 where there is none. */
+  private wordEndMs(ms: number, bar: number): number {
+    const isLoud = (i: number) => (this.frameRms[i] ?? 0) > bar
+    let last = Math.min(Math.ceil((ms - MADE_OUT_MS) / 20), this.frameRms.length - 1)
+    while (last >= 0 && !isLoud(last)) last--
+    for (let i = last + 1; last >= 0 && i <= last + GAP_FRAMES; i++) if (isLoud(i)) last = i
+    return (last + 1) * 20
+  }
+
+  private spokenBar(): number { return Math.max(SPEECH_RMS, SPOKEN_OVER_ROOM * this.room(), SPOKEN_OF_VOICE * this.loudest()) }
+
+  // Both are asked for about once a second while somebody speaks to Chief: a typed array sorts its numbers with no call for each two.
+  private room(): number { return Float64Array.from(this.frameRms).sort()[Math.floor(ROOM_SHARE * this.frameRms.length)] ?? 0 }
+
+  private loudest(): number {
+    const loudIn = (from: number) => Float64Array.from(this.frameRms.slice(from, from + SECOND_FRAMES)).sort().at(-LOUD_FRAMES) ?? 0
+    for (; this.loudFrom + SECOND_FRAMES <= this.frameRms.length; this.loudFrom += STEP_FRAMES) this.loudSoFar = Math.max(this.loudSoFar, loudIn(this.loudFrom))
+    let most = this.loudSoFar
+    for (let from = this.loudFrom; from < this.frameRms.length; from += STEP_FRAMES) most = Math.max(most, loudIn(from))
     return most
   }
 
@@ -100,8 +157,7 @@ export class VoiceLevel {
   }
 
   private spoke(): boolean {
-    const room = [...this.frameRms].sort((a, b) => a - b)[Math.floor(ROOM_SHARE * this.frameRms.length)] ?? 0
-    const bar = Math.max(SPEECH_RMS, OVER_ROOM * room)
+    const bar = Math.max(SPEECH_RMS, OVER_ROOM * this.room())
     let run = 0
     return this.frameRms.some(rms => (run = rms > bar ? run + 1 : 0) >= SPEECH_FRAMES)
   }

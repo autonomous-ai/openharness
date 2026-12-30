@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, openTalkDoor, type Door } from './door.js'
+import { openDoor, openIdeasDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -224,13 +224,30 @@ describe('between Talk and the model', () => {
     })
   })
 
-  it('is the door to the model for the talk where there is one, and to ours where there is none', async () => {
+  // Falling back is for our own pair alone: words of somebody who chose their own model never go where they did not choose (part 14, 9).
+  it('is the door to the model for the talk where there is one, to ours where there is none, and falls back to ours only from ours', async () => {
     const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
-    answers = (request, response) => { response.writeHead(request.url!.startsWith('/theirs') ? 503 : 200).end('here') }
-    const doors = [await openTalkDoor(ours, { isPlain: () => false, log: () => {} }), await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/theirs'), model: 'their own' } } }, { isPlain: () => false, log: () => {} })]
-    expect(doors.map((one) => one.model.model)).toEqual(['our own', 'their own'])
-    for (const { model: { baseUrl, model: name } } of doors) expect(await (await fetch(`${baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: name }) })).text()).toBe('here')
-    expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own'], ['/ours/v1/messages', 'our own']])
+    answers = (request, response) => { response.writeHead(request.url!.startsWith('/theirs') || request.url!.startsWith('/relay') ? 503 : 200).end('here') }
+    const doors = [await openTalkDoor(ours, { isPlain: () => false, log: () => {} }),
+      await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, { isPlain: () => false, log: () => {} }),
+      await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/theirs'), model: 'their own' } } }, { isPlain: () => false, log: () => {} })]
+    expect(doors.map((one) => one.model.model)).toEqual(['our own', 'our other', 'their own'])
+    const statuses: number[] = []
+    for (const { model: { baseUrl, model: name } } of doors) statuses.push((await fetch(`${baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: name }) })).status)
+    expect(statuses).toEqual([200, 200, 503])
+    expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/relay/v1/messages', 'our other'], ['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own']])
     await Promise.all(doors.map((one) => one.close()))
+  })
+
+  // Ideas is told what the person wrote over two days: the same mask as Talk's on the way out, and nobody answers in its place.
+  it('is a door for Ideas too, to the model for the ideas, that lets no key through and falls back to nobody', async () => {
+    const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
+    answers = (request, response) => { response.writeHead(request.url!.startsWith('/relay') ? 503 : 200).end('here') }
+    const ideas = await openIdeasDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, () => {})
+    expect(ideas.model.model).toBe('our other')
+    const key = `shop_${'a1b2c3d4'.repeat(4)}`
+    expect((await fetch(`${ideas.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: 'our other', messages: [{ role: 'user', content: `the key is ${key}` }] }) })).status).toBe(503)
+    expect(got.map(({ url, body }) => [url, JSON.parse(body).messages[0].content])).toEqual([['/relay/v1/messages', 'the key is [secret]']])
+    await ideas.close()
   })
 })

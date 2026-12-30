@@ -630,8 +630,12 @@ function postObserved(port, body) {
  * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids and CTerm's come after them: a
  * multiplexer started in a terminal of theirs keeps the ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
  * ORCA_AGENT_SESSION_ID: a session id with no handle is an Orca chat's (cable/hosts/orcaChat.ts orcaChatId), so the cap
- * never makes an Orca terminal's agent look like a chat. CLAUDE_CODE_ENTRYPOINT is last, the first the
- * cap drops: without it a tap still brings the app forward.
+ * never makes an Orca terminal's agent look like a chat. CLAUDE_CODE_ENTRYPOINT is the last a tap
+ * uses: without it one still brings the app forward.
+ *
+ * SSH_CONNECTION is sent as a fixed `1`, never its value, which is the addresses of both ends: it says a session was
+ * started over SSH, for the dial's counts of the agents on its Other page. After every name a tap or a voice needs, so the
+ * cap drops it first.
  *
  * On Windows no app sets __CFBundleIdentifier, and Cursor and VS Code both set TERM_PROGRAM=vscode: the hook finds the
  * app itself (lookUpWindowsApp) and sends its bundle id in that hint, never one the environment claims. The first of
@@ -669,7 +673,7 @@ function postObserved(port, body) {
 const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
   'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
   'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
-  'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
+  'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'SSH_CONNECTION']
 /** The hints a cut would turn into another pane, session or socket (see HOST_HINTS): sent whole or not at all. */
 const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON',
   'CLAUDE_CODE_HOST_SESSION_ID']
@@ -719,7 +723,7 @@ function hostHints(appBundle) {
     // Skipped before the cap counts it too.
     if (WHOLE_HINTS.includes(name) && process.env[name]?.length > 64) continue
     const own = name === '__CFBundleIdentifier' && process.platform === 'win32' ? appBundle : process.env[name]
-    const value = own?.slice(0, 64)
+    const value = name === 'SSH_CONNECTION' ? own && '1' : own?.slice(0, 64)
     if (value && !CONTROL.test(value)) hints[name] = value
   }
   return hints

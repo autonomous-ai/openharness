@@ -48,6 +48,21 @@ describe('QuietClock', () => {
     expect(clock.quietFor('a')).toBe(2000)
   })
 
+  it('says how long ago the last write was in, whatever the agent does, and moves no other clock by it', () => {
+    const { clock, advance } = setup()
+    expect(clock.sinceLanded('a')).toBe(Infinity)
+    clock.noteActivity('a', 'working')
+    expect(clock.sinceLanded('a')).toBe(Infinity)
+    clock.noteActivity('a', 'idle')
+    advance(1000)
+    clock.noteLanded('a')
+    expect(clock.sinceLanded('a')).toBe(0)
+    advance(300)
+    expect([clock.sinceLanded('a'), clock.quietFor('a')]).toEqual([300, 1300])
+    clock.forget('a')
+    expect(clock.sinceLanded('a')).toBe(Infinity)
+  })
+
   it('repeated idle does not restart the clock; forget clears', () => {
     const { clock, advance } = setup()
     clock.noteActivity('a', 'idle')

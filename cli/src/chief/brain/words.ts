@@ -101,6 +101,10 @@ export const BEFORE_A_THING: ReadonlySet<string> = new Set('the a an my our your
 /** And what comes after its name: where, when, or that it is asked. */
 export const AFTER_A_THING: ReadonlySet<string> = new Set(('inside outside under without about between through onto into than per via during against near next first last again too also up down it them everyone everybody '
   + 'không nhé chưa luôn hôm nay mai lên xuống sang vào ra cho với ở tại trong trên hay hoặc rồi đi nha').split(' '))
+/** What an agent, or Chief, is told to do. */
+export const DOES_EN: ReadonlySet<string> = new Set(('stop wait hold pause start restart resume continue go keep carry finish complete end close open run rerun build rebuild test check recheck verify fix repair change update upgrade use try make write rewrite read send resend ship merge push pull commit deploy publish post release launch roll revert undo redo delete remove drop clean clear add '
+  + 'create move copy rename replace set reset turn switch put take leave look find search show give get bring call answer reply respond wrap slow speed hurry rest sleep quit cancel skip ignore remember save download upload install print order buy pay review refactor split join link cut shorten translate draft design draw play record watch follow focus work '
+  + 'prepare plan schedule postpone delay double increase decrease lower raise limit block allow disable enable explain describe summarize list count measure compare pick choose stay avoid').split(' '))
 /** What is done with a thing, in Vietnamese: it stands right before the name. */
 export const DOES_VI: ReadonlySet<string> = new Set('gửi in đăng đổi sửa xoá xóa mở đóng chạy thêm bớt giữ bỏ dùng làm viết tạo chọn lấy đặt gộp đẩy cài tải thử dừng treo mua bán duyệt có nên cần được phải muốn để'.split(' '))
 

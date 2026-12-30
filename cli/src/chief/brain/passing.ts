@@ -14,7 +14,8 @@ import { invented } from './check.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { PASSING_PROMPT, type Asking } from './look.js'
 import type { Notes } from './notes.js'
-import { bare, lineTime, sectionsOf, stamp, withPassing, type Aloud, type Passing, type Section } from './page.js'
+import { bare, hasFailed, isBroken, lineTime, sectionsOf, stamp, waitsForThem, withPassing, type Aloud, type Passing, type Section } from './page.js'
+export { hasFailed, isBroken, waitsForThem } from './page.js'
 import { failureOf, LookFailed } from './reason.js'
 import { asDigits, asSaid, COMPUTERS, IN, smallIn, timesIn, toYou } from './sound.js'
 import { sayable, sentences } from './speech.js'
@@ -42,13 +43,6 @@ const isFigures = (text: string): boolean => (text.match(/\d[\d.,:]*/g) ?? []).l
 /** A line of the page that can be said as it stands. */
 export const isForEar = (text: string, tongue: Tongue): boolean => wordsIn(text) <= MORE[tongue][0] && text.length <= MORE[tongue][1] && !isFigures(text)
 
-const WORK = '(?:work|start|open|load|connect|answer|respond|run|build|send|reach|charge|arrive|sign|log|print|play|sync|show)'
-const BROKEN = new RegExp(`\\b(?:stuck|broken|breaks|fail(?:s|ing)?|crash(?:es|ing)|(?:is|are|went|goes) down|blocked|(?:cannot|can['’]t|do(?:es)? not|do(?:es)?n['’]t|won['’]t|will not|no longer) ${WORK}s?)\\b|(?:^|[^\\p{L}])(?:kẹt|lỗi|hỏng|sập|treo|bị chặn|thất bại|trục trặc|sự cố|(?:không|chưa) (?:chạy|vào|mở|gửi|kết nối|hoạt động) được)(?=$|[^\\p{L}])`, 'iu')
-const MENDED = /\b(?:fixed|solved|resolved|repaired|works? (?:again|now)|working again|back up|no longer (?:fails?|breaks?|crashe?s?|stuck|broken|blocked|down))\b|đã sửa|sửa xong|hết lỗi|(?:chạy|hoạt động) lại/iu
-/** Something in [text] is broken now, or cannot go on. That is always said. */
-export const isBroken = (text: string): boolean => /^(?:stuck|kẹt)\b/iu.test(bare(text)) || (BROKEN.test(text) && !MENDED.test(text))
-/** And here it did, and no word says that it is mended: "the import failed". */
-export const hasFailed = (text: string): boolean => isBroken(text) || (/\b(?:broke|failed|crashed|failures?)\b/i.test(text) && !MENDED.test(text))
 
 /** Trouble in any words: "the city hasn't sent the stops" tells of what is stuck as well. */
 const LACKS = /\b(?:not|no|never|nobody|none|wait(?:s|ing)?|lacks?|missing|without|stops?|stopped|cuts? out|trouble|problems?|still)\b|n['’]t\b|(?:^|[^\p{L}])(?:chưa|không|chờ|thiếu|dừng|mất|chậm)(?=$|[^\p{L}])/iu
@@ -64,9 +58,6 @@ const LEANS = /^(?:it|its|they|their|them|this|that|these|those|both|he|she|then
 const IS_NEXT = /^(?:next|then|later|planned|still to (?:do|come)|to do|tiếp theo|sắp tới|kế tiếp)(?=$|[^\p{L}])/iu
 /** Said of a day that comes, and not of one that something was done on. */
 const COMES = /\b(?:by|before|until|due|deadline|opens?|launch(?:es)?|starts?|begins?|ends?|goes?|expires?|closes?|has to|have to|must|will|next|at the latest)\b|(?:^|[^\p{L}])(?:trước|hạn|phải|sẽ|mở|ra mắt|bắt đầu|kết thúc|hết hạn|chậm nhất|tiếp theo)(?=$|[^\p{L}])/iu
-/** What waits for them is counted from the decisions that are open: said here it would be told after they had answered. */
-const WAITS = /\b(?:wait(?:s|ing)? (?:for|on) (?:you|the person|them)\b|needs? (?:you|the person)\b|your (?:okay|ok|word|say|decision|choice|answer|yes|approval)\b|for you to\b)|chờ (?:bạn|anh|chị|quyết|duyệt|trả lời|ý)|cần (?:quyết|duyệt|bạn|anh|chị)/iu
-export const waitsForThem = (text: string): boolean => WAITS.test(text)
 
 const CLOCK = /\b\d{1,2}[:h]\d{2}\b|\b\d{1,2} ?(?:am|pm|giờ)\b/iu
 const DAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')

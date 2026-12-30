@@ -13,7 +13,7 @@ import { DOES_VI } from './words.js'
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
-const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
+export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
 /** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
 export const MOST_LETTERS = 14 * 15
 
@@ -155,6 +155,9 @@ const WILL = [
   claim(`(?:i|we)(?:['’]ll| will| can| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:${TELLS}|do|make|start|stop|open|close|publish|deploy|merge|delete|cancel|pause|run|fix|have)\\b(?! (?:you|me)\\b)`),
   claim(`${TELLING} (?:it|that|this|them|your|the)\\b(?! (?:is|was|would|could|means|needs)\\b)`),
   claim('(?:will do|on it|consider it done)\\b'),
+  // The same after a clause: "Cleaner is deleting them, so I'll tell it to stop."
+  new RegExp(`(?:[,;:] |\\b(?:so|and|then|now) )(?:i|we)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*${TELLS}\\b(?! (?:you|me)\\b)`, 'iu'),
+  new RegExp(`(?:, |(?:^|[^\\p{L}])(?:nên|và|rồi) )(?:em|tôi|mình) (?:sẽ|đang) ${GUI}`, 'iu'),
   claim(`${ME}(?:đang|sẽ) ${GUI}`), claim(`để (?:em|tôi|mình|chief|tớ) ${GUI}`),
 ]
 /** "Sent.", "I told Site", "Site has your answer": so only when code says it, or when they ask about what was sent before. */
@@ -191,6 +194,17 @@ export function withoutClaims(text: string, { acting = false, ordered = false, s
   const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
   const isDone = !sentBefore && out.some((one) => DID.some((claimed) => claimed.test(one)))
   return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, isDone, out }
+}
+const PROMISES = /(?:^|[,;:] |\b(?:[Ss]o|[Aa]nd|[Tt]hen|[Nn]ow) )(?:I|[Ww]e)(?:['’]ll| will| am going to|['’]m going to) (?:just |now |also |go ahead and )*(?:tell|ask|let) (\p{Lu}[\p{L}\p{N}'’-]*(?: \p{Lu}[\p{L}\p{N}'’-]*)*|it|them|him|her)(?: know)?(?: to| that)? (\p{L}.*?)[.!]*$/u
+/** "So I'll tell Cleaner to leave them alone.": whom it says it will tell, and what. No model sends, so where nothing went this is a
+ *  promise nobody keeps (design part 5, rule 3). [who] is as written: a name, or "it". */
+export function tellPromised(text: string): { sentence: string; who: string; words: string; /** What it said before it, as a sentence. */ before: string } | undefined {
+  for (const sentence of sentences(text)) {
+    const found = !sentence.endsWith('?') && PROMISES.exec(sentence)
+    const before = found ? sentence.slice(0, found.index).replace(/[\s,;:]+$/, '') : ''
+    if (found) return { sentence, who: found[1]!, words: `${found[2]!.charAt(0).toUpperCase()}${found[2]!.slice(1)}`, before: before && `${before}.` }
+  }
+  return undefined
 }
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
@@ -243,6 +257,12 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
 export interface Behind { agents: number; starting: boolean; since?: string }
 export const isBehind = (b: Behind): boolean => b.agents > 0 || b.starting || b.since !== undefined
 const clock = (at: string): string => { const time = new Date(at); return `${time.getHours()}:${String(time.getMinutes()).padStart(2, '0')}` }
+
+/** The computers it does not hear from now, named: what is there is as it last was. */
+export function awaySaid(names: readonly string[], tongue: Tongue): string {
+  const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
+  return tongue === 'vi' ? `Hiện chưa liên lạc được với ${all}.` : `I can't reach ${all} now.`
+}
 
 /** That there is more to look at, as a sentence of its own; nothing when there is not. */
 export function behindSaid(b: Behind, tongue: Tongue): string {
@@ -358,10 +378,12 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
 /** Leave to run a command that [who] ask on the screen of [machine] (as said after "On your", names.ts `yourComputer`): where to answer it, and nothing asked, nor the command (part 8). */
-export function leaveSaid(who: string[], machine: string, tongue: Tongue): string {
+export function leaveSaid(who: string[], machine: string | undefined, tongue: Tongue): string {
   const names = [...new Set(who)]
-  if (tongue === 'vi') return `Trên ${machine}, hãy xem lệnh mà ${list(names, 'và')} muốn chạy.`
-  return names.length > 1 ? `On your ${machine}, review the commands ${list(names, 'and')} want to run.` : `On your ${machine}, review ${names[0]}'s request to run a command.`
+  // A computer it no longer knows, as that agent is gone.
+  if (tongue === 'vi') return `Trên ${machine ?? 'một máy khác'}, hãy xem lệnh mà ${list(names, 'và')} muốn chạy.`
+  const where = machine ? `On your ${machine}` : 'On another computer'
+  return names.length > 1 ? `${where}, review the commands ${list(names, 'and')} want to run.` : `${where}, review ${names[0]}'s request to run a command.`
 }
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
@@ -376,9 +398,9 @@ function goesOut(words: string, tongue: Tongue): string {
 }
 /** Whether they want that told to [who], in their own words. */
 export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
-const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
+export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */
-export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : VERB.test(option) || ((TO_A_THING.test(option) || PARTS.test(option)) && !BEFORE_ONE.test(option) && !LETTERED.test(option)))
+export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : ORDERS.test(option) || ((TO_A_THING.test(option) || PARTS.test(option)) && !BEFORE_ONE.test(option) && !LETTERED.test(option)))
 /** "Carry on", "wrap up", and not "black on white". */
 const PARTS = /^\p{L}+ (?:on|off|up|down|out|over|back)$/iu
 /** "Widen the margin", "clear them": what stands before a thing is what is done with it, but for "only the front" and "with the photos". */
@@ -397,7 +419,7 @@ export function viewSaid(d: { options: string[]; pick: number; why: string }, to
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || (why && tongueOf(why) !== tongue)) return undefined
   const said = option.replace(INSIDE, (first) => first.toLowerCase())
-  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${VERB.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
+  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${ORDERS.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
 }
 /** Why Chief would do it, where only the model of their own picked that (own.ts): it gives no reason, and none is made up. */
 export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what you chose before, with ones like it.', vi: '[calm] Dựa theo những lần trước, với việc giống vậy.' }
@@ -462,6 +484,23 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is said when there is no answer to give. */
 export const SAID = {
   ...AWAY, ...SHORT,
+  noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
+  oneDecision: { en: "That's the only decision I found.", vi: 'Đó là quyết định duy nhất về việc này.' },
+  chose: { en: 'You chose {option}.', vi: 'Đã chọn {option}.' },
+  choseAgain: { en: 'You chose {option} both times.', vi: 'Cả hai lần đều chọn {option}.' },
+  choseEachTime: { en: 'You chose {option} every time.', vi: 'Lần nào cũng chọn {option}.' },
+  changedChoice: { en: 'You switched from {was} to {option}.', vi: 'Đã đổi từ {was} sang {option}.' },
+  gaveReason: { en: 'You said {reason}.', vi: 'Lý do lúc đó là {reason}.' },
+  ruleLasting: { en: 'Got it. From now on, ', vi: 'Đã rõ. Từ nay, ' },
+  ruleTimed: { en: 'Got it. ', vi: 'Đã rõ. ' },
+  ruleUntil: { en: ' until ', vi: ' đến ' },
+  noDeploys: { en: 'No deploys', vi: 'Không deploy' },
+  ruleHowLong: { en: 'How long should I keep that rule?', vi: 'Giữ quy tắc này đến khi nào?' },
+  ruleDay: { en: 'Until {day} starts or until {day} ends?', vi: 'Đến đầu {day} hay hết {day}?' },
+  ruleNone: { en: 'Nothing kept.', vi: 'Không lưu quy tắc nào.' },
+  ruleSame: { en: 'Nothing changed.', vi: 'Vẫn như cũ.' },
+  ruleDropped: { en: 'I dropped that rule.', vi: 'Đã bỏ quy tắc đó.' },
+  ruleNoExpiry: { en: 'No rules have expired.', vi: 'Chưa có quy tắc nào hết hạn.' },
   /** To "Take your time.", while it reads the agents of somebody new. */
   reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
@@ -472,6 +511,8 @@ export const SAID = {
   loud: { en: "[calm] It's loud here. Tap me when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần thì chạm vào đèn nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
+  /** What of it cannot be said aloud, or not in a few words. */
+  look: { en: "[calm] There is more in that than I can say. Look at it on the computer first.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Xem trên máy trước nhé.' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },

@@ -510,18 +510,18 @@ export class ChiefPro {
     this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard }) })
   }
 
-  /** They hold its light: quiet, or no more. A talk is over with it, and one sentence may come (firmware 0.1.6424). */
+  /** They hold its light: quiet, or no more, on every Pro of theirs. A talk is over with it, and nothing is said (firmware 0.1.6424). */
   holdLight(): void {
     this.quiet = !this.quiet
     this.ends('lost')
     this.heldUntil = Date.now() + WISH_MS
     this.dial.send({ t: 'chief.control', op: this.quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
   }
-  /** As a Pro says it that is set so already, and as one did that was held before that firmware. */
+  /** They make Chief quiet, or end that: a hold, for as many as it takes. It is the person's, on every Pro of theirs. */
   setQuiet(quiet: boolean): void {
     this.quiet = quiet
     if (quiet) this.ends('lost')
-    this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0 })
+    this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
   }
   /** A touch while Chief talks: it stops, there. */
   cut(): void {
@@ -697,7 +697,7 @@ export class ChiefPro {
     if (message.t === 'voice.transcript' && message.agentId === '@chief' && message.text) this.broken.push('voice.transcript carries what was said')
     // Where they are, from each start of a Chief on.
     if (message.t === 'chief.ready' && this.hasLines) this.dial.send({ t: 'chief.control', op: 'screen', id: 0, screen: this.screen })
-    // The computer keeps nothing of it, so a quiet Pro says so to each session.
+    // As the firmware does: a Pro that shows quiet says so to each session. Only how it shows: the computer keeps the person's record.
     if (message.t === 'chief.ready' && this.quiet) this.dial.send({ t: 'chief.control', op: 'quiet', id: 0 })
     if (message.t === 'chief.ready' && this.early) {
       const isSoon = Date.now() - this.early < EARLY_MS

@@ -3,26 +3,33 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { Was } from './whereWas.js'
+import { asksIn, outward } from './outward.js'
+import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { Advised } from '../decide/advice.js'
-import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Advice, type Put, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, wantsMore, type Advice, type Put, type Tongue } from './heard.js'
 import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
-import { sectionsOf, stamp } from './page.js'
+import { sectionsOf, stamp, type Left } from './page.js'
 import { aloudOf } from './passing.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
 /** What each part may take, in letters: about 5,000 tokens for all of them. What does not fit is counted, and found by the tools. */
-const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000 }
+const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000, since: 4_000 }
+/** Of a message that came after the page. */
+const SINCE_LETTERS = 300
+/** Of those not looked at since the page, so many are named. */
+const UNREAD_NAMED = 12
 /** Beside the first ones, a decision that waits is told without its facts. */
 const FACTS_SHOWN = 2
 const LAST_WORDS = 140
@@ -48,6 +55,8 @@ export interface Exchange {
   said: string
   table?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
+  /** One of their words may have been heard wrong. */
+  isDoubted?: true
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
@@ -59,6 +68,8 @@ export interface Exchange {
   stands?: Stands
   /** Chief began the talk with it, for these decisions. */
   began?: string[]
+  /** Chief broke in by itself with it: where their own last words to agents were before it (whereWas.ts). */
+  was?: Was
   /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
@@ -68,6 +79,8 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
+  /** And they had tapped it shut. */
+  by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }
@@ -84,8 +97,11 @@ export interface Stands {
   tookLeft?: string[]
   /** One of them that they may want another way: it goes so with their yes. */
   redo?: { id: string; option?: number }
+  /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
+  second?: { key: string; agents: string[] }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true }
+  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
@@ -93,7 +109,9 @@ export interface Stands {
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string }
+  which?: { agents: string[]; message: string; words: string; besides?: string; isDoubted?: true }
+  /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
+  whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
@@ -136,13 +154,20 @@ export interface Talked {
   isBare?: boolean
   /** What was written of what they ask (beside.ts), the newest last. The page has it better where they ask how a project stands. */
   written?: string[]
+  /** What their agents wrote that the page has not taken in, of what they ask how it stands (fresh.ts). */
+  since?: Since
 }
+
+/** Of each agent with news, its newest messages; and those with news that were not looked at. */
+export interface Since { news: Array<{ agent: ChiefAgent; messages: ChiefMessage[] }>; unread: string[] }
 
 export interface Brief {
   /** What the model reads this turn, and whether its own view is in it. */
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
   /** All that an answer can be from, whole, and nothing of what the model is to do with it: what it states is held against that (borne.ts). */
   sources(asked?: Decision): string[]
+  /** What this session has read in the journal, until it starts anew. */
+  journal(found?: Left[]): Left[]
   /** Who cannot go on: those that wait for the person, by id, and those that ask or have failed without a word of it to them yet. */
   cannot(): { theirs: string[]; asking: ChiefAgent[]; failed: ChiefAgent[] }
   /** One agent's line, as the model reads it. */
@@ -185,15 +210,28 @@ export const oneLine = (text: string, most: number): string => {
   const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
   return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
 }
+/** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
+const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
+
+/** What came after the page: a model of others reads no code, and a few sentences of a message (outward.ts); in its room, as each part. */
+function sinceText({ news, unread }: Since, nameOf: (id: string) => string): string {
+  const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : m.from === 'tool' ? `${nameOf(agent.id)} ran` : 'another agent or a program')
+  const entries = news.map(({ agent, messages }): [string, string] => [nameOf(agent.id), [`${nameOf(agent.id)}: ${agent.state} since ${stamp(agent.at)}`,
+    ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
+  const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
+  const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
+  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say so where it matters.` : ''}\n</since>\n\n`
+}
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
+  const history = new Map<string, Left>()
   /** The newest thing each agent said, in a line, and when. */
   const lastWords = new Map<string, { text: string; at: string }>()
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
     const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
     // What was written before Chief ran comes in behind what is new.
-    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: itsLine(last.text, LAST_WORDS), at: last.at })
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
@@ -222,7 +260,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     return [
       `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
-      ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
+      ...(agent.state === 'asking' && agent.question ? [`asks: "${itsLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
     ].join(' · ')
   }
 
@@ -237,7 +275,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written }) {
+    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -274,7 +312,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const { theirs, asking, failed } = cannot()
       const stuck: Array<[string, string]> = [
         ...(needs.length ? [['those that wait for them', `Wait for the person: ${needs.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
-        ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
+        ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${itsLine(agent.question?.text ?? '', 160)}"`]),
         // Not read yet is not "it did not say why": the person heard that of one that had said it.
         ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]
@@ -293,6 +331,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
+      if (after?.news.length || after?.unread.length) text += sinceText(after, nameOf)
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
@@ -305,7 +344,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
       }
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
-      const isStatus = asksStatus(turn.heard), words = new Set(content(turn.heard))
+      const isPast = !isBare && !background && !isWhy && (asksPast(turn.heard) || turn.followsPast || followsPast(turn.heard, turn.wish)), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
+      // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
+      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
+      if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} Where what they say goes against it, name the agent and ask once whether to tell it.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })
           .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)[0]
@@ -336,8 +378,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       if (written?.length && !isBare && !its?.isAll) {
         text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
-          + 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n'
+          + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
       }
+      if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant
       // is settled here, so the model asks back only when two fit alike.
       const { one, either } = named(all, turn.heard)
@@ -345,6 +388,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...one.filter(({ agent, heard }) => letters(heard) !== letters(nameOf(agent.id))).map(({ agent, heard }) => `By "${heard}" they mean ${nameOf(agent.id)}: do not ask whether they do.`),
         ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
       ]
+      if (turn.means?.length) meant.push(`By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.`)
       if (meant.length) text += `${meant.join(' ')}\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
@@ -355,7 +399,11 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         asked ? [asked.spoken, asked.about, asked.facts.join('; ')].filter(Boolean).join('\n') : '',
       ].filter(Boolean)
     },
-    fresh() { told.clear() },
+    journal(found) {
+      for (const one of found ?? []) history.set(JSON.stringify(one), one)
+      return [...history.values()]
+    },
+    fresh() { told.clear(); history.clear() },
     isFresh: () => told.isEmpty,
     close: unfollow,
   }

@@ -14,6 +14,8 @@ import { prompt } from '../prompts.js'
 import { pickBeside } from '../../decide/recall.js'
 import { openSession, SessionFailed, type Session, type SessionOptions } from '../session.js'
 import { openThink, THINKS, type ThinkOptions, type Turned } from '../think.js'
+import { openToldChief } from '../toldChief.js'
+import type { Exchange } from '../brief.js'
 import { openTools } from '../tools.js'
 
 /** One moment of it: the looks taken, what the session was told and wrote, and the decisions that came of it. */
@@ -26,9 +28,10 @@ export interface Rehearsal {
   /** Every decision, as it stands at the end. */
   decisions: Decision[]
   page: string
+  rules: string[]
 }
 
-export async function rehearse({ kept, start, times, rules = [], model, log, session: open = openSession, ask = asking(model), told }: {
+export async function rehearse({ kept, start, times, rules = [], model, log, session: open = openSession, ask = asking(model), told, talked = [] }: {
   kept: Kept
   /** What is older was read before. */
   start: number
@@ -41,6 +44,8 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   session?: (options: SessionOptions) => Session
   ask?: ThinkOptions['ask']
   told?: (moment: Moment) => void
+  /** What the person said to Chief, by the events' own clock: written to the talk before the turn that comes after it. */
+  talked?: Exchange[]
 }): Promise<Rehearsal> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-rehearsal-'))
   const { reader, now, go } = clock(kept, start)
@@ -58,11 +63,18 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
   const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
-  const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, model, { signal }), log, now, timed: false })
+  const toldChief = talked.length ? openToldChief({ book, folder, now }) : undefined
+  const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, model, { signal }), log, now, timed: false, toldChief })
+  let spoken = 0
   const moments: Moment[] = []
   try {
     for (const at of times) {
       went = Date.now()
+      // Each said at its own time, so that a talk is over by the next turn as it is live.
+      for (; spoken < talked.length && Date.parse(talked[spoken]!.t) <= at; spoken++) {
+        go(Date.parse(talked[spoken]!.t))
+        book.write('talk', talked[spoken]!)
+      }
       go(at)
       // What the log makes of an answer that came on the way is written before Think's turn.
       await new Promise(setImmediate)
@@ -80,7 +92,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
       moments.push({ looks: [], batch: '', reply: '', ...turned, at, opened: decisions.all().filter((d) => !had.has(d.id)), ...(failed && { failed }) })
       told?.(moments.at(-1)!)
     }
-    return { moments, after, decisions: decisions.all(), page: notes.page() }
+    return { moments, after, decisions: decisions.all(), page: notes.page(), rules: notes.rules() }
   } finally {
     await think.close()
     await session.close()

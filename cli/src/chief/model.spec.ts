@@ -90,7 +90,7 @@ describe('with a key file', () => {
     const access = (await modelAccess(log))!
     expect(access).toEqual({
       baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function),
-      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash' }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro' } },
+      minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
     })
     expect(await access.key()).toBe('Pump_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })

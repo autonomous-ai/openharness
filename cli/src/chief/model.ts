@@ -68,7 +68,7 @@ export async function modelAccess(log: Log): Promise<ModelAccess | null> {
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.talk }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.ideas } }, own: () => ownModel(log) }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.talk, isOurs: true }, ideas: { baseUrl: `${file.url}${DEEPSEEK}`, model: MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)

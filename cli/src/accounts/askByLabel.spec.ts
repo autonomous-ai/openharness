@@ -18,8 +18,9 @@ let unseen: Error | Promise<Error> | null
 let state: AccountState | null, under: 'same' | 'ALREADY' | null, until: number | null
 /** What the switcher's check says, as asked [by] someone. */
 let check: ((by: SwitchBy) => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
-/** The background commands the agent runs, and the Nows the switcher was told. */
-let running: number, hurried: [string, number][]
+/** The background commands the agent runs (null: nobody can count them), and the Nows the switcher was told: `true` with the
+ *  consent to stop all of its work. */
+let running: number | null, hurried: [string, number, true?][]
 let asks: ReturnType<typeof createAskByLabel>
 
 beforeEach(() => {
@@ -32,8 +33,8 @@ beforeEach(() => {
   const deps: AskByLabelDeps = {
     store: { look: async () => {}, list: (engine) => accounts.filter((each) => each.engine === engine) },
     switcher: {
-      meets: () => under, hurry: async (agentId, mayEnd) => {
-        hurried.push([agentId, mayEnd])
+      meets: () => under, hurry: async (agentId: string, mayEnd: number, stopsWork?: boolean) => {
+        hurried.push(stopsWork ? [agentId, mayEnd, true] : [agentId, mayEnd])
         if (state) says({ ...state, show: 'moving' })
         return 'ok'
       }, heldUntil: async () => until, check: (_row, _to, _mayEnd, by) => check(by), takesNew: (_to, by) => check(by), state: () => state,
@@ -318,11 +319,11 @@ describe('an ask by a label to switch now', () => {
   it('stops the turn with the background commands that run now, and answers what it stopped', async () => {
     running = 2
     doing = { state: 'working', dialog: null, commands: 0 }
-    const answer = ask({ now: true })
+    const answer = ask({ now: true, by: 'tap' })
     await turns()
     says({ show: 'moved', from: 'a', to: 'b', stoppedTurn: true, commands: 2, survivors: 1 })
     expect(await answer).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 2, survivors: 1 })
-    expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 2, self: false, now: true }])
+    expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'tap', named: true, mayEnd: 2, self: false, now: true }])
   })
 
   it('of one whose switch there waits already has that one stop its turn: no second switch', async () => {
@@ -342,6 +343,75 @@ describe('an ask by a label to switch now', () => {
     row = { ...row, guest: 'kim@example.invalid' }
     expect(await ask({ now: true })).toEqual({ error: 'NOT_YOURS' })
     expect([wanted, hurried]).toEqual([[], []])
+  })
+
+  // #6398: only a person, at a place that says so, stops all of its work. An agent's, a script's or a routine's stops the turn.
+  describe('with its background commands', () => {
+    const waiting = (): void => { under = 'same'; state = { show: 'waiting', from: 'a', to: 'b' } }
+    const COUNTED: [string, number | null, object][] = [['two of them', 2, { commands: 2 }], ["what can't be counted", null, {}]]
+
+    it.each(COUNTED)("is refused an agent before its turn is stopped, with %s: the switch is not asked for, nor the one that waits hurried", async (_, count, more) => {
+      running = count
+      doing = { state: 'working', dialog: null, commands: 0 }
+      for (const its of [() => undefined, waiting]) {
+        its()
+        // One that says it is the person's consent is an agent's all the same.
+        for (const over of [{}, { stopsWork: true }]) {
+          const answer = ask({ now: true, ...over })
+          await turns()
+          says({ show: 'moved', from: 'a', to: 'b', stoppedTurn: true })
+          expect(await answer).toEqual({ error: 'COMMANDS', ...both, ...more })
+          if (its === waiting) waiting()
+          else { under = null; state = null }
+        }
+      }
+      expect([wanted, hurried]).toEqual([[], []])
+    })
+
+    it('with none of them, an agent stops the turn as before, and never with the consent', async () => {
+      for (const over of [{}, { stopsWork: true }]) {
+        const answer = ask({ now: true, ...over })
+        await turns()
+        says({ show: 'moved', from: 'a', to: 'b', stoppedTurn: true })
+        expect(await answer).toMatchObject({ state: 'done', stoppedTurn: true })
+        under = null
+      }
+      expect(wanted).toEqual(Array(2).fill({ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 0, self: false, now: true }))
+    })
+
+    it.each(COUNTED)("goes with the person's consent, asked for or waiting already, with %s", async (_, count) => {
+      running = count
+      doing = { state: 'working', dialog: null, commands: 0 }
+      const over = { now: true, by: 'tap', stopsWork: true }
+      const answer = ask(over)
+      await turns()
+      says({ show: 'moved', from: 'a', to: 'b' })
+      expect(await answer).toEqual({ state: 'done', ...both })
+      waiting()
+      const again = ask(over)
+      await turns()
+      says({ show: 'moved', from: 'a', to: 'b' })
+      expect(await again).toEqual({ state: 'done', ...both })
+      expect(wanted).toEqual([expect.objectContaining({ by: 'tap', now: true, stopsWork: true })])
+      expect(hurried).toEqual([['one', expect.any(Number), true]])
+    })
+
+    it('its consent is true or no request, and none without now', async () => {
+      for (const over of [{ now: true, stopsWork: 'yes' }, { now: true, stopsWork: false }, { stopsWork: true }]) {
+        const gone = new AbortController(), answer = ask({ by: 'tap', ...over }, gone.signal)
+        await turns()
+        gone.abort()
+        expect(await answer).toEqual({ error: 'INVALID_REQUEST' })
+      }
+      expect([wanted, hurried]).toEqual([[], []])
+    })
+
+    it.each([[{ messageLost: true }], [{ commandNotRun: true }], [{ messageLost: true, commandNotRun: true }]])('what waited in its queue and was not sent again is in the answer: %j', async (unsent) => {
+      const answer = ask({ now: true, by: 'tap', stopsWork: true })
+      await turns()
+      says({ show: 'moved', from: 'a', to: 'b', ...unsent } as AccountState)
+      expect(await answer).toEqual({ state: 'done', ...both, ...unsent })
+    })
   })
 })
 
