@@ -833,6 +833,11 @@ describe('a yes with a limit behind it', () => {
     await say('the bakery one')
     expect(firsts()).toEqual(['Stop, but not today'])
   })
+  it.each([['Pictures only.', 'Use pictures only'], ['Yes, pictures only.', 'pictures only']])('an option\'s own words are none: "%s"', async (words, goes) => {
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 1, why: 'The old one shows a menu that is gone.' })
+    await tap(); await say(words)
+    expect(firsts()).toEqual([expect.stringContaining(goes)])
+  })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
     expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['Open it, yes?', []])

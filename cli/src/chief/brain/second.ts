@@ -36,8 +36,8 @@ const CHATTER = /^(?:(?:mum|mom|mama|dad|papa|honey|darling|dear|love|chief|than
 const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
-/** Words of a limit that limit nothing: the yes beside them is a plain one. */
-export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any |at )?(?:problem|issue|trouble|all)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late)(?!\p{L})/giu
+/** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
+export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late)(?=\s*(?:[,.!;…]|$))/giu
 /** The limit in what they say to a question: "without the video" of "yes, but without the video", "No, on Monday". Undefined: "yes, mum" has none. */
 export function limitOf(heard: string): string | undefined {
   const all = heard.replace(NO_LIMIT, ' ').trim().replace(/[\s,]*[.!?…]*$/, ''), then = afterYes(all).replace(/^[\s,.;–-]+/u, ''), said = plain(then)

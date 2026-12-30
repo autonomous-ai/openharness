@@ -325,7 +325,7 @@ describe('what has gone when all of it is said', () => {
 
 // "Yes. The ones from Shop.", to a deletion read back: the talk took the "Yes" for the answer, and all of it was deleted (2026-12-30). So whoever sends looks at all they said.
 describe('there is one door, and every sender goes through it', () => {
-  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
+  const turnOf = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: 'Shall I?', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
   const photos = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'delete', agent: docs.id, message: reader.write(docs, 'agent', 'Delete the old photos?').n, question: 'Delete the old photos?', options: ['Yes, delete them', 'Keep them'], facts: [], spoken: 'Delete the old photos?', pick: 0, why: '', yes: 0, no: 1, ...more })
   const idea = (): Decision => photos({ kind: 'idea', order: 'Delete the old photos.' })
   /** Each way to an agent, as the talk or the model calls it. */
@@ -336,8 +336,9 @@ describe('there is one door, and every sender goes through it', () => {
     'decide, their own words': () => { const d = photos(); return (turn) => delivery.decide(Object.assign(turn, { table: d.id, isOffered: true, earlier: 'Delete the ones from May.' }), { decision: d.id, words: 'Delete the ones from May.' }) },
     entrust: () => { const d = idea(); return (turn) => delivery.entrust(Object.assign(turn, { table: d.id }), d.id, site.id) },
     handOver: () => { const d = idea(); return (turn) => delivery.handOver(Object.assign(turn, { table: d.id }), d.id) },
+    // Read back it stands as an offer, or as an order for many (asksBack.ts).
     tell: () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs'], message: 'Delete the old photos.', words: turn.heard }),
-    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { earlier: 'Tell Docs and Shop to delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
+    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
   }
   it('and these are all of them: a new one is walked here too', () => {
     // [again] sends what had their yes already, and [letGo] never picks what deletes (above).

@@ -341,7 +341,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** Whether that answer would have something done that cannot be taken back. A no does not, nor what is neither to an idea. */
   const isLasting = (turn: Turn, d: Decision, picked: number | null, first: string, to?: string): boolean => {
-    if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && turn.isOffered === true && turn.second !== undefined)) && lastingOfIdea(d, ours()) !== undefined
+    if (isIdea(d)) return (to !== undefined || picked === (d.yes ?? 0) || (picked === null && !beginsNo(first))) && lastingOfIdea(d, ours()) !== undefined
     // The end of a whole project was read back to them already (ending.ts).
     if (picked === null && turn.isOffered && endingIn(first)) return false
     // "No, on Monday" is a yes to it for another day, and "no, just page one" to a part of it.

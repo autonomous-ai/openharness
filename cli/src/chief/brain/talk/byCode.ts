@@ -47,15 +47,19 @@ const HANGS = /^(?:(?:if|when|once|after|before|without|nếu|khi|sau khi|sau|tr
 /** Whom an order is not for: "but not Shop", "except the bakery one". */
 const NOT_THEM = /(?:(?:but|nhưng) )?(?:not|except|without|trừ|không|đừng)(?= |$)/iu
 const hangs = (rest: string): boolean => HANGS.test(plain(rest)) && !/\?\s*$/u.test(rest) && !/^when (?:is|are|was|were|will|would|can|could|should|do|does|did|s|has|have) /u.test(plain(rest))
-const HAS_LIMIT = new RegExp(`(?<!\\p{L})(?:${LIMIT})(?!\\p{L})`, 'iu'), LIMIT_WORDS = new RegExp(`(?<=^| )(?:${LIMIT})(?= |$)`, 'gu')
+const HAS_LIMIT = new RegExp(`(?<!\\p{L})(?:${LIMIT})(?!\\p{L})`, 'giu'), LIMIT_WORDS = new RegExp(`(?<=^| )(?:${LIMIT})(?= |$)`, 'gu')
 /** The limit that they put to a yes, in their words, whether it stands apart from it, and '' where it is no whole one: nothing, a yes again, or
  *  one word that names no thing and no time. "Yes. But Yes." is what a recognizer
  *  made of "yes, but not today", and the yes went alone (2026-12-30): code cannot tell which words are missing, so each is asked back.
  *  Of what cannot be taken back whatever stands beside a yes is asked back (second.ts). */
 interface Limit { said: string; isApart: boolean; before: string }
-const limitOnYes = (words: string, isIts: (before: string) => boolean = () => false): Limit | undefined => {
-  const heard = words.replace(NO_LIMIT, (one) => ' '.repeat(one.length)), rest = afterYes(heard), at = HAS_LIMIT.exec(heard)?.index ?? (rest !== heard && ((LIMITS.test(plain(rest)) && !/^just /u.test(plain(rest))) || hangs(rest)) && !isYes(rest) ? heard.length - rest.length : -1)
-  if (at < 0 || !(piecesOf(heard.slice(0, at)).some((one) => agrees_(one) || isGladYes(one)) || isIts(heard.slice(0, at)))) return undefined
+const limitOnYes = (words: string, isIts: (before: string) => boolean = () => false, options: string[] = []): Limit | undefined => {
+  const heard = words.replace(NO_LIMIT, (one) => ' '.repeat(one.length)), rest = afterYes(heard)
+  // An option's own words are never a limit: "pictures only", to "Keep the old video, or use pictures only?".
+  const isOptions = (at: number): boolean => { const from = Math.max(0, ...[...heard.slice(0, at).matchAll(/[,.;:!?…]/gu)].map(({ index }) => index + 1)), clause = plain(afterYes(heard.slice(from).replace(/[,.;:!?…][^]*$/u, ''))); return clause !== '' && options.some((one) => hasAll(one, clause)) }
+  const isBehind = rest !== heard && ((LIMITS.test(plain(rest)) && !/^just /u.test(plain(rest))) || hangs(rest)) && !isYes(rest) && !isOptions(heard.length - rest.length)
+  const at = [...heard.matchAll(HAS_LIMIT)].find(({ index }) => !isOptions(index))?.index ?? (isBehind ? heard.length - rest.length : -1)
+  if (at < 0 || !(piecesOf(heard.slice(0, at)).some((one) => agrees_(one) || isGladYes(one)) || (/[,.;:!…–-]\s*$/u.test(heard.slice(0, at)) && isIts(heard.slice(0, at))))) return undefined
   const said = heard.slice(at).replace(/[\s.!…,;]+$/u, ''), what = plain(said).replace(LIMIT_WORDS, ' ').trim()
   const isNone = what === '' || isYes(what) || (!what.includes(' ') && !/\d/.test(what) && !content(what).length && !saysWhen(what))
   return { said: isNone ? '' : said, isApart: /[.!?…]\s*$/u.test(heard.slice(0, at)), before: heard.slice(0, at) }
@@ -350,7 +354,7 @@ export function openByCode(talk: Talking): ByCode {
       const choice = asked && !isIdea(asked) && !turn.question && isAt(turn, asked) === 'said' ? understood(asked, before.replace(/[\s,;–-]+$/u, ''), turn.put, turn.before, turn.isBack) : undefined
       return typeof choice === 'object' && choice.sure
     }
-    const itsLimit = limitOnYes(heard, isIts) ?? (wasBack ? partBehind(heard, turn.before, asked) : undefined)
+    const itsLimit = limitOnYes(heard, isIts, asked && !stands.offer && !stands.crowd && !stands.which && !stands.again ? asked.options : []) ?? (wasBack ? partBehind(heard, turn.before, asked) : undefined)
     // Something of what they said is missing. Where that happens a third time the same question had come back for ever: it stays on the screen.
     // Words that may be somebody else's are all doubted as well, and are asked about each time: a third "Yes." from the next desk had ended the asking.
     const isMissing = isGarbled || itsLimit?.said === ''
