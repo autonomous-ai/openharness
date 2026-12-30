@@ -1305,6 +1305,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       }
       const names = (all: Array<{ agent: ChiefAgent }>): string[] => (back?.finished ? [...new Set(all.map(({ agent }) => talk.nameOf(agent.id)))] : []), became = { done: names(talk.finished.filter(({ isDone }) => isDone)), stopped: names(talk.finished.filter(({ isDone }) => !isDone)), broken: names(talk.broken) }
       const meanwhile = meanwhileSaid(became, talk.tongue)
+      // With a question beside it that alone is what they hear next, and what was said is told as they ask.
+      const answers = meanwhile && !needs.length && !leaves.length ? talk.answersNow() : undefined
       const also = told.length ? newsAndSaid([meanwhile, leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }).length + 1 : 0
       const privateRows = ids.flatMap(id => {
         const d = talk.decisions.get(id)
@@ -1322,7 +1324,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const publicRows = hidden ? needs.filter(({ id }) => !privateRows.some(d => d.id === id)) : []
       const otherNews = publicNews.length ? reportSaid(publicNews, handles(talk.reader.agents()), tongue) : ''
       const otherRows = publicRows.length ? countSaid(publicRows.map(({ topic }) => inWords(topic, tongue)), talk.behind(), tongue) : ''
-      const said = hidden ? [greeting, meanwhileSaid(became, tongue), otherNews, otherRows, screenAll(notices, tongue)].filter(Boolean).join(' ') : again?.text ?? (promised ? talk.decisions.get(needs[0].id)!.spoken : isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length || lateNews.length ? newsAndSaid([meanwhile, told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), ...became, times: talk.begun.times, tongue: talk.tongue, by, now: n }))
+      const said = hidden ? [greeting, meanwhileSaid(became, tongue), otherNews, otherRows, screenAll(notices, tongue)].filter(Boolean).join(' ') : again?.text ?? (promised ? talk.decisions.get(needs[0].id)!.spoken : isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length || lateNews.length ? newsAndSaid([meanwhile, answers?.text, told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : [openingSaid(needs, { isBack, isAgain: isAgain(ids), ...became, times: talk.begun.times, tongue: talk.tongue, by, now: n }), answers?.text].filter(Boolean).join(' '))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const { clip, taken } = talk.voice.say({ text: said, from, decision: asks.length === 1 ? talk.decisions.get(asks[0])?.id : undefined })
       // One that was not taken has said nothing: what they were asked before still stands.
@@ -1334,6 +1336,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // The others of that sentence come after it by themselves, as after a yes to "Got a minute?".
       if (!hidden && (first || promised)) talk.queue = asks.filter((id) => id !== needs[0]!.id)
       for (const id of gone) talk.lost.delete(id)
+      for (const row of answers?.told ?? []) row.isTold = true
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }
       talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids, ...lateNews.map((one) => one.id)], ...await brokeIn() }, false)
       return ids

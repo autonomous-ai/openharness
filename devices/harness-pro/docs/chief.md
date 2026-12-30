@@ -354,7 +354,7 @@ terminal to see.
   and then what waits: "Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?" / "Về rồi à! Docs làm
   xong rồi. Shop hỏi về giá điện thoại. Nghe luôn không?" Two are named, from three on it is "Three tasks are done.", and "which
   ones?" gets the names. The yes is for the question alone; "What did Docs say?" gets the agent's own words. With no question it is
-  "Welcome back. Docs is done." and no more. Code knows only that a turn is over, so whether it is done one word of the model tells, by the
+  "Welcome back. Docs is done. Docs says: The poster is ready.", for two at most and the first of more than three, with nothing private where somebody may hear it. Code knows only that a turn is over, so whether it is done one word of the model tells, by the
   agent's last message (`brain/done.ts`), asked as they come back and waited for a second at most. Where it is not clearly done, or no
   word came, it is "Docs has stopped." / "Docs đã dừng." Who asks them something is not done, and one that failed "stopped because of
   an error" (not at a limit of the account). Where others may hear, a private question is

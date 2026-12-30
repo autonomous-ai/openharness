@@ -364,7 +364,7 @@ export interface State {
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
-  finished: Array<NewSince['finished'][number] & { isDone?: boolean }>
+  finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
   broken: NewSince['broken']
   /** What they told Chief today, for a conversation begun anew (toldChief.ts): of the talk held here at once, of the whole day once read. */
