@@ -75,6 +75,12 @@ describe('an agent\'s file', () => {
     expect(kept.read('m', 'a')).toEqual([{ n: 1, at: new Date(NOW).toISOString(), from: 'other', text: 'x', cut: true, program: true }])
   })
 
+  it('says of a question that it was read off the screen, as its history may have it once more', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('Which roof?', NOW, { aside: true }), line('Which roof?', NOW)])
+    expect(kept.read('m', 'a').map(({ onScreen }) => onScreen)).toEqual([true, undefined])
+  })
+
   it('takes the day before the first turn in front, numbered up to it', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('now')], 10_000)

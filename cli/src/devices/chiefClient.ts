@@ -22,6 +22,8 @@ export const SAY_WAIT_MS = 15_000
 export const TAKE_WAIT_MS = 1_000
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
+/** Of a question on a screen that is answered (CHIEF_ON_SCREEN_MAX), so much of its words and of the choice. */
+export const ON_SCREEN_MAX = 1_000
 /** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
 export const ROWS_MAX = 49
 /** And the options they take with each, and so much of one (CHIEF_OPTIONS_MAX, CHIEF_OPTION_MAX). */
@@ -183,9 +185,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
-    async send({ agentId, text, machine, decision }) {
+    async send({ agentId, text, machine, decision, question }) {
+      // A choice that is cut is none: then all they said goes.
+      const at = question && { id: question.id.slice(0, ON_SCREEN_MAX), text: question.text.slice(0, ON_SCREEN_MAX), ...(question.option !== undefined && question.option.length <= ON_SCREEN_MAX && { option: question.option }) }
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(at && { question: at }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }

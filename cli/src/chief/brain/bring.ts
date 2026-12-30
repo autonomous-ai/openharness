@@ -12,6 +12,7 @@ import { tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { isUntold, waitsOnlySaid } from './speech.js'
+import { onItsScreen, shownIn } from './still.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
 /** The same choice in other words. */
@@ -189,7 +190,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   }
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
-  const screen = agent.state === 'asking' ? agent.question?.options : undefined
+  const shown = await shownIn(reader, agent, message), screen = shown?.options
   for (const [i, a] of seen.answers.entries()) {
     const why = a.bring && unspeakable(a.spoken)
     if (why) code.push(`The words of look ${seen.numbers?.[i] ?? i + 1} cannot be said aloud: ${why}`)
@@ -221,7 +222,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         const said = other && { spoken: other.spoken, topic: other.topic, ...(other.yes !== undefined && { yes: other.yes }), ...(other.no !== undefined && { no: other.no }) }
         const opened = decisions.add({ ...(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
-          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), ...(seen.brought && { brought: seen.brought }) })
+          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), isShown: shown !== undefined, ...(seen.brought && { brought: seen.brought }) })
         if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)
@@ -233,6 +234,12 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         // The agent asks the same thing again: the person has it already. Another question of its waits beside that.
         if (d && d.message !== message && alike(d.question, words.question) < SAME_QUESTION) {
           beside.add(d.id)
+          continue
+        }
+        // Much the same words, and yet an answer to that one would not go to what its screen asks: both wait.
+        if (d && shown && d.message !== message && !beside.has(d.id) && !await onItsScreen(reader, agent, d, (d.agent === agent.id ? d : d.also?.find((side) => side.agent === agent.id) ?? d).message)) {
+          beside.add(d.id)
+          code.push(`${d.id} is much like it, but an answer to that would not reach the question on its screen: both wait.`)
           continue
         }
         if (!d || !beside.has(d.id)) return { decision: undefined, code: [...code, `Not opened: the person already has this question of ${name}, as ${id}.`] }

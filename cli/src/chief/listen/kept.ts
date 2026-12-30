@@ -72,7 +72,7 @@ export function parseLine(line: string): KeptLine | null {
 }
 
 /** A message alone, as the parts of Chief share it. */
-export const shared = ({ n, at, from, text, cut, update, program }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}), ...(program ? { program } : {}) })
+export const shared = ({ n, at, from, text, cut, update, program, aside }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}), ...(program ? { program } : {}), ...(aside && from === 'agent' ? { onScreen: true } : {}) })
 
 export class Kept {
   readonly folder: string

@@ -85,7 +85,7 @@ export class FakeDevices implements Devices {
   readonly rows: ChiefRow[][] = []
   get lights(): number[] { return this.rows.map((rows) => rows.length) }
   readonly clips: ChiefClip[] = []
-  readonly sends: Array<{ agentId: string; text: string }> = []
+  readonly sends: Array<{ agentId: string; text: string; question?: { id: string; text: string; option?: string } }> = []
   /** How often nothing was said to what was heard. */
   ends = 0
   /** And how often of those they were not listened to for longer: noise, or words for somebody else. */
@@ -135,8 +135,8 @@ export class FakeDevices implements Devices {
   /** That the model is out, or answers again, each time it was told. */
   readonly outs: boolean[] = []
   model(out: boolean): void { this.outs.push(out); this.wake() }
-  async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
-    this.sends.push({ agentId: to.agentId, text: to.text })
+  async send(to: { agentId: string; text: string; question?: { id: string; text: string; option?: string } }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
+    this.sends.push({ agentId: to.agentId, text: to.text, ...(to.question && { question: to.question }) })
     this.wake()
     return this.taking(to)
   }
