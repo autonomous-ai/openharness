@@ -321,9 +321,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       going(reader.read(id, { limit: 1 }))
     }
     // What an agent wants leave for is told by nothing but that no question comes.
-    const still = reader.agents().filter(({ id, state }) => state === 'asking' && !green.includes(id))
-    for (const { id } of still) { const item = news.of(id); if (item && offered.get(id) !== item.at && (on ? on.to === id : told.has(id))) going(offer(id, item)) }
-    if (still.length) look()
+    const items = reader.agents().flatMap(({ id, state }) => (state === 'asking' && !green.includes(id) ? news.of(id) ?? [] : []))
+    for (const item of items) if (offered.get(item.agent) !== item.at && (on ? on.to === item.agent : told.has(item.agent))) going(offer(item.agent, item))
+    if (items.length) look()
   }, AT_WORK_MS)
 
   return {

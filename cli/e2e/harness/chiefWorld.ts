@@ -20,6 +20,7 @@ import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
+import { ChiefTrainer } from './chiefTrainer.js'
 import { LocalClient, type Frame } from './client.js'
 import { CLI_ROOT, until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
 import { FakeBackend } from './fakeBackend.js'
@@ -40,6 +41,10 @@ const person = (letter: string, name: string) => ({
   account: name, email: `${name}@acme.example`, identity: newIdentity(),
 })
 const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
+
+/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would take the first way of everything. What they
+ *  hear is more than those stories expect; what is sent has to be the same. */
+const MODE = process.env.CHIEF_MODE as Mode | undefined
 
 export interface WorldOptions {
   /** A second computer of the person's, paired with the first: a Pro may be plugged into either. */
@@ -63,7 +68,7 @@ export interface WorldOptions {
 }
 
 /** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
-function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }, { isNew, mode = 'ask' }: WorldOptions): void {
+function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }, { isNew, mode = MODE ?? 'ask' }: WorldOptions): void {
   if (isNew && mode === null) return
   const folder = chiefFolder(machineId, daemon.dataDir)!
   mkdirSync(folder, { recursive: true, mode: 0o700 })
@@ -110,6 +115,10 @@ export class ChiefWorld {
     const dials = ['dials.json', 'dials-second.json'].map((name) => join(folder, name))
     for (const list of dials) writeFileSync(list, '[]')
     const relay = await ChiefRelay.start()
+    if (MODE) {
+      relay.trainer = new ChiefTrainer(true)
+      relay.trainer.picks = ({ options }) => ({ option: [...options].sort()[0]!, sure: 0.8 })
+    }
     const clock = join(folder, 'clock')
     writeFileSync(clock, '0')
     const [env, envB] = dials.map((list): Record<string, string> => ({

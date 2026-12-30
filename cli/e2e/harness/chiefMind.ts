@@ -62,6 +62,8 @@ export class StoryMind {
   /** What came of their orders. One that is not here is not done. */
   readonly comes: Comes[] = []
   readonly writes: Writes[] = []
+  /** How an agent says a message of its on the phone (brain/line/says.ts), where that is too long to be read out: by what the message holds. */
+  readonly phones: Array<{ when: string; said: string }> = []
   constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = [], readonly settles: Settles[] = []) {}
 
   readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? aloud(this.talk(look)) : look.session === 'look' ? this.look(look) : undefined
@@ -69,6 +71,7 @@ export class StoryMind {
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
     const prompt = JSON.stringify(look.request.system ?? '')
+    if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and the rest is on your screen.']
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
