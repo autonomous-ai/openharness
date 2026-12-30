@@ -58,7 +58,7 @@ async function open(): Promise<Reader> {
       return computer.open(asked)
     },
     computers: async () => listed,
-    roster: (changed) => { rosterChanged = changed; return { knows: (id) => registered?.has(id) ?? true, isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), controlled: (id) => controlled?.has(id) ?? null, close: () => {} } },
+    roster: (changed) => { rosterChanged = changed; return { knows: (id) => registered?.has(id) ?? true, isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), controlled: (id) => controlled?.has(id) ?? null, clouds: () => new Set<string>(), close: () => {} } },
     starterOf: () => undefined,
     now: () => Math.max(here.now, other.now) + performance.now() - started,
     pace: FAST,

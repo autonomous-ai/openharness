@@ -184,6 +184,7 @@ export class FakeComputer {
       const all = this.cloud.get(String(payload.agentId)) ?? []
       return { messages: all.slice(Number(payload.after)), total: all.length }
     }
+    if (type === 'agent_messages' && payload.action === 'delivered') return { messages: this.messages.filter((row) => (payload.ids as string[]).includes(String(row.id)) && (row.statuses as Array<{ agentId: string; state: string }>).some(({ agentId, state }) => agentId === payload.agentId && state === 'delivered')).map(({ id }) => ({ id })), others: [] }
     if (type === 'agent_messages') return { messages: this.messages.filter((row) => !payload.tabId || row.tabId === payload.tabId).slice(-Number(payload.limit)) }
     const agent = [...this.agents.values(), ...this.held].find((one) => one.sessionId === payload.sessionId || one.id === payload.sessionId)
     if (type === 'session_tail') return this.tail(agent ?? this.left.find((one) => one.sessionId === payload.sessionId), payload)

@@ -66,7 +66,7 @@ class Computer {
   private openFile(): StatesFile { return openStatesFile({ folder: this.folder, changed: () => this.words.wrote('states'), purged: (agent) => this.words.forgot(this.id, agent) }) }
   private openStates(): States {
     return openStates({
-      open: (asked) => this.daemon.open(asked), own: this.own, roster: () => ({ knows: () => true, isGuest: (agent) => this.daemon.guests.has(agent), close: () => {} }),
+      open: (asked) => this.daemon.open(asked), own: this.own, roster: () => ({ knows: () => true, isGuest: (agent) => this.daemon.guests.has(agent), clouds: () => new Set<string>(), close: () => {} }),
       remains: () => new Set(this.daemon.agents.keys()), gone: () => () => {}, starterOf: () => undefined, ownFolder: this.folder, log: (line) => { logged.push(line) }, now: Date.now, pace: { ...STATES_PACE, gone: 100 },
     })
   }
