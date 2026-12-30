@@ -319,6 +319,16 @@ describe('what it needs of them', () => {
     await asks(site, 'Do you want to proceed?', ['Yes', "Yes, and don't ask again", 'No'])
     expect(last()!.text).toBe('I need your permission first. That waits at the computer.')
   })
+  it.each([
+    ['marked as one, whatever its words are', { text: 'Bash command: touch opened', options: ['Yes', 'No'], isPermission: true as const }],
+    ['from a computer that does not mark it', { text: 'Approve Bash command: touch opened', options: ['Yes', 'No'] }],
+  ])('and is known for that where it is %s', async (_, question) => {
+    has(site, 'Open the box.')
+    reader.change(site, { state: 'asking', question: { id: 'p1', ...question } })
+    await pass()
+    await take({ touch: 'next', to: site.id })
+    expect(devices.clips.map((clip) => clip.text)).toEqual(['I need your permission first. That waits at the computer.'])
+  })
   it('and so it is where its screen says nothing that is read: on its line at once, else its tile turns green', async () => {
     await press(site)
     await says(site, 'Go on.')

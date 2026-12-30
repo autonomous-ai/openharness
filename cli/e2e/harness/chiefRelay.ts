@@ -86,7 +86,7 @@ export class ChiefRelay {
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
    *  out, or undefined: it says nothing, and what goes is what one reader says. */
   reads?: (heard: string) => string | undefined
-  /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
+  /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is not the room, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
   /** How long that word takes. */
@@ -209,11 +209,13 @@ export class ChiefRelay {
   }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    // In a talk they are for Chief, on a line of LIVE for the agent that they pressed.
+    const either = [/\bagent or room\b/.test(messages[0]!.content) ? 'agent' : 'chief', 'room'] as const
     this.judged.push(heard)
     const is = this.whom!(heard)
     if (typeof is === 'object' && 'hang' in is) return
-    if (this.whomMs) return void setTimeout(() => this.word(['chief', 'room'], is, res), this.whomMs)
-    this.word(['chief', 'room'], is, res)
+    if (this.whomMs) return void setTimeout(() => this.word(either, is, res), this.whomMs)
+    this.word(either, is, res)
   }
   private bear(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
