@@ -65,6 +65,7 @@ import { openTooks } from './talk/tooks.js'
 import { openLost } from './talk/lost.js'
 import { quietWish } from './quiet.js'
 import { DONE_HOLDS_MS } from './done.js'
+import { asks as mayAsk } from './still.js'
 import { putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
@@ -1290,6 +1291,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
       const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
       // The agent may have resumed while the welcome waited for a pause or the microphone.
+      const firstOf = isBack && needs[0] ? talk.decisions.get(needs[0].id) : undefined
+      if (firstOf && !firstOf.screen && firstOf.message > 0) {
+        const [wrote] = await talk.reader.read(firstOf.agent, { before: firstOf.message + 1, limit: 1 })
+        if (wrote?.n === firstOf.message && !mayAsk(wrote.text)) needs[0] = { ...needs[0], isTold: true }
+      }
       if (back?.finished) {
         // Asked as they came, it is there by now or a moment later; who speaks up meanwhile is not spoken over.
         await Promise.race([judging, new Promise((done) => { setTimeout(done, DONE_HOLDS_MS).unref() })])

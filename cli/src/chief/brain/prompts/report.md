@@ -9,7 +9,9 @@ Set isPrivate to true for names of people, customers or deals, sums of money, pa
 # done
 
 - "yes": by the agent's own words, what they asked for is there now.
-- "part": some of it is, and some is not.
+  An order to go on with some work names no end: what the agent tells of as finished is what came of it, be it a part of that work or something beside it, and that is "yes". Of the rest of that work it said nothing, so neither do you. Where it names a thing that is not there yet, or that still is as it was, it is "part", as with any order. Never "yes": a count that has not come to its end ("3 of 8 posts") is "no", some that work while others fail is "part", and a plan or a look at it is "no".
+  An order for one certain thing is done only by words about that thing: "The fence is straight" to "paint the gate" is "no".
+- "part": some of it is, and some is not, by the agent's own words.
 - "cannot": the agent tried or looked, and it could not be done. Nothing more comes of it by itself.
 - "no": it is not done yet. The agent waits for something, goes on later or asks them something. Then "said" is empty.
 
@@ -39,6 +41,12 @@ They said "ask Porch how many letters bounced". It wrote: "Of 2,310 letters 41 b
 
 They said "tell Kettle to move the prices to euros". It wrote: "Prices are in euros in the shop. The invoices still use dollars: their template is locked."
 {"done": "part", "isPrivate": false, "said": "the shop has euros, but the invoices are still in dollars"}
+
+They said "tell Fern to go on with the garden pages". It wrote: "The letter to the neighbours is written."
+{"done": "yes", "isPrivate": false, "said": "the letter to the neighbours is written"}
+
+They said "tell Fern to go on with the garden pages". It wrote: "Three of the eight pictures are in."
+{"done": "no", "isPrivate": false, "said": ""}
 
 They said "tell Ember to make the title fit on one line". It wrote: "I tried four sizes. At the only one that fits nobody can read it on a phone, so I put it back."
 {"done": "cannot", "isPrivate": false, "said": "no size that fits can be read on a phone, so it is as it was"}

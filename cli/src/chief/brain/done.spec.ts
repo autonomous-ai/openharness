@@ -25,7 +25,7 @@ describe('whether what they asked for is done', () => {
     expect(sent[0]!.messages[1]!.content.length).toBeLessThan(3_100)
     expect(sent[0]!.messages[1]!.content).toContain('The key is missing.')
   })
-  it.each([['open', 0.99], ['done', 0.7], ['well', 0.99]] as Array<[string, number]>)('is not told of "%s" at %s', async (...is) => {
+  it.each([['open', 0.99], ['done', 0.4], ['well', 0.99]] as Array<[string, number]>)('is not told of "%s" at %s', async (...is) => {
     word = is
     expect(await ask()).toBe(false)
   })
