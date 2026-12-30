@@ -1583,7 +1583,8 @@ describe('what thinks gives way', () => {
   })
 
   it('no longer than they speak, when nothing comes of it', async () => {
-    for (const over of [() => talk.line({ speaking: false }), () => hear(''), () => hear('uh')]) {
+    // They hang up in the middle of a word: nobody tells then that they stopped.
+    for (const over of [() => talk.line({ speaking: false }), () => hear(''), () => hear('uh'), () => talk.line({ over: 'tap' })]) {
       talk.line({ speaking: true })
       talk.line({ speaking: true })
       expect(untilFree()).toBeDefined()
@@ -1593,6 +1594,32 @@ describe('what thinks gives way', () => {
     talk.line({ speaking: true })
     await talk.close()
     expect(untilFree()).toBeUndefined()
+  })
+
+  it('nor for words that are made out only after they had ended the talk: these are Chief\'s, and begin none, as nobody would tell of its end', async () => {
+    await tap()
+    talk.line({ speaking: true })
+    talk.line({ over: 'tap' })
+    mind = () => 'All 31 checks pass.'
+    hear('how many checks did it pass')
+    await answered()
+    expect(asked.at(-1)).toContain('how many checks did it pass')
+    expect([talk.talking(), untilFree()]).toEqual([undefined, undefined])
+    // The next one is a talk as ever.
+    talk.line({ touch: 'talk' })
+    hear('how many checks did it pass')
+    await answered()
+    expect(talk.talking()).toBeDefined()
+    talk.line({ over: 'silence' })
+    // Nor is one that a cable cut, or that went on at another Pro, over for good.
+    for (const over of ['lost', 'elsewhere'] as const) {
+      talk.line({ touch: 'talk' })
+      talk.line({ over })
+      hear('how many checks did it pass')
+      await answered()
+      expect(talk.talking()).toBeDefined()
+      talk.line({ over: 'silence' })
+    }
   })
 
   it('and no more than a minute after the last word, when nobody tells that the talk is over', async () => {
