@@ -26,11 +26,11 @@ const row = (machineId: string, over: Partial<ListedMachine> = {}): ListedMachin
 function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [row('here', { local: true }), row('b'), row('c', { state: 'offline' }), row('theirs')], source: 'backend' | 'local' | 'signed-out' = 'backend') {
   const logged: string[] = [], asked: Array<[string, unknown]> = [], told: unknown[] = []
   const sharing = createChiefSharing({
-    dataDir, self: () => 'here',
+    dataDir, self: () => 'here', forgot: vi.fn(),
     machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
     linked: (id) => id !== 'theirs',
     ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
-    tell: (line) => { told.push(line); return true }, without: (body) => body(), forgot: vi.fn(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), quiet: vi.fn(), places: () => ({ claude: [], codex: [] }), log: (line) => { logged.push(line) }, ...over,
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), quiet: vi.fn(), places: () => ({ claude: [], codex: [] }), log: (line) => { logged.push(line) }, ...over,
   })
   return { sharing, logged, asked, told }
 }

@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, openIdeasDoor, openTalkDoor, type Door } from './door.js'
+import { accessOf, openDoor, openMindDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -27,6 +27,16 @@ describe('between Talk and the model', () => {
   it('passes a request on as it came', async () => {
     expect(await (await ask()).json()).toEqual({ ok: true })
     expect(got[0]).toMatchObject({ url: '/way/v1/messages?beta=true', body: JSON.stringify(asked), headers: { 'x-api-key': 'a made-up key', 'anthropic-version': '1', host: `127.0.0.1:${(model.address() as AddressInfo).port}` } })
+  })
+
+  // fetch takes x-api-key along a redirect to another host (it drops only authorization): the key would be that host's.
+  it('follows no redirect, so its key reaches no other host', async () => {
+    const other = createServer((request, response) => { got.push({ url: `other:${request.url}`, headers: request.headers, body: '' }); response.writeHead(200).end('{}') })
+    await new Promise<void>((done) => other.listen(0, '127.0.0.1', done))
+    answers = (_, response) => { response.writeHead(307, { location: `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/messages` }).end() }
+    expect((await ask()).status).toBeGreaterThanOrEqual(500)
+    expect(got.map(({ url }) => url)).toEqual(['/way/v1/messages?beta=true'])
+    other.closeAllConnections(); await new Promise((done) => other.close(done))
   })
 
   it('gives no tool to choose where the answer is to come from what was given', async () => {
@@ -239,11 +249,40 @@ describe('between Talk and the model', () => {
     await Promise.all(doors.map((one) => one.close()))
   })
 
+  // Chief's own calls (part 9): a mind of theirs takes all of its own, ours none of them; a mind of ours or of our relay, ours.
+  it('gives Chief\'s own calls of a mind to the person\'s model where they chose one, with its key, and else to ours', async () => {
+    const ours = { baseUrl: 'https://ours.example', model: 'our own', key: async () => 'ours', keyHelper: 'x' }
+    const model = { ...ours, minds: { talk: { baseUrl: 'https://theirs.example', model: 'their talk', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const }, ideas: { baseUrl: 'https://relay.example', model: 'our other', isOurs: true as const } } }
+    const talk = accessOf(model, 'talk')
+    expect([talk.baseUrl, talk.model, talk.isTheirs, await talk.key()]).toEqual(['https://theirs.example', 'their talk', true, 'theirs'])
+    expect([accessOf(model, 'ideas'), accessOf(model, 'think')]).toEqual([model, model])
+  })
+
+  // Harness Device shows it beside the mind; ours is watched by reach.ts, and a call of theirs tells nothing of ours (part 9).
+  it('tells how the person\'s own model does, a call at a time, and nothing of ours', async () => {
+    const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
+    let status = 200
+    answers = (request, response) => { if (request.url!.startsWith('/gone')) return void request.socket.destroy(); response.writeHead(status).end('{}') }
+    const heard: string[] = [], heardOf = (how: string): void => { heard.push(how) }
+    const theirs = (way: string) => ({ ...ours, minds: { think: { baseUrl: at(way), model: 'their think', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const } } })
+    const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, heardOf)
+    for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    expect(heard).toEqual(['took', 'key', 'key', 'down', 'down', 'down', 'took'])
+    const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, heardOf)
+    expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).status).toBe(502)
+    expect(heard.at(-1)).toBe('down')
+    heard.length = 0
+    const ourThink = await openMindDoor({ ...ours, minds: { think: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'think', () => {}, heardOf)
+    await (await fetch(`${ourThink.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify(asked) })).text()
+    expect(heard).toEqual([])
+    await Promise.all([think.close(), gone.close(), ourThink.close()])
+  })
+
   // Ideas is told what the person wrote over two days: the same mask as Talk's on the way out, and nobody answers in its place.
   it('is a door for Ideas too, to the model for the ideas, that lets no key through and falls back to nobody', async () => {
     const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
     answers = (request, response) => { response.writeHead(request.url!.startsWith('/relay') ? 503 : 200).end('here') }
-    const ideas = await openIdeasDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, () => {})
+    const ideas = await openMindDoor({ ...ours, minds: { ideas: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'ideas', () => {})
     expect(ideas.model.model).toBe('our other')
     const key = `shop_${'a1b2c3d4'.repeat(4)}`
     expect((await fetch(`${ideas.model.baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: 'our other', messages: [{ role: 'user', content: `the key is ${key}` }] }) })).status).toBe(503)

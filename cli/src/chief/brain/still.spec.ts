@@ -34,6 +34,16 @@ describe('a choice that will be made unless stopped', () => {
     expect(deadline(said(3, 'agent', text))).toBe(Date.parse(at(3 + minutes)))
   })
 
+  it.each([
+    ["I'll put it live at 11:45 unless you say no.", 11, 45],
+    ["I'll put it live by 14:30 unless you say no.", 14, 30],
+    ["I'll put it live before 12:05 unless you say no.", 12, 5],
+    ["I'll put it live at 00:15 unless you say no.", 24, 15],
+  ] as const)('uses the next local time for %s', (text, hour, minute) => {
+    const message = { ...said(3, 'agent', text), at: new Date(2026, 11, 29, 10, 58).toISOString() }
+    expect(deadline(message)).toBe(new Date(2026, 11, 29, hour, minute).getTime())
+  })
+
   it('uses the local clock on the day of the message, including when it is already past', () => {
     const text = "I'll go with A at 5 pm unless I hear from you."
     const five = new Date(2026, 11, 29, 17).getTime()

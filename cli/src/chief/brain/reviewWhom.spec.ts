@@ -206,7 +206,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   it('F5 and where nobody can say how loud it was, so it is', async () => {
     odds = -6; await say('how is Site'); for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
-    await puts(); odds = 6; expect(await say('yes')).toMatch(/\?$/); expect(await say('yes')).toMatch(/Sent|Done|have it/)
+    await puts(); odds = 6; expect(await say('yes')).toMatch(/\?$/); expect(await say('yes')).toMatch(/Sent to|it is with/i)
   })
 
   // Somebody new, in their first talk: the first yes there was sent whoever said it, as five sentences of theirs had to be known.
@@ -220,20 +220,20 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('yes', -24)).not.toBe(''); expect(whose()).toHaveLength(1)
   })
   it('N2 their own yes goes by the second, though it is said lower than their first words were', async () => {
-    await say('hello, how is Site', -18); await others(); await puts(); expect(await say('yes', -27)).toMatch(/\?$/); expect(await say('yes', -27)).toMatch(/Sent|Done|have it/)
+    await say('hello, how is Site', -18); await others(); await puts(); expect(await say('yes', -27)).toMatch(/\?$/); expect(await say('yes', -27)).toMatch(/Sent to|it is with/i)
   })
   it('N3 with nothing known of their voice the first yes in a full office is said back, whoever it is, and theirs goes at once from then on, when nobody else is heard any more', async () => {
     await say('how is Site'); await others(); await puts()
     expect(await say('yes', -30)).toMatch(/\?$/); expect(whose()).toEqual([])
-    expect(await say('yes', -30)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
+    expect(await say('yes', -30)).toMatch(/Sent to|it is with/i); expect(whose()).toEqual(['Site: Yes, open it'])
     ahead += 11 * 60_000
-    await puts(); expect(await say('yes', -31)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(2)
+    await puts(); expect(await say('yes', -31)).toMatch(/Sent to|it is with/i); expect(whose()).toHaveLength(2)
   })
   // Three Pros in one office, and nobody else in it: a colleague's "Yes." to their own Chief, at the next desk but one.
   it('N5 one other voice is enough for a yes from much farther away to be said back', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
-    expect(await say('yes', -22)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
+    expect(await say('yes', -22)).toMatch(/Sent to|it is with/i); expect(whose()).toHaveLength(1)
   })
   // Another Chief asks its person something, two desks from here: code alone took any question for theirs, as at home.
   it.each([['is the room\'s where the model says so', -2, ''], ['is theirs where it says that', 3, 'I see.']] as const)('N6 what only reads as an answer, from much farther away, is for the model to tell, at home too: it %s', async (_whose, says, answer) => {
@@ -251,20 +251,27 @@ describe('a judge that is wrong as it can be', () => {
       expect(await say('the soup was too hot', loud), `${loud}`).toBe(answer)
     }
   })
-  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N8 what %s said in between leaves them their first words', async (_who, words, loud) => {
+  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N8 what %s said in between leaves them their first words', async (_who, words, loud) => {
     await known(false); odds = -4
     talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
     expect(await say(words, loud)).toBe('')
     expect(await say('she took the train', -21)).toBe('I see.')
   })
-  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9 they tap and say nothing, and %s speaks: what waits is brought all the same, once', async (_who, words, loud) => {
+  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9 they tap and say nothing, and %s speaks: what waits is brought all the same, once', async (_who, words, loud) => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
     expect(await say(words, loud)).toContain('Open it to the testers tonight?')
     expect(devices.clips.at(-1)).toMatchObject({ answers: `v${voices}`, about: beta.id })
     expect(await say('she took the train', -34)).toBe(''); odds = 6
     // Two others were heard: a room of many, where it is said back once.
     if (loud === -34) expect(await say('yes', -21)).toMatch(/\?$/)
-    expect(await say('yes', -21)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
+    expect(await say('yes', -21)).toMatch(/Sent to|it is with/i); expect(whose()).toHaveLength(1)
+  })
+  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
+    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    const from = devices.clips.length
+    talk.line({ touch: 'shut' })
+    expect(await say(words, loud)).toBe('')
+    expect(devices.clips).toHaveLength(from)
   })
   // "Lunch?" "Yes.", beside the Pro, in their own voice and as loud as ever: it had been the yes to what Chief had asked before that.
   it.each(['Yes.', 'Sure.', 'Okay.', 'No.', 'Go ahead.', 'Ừ.'])('Q1 "%s" right after somebody else has asked something is said back first', async (words) => {
@@ -314,7 +321,7 @@ describe('a judge that is wrong as it can be', () => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
     const from = devices.clips.length
     talk.line({ nothing: true }); await devices.until(() => devices.clips.length > from)
-    for (const words of ['The poster is ready. Print it?', "I'm passing that on. Sent!", 'the soup was too hot']) expect(await say(words, -34)).toBe('')
+    for (const words of ['The poster is ready. Print it?', "I'm passing that on. Sent to Shop!", 'the soup was too hot']) expect(await say(words, -34)).toBe('')
     expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringContaining('Open it to the testers tonight?')])
     // Their own words are heard as ever.
     odds = 1; expect(await say('what does it cost', -21)).toBe('I see.'); expect(await say('yes', -21)).toMatch(/\?$/); expect(await say('yes', -21)).toMatch(/Sent|Done|have your/)
@@ -375,7 +382,7 @@ describe('a judge that is wrong as it can be', () => {
       expect([await isDoubted(-34), await isDoubted(-19)]).toEqual([true, false])
     })
     // Who picks from the list, or stops Chief with a touch, stands at the Pro as well: they never tapped, and nothing was known of their voice.
-    it.each([['at once', ''], ['once somebody else has spoken', 'they sat there for an hour'], ['once another Chief has', "I'm passing that on. Sent!"]])('L5 and from what they say after any touch of theirs, %s', async (_when, others_) => {
+    it.each([['at once', ''], ['once somebody else has spoken', 'they sat there for an hour'], ['once another Chief has', "I'm passing that on. Sent to Shop!"]])('L5 and from what they say after any touch of theirs, %s', async (_when, others_) => {
       talk.line({ over: 'tap' }); await puts()
       if (others_) { odds = -6; await say(others_, -34); odds = 6 }
       await say('Not yet.', -19); talk.line({ over: 'tap' })

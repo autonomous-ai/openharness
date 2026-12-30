@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { HAS_TALKS } from './harness/chiefPro.js'
@@ -45,6 +46,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const tellOf = () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
       console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
+      console.log(`---- frames\n${pro.dial.messages.filter(({ t }) => /^(?:chief|voice)\./.test(String(t)) && t !== 'chief.list').slice(-24).map((m) => JSON.stringify(m).slice(0, 140)).join('\n')}`)
       console.log(`---- what Chief did, and why\n${world.why()}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]|cable: (?:open|closed|dial )/.test(line)).slice(-50).join('\n')}`)
     }
@@ -105,7 +107,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(site, PHONE.words)
     await it.says(shop, BUTTON.words)
     await it.plug()
-    const first = await it.pro.says(0, 60_000)
+    const first = await it.pro.says(0, 110_000)
     expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you.")
     expect(await goesOn(it, 'What can you do?')).toMatch(/^I'm Chief\. I read along with your agents/)
     expect(await goesOn(it, 'And what is waiting?')).toMatch(/phone prices|button edge/i)
@@ -203,7 +205,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(6_000)
     await it.says(shop, BUTTON.words)
     await it.pro.light(2)
-    const heard = await it.pro.says(0, 60_000, 'Chief to begin')
+    const heard = await it.pro.says(0, 110_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened).toBeLessThan(40_000)
     expect(heard.answer).toBe(false)
@@ -221,7 +223,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
-    await it.pro.says(0, 60_000, 'Chief to begin')
+    await it.pro.says(0, 110_000, 'Chief to begin')
     // Nobody answers. Twenty minutes on they are back, and hear of it once more. Who comes and goes is not asked each time.
     await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
     await sleep(1_500)
@@ -233,7 +235,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(20_000)
     expect(it.pro.talks).toHaveLength(2)
     await it.says(shop, BUTTON.words)
-    await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 60_000, 50)
+    await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 110_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     // Put off: the talk, not what waits.
@@ -336,9 +338,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       } else {
         await until('the tap to hold the opening', () => it.why().includes('they tapped the last talk shut') || null, 45_000, 100)
         expect(begun(it)).toBe(0)
-        it.later(5 * MINUTE)
-        it.pro.swipe('light')
-        const clip = await it.pro.says(since, 45_000, 'a warning after the ten minutes')
+        await it.back(5 * MINUTE)
+        const clip = await it.pro.says(since, 110_000, 'a warning after the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
         expect(clip.began + shift + 5 * MINUTE - shut).toBeGreaterThanOrEqual(10 * MINUTE)
       }
@@ -420,7 +421,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(agents[0], PHONE.words)
-    await until('Chief to begin', () => it.pro.talks.length === 1 || null, 60_000, 50)
+    await until('Chief to begin', () => it.pro.talks.length === 1 || null, 110_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Yes.')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
@@ -447,8 +448,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(shop, BUTTON.words)
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     const sent = Date.now()
-    it.pro.press()
-    await sleep(6_000)
+    // They talk on for six seconds, a word in each.
+    it.backend.speech = 'I will be … in the kitchen … for a while … with the others … and then … upstairs.'
+    for (let i = 0; i < 6; i++) { it.pro.press(true); await sleep(1_000) }
     expect(it.pro.refused, 'said into their words').toEqual([])
     it.pro.release()
     await until('the talk to be over', () => it.pro.talk === null || null, 60_000, 50)
@@ -808,23 +810,31 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
   })
 
-  // A tap shuts the microphone for good, in the noise of an office, where nothing else would: it only opens again where Chief asks.
+  // In the noise of an office nothing but a tap ends their words: it sends them. With nothing said, or where it was for somebody else, it is the end.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
     const opened = it.pro.opened.length, heard = it.pro.heard.length
     await sleep(ms)
     expect([it.pro.opened.length, it.pro.heard.length, it.pro.isListening], 'deaf and still').toEqual([opened, heard, false])
   }
-  story('a tap in a loud office: what they said is answered, and the Pro is dark and deaf after it', async (it, mind) => {
+  story('a tap in a loud office: what they said is answered at once, and it listens again, until they tap with nothing said', async (it, mind) => {
     await it.agent('site')
     await it.plug()
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
     it.pro.touch()
-    it.backend.speech = 'How many orders came in?'
-    const since = it.pro.heard.length
-    it.pro.press(true)
+    // Two turns, with the room going on behind their words: no pause would have ended them.
+    for (let turn = 0; turn < 2; turn++) {
+      await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+      it.backend.speech = 'How many orders came in?'
+      const since = it.pro.heard.length
+      it.pro.press(true)
+      await sleep(400)
+      it.pro.touch()
+      expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
+    }
+    await until('it to listen', () => it.pro.isListening || null, 5_000, 20)
+    await sleep(700)
     it.pro.touch()
-    expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await isDeaf(it)
     // And begins again as ever.
     it.pro.touch()

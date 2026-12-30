@@ -14,15 +14,19 @@ import { readLinkedMachines } from '../lib/accountDial.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { chiefFolder } from './folder.js'
 import { Book, holding } from './shared/book.js'
+import { MODEL_USAGE, runModelCommand } from './modelCommand.js'
 import { runWatch, WATCH_USAGE } from './watch/command.js'
 
 const USAGE = `Usage: harness chief watch
        harness chief forget
+       harness chief model
 
 watch opens a page that shows how Chief thinks: what went in, what it thought, what it decided.
 
 forget deletes what Chief has kept for your account on each of your computers: your agents' messages, its page, your rules
-and your decisions. It starts over from your agents' last 24 hours.`
+and your decisions. It starts over from your agents' last 24 hours. Keeps your Chief model settings and saved API keys.
+
+model shows or sets your own model for each part of Chief, as Harness Device's Chief models does.`
 
 /** Past the devices' own bound (services/devicesListener.ts CHIEF_FORGET_MS), so its answer is the one heard. */
 const FORGET_MS = 65_000
@@ -58,8 +62,9 @@ const real = (): ChiefCommandDeps => ({
 
 export async function runChiefCommand(args: string[], given: Partial<ChiefCommandDeps> = {}): Promise<number> {
   const deps = { ...real(), ...given }, { out } = deps
-  if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : USAGE); return 0 }
+  if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : args[0] === 'model' ? MODEL_USAGE : USAGE); return 0 }
   if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out })
+  if (args[0] === 'model') return runModelCommand(args.slice(1), { folder: deps.folder, out })
   if (args[0] === 'counts') return (await import('./counts.js')).runCounts(args.slice(1), deps)
   if (args[0] === 'forget' && args.length === 1) return forget(deps)
   out(USAGE)

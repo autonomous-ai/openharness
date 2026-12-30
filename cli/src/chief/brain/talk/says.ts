@@ -101,10 +101,6 @@ export function openSays(talk: Talking): Says {
   const openClip = (): Clip | undefined => { const { clip, signal } = talk.current ?? {}; return clip && !signal!.aborted && !clip.isOver && !clip.isWhole ? clip : undefined }
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. [laid]: the question that is before them with it. */
   const speak = async (words: Words, on: Clip | undefined = openClip(), laid?: Talking['table'], kept?: { one: Exchange; was?: Raised }): Promise<number | undefined> => {
-    if (talk.talking?.isShut) {
-      if (asks(words.text || on?.text)) talk.talking.isShut = undefined
-      else words = { ...words, ends: true }
-    }
     const under = on || words.answers === undefined ? undefined : talk.voice.under(), turn = talk.current
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
     if (laid) {
@@ -112,7 +108,8 @@ export function openSays(talk: Talking): Says {
       asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
     }
     talk.stayOn()
-    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(clip.text, words.advice), at: talk.now(), step: clip.step }
+    const comes = words.second?.comes, text = comes && clip.text.endsWith(` ${comes}`) ? clip.text.slice(0, -comes.length - 1) : clip.text
+    talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(text, words.advice), at: talk.now(), step: clip.step }
     if (await taken) return clip.id
     // They never heard it: a "yes" that comes next is not about this, but to what they had heard before it.
     if (talk.before?.step === clip.step) {
@@ -199,7 +196,7 @@ export function openSays(talk: Talking): Says {
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
   const waitingOf = (one: Sent): string => talk.decisions.open().find((d) => d.id !== one.decision && d.agent === one.agent && d.sent?.some((sent) => sent.agent === one.agent && !sent.ok))?.id ?? one.decision!
   /** What of [turn] did not reach its agent, to be sent again as it is. */
-  const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.decision && { decision: waitingOf(one) }) }]))
+  const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.decision && { decision: waitingOf(one) }) }]))
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
   const words = (d: Decision, isTapped = false): string => {
     const late = talk.late.say(d)
@@ -304,7 +301,9 @@ export function openSays(talk: Talking): Says {
     if (took) Object.assign(its, { took: took.ids, tells: true })
     const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.which, its.opens].every((one) => !one)
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
-    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), behind = (said: string): string => [said, took?.said, advice?.said].filter(Boolean).join(' ')
+    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
+    // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
+    const behind = (said: string): string => [said, took?.said, advice?.said, comes].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
@@ -352,13 +351,12 @@ export function openSays(talk: Talking): Says {
   const outlast = async (turn: Answering): Promise<void> => {
     turn.spoken = true
     turn.code.push('it is still on its way to the agent: they are told what came of it once that is known')
-    const wasShut = talk.talking?.isShut
     await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length ? again : undefined })
     talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
-    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step], ...(wasShut && !asks(became) && { ends: true }) })
+    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })
   }
   /** The clock of [turn], until it is answered. */
   const watch = (turn: Answering): void => {

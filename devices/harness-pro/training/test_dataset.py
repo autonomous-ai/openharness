@@ -51,13 +51,14 @@ class NothingLeaks(unittest.TestCase):
             "call": 0, "afterView": True, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7, "isAtKeyboard": True,
-            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "read": 0.97, "enough": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,
+            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "shows": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "read": 0.97, "enough": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,
             "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16,
-            "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "a field of tomorrow": "canary",
+            "warning": {"against": "canary instruction", "did": "canary report"},
+            "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "comes": {"option": 0, "said": "canary"}, "a field of tomorrow": "canary",
         }
         self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
         [one], _ = reading([answered()])
-        [two], _ = reading([answered(**other)])
+        [two], _ = reading([answered(**{**other, "afterView": False})])
         self.assertNotEqual(one.call, two.call)
         self.assertEqual(prompts(one), prompts(two))
         self.assertNotIn("canary", json.dumps(prompts(two)))
@@ -116,6 +117,29 @@ class NothingLeaks(unittest.TestCase):
 
 
 class WhatIsRead(unittest.TestCase):
+    def test_a_call_after_chiefs_pick_is_absent_from_training_and_scoring(self):
+        records = [answered(str(i), question=f"Question {i}?", called=f"2026-12-18T10:{40+i:02d}:00Z")
+                   for i in range(1, 11)]
+        records[0].update(afterView=True)
+        records[-1].update(afterView=True, how="typed")
+        questions, aside = reading(records)
+        train, held = split(questions)
+        self.assertEqual([q.id for q in train + held], [str(i) for i in range(2, 10)])
+        self.assertTrue(train and held)
+        self.assertEqual(aside, {"after Chief's pick": 2})
+
+    def test_a_later_unmarked_copy_cannot_put_the_same_call_back(self):
+        given = answered(afterView=True, w="2026-12-18T10:45:00Z")
+        copied = answered(w="2026-12-18T10:46:00Z")
+        for lines in ([given, copied], [copied, given]):
+            self.assertEqual(reading(lines), ([], {"after Chief's pick": 1}))
+
+    def test_a_call_after_chiefs_pick_does_not_exclude_a_separate_answer(self):
+        first = answered("d1", afterView=True)
+        second = answered("d2", t=first["called"], called="2026-12-18T10:50:00Z")
+        questions, _ = reading([first, second])
+        self.assertEqual([q.id for q in questions], ["d2"])
+
     def test_only_an_answer_that_is_an_option_counts(self):
         questions, aside = reading([
             answered("said"), answered("typed", how="typed"),

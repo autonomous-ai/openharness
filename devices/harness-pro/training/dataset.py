@@ -22,9 +22,9 @@ ASKED = ("t", "kind", "question", "options", "facts", "spoken", "proposed")
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
-LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "isAtKeyboard", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
-            "imported", "read", "order", "afterView")
+LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
+            "topic", "tone", "because", "about", "due", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
+            "imported", "read", "order", "afterView", "comes")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -130,6 +130,12 @@ def understood(text):
             aside["not a decision"] += 1
 
     questions = []
+    # A copy may omit the mark. Leave the whole decision out before finding
+    # duplicates, so it cannot affect the split, a prompt or a score.
+    for id, history in list(histories.items()):
+        if any(line.get("afterView") is True for line in history):
+            aside["after Chief's pick"] += 1
+            del histories[id]
     for history in histories.values():
         history.sort(key=written)
     again = given_again(histories)

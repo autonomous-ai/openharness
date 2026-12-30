@@ -46,10 +46,11 @@ export function openStandsOn(talk: Talking): StandsOn {
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
     // What was said on a line of LIVE was to an agent, and by it. What they heard there is told.
     for (const one of all) if (one.to) for (const id of one.told ?? []) talk.raise(id, Date.parse(one.t)); else heed(one)
-    const lines = all.filter((one) => !one.landed && !one.to), news = lines.filter((one) => !one.over)
+    const lines = all.filter((one) => !one.landed && !one.to && !one.lost), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
+    const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
     // It is one talk: what was asked at the other Pro is what their next words here are to.
     if (newest && !(talk.lastAt && newest.w < talk.lastAt)) {
       talk.lastAt = newest.w
@@ -58,7 +59,13 @@ export function openStandsOn(talk: Talking): StandsOn {
         talk.before = { ...newest.stands, ...asHeard(newest.said, newest.stands?.advice), at: Date.parse(newest.t), step: '' }
         talk.queue = newest.stands?.queue ?? []
         if (newest.stands?.asks) talk.table = { id: newest.stands.asks, at: talk.before.at }
+        // Chief began anew there: what was asked before that is before them no more.
+        else if (lines.some((one) => one.began)) talk.table = undefined
       }
+    }
+    if (lost > (talk.lastAt ?? '')) {
+      talk.lastAt = lost
+      if (talk.before) talk.before.broke = true
     }
     return news
   }

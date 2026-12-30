@@ -557,6 +557,9 @@ export class Computer {
     agent.name = frame.name || frame.id.slice(0, 8)
     agent.engine = isCloudAgent(frame.engine) ? CLOUD_AGENTS[frame.engine].name : engineName(frame.engine ?? '')
     agent.folder = (frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd) ?? ''
+    const conversation = frame.location === 'cloud' ? frame.id : frame.sessionId
+    if (conversation) agent.conversation = conversation
+    else delete agent.conversation
     const starter = this.starterOf(frame)
     if (starter) agent.startedBy = starter
     if (isStopped) f.onScreen = f.inHistory = f.waits = null

@@ -51,8 +51,8 @@ const ZONES_MS = 26 * 60 * 60_000
 const BLOCK = 1024 * 1024
 const NEW_LINE = 10
 const LOCK_MS = 5_000
-/** What stays of the folder when the person says forget. */
-const STAYS = /^(?:book\.json|(?:book|run)\.lock(?:\.reap)*)$/
+/** What stays of the folder when the person says forget: their own model too, a setting and none of their words (ownModel.ts). */
+const STAYS = /^(?:book\.json|own-model\.json|(?:book|run)\.lock(?:\.reap)*)$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 const STAMP = /^\{"on":"([a-z0-9]{8})","n":([1-9]\d{0,14}),"w":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)"[,}]/
 
@@ -222,6 +222,8 @@ export interface PageMarks {
   read?: Record<string, number>
   /** The agents each project is of, the newest first. */
   of?: Record<string, string[]>
+  /** For each computer, up to when what they said to Chief there and decided was taken in, ISO: what came after is not on the page. */
+  told?: Record<string, string>
 }
 export interface Page extends PageMarks {
   w: string
@@ -242,12 +244,13 @@ const entriesIn = <T>(value: unknown, of: (one: unknown) => T | undefined): Reco
 }
 /** A page out of a file or from another computer; undefined for what is none. Marks that are none are left out: what they tell of is then unknown. */
 export function pageIn(value: unknown): Page | undefined {
-  const { w, text, read, at, of, apart } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const { w, text, read, at, of, told, apart } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
   if (!isDate(w) || typeof text !== 'string' || Buffer.byteLength(text) > PAGE_TEXT_BYTES) return undefined
   const reads = entriesIn(read, (n) => (Number.isSafeInteger(n) && (n as number) >= 0 ? n as number : undefined)), ats = entriesIn(at, (one) => entriesIn(one, (when) => (isDate(when) ? when : undefined)))
   const ofs = entriesIn(of, (ids) => (Array.isArray(ids) && ids.every((id) => typeof id === 'string') ? (ids as string[]).slice(0, PAGE_AGENTS) : undefined))
+  const tolds = entriesIn(told, (when) => (isDate(when) ? when : undefined))
   const aparts = Array.isArray(apart) ? apart.filter((name): name is string => typeof name === 'string').slice(0, PAGE_NAMES) : []
-  return { w, text, ...(reads && { read: reads }), ...(ats && { at: ats }), ...(ofs && { of: ofs }), ...(aparts.length && { apart: aparts }) }
+  return { w, text, ...(reads && { read: reads }), ...(ats && { at: ats }), ...(ofs && { of: ofs }), ...(tolds && { told: tolds }), ...(aparts.length && { apart: aparts }) }
 }
 // A book.json written before a kind was added names none of it: nothing of that kind was forgotten.
 const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind]?.[on] ?? 0) || w <= forgot.w)
@@ -474,7 +477,7 @@ export class Book {
    *  `page` gave last: what another process wrote since is joined to it. */
   writePage(text: string, marks: PageMarks = {}): void {
     const from = this.pageRead === undefined ? this.page() : this.pageRead
-    if (from && text === from.text && isDeepStrictEqual({ read: from.read, of: from.of, ...marks }, { read: from.read, of: from.of })) return
+    if (from && text === from.text && isDeepStrictEqual({ read: from.read, of: from.of, told: from.told, ...marks }, { read: from.read, of: from.of, told: from.told })) return
     this.lockedOrNot((isLocked) => {
       const here = this.readPage(), mine = written(from, text, marks, this.me, this.laterThan(here?.w, from?.w, this.forgot?.w))
       const next = here && here.w !== from?.w ? { ...joinedPage(mine, here, this.now()), w: mine.w } : mine

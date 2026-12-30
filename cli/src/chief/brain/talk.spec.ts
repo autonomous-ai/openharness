@@ -20,6 +20,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes
 let site: ChiefAgent, docs: ChiefAgent, dir: string
 /** What the model was given, turn by turn, and what it makes of it. */
 let asked: string[]
+/** How often a talk was over for the session: it may begin anew then. */
+let betweens = 0
 let mind: (text: string, options: AskOptions) => Promise<string> | string
 let voices = 0
 
@@ -27,9 +29,10 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
+  between: () => { betweens++ },
   ask: async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
@@ -515,6 +518,42 @@ describe('what they decided and whether they changed their mind', () => {
     decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
   }
 
+  it.each(['Did I change my mind about the checkout price?', 'Have I changed my mind on checkout price?'])('answers a question about change alone: "%s"', async (words) => {
+    choice(0)
+    choice(1)
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    hear(words)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You switched from Ten dollars to Twelve dollars.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('answers a change alone in Vietnamese, with only the reason they gave', async () => {
+    for (const call of [0, 1]) {
+      const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+      decisions.close(d.id, 'typed', { words: d.options[call]!, call })
+    }
+    hear('Mình có đổi ý về cửa hàng không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Đã đổi từ Mở sang Để sau.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not invent a prior call, an answer or a reason for a question about changing their mind', async () => {
+    choice(0)
+    hear('Did I change my mind about checkout price?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("You chose Ten dollars. That's the only decision I found.")
+    hear('Did I change my mind about taxes?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe("I couldn't find a decision on that.")
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
   it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
     choice(0)
     choice(1, 'The shipping cost went up')
@@ -909,6 +948,31 @@ describe('a decision', () => {
 
 
 describe('what the person says', () => {
+  it('keeps a sentence about every project in the brief, and gives Talk the whole part by name', async () => {
+    const at = Date.now()
+    let page = ''
+    for (let i = 0; i < 30; i++) {
+      const name = i ? 'Project ' + i : 'Orchard'
+      const lines = ['The trees are ready. ' + 'word '.repeat(16).trim(), 'The gate opens Friday. ' + 'word '.repeat(16).trim()]
+      const next = writeSection(page, name, lines.map((line) => line + ' (' + stamp(at - (30 - i) * 60_000) + ')'), at)
+      if (!next.ok) throw new Error(next.why)
+      page = next.page
+    }
+    for (let i = 0; i < 58; i++) reader.add('Office ' + i)
+    notes.writePage(page)
+    mind = () => 'I see.'
+    await say('What could hold up the shipment?')
+    const first = asked.find((one) => one.includes('<page>'))!
+    const part = first.split('<page>')[1]!.split('</page>')[0]!.trim()
+    expect(part.length).toBeLessThanOrEqual(6_000)
+    expect(part).not.toContain('projects that moved longer ago')
+    for (const { project } of sectionsOf(page, at)) expect(part).toContain('## ' + project + '\n- ')
+    expect(part.split('## Orchard\n')[1]).toContain('The gate opens Friday.')
+    expect(part.split('## Orchard\n')[1]).not.toContain('The trees are ready.')
+    await say('What could hold up Orchard?')
+    expect(asked.at(-1)).toContain(sectionsOf(page, at).at(-1)!.lines.join('\n'))
+  })
+
   it('is answered from what Chief knows, aloud and short', async () => {
     reader.write(site, 'agent', 'The sign-in page is done.')
     notes.addRule('nothing goes out on a Friday')
@@ -918,6 +982,19 @@ describe('what the person says', () => {
     expect(asked[0]).toMatch(/Site · Claude Code on Mac 1 · idle since .* · said: "The sign-in page is done\."/)
     expect(asked[0]).toContain('1. nothing goes out on a Friday')
     expect(asked[0]).toContain('Nothing waits for them.')
+  })
+
+  // Part 6: a new conversation is slow to its first word, so it may begin only once a talk is over.
+  it('lets the conversation begin anew once a talk is over, and not in its middle', async () => {
+    const before = betweens
+    mind = () => 'Site is fine.'
+    hear("what's Site doing")
+    await devices.says()
+    hear('and Shop?')
+    await devices.says()
+    expect(betweens).toBe(before)
+    talk.line({ over: 'silence' })
+    expect(betweens).toBe(before + 1)
   })
 
   it.skipIf(process.platform === 'win32')('keeps the exact prefix when the page and decisions change in one talk', async () => {
@@ -1024,8 +1101,8 @@ describe('what the person says', () => {
     expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
-    expect(asked[0]).toContain('They: "Yes" You: "Sent!"')
-    expect(devices.clips.filter((clip) => clip.text === 'Sent!')).toEqual([])
+    expect(asked[0]).toContain('They: "Yes" You: "Sent to Site!"')
+    expect(devices.clips.filter((clip) => clip.text === 'Sent to Site!')).toEqual([])
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
@@ -1039,7 +1116,7 @@ describe('what the person says', () => {
       talk.fresh()
       throw new SessionFailed('crashed', true)
     }
-    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent! Docs is fine.')
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent to Site! Docs is fine.')
     expect(asked).toHaveLength(2)
     expect(devices.sends).toHaveLength(1)
   })
@@ -1447,6 +1524,18 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(last()!.text).toMatch(/\. I can't find that among your agents\. Which one do you mean\?$/)
   })
 
+  // "Your own model" (part 9): where theirs fails, Chief says it is theirs, and nothing of it went to ours.
+  it('says once that it is their own model that does not answer, where they chose one for talking', async () => {
+    talk = openTalk({ book: new Book(dir), reader, decisions, notes, delivery, devices, session, now: () => Date.now(), log: () => {}, trace, isTheirs: true })
+    mind = () => { throw new SessionFailed('refused', true) }
+    hear('what is Chief for')
+    await pass(100)
+    expect(last()!.text).toMatch(/\. Your Talk model isn't responding\. Check Chief models in Harness Device\.$/)
+    hear('what is Chief for')
+    await pass(100)
+    expect(last()!.text).toMatch(/\. I can't think right now\./)
+  })
+
   it('says that it cannot think only at the very end, or when it failed twice', async () => {
     mind = never()
     hear('what is Chief for')
@@ -1771,6 +1860,38 @@ describe('it begins to speak with its first sentence', () => {
     asked = []
     expect((await say('is anything broken?')).text).toBe('The model said it.')
     expect(asked).toHaveLength(1)
+  })
+
+  // What they said to Chief is on the page only once Think took that talk in: before, the model answers, with the talk beside the page.
+  it('from the page only where they told Chief nothing since it took in their talk', async () => {
+    reader.write(site, 'agent', 'The export fails on big files.')
+    const page = `## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    await say('The export works again, I mended it myself.')
+    asked = []
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    expect(asked).toHaveLength(1)
+    notes.writePage(notes.page(), { told: { [new Book(dir).me]: new Date(Date.now() + 60_000).toISOString() } })
+    asked = []
+    expect((await say('is anything broken?')).text).toMatch(/Site/)
+    expect(asked).toHaveLength(0)
+  })
+
+  // "Nothing is broken" is never from the page alone: the agents' states as they ask, and what was not looked at is said.
+  it('never tells nothing is broken from the page while an agent has failed since, and has the model say what it did not look at', async () => {
+    reader.write(site, 'agent', 'The export works.')
+    const page = `## Site\n- The export works (${stamp(Date.now())})\n`
+    notes.writePage(page, takenIn(reader, page))
+    mind = () => '<say>[calm] The model said it.</say>'
+    asked = []
+    expect((await say('is anything broken?')).text).not.toBe('The model said it.')
+    expect(asked).toHaveLength(0)
+    reader.change(site, { state: 'failed' })
+    expect((await say('is anything broken?')).text).toBe('The model said it.')
+    for (let n = 0; n < 10; n++) reader.write(reader.add(`Extra ${n}`), 'agent', 'More of the work is done.')
+    await say('is anything broken?')
+    expect(asked.at(-1)).toMatch(/Not looked at yet, though they wrote since: [^]*\. Say that you have not looked at them yet, and never that nothing is wrong\./)
   })
 
   it('from the page alone when they ask how everything goes, and one project after it', async () => {
@@ -2516,7 +2637,7 @@ describe('for whoever watches', () => {
     await settle()
     expect(story()).toEqual([
       's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
-      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
+      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent to Site!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])
     // All of it is one talk.

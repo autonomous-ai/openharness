@@ -7,10 +7,14 @@
  */
 import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
+import type { Heard } from '../shared/ownModel.js'
 
-/** Where the model is, and the key that is good now. [refused]: one that no longer is. */
-export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'>
+/** Where the model is, and the key that is good now. [refused]: one that no longer is. [isTheirs]: a model the person chose ("Your own model",
+ *  model.ts), which gives no odds and is told no key of an agent's. */
+/** [isTheirs]: the person's own model (part 9). [heard]: told how each call to it went; what watches ours (whenAsked) is not. */
+export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void }
 
 /** Calls at once, over all that make one. */
 export const AT_ONCE = 24
@@ -158,10 +162,25 @@ const whileAsked = <T>(asked: Promise<T>, signal: AbortSignal): Promise<T> => ne
 })
 /** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
 async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
+  if (!access.isTheirs) return await sent(access, path, body, signal)
+  try {
+    const response = await sent(access, path, body, signal)
+    access.heard?.('took')
+    return response
+  } catch (error) {
+    // Stopped by whoever asked, or no key here yet: nothing of how the model does.
+    const how = error instanceof LookFailed ? (error.kind === 'refused' ? 'key' : 'down')
+      : signal.aborted ? (signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'down' : undefined)
+        : error instanceof TypeError ? 'down' : undefined
+    if (how) access.heard?.(how)
+    throw error
+  }
+}
+async function sent(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
   const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: access.model, ...body }),
+    body: JSON.stringify({ model: access.model, ...(access.isTheirs ? masked(body) : body) }),
   })
   // A key may have to be fetched first, which waits for ten seconds by itself.
   let key = await whileAsked(access.key(), signal)
@@ -178,12 +197,22 @@ async function send(access: LookAccess, path: string, body: object, signal: Abor
   }
   if (!response.ok) {
     await response.body?.cancel()
-    if (response.status === 401 || response.status === 403) for (const told of asked) told(false)
+    if (!access.isTheirs && (response.status === 401 || response.status === 403)) for (const told of asked) told(false)
     throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
   }
-  for (const told of asked) told(true)
+  if (!access.isTheirs) for (const told of asked) told(true)
   return response
 }
+/** What goes to a model of theirs, with no key of an agent's in it: what it is told, and how it is told to answer. Ours is on our own servers. */
+function masked(body: object): object {
+  const { system, messages } = body as { system?: unknown; messages?: Array<{ role: string; content: unknown }> }
+  return {
+    ...body,
+    ...(typeof system === 'string' && { system: redact(system) }),
+    ...(messages && { messages: messages.map((one) => typeof one.content === 'string' ? { ...one, content: redact(one.content) } : one) }),
+  }
+}
+
 /** What became of a request that broke off. */
 const failed = (error: unknown, signal: AbortSignal): LookFailed => error instanceof LookFailed ? error
   : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
@@ -194,6 +223,7 @@ const failed = (error: unknown, signal: AbortSignal): LookFailed => error instan
  *  here (backend/src/lib/chiefRelay.ts `ONE_WORD`). Rejects with LookFailed. */
 export async function chancesOf({ system, text, access, words, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal }): Promise<number[]> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+  if (access.isTheirs) return await wordOf({ system, text, access, words }, until)
   try {
     const response = await send(access, '/v1/chat/completions', {
       max_tokens: 1, temperature: 1, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
@@ -206,8 +236,32 @@ export async function chancesOf({ system, text, access, words, timeoutMs, signal
     return each.map((one) => one / all)
   } catch (error) { throw failed(error, until) }
 }
-/** How sure it is that the one word is [of], and not [against]: the log of the odds. */
+/**
+ * A model of theirs gives no odds, and an address of theirs may not have `/v1/chat/completions` at all: the one word is asked as text, and
+ * is that word or none (part 9). Each of [words] is then all of it, or nothing.
+ */
+async function wordOf({ system, text, access, words }: Pick<Reasoned, 'system' | 'text' | 'access'> & { words: readonly string[] }, until: AbortSignal): Promise<number[]> {
+  try {
+    const response = await send(access, '/v1/messages', {
+      // No thinking first: with room for 8 tokens deepseek-flash wrote only a thinking block, all 205 times (2026-12-30).
+      max_tokens: 8, temperature: 0, thinking: { type: 'disabled' }, system: `${system}\n\nAnswer with one word: ${words.join(' or ')}.`, messages: [{ role: 'user', content: text }],
+    }, until)
+    const said = ((await response.json() as Body).content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('').trim().toLowerCase()
+    const word = /^[\p{L}\p{N}]+(?=[.!]?$)/u.exec(said)?.[0], at = words.indexOf(word ?? '')
+    if (at < 0) throw new LookFailed('unreadable')
+    return words.map((_, i) => (i === at ? 1 : 0))
+  } catch (error) { throw failed(error, until) }
+}
+
+/** How sure it is that the one word is [of], and not [against]: the log of the odds. From a model of theirs, anything but [of] is [against]:
+ *  the safe side, as nobody could say. */
 export async function oddsOf({ of, against, ...asked }: Omit<Parameters<typeof chancesOf>[0], 'words'> & { of: string; against: string }): Promise<number> {
+  if (asked.access.isTheirs) {
+    return await chancesOf({ ...asked, words: [of, against] }).then(([yes]) => (yes ? ODDS_MAX : -ODDS_MAX), (error: unknown) => {
+      if (error instanceof LookFailed && error.kind === 'unreadable') return -ODDS_MAX
+      throw error
+    })
+  }
   const [yes, no] = await chancesOf({ ...asked, words: [of, against] })
   return Math.max(-ODDS_MAX, Math.min(ODDS_MAX, Math.log((yes || 1e-9) / (no || 1e-9))))
 }

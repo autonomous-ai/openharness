@@ -303,6 +303,16 @@ export class ChiefWorld {
     this.said = { at: Date.now(), heard: pro.heard.length }
     return pro.speak(gain)
   }
+  /** They say it, and it goes: what cannot be taken back Chief reads back whole first, and it goes at their yes to that. What was read back, or ''. */
+  async decides(words: string, pro = this.pro): Promise<string> {
+    const since = pro.heard.length
+    this.tell(words, pro)
+    const { text } = await pro.says(since, 30_000)
+    if (!/\bshould I (?:ask|tell)\b[^?]*\?$/i.test(text)) return ''
+    await until('it to listen', () => pro.isListening || null, 15_000, 20)
+    this.tell('Yes.', pro)
+    return text
+  }
   private said = { at: 0, heard: 0 }
   /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens
    *  again, while Chief is still about to answer. */
@@ -328,8 +338,8 @@ export class ChiefWorld {
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
-  async lock(on: boolean): Promise<void> {
-    if (!await tellDevices(this.daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
+  async lock(on: boolean, { daemon }: Desk = this.desk): Promise<void> {
+    if (!await tellDevices(daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
   }
 
   /** Chief's own folder, whatever the account's is called. */

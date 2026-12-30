@@ -19,8 +19,8 @@ const RULE = 'every release waits for the lighthouse keeper'
 describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
   // One after another: as a daemon starts or ends this process stands still for up to four seconds on a busy Mac, and the Pro
   // of another story takes nothing of what Chief says meanwhile.
-  const story = (name: string, tell: (world: ChiefWorld, second: Desk, mind: StoryMind) => Promise<void>, ms = 300_000) => it(name, async ({ onTestFailed }) => {
-    const world = await ChiefWorld.start({ second: true })
+  const story = (name: string, tell: (world: ChiefWorld, second: Desk, mind: StoryMind) => Promise<void>, options: { clock?: true } = {}) => it(name, async ({ onTestFailed }) => {
+    const world = await ChiefWorld.start({ second: true, ...options })
     onTestFailed(() => {
       for (const [which, { daemon }] of [['first', world.desk], ['second', world.second!]] as const) console.log(`---- the ${which} computer's log\n${daemon.log().split('\n').filter((line) => /chief|share|talk|think|devices\]|lane/i.test(line)).slice(-60).join('\n')}`)
     })
@@ -35,7 +35,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
       throw error
     } finally { await world.close() }
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
-  }, ms)
+  }, 300_000)
 
   /** The person's words to the Pro they sit at, and Chief's answer. */
   const heard = async (world: ChiefWorld, words: string, pro: ChiefPro = world.pro): Promise<string> => {
@@ -66,7 +66,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The beta is ready. Open it to the testers tonight?')
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
@@ -93,7 +93,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(told).toContain('Open the beta to the testers tonight?')
     // They had asked for more than what that is: a bare yes has it put to them again.
     expect(await heard(world, 'Yes')).toBe('The guide is written. Publish it now?')
-    world.tell('Yes')
+    await world.decides('Yes')
     await world.given(docs, 'Yes', second)
     await pro.light(0)
 
@@ -165,7 +165,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     other.swipe('decisions')
     const since = other.heard.length
     await world.says(site, BETA, desk)
-    expect((await other.says(since, 90_000, 'Chief to begin a talk')).answer).toBe(false)
+    expect((await other.says(since, 130_000, 'Chief to begin a talk')).answer).toBe(false)
     expect([pro.waiting, other.waiting]).toEqual([1, 1])
     // They say nothing, so it is over by itself, and what it was about stays in both lists.
     await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 60_000, 100)
@@ -185,7 +185,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
     other.hold = true
     await world.says(site, BETA, desk)
-    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 90_000, 10)
+    await until('Chief to speak at the other computer', () => other.isSpeaking || null, 130_000, 10)
     await new Promise((done) => setTimeout(done, 300))
     expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
     const overs = other.dial.messages.filter(({ t }) => t === 'chief.over').length, at = Date.now()
@@ -203,7 +203,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(other.broken).toEqual([])
   })
 
-  story('two Pros: what came of an order is told once, at the one they touched last', async (world, second, mind) => {
+  story('two Pros: what came of an order is on the glass at once, and is told once, at the one they touched last, ten minutes after they tapped a talk shut', async (world, second, mind) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const shop = await world.agent('shop', desk)
     await world.plug({ desk: second, pro: other })
@@ -213,16 +213,34 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     mind.comes.push({ when: 'use the new photo', done: 'yes', said: 'the new photo is there' })
     expect(await heard(world, 'Tell Shop to use the new photo.')).toMatch(SAYS_SENT)
     await world.given(shop, 'use the new photo', desk)
-    // They go to the other computer.
+    // They tap that talk shut, and go to the other computer.
     pro.hangUp()
     other.swipe('decisions')
     const told = () => [pro, other].map((one) => one.heard.filter(({ answer }) => !answer).map(({ text }) => text))
-    await until('the news', () => told().flat().length || null, 150_000, 100)
-    // A minute after that talk it may begin again, and does not, at neither.
-    await new Promise((done) => setTimeout(done, 90_000))
+    /** So much later by the clock, which moves no timer: they unlock the computer they sit at, and Chief looks whether it may begin. */
+    const later = async (ms: number) => {
+      world.later(ms)
+      // A computer whose clock moved on opens its cables anew.
+      await new Promise((done) => setTimeout(done, 3_000))
+      await world.lock(false, second)
+      await new Promise((done) => setTimeout(done, 5_000))
+    }
+    other.swipe('live')
+    // Nothing is lost for one who looks: the agent's tile has its words on both.
+    await until('its words to be on both', () => [pro, other].every((one) => one.dial.messages.some((m) => m.t === 'summary' && m.agentId === shop && String(m.text).trim())) || null, 30_000, 100)
+    await until('Chief there to have the news', () => world.why(40, second).includes('they tapped the last talk shut') || null, 60_000, 250)
+    for (const minutes of [5, 4]) await later(minutes * 60_000)
+    expect(told(), 'nine minutes after they tapped it shut').toEqual([[], []])
+    await later(61_000)
+    await until('the news', () => told().flat().length || null, 60_000, 100)
+    // They were there and heard it: said to an empty room it would come once more as they are back.
+    world.tell('Thanks.', other)
+    // Once that talk is over by itself Chief may begin again, and does not, at neither.
+    await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 90_000, 100)
+    await later(11 * 60_000)
     expect(told()).toEqual([[], [expect.stringContaining('the new photo is there')]])
     expect(other.broken).toEqual([])
-  })
+  }, { clock: true })
 
   story('a computer that was off is given all of it when it is back, and serves the Pro alone once the first is off', async (world, second) => {
     const { desk, pro } = world
@@ -232,7 +250,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     await tapped(pro)
-    await heard(world, 'Yes')
+    await world.decides('Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)

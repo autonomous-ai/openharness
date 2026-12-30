@@ -38,6 +38,8 @@ export interface ChiefAgent {
   id: string
   machine: string
   machineName: string
+  /** The conversation it is in, by its engine's id. None while it is between two. */
+  conversation?: string
   name: string
   /** As people know it: Claude Code, Codex. */
   engine: string
@@ -192,8 +194,8 @@ export type ChiefLine =
    *  at the Pro is louder than the room, most of the time. */
   | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
-   *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
-   *  a pause had ended that a moment before. */
+   *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
+   *  had ended it a moment before. */
   | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
@@ -220,6 +222,8 @@ export type ChiefLine =
   | { said: { id: number; ok: boolean } }
   /** Whether this computer's Chief is the one that thinks. What is older than [from] was thought about elsewhere. */
   | { thinks: boolean; from?: string }
+  /** Whether a Pro is plugged in at this computer or another of theirs, asleep or awake: with none, nothing is paid for that nobody would hear. */
+  | { plugged: boolean }
   /** Another computer's lines were written in Chief's files. */
   | { shared: true }
   /** This decision is being answered on another computer. */
@@ -278,11 +282,11 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. [decision]: the one they answered, whose row turns green with the light.
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
-   *  tells their end. [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs.
-   *  [question]: the one on its screen that they answer. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; rests?: true; question?: OnScreen }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; reason?: string }>
-  /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. [forThem]: they are Chief's own, in the mode
-   *  Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
+   *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. [rests]: only while that agent rests and nobody
+   *  types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; unknown?: true; id?: string; over?: Over; reason?: string }>
+  /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the
+   *  mode Auto. Then also false where another computer at which Chief is at work gives no answer, knows of another mode since, or has them in a talk. */
   take(id: string, forThem?: true): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
   wrote(to?: string): void
@@ -303,12 +307,29 @@ export type Mode = (typeof MODES)[number]
 export const TONES = ['curious', 'concerned', 'cheerful'] as const
 export type Tone = (typeof TONES)[number]
 
-/** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
-export interface Saw { at: string; text: string }
+/** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words; and the
+ *  conversation it was in, '' where that is not known. */
+export interface Saw { at: string; text: string; conversation?: string }
 
-/** The question open on an agent's screen that the person answers, as Chief read it. [option]: the choice, where they said no more than that. It is picked
- *  in that very question alone. */
-export interface OnScreen { id: string; text: string; option?: string }
+/** What the person's words answer, as Chief had read it when they said them: the agent's computer takes them for that alone (cable/chiefAnswer.ts).
+ *  Digests, which stay between the person's own computers and out of every log: a short question can be guessed from its own. */
+export interface About {
+  /** '' where it is not known: then the message that asked has to stand where its agent is now. */
+  conversation: string
+  /** The message that asked. */
+  asked?: string
+  /** The question on its screen: the core's id, where that is known to be this one's, and what stands there, as it may be drawn again under
+   *  another. */
+  screen?: { id?: string; words: string }
+  /** Its agent asked the same once more since: these words on its screen are another's. */
+  isOther?: true
+  /** The newest messages that Chief had read there: what came after them it had not. */
+  read: string[]
+  /** The choice they made, where it stands beside that question: it is picked there. Words that go say what they answer. */
+  option?: string
+}
+/** Why the words for a question were not sent: its agent asks something else, waits for no answer any more, or was given one. */
+export type Over = 'changed' | 'closed' | 'answered'
 
 /**
  * A line of `decisions.jsonl`. Of the lines with an id, from every computer of the person's, the one that says what they
@@ -332,6 +353,8 @@ export interface Decision {
   still?: string
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
+  /** And its words and choices, as a digest: it may be drawn again under another id. */
+  shows?: string
   /** Leave to run a command that its screen asks: answered on that computer alone, so Chief tells where and asks nothing, and its
    *  row goes with that question (part 8). */
   isAtKeyboard?: true
@@ -352,7 +375,11 @@ export interface Decision {
   because?: string
   /** What it is about, said when they ask what that is, or what it is for: two sentences, written once it is open (brain/about.ts). */
   about?: string
-  /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
+  /** What comes of it once they choose [option], which cannot be taken back, as its agent told it (brain/comes.ts). */
+  comes?: { option: number; said: string }
+  /** An instruction this plan would break. Only an agent's own report of the act makes it news instead of a choice. */
+  warning?: { against: string; did?: string }
+  /** When the agent says it will act, ISO. A warning can come even while the agent works on. */
   due?: string
   /** Which of [options] the agent itself proposes, -1 where it proposes none of them (decide/proposes.ts). Left out where nobody asked that. */
   proposed?: number
@@ -426,14 +453,17 @@ export interface ModelAccess {
    * again when there is a newer. Rejects with `NoKey`, whose words are safe to log.
    */
   key(refused?: string): Promise<string>
-  /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
-   *  leaves for its maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one.
-   *  [isOurs]: one Harness chose, through its own relay: only such a one falls back to this one where it fails. One the person chose stops there
-   *  instead, and nothing goes where they did not choose. */
-  minds?: Partial<Record<'talk' | 'word' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'> & { isOurs?: true }>>
+  /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
+   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. [isOurs]: one Harness
+   *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
+   *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
+  minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnPlace | undefined
 }
+
+/** One of Chief's minds on another model than Chief's own (`ModelAccess.minds`). */
+export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: true; isTheirs?: never } | (Pick<ModelAccess, 'keyHelper' | 'key'> & { isTheirs: true; isOurs?: never }))
 
 /** Where the models of people's own are (decide/own.ts). [pass]: the relay's key, where it is the relay that leads there. */
 export interface OwnPlace { url: string; pass?: string }
