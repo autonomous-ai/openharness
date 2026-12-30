@@ -28,8 +28,8 @@ export const asksForIdea = (words: string): boolean => ASKS_FOR.test(plain(words
 /** They want none of it, in other words than a no: it is there already, somebody has it, it is not worth it. */
 const DECLINES = whole([
   '(?:no )?(?:that(?: s| is)|it(?: s| is)) (?:not (?:needed|necessary|worth it|a good idea|important|for us|a problem)|a bad idea|too (?:much|expensive|early|late|risky|complicated)|a waste(?: of time)?|(?:done|fixed|solved|settled)(?: already)?|already (?:done|fixed|solved|there|in hand))', '(?:no )?(?:we|i|they)(?: have| ve)? (?:already )?(?:have|got|did|done|fixed|solved|tried)(?: (?:that|it|this|one|something like (?:that|it)))(?: already)?', '(?:no )?(?:somebody|someone|\\p{L}+)(?: s| is) (?:already )?(?:on it|doing (?:that|it)|working on (?:that|it))(?: already)?',
-  '(?:no )?not (?:interested|needed|necessary|worth it|a good idea|for us|important)', '(?:no )?(?:bad idea|no need|never ?mind|forget (?:it|that|about it)|drop (?:it|that)|skip (?:it|that)|leave (?:it|that)(?: be| alone| as it is)?|pass|i d rather not|rather not|let it be|don t bother)', '(?:no )?i (?:don t|do not) (?:want|need|like) (?:it|that|this)', '(?:no )?(?:we|i) (?:don t|do not) need (?:it|that|this)',
-  '(?:cái đó|cái này|việc đó|việc này|vụ đó|vụ này) (?:có rồi|làm rồi|xong rồi|không cần|khỏi|không quan trọng)', '(?:có|làm|xong|sửa) rồi', '(?:có |đang có )?(?:người|ai đó|\\p{L}+) (?:đang )?làm (?:rồi|cái đó rồi)', '(?:không|chưa) (?:cần|đáng|quan trọng|hay lắm|thích|ổn)(?: (?:đâu|lắm|thiết))*', 'thôi(?: (?:khỏi|bỏ|không cần|bỏ qua))?', 'khỏi(?: cần)?', 'bỏ (?:đi|qua)', 'kệ(?: đi| nó)?', 'để (?:đó|nguyên)', 'quên đi', 'dở',
+  '(?:no )?(?:please )?(?:don t|do not)(?: do (?:it|that|this))?', '(?:no )?not (?:interested|needed|necessary|worth it|a good idea|for us|important)', '(?:no )?(?:bad idea|no need|never ?mind|forget (?:it|that|about it)|drop (?:it|that)|skip (?:it|that)|leave (?:it|that)(?: be| alone| as it is)?|pass|i d rather not|rather not|let it be|don t bother)', '(?:no )?i (?:don t|do not) (?:want|need|like) (?:it|that|this)', '(?:no )?(?:we|i) (?:don t|do not) need (?:it|that|this)',
+  '(?:cái đó|cái này|việc đó|việc này|vụ đó|vụ này) (?:có rồi|làm rồi|xong rồi|không cần|khỏi|không quan trọng)', '(?:có|làm|xong|sửa) rồi', '(?:có |đang có )?(?:người|ai đó|\\p{L}+) (?:đang )?làm (?:rồi|cái đó rồi)', '(?:không|chưa) (?:cần|đáng|quan trọng|hay lắm|thích|ổn)(?: (?:đâu|lắm|thiết))*', 'thôi(?: (?:khỏi|bỏ|không cần|bỏ qua))?', 'khỏi(?: cần)?', 'bỏ (?:đi|qua)', 'kệ(?: đi| nó)?', 'để (?:đó|nguyên)', 'quên đi', 'dở', 'đừng(?: làm(?: (?:cái đó|việc đó|nữa))?)?',
 ])
 const declines = (words: string): boolean => DECLINES.test(plain(words))
 /** They want it, in other words than a yes. */
@@ -50,18 +50,26 @@ export function givesTo(words: string, agents: ChiefAgent[]): { agent: string; i
   return at < 0 ? undefined : { agent: ids[0]!, isAll: all.every((one, index) => index === at || isYesOrNo(one)) }
 }
 
-/** A reason against it, behind a no: "too expensive", "we have one", "nobody needs that". "No, the page order first" and "no, on Friday" have none. */
-const REASON = /^(?:(?:because|since|as|cause|vì|tại|bởi vì|do) )?(?:it|that|this|these|those|we|they|he|she|there|nobody|nothing|too|not|never|already|(?:nó|cái đó|cái này|việc đó|việc này|mình|họ|quá|tốn|có rồi|đang)|i (?:don t|do not|won t|like|think|know|have|had))(?= |$)/u
+/** A reason against it, behind a no: "too expensive", "we have one", "nobody needs that". "No, the page order first" and "no, on Friday" have none, and "no, that
+ *  is for Docs" may give it to that one. */
+const REASON = /^(?:(?:because|since|as|cause|vì|tại|bởi vì|do) )?(?:it|(?:that|this)(?! (?:is |s )?for )|these|those|we|they|he|she|there|nobody|nothing|too|not (?!\p{Lu}|\p{L}+$)|never|already|(?:nó|cái đó|cái này|việc đó|việc này|mình|họ|quá|tốn|có rồi|đang)|i (?:don t|do not|won t|like|think|know|have|had))(?= |$)/u
+/** Another time, at the beginning of what they say: "not today", "no, not yet", "let's leave it for now", "để mai". */
+const ANOTHER_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no'], 'maybe|perhaps|please|chắc')}(?:not (?:today|tonight|now|yet|right now|just yet|this (?:week|month|time|weekend)|before \\p{L}+|until \\p{L}+|till \\p{L}+|on (?:the )?\\p{L}+)|(?:let s |just )?leave (?:it|that|this) (?:for (?:now|today)|until \\p{L}+|till \\p{L}+)|(?:chưa|đừng) vội|để (?:sau|mai|hôm khác|khi khác|lúc khác))(?: (?:please|thanks|then|nhé|nha|em|ạ|đi))*$`, 'u')
+/** A yes, or "do it", with a time behind it: "do it tonight", "okay, tomorrow". */
+const WITH_A_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind'])}(?:${led(['yes', 'okays'])}(?:do|make|start|begin|run|try|get|làm|chạy|bắt đầu|triển)|yes|yeah|yep|yup|sure|ok|okay|ừ|vâng|được|có)(?= )`, 'u')
+const LIMITS = /^(?:but )?(?:only|except)(?= )(?! if you) (?:for|on|in|at|the|if|until|when|during|after|before|between|with|this|that|these|those|my|our)(?= )|^(?:chỉ|trừ) \S+ \S/u
 /** What they say to it: to have it done, that they want none of it, or another time. Undefined where that is neither, and the model has to tell. */
 export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
-  const said = plain(words), [first = '', ...more] = words.split(/[,.;!?…–]+\s+/u), rest = more.join(', '), isLate = (some: string): boolean => holdsBack(plain(some)) || /(?:^| )(?:not (?:today|tonight|now|yet|right now|this (?:week|month|time)|before|until|till)|for (?:now|today)|(?:chưa|đừng) vội|để (?:sau|mai))(?= |$)/u.test(plain(some))
+  const said = plain(words), [first = '', ...more] = words.split(/[,.;!?…–]+\s+/u), rest = more.join(', ')
+  const isLate = (some: string): boolean => ANOTHER_TIME.test(plain(some)) || holdsBack(plain(some)) || saysWhen(some)
   if (takesIt(words)) return 'yes'
   if (declines(words)) return 'no'
-  if (isLate(words) || (isNo(first) && rest && isLate(rest)) || (saysWhen(words) && !isYes(first) && !/^(?:but )?(?:only|just|chỉ)(?= )/u.test(said))) return 'later'
+  // "Only for the shop" is a yes with its limit. "Only if you want to" and "only Docs" are none.
+  if ((saysWhen(words) && WITH_A_TIME.test(said)) || LIMITS.test(said)) return 'yes'
+  if (isLate(words) || (rest && (isNo(first) || isLate(first)) && isLate(rest)) || (isLate(first) && rest && REASON.test(plain(rest)))) return 'later'
   if (isNo(words)) return 'no'
   if (isNo(first) && rest && !isYes(rest) && !takesIt(rest) && (declines(rest) || REASON.test(plain(rest)))) return 'no'
-  // "Only for the shop" is a yes with its limit.
-  return /^(?:but )?(?:only|just|except|chỉ|trừ)(?= )(?! if you)/u.test(said) ? 'yes' : undefined
+  return undefined
 }
 
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */

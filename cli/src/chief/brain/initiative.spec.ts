@@ -64,7 +64,7 @@ describe('a yes', () => {
     expect(said).toMatch(/Timer/)
     expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call, asked]).toEqual(['said', 0, []])
   })
-  it.each(['Yes, but only for the shop.', 'Yes, and tell me when it is done.', 'Yes, but after lunch.', 'Only for the kitchen.', 'Ừ, nhưng chỉ cho nhà bếp thôi.'])('"%s" sends it with all they said', async (words) => {
+  it.each(['Yes, but only for the shop.', 'Do it tonight.', 'Yes, after lunch.', 'Okay, tomorrow.', 'Only on Friday.', 'Yes, and tell me when it is done.', 'Yes, but after lunch.', 'Only for the kitchen.', 'Ừ, nhưng chỉ cho nhà bếp thôi.'])('"%s" sends it with all they said', async (words) => {
     const d = idea(); await put(d)
     mind = (text) => (/^They said/m.test(text) ? '<say></say>' : '<say></say>')
     // Where code leaves it to the model, the model calls the tool with their words.
@@ -104,8 +104,8 @@ describe('a yes', () => {
 
 describe('a no', () => {
   it.each([
-    'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.',
-    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.',
+    'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.', "Don't.", "No, don't do it.", 'Just leave it.',
+    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.',
   ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
@@ -249,7 +249,7 @@ describe('what is neither a yes nor a no to it', () => {
     expect(said).not.toBe('')
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
   })
-  it.each(['No, the page order first.', 'No, on Friday.', 'No, green.', 'No, I meant Docs.', 'No, go ahead.', 'No, do it.', 'No, yes.', 'No, the other one.', 'No, make it ten seconds.', 'Only if you want to.', 'Maybe.', 'I am not sure.', 'Hmm.'])('"%s" sends nothing by code, and does not close it', async (words) => {
+  it.each(['No, the page order first.', 'No, on Friday.', 'No, green.', 'No, I meant Docs.', 'No, go ahead.', 'No, do it.', 'No, yes.', 'No, the other one.', 'No, make it ten seconds.', 'No, that is for Docs.', 'Just a moment.', 'Just kidding.', 'Just the radio photo.', 'Only Docs.', 'I want to stop this project for now.', 'The page order, not now.', 'Not tonight, open the beta tomorrow.', 'Only if you want to.', 'Maybe.', 'I am not sure.', 'Hmm.'])('"%s" sends nothing by code, and does not close it', async (words) => {
     const d = idea(); await put(d)
     mind = () => '<say></say>'
     await say(words)
