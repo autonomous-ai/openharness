@@ -43,9 +43,8 @@ const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|s
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
 /** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." */
 const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa)$/u
-/** "I'm with the boss." chooses only where the boss was one of the ways they were asked to choose from. */
-const isWay = (said: string, asked: string): boolean => [...said.matchAll(ABOUT)].some(([one]) => new RegExp(`(?:^| )(?:or|hay|hoặc)(?: (?:with|the|an?|your|my|với|có))* ${stem(one!)}s?(?= |$)|(?:^| )${stem(one!)}s? (?:or|hay|hoặc)(?= |$)`, 'u').test(asked))
-  || (/(?:^| )(?:which|who|whom)(?= |$)/u.test(asked) && new Set([...asked.matchAll(ABOUT)].map(([one]) => stem(one!))).size > 1 && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`)))
+/** "I'm with the boss." answers only who they are with, or side with. To "for the client or the team?" it may as well mean that the client is there. */
+const isWay = (said: string, asked: string): boolean => /(?:^| )(?:(?:are )?you with|(?:you|whose|which|your) side|(?:do )?you agree)(?= |$)/u.test(asked) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`))
 const WITH_THEM = /^(?:i m|i am|we re|we are) with the .+$/u
 const stem = (word: string): string => word.trim().replace(/(?:s|ing)$/u, '')
 /** What is no yes or no. To "Shall we take them?" "I'm with the boss." is no answer. */
@@ -154,6 +153,6 @@ export function isPrivate(text: string, names: string[] = [], theirs = ''): bool
   return [...left.matchAll(PRIVATE)].some(([one]) => !plain(one) || !known.includes(` ${plain(one)} `))
 }
 /** A number in it, in figures or in words. */
-export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi)(?!\p{L})/iu.test(text)
+export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi|(?:hai|ba|bốn|năm|sáu|bảy|tám|chín) (?:mốt|hai|ba|bốn|tư|lăm|sáu|bảy|tám|chín))(?!\p{L})/iu.test(text)
 /** Said in its place: where it is read, in that agent's own window. */
 export const notAloud = (agent: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lúc này không nói ra được.${agent ? ` Mở ${agent} để xem.` : ''}` : `Not out loud now.${agent ? ` Open ${agent} to read it.` : ''}`

@@ -413,10 +413,10 @@ describe('with somebody there, nothing but what became of their word and the qui
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
     expect(devices.felt.at(-1)).toContain('Not out loud now.')
   })
-  it('that a client is here chooses no way that is called so', async () => {
+  it.each(['I have a client here.', "I'm with the client."])('"%s" chooses no way that is called so', async (words) => {
     const d = waits('First', { question: 'Which page goes first, for the client or the team?', options: ['The client page', 'The team page'], spoken: 'Which page goes first, for the client or the team?', yes: undefined, no: undefined })
     talk.line({ touch: 'talk' }); await pass(50); talk.line({ touch: 'next', decision: d.id }); await pass(50)
-    ends(await say('I have a client here.'))
+    ends(await say(words))
     expect(devices.sends).toEqual([])
   })
   it.each([
