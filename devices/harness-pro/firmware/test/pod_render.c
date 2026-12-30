@@ -178,7 +178,7 @@ static void decisions(const char *screen)
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
         static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
           *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
-        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", (vi ? VPICKS : PICKS)[i % 5]);
+        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", big && i == 1 ? "The list from last year, with every price raised by ten percent" : (vi ? VPICKS : PICKS)[i % 5]);
         d->since = EPOCH - AGES[i % 6];
     }
     l->rows = (uint8_t)n;

@@ -206,11 +206,12 @@ terminal to see.
 - Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that tile is lit. Who swipes
   away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
-- DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
-  ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
-  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
-  goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
-  Behind the agent stands what they would choose, and at the top right what Chief does with that ([decision-model.md](decision-model.md)).
+- DECISIONS is a list to pick from: a large card for each, three on the glass and under them how many more there are, the most pressing
+  first. On a card, from the top: its agent and how long ago it opened, small ("docs · 9m", "1h", "2d"); its topic in two to four words,
+  large; what they would choose. At the top right stands what Chief does with that ([decision-model.md](decision-model.md)). An urgent one
+  (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago) says by when in place of how long ago:
+  that time alone is amber. A tap on a card: Chief says that one. Decided: it turns green and goes. Put off: it goes until its time. The
+  title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
 - LIVE is the agents, and a desk phone to them: each tile is a line, a press picks it up, they talk with that agent turn by turn, in its own voice, and
   green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. The names over the tiles run on to the edge of the glass, and
   travel under a finger.

@@ -41,6 +41,7 @@ CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48),
            ('ph_sb_34', 'Inter-SemiBold.ttf', 34), ('ph_sb_32', 'Inter-SemiBold.ttf', 32),
            ('ph_sb_26', 'Inter-SemiBold.ttf', 26), ('ph_sb_22', 'Inter-SemiBold.ttf', 22),
            ('ph_rg_24', 'Inter-Regular.ttf', 24), ('ph_rg_36', 'Inter-Regular.ttf', 36),
+           ('ph_rg_30', 'Inter-Regular.ttf', 30),   # what they would choose
            ('ph_mono_22', 'JetBrainsMono-Medium.ttf', 22),
            ('ph_bd_84', 'Inter-Bold.ttf', 84)]   # the Update ring's percent
 # Faces that draw a known set of characters keep only those (the font total cap is 900 KB).
@@ -52,7 +53,7 @@ CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6,
 # asking face, Notices), to keep the flash they cost small.
 A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x2717,
       0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
-FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_40': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
+FACE_EXTRA = {'ph_rg_36': A3, 'ph_rg_30': A3, 'ph_sb_40': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 # The Harness Max's faces: (symbol, font file, size, cut, extras). A cut face draws a fixed word and keeps only its
 # letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_32, mx_rg_36, mx_rg_38 and mx_sb_32 draw a card's text
 # (the detail line, the activity, the recap, the daemon's hint), so they bake A3.
