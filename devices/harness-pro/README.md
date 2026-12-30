@@ -5,7 +5,7 @@ Harness daemon over USB.
 
 ## Chief
 
-The Pro is where a person talks with Chief, their chief of staff ([how it works](docs/chief.md)). It has three screens, one
+The Pro is where a person talks with Chief, their chief of staff ([start here](docs/chief-start.md), [how it works](docs/chief.md)). It has three screens, one
 swipe apart, and starts on the one in the middle.
 
 - **The light** is where you talk with Chief. Bright blue, it moves with whoever talks, Chief or you: when Chief stops, it is your
