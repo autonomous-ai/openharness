@@ -404,8 +404,8 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds, with the same key: where it is, and its name there. It is paid for by the word, and what it is told
-   *  leaves for its maker. A mind that is left out runs on this one. */
-  minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'>>>
+   *  leaves for its maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. */
+  minds?: Partial<Record<'talk' | 'word' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'>>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
   own?(): OwnAccess | undefined
 }

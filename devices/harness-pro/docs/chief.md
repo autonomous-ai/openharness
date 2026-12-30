@@ -134,8 +134,9 @@ The owner's words, 2026-12-29.
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
   (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
 - How long they are waited for as they stop, their words tell: no one length of silence does for all. A second cut them off in the middle
-  of what they were saying, and half a question was answered (the owner, 2026-12-30: "it keeps cutting me off"). As they pause Chief's
-  model reads from what they have said how likely it is that they are through, 0 to 1 (`brain/through.ts`). It is over 1.05 s after their
+  of what they were saying, and half a question was answered (the owner, 2026-12-30: "it keeps cutting me off"). As they pause the
+  model that holds the talk reads from what they have said, and what Chief said before it, how likely it is that they are through, 0 to 1
+  (`brain/through.ts`, measured by `brain/testing/throughScore.ts`; keys are masked long before). It is over 1.05 s after their
   last sound where that is 1, 4.05 s where it is 0, between the two by how likely it is, and 2.55 s while nobody knows. A hum as they
   think begins it anew, more words are read anew, and a tap ends it at once. What Chief began to think at the pause stands meanwhile.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,

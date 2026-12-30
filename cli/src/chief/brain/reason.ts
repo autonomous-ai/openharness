@@ -189,13 +189,14 @@ const failed = (error: unknown, signal: AbortSignal): LookFailed => error instan
   : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
 
 /** How likely each of [words] is, of these alone, where the model is asked for one of them: 0 to 1, in their order. For what the person
- *  waits for: it takes no place in the line. Behind the sign-in the server takes the messages alone, and says the rest itself, as it is said
+ *  waits for: it takes no place in the line. Ours and DeepSeek's are told in words of their own to think nothing, and each lets the other's be; at a
+ *  temperature of 0 DeepSeek's tells no chances, only its word. Behind the sign-in the server takes the messages alone, and says the rest itself, as it is said
  *  here (backend/src/lib/chiefRelay.ts `ONE_WORD`). Rejects with LookFailed. */
 export async function chancesOf({ system, text, access, words, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal }): Promise<number[]> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   try {
     const response = await send(access, '/v1/chat/completions', {
-      max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
+      max_tokens: 1, temperature: 1, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
     }, until)
     const { choices } = await response.json() as { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
     // A word may be written in pieces: its first is enough.

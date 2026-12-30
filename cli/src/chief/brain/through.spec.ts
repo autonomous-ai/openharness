@@ -1,0 +1,34 @@
+/** Whether they are through as they pause: what the model is asked, by which way, and what is made of its word. Made-up words only. */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Paused } from './pause.js'
+import { through } from './through.js'
+
+let sent: Array<{ url: string; body: { model: string; messages: Array<{ content: string }>; max_tokens: number } }>, says: Array<{ token: string; logprob: number }>
+beforeEach(() => {
+  sent = []
+  says = [{ token: 'through', logprob: Math.log(0.9) }, { token: 'on', logprob: Math.log(0.1) }]
+  vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => { sent.push({ url, body: JSON.parse(body) }); return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: says }] } }] })) })
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+const access = { baseUrl: 'http://127.0.0.1:1/words', model: 'm', key: async () => 'k' }
+const ask = (said: string, before?: Paused['talk']['before']) => through({ said, talk: { past: [], ...(before && { before }) } }, access, new AbortController().signal)
+
+it('is told what Chief said last and what they have said until now, and answers with one word', async () => {
+  expect(await ask('Tell Site that the', { text: '[calm] Site is live. Anything else?', ago: 4_000 })).toBeCloseTo(0.9)
+  expect(sent[0]).toMatchObject({ url: 'http://127.0.0.1:1/words/v1/chat/completions', body: { model: 'm', max_tokens: 1 } })
+  expect(sent[0]!.body.messages[1]!.content).toBe('Chief said last: "Site is live. Anything else?"\n\nThe person, since they began: "Tell Site that the"')
+  await ask('How is Site?')
+  expect(sent[1]!.body.messages[1]!.content).toBe('Chief has said nothing yet.\n\nThe person, since they began: "How is Site?"')
+})
+it('counts only the two words it was asked for', async () => {
+  says = [{ token: ' On', logprob: Math.log(0.6) }, { token: 'through', logprob: Math.log(0.2) }, { token: 'The', logprob: Math.log(0.2) }]
+  expect(await ask('Tell Site that the')).toBeCloseTo(0.25)
+})
+it('has no idea where the model tells nothing, and where it takes longer than anybody waits', async () => {
+  says = []
+  await expect(ask('How is Site?')).rejects.toThrow('unreadable')
+  vi.stubGlobal('fetch', (_: string, { signal }: { signal: AbortSignal }) => new Promise((_done, failed) => { signal.addEventListener('abort', () => failed(signal.reason)) }))
+  const since = Date.now()
+  await expect(ask('How is Site?')).rejects.toThrow('timeout')
+  expect(Date.now() - since).toBeLessThan(4_000)
+})
