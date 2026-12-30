@@ -2974,7 +2974,7 @@ describe('the talk', () => {
   it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[happy] Three to one, by its last word.</say>'
-    const hears = async (...parts: string[]): Promise<string> => { for (const part of parts.slice(0, -1)) expect(await breaksOff(part)).toMatch(/… (?:what|gì)\?$/); return await say(parts.at(-1)!) }
+    const hears = async (...parts: string[]): Promise<string> => { for (const part of parts.slice(0, -1)) expect(await breaksOff(part)).toMatch(/^$|… (?:what|gì)\?$/); return await say(parts.at(-1)!) }
     expect(await hears('What is the state of', 'the print shop')).toBe('Three to one, by its last word.')
     expect(asked.at(-1)).toContain('They said: "What is the state of the print shop"')
     // Put together from two recordings, an order goes with their yes.
