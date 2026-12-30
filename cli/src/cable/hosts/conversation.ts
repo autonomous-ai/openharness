@@ -360,7 +360,7 @@ const openclawRow: RowOf = async (db, session) => {
   if (['spawn', 'cron', 'internal'].includes(via)) return { whose: 'nobody' }
   // `operator` is whoever may use its Gateway, a script of this user's too. Others write in a channel, and a program makes the
   // rest. `/` is the Gateway's own folder.
-  const whose = via === '' || via === 'operator' ? 'either' : via === 'talk' ? 'person' : 'unknown'
+  const whose = ['', 'operator', 'talk'].includes(via) ? 'either' : 'unknown'
   return { whose, folder: row.cwd === '/' ? null : absoluteFolder(row.cwd) }
 }
 
