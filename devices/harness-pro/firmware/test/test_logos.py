@@ -25,5 +25,11 @@ class LogoTests(unittest.TestCase):
         self.assertLessEqual(total, 135 * 1000)
 
 
+    def test_a_card_logo_has_round_corners(self):
+        for e in ENGINES:
+            a = [int(v) for v in re.search(r'l_%s_34_a\[1156\] = \{([\d,]+)\}' % e, C).group(1).split(',')]
+            self.assertEqual([a[0], a[33], a[1122], a[1155]], [0] * 4, e)
+
+
 if __name__ == '__main__':
     unittest.main()

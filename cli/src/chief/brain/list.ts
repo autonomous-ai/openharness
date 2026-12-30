@@ -55,7 +55,7 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
-    const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? '', pick = pickOf(d, mode, now)
-    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
+    const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = pickOf(d, mode, now)
+    return { id: d.id, topic: topicFor(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

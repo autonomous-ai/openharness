@@ -14,6 +14,7 @@ enum { DEC_MODE_MS = 3000 };       // the mode they tapped stands so long agains
 
 typedef struct {
     char id[DEC_ID_MAX], topic[DEC_TEXT_MAX], agent[DEC_TEXT_MAX];
+    char engine[12];           // its agent's, as pod_agent has it; "" not known
     char pick[DEC_PICK_MAX];   // what their own model would choose, in the option's words; "" none yet, or not to be shown
     uint32_t since;       // when it opened, in seconds since 1970; 0 not known
     bool urgent;          // an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago

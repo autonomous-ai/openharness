@@ -249,7 +249,7 @@ static void a_card_has_its_engines_logo(void)
                 const ht_run_t *r = &S.runs[i];
                 if (r->pro_kind == K_TEXT || !logo || r->bitmap.pixels != logo->px) continue;
                 logos++;
-                CHECK(r->x == 54 && r->y + 17 == who->y + who->pro_font->height / 2);
+                CHECK(r->x == 54 && r->y + 17 == who->y + who->pro_font->height * 15 / 32);
             }
             CHECK(logos == !!logo);
             static int top;

@@ -35,6 +35,8 @@ export interface ChiefAgent {
   name: string
   /** As people know it: Claude Code, Codex. */
   engine: string
+  /** As a Pro knows its logo by: claude, codex. */
+  engineId?: string
   folder: string
   state: ChiefState
   /** The question open on its screen, while `asking`. [isPermission]: it wants leave to do something, which is given at the computer alone. */
@@ -244,7 +246,7 @@ export interface ChiefClip {
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
  *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string }
+export interface ChiefRow { id: string; topic: string; agent: string; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {

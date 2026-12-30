@@ -9,17 +9,19 @@ Writes main/pod/engine_logos.{c,h}: per engine and size an RGB565 array in nativ
 ht_pro_image wants) and an alpha8 array. `light` per engine: the alpha-weighted mean luminance of its art is
 above LIGHT_LUMA, so the logo would vanish on white glass and sits on the dark chip / cover instead.
 
-SIZES are the only sizes drawn (keep in step with pod_pet.c / home/ph_overview.c / home/ph_toast.c; test_pod_assets.c checks):
+SIZES are the only sizes drawn (keep in step with pod_pet.c / home/ph_decisions.c / home/ph_overview.c / home/ph_toast.c; test_pod_assets.c checks):
+  34   a card of DECISIONS, before its agent's name (home/ph_decisions.c), with rounded corners; Claude's is its mark without the square
   44   Pets: the notice toast and the Home card's notices rows (home/ph_toast.c, ph_overview.c), and the faded fallback of a card's logo
   72   every pet-less cover (omitted for engines with a pet: parsed from ht_pets in main/pod/pets.c), centred and never scaled further
 """
 import re
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 ENGINES = "agy amp claude codex commandcode copilot cursor devin grok hermes kilo muse opencode pi".split()
-SIZES = [44, 72]
+SIZES = [34, 44, 72]
 COVER = 72
+CARD = 34
 LIGHT_LUMA = 0.75
 
 here = Path(__file__).resolve().parent
@@ -27,8 +29,10 @@ fw = here.parent
 repo = fw.parents[2]
 src = repo / ".github" / "assets" / "engines"
 dest = fw / "main" / "pod"
+CARD_ART = {"claude": repo / "desktop" / "assets" / "model-icons" / "claude.png"}   # its mark alone: on a card the orange square is too loud
 PETS = re.findall(r'\{"(\w+)",\d+,\d+,', re.search(r"ht_pets\[\] = \{.*", (dest / "pets.c").read_text()).group(0))
 assert PETS, "no pets found in pets.c"
+PETS.append("codex")   # its pet is pod_codex_pet (pets_codex.c)
 
 
 def square(im: Image.Image) -> Image.Image:
@@ -38,6 +42,15 @@ def square(im: Image.Image) -> Image.Image:
     out = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     out.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
     return out
+
+
+def rounded(im: Image.Image) -> Image.Image:
+    """Corners of 22% of its side, so that a logo that is a full square sits on a card as the card's own corners do."""
+    k = 8
+    mask = Image.new("L", (im.width * k, im.height * k), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.width * k - 1, im.height * k - 1), im.width * k * 22 // 100, fill=255)
+    im.putalpha(ImageChops.multiply(im.getchannel("A"), mask.resize(im.size, Image.LANCZOS)))
+    return im
 
 
 def luma(im: Image.Image) -> float:
@@ -64,7 +77,10 @@ def main() -> None:
         for s in SIZES:
             if s == COVER and e in PETS:
                 continue   # a pet engine never draws its cover logo; its slot below is {0, NULL, NULL}
-            r = im.resize((s, s), Image.LANCZOS)
+            art = square(Image.open(CARD_ART[e]).convert("RGBA")) if s == CARD and e in CARD_ART else im
+            r = art.resize((s, s), Image.LANCZOS)
+            if s == CARD:
+                rounded(r)
             c.append(f"static const uint16_t l_{e}_{s}_px[{s * s}] = {{{','.join(map(str, rgb565(r)))}}};")
             c.append(f"static const uint8_t l_{e}_{s}_a[{s * s}] = {{{','.join(map(str, r.getchannel('A').tobytes()))}}};")
             total += s * s * 3

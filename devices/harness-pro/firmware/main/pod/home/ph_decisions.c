@@ -1,15 +1,16 @@
-// The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each, from the top: whose it is and how long
-// ago it opened, small; its topic, large; what they would choose. At the top right one word: what Chief does with them. Amber is the time
+// The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each, from the top: the logo of its agent's engine,
+// whose it is and how long ago it opened, small; its topic, large; what they would choose. At the top right one word: what Chief does with them. Amber is the time
 // of an urgent one; the one that is talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone
 // they are grey: they wait, and nobody can talk about them.
 #include <stdio.h>
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_pet.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH };
+enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, LOGO = 34, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH };
 
 // Cut between two words where it does not fit, as the computer cuts it: the last one that has room, and what stands behind it no more.
 static void fit_words(char *out, size_t cap, const char *t, const ht_pro_font_t *face, int w)
@@ -27,7 +28,7 @@ static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool g
     static const char DOT[] = " \xc2\xb7 ";
     ht_scene_t *s = f->scene;
     const unsigned rim = green ? 0x7DE6B0 : 0x88E7FF, fill = green ? 0x12332A : lit ? 0x19313F : there ? 0x101926 : 0x10121C;
-    const int border = green || lit ? 3 : 0, left = x + PAD, w = WIDTH - 2 * PAD;
+    const int border = green || lit ? 3 : 0, left = x + PAD, w = WIDTH - 2 * PAD, logo = pod_logo_find(d->engine, LOGO) ? LOGO + 12 : 0;
     if (border) ht_pro_rect_aa(s, x, y, WIDTH, HEIGHT, 28, ht_rgb(rim));
     ht_pro_rect_aa(s, x + border, y + border, WIDTH - 2 * border, HEIGHT - 2 * border, 28 - border, ht_rgb(fill));
     const bool pick = d->pick[0] && there && advice && !green;
@@ -38,19 +39,20 @@ static void row(pod_out_frame_t *f, const decision_t *d, const char *ago, bool g
     if (dot) snprintf(when, sizeof when, "%.*s", (int)(dot - d->agent), d->agent);
     else snprintf(when, sizeof when, "%s", ago);
     const char *between = whose[0] && when[0] ? DOT : "";
-    const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (pick ? 42 : 65);
-    ph_fit(line, DEC_TEXT_MAX + 4, whose, &ph_rg_24, w - behind);
+    const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (pick ? 43 : 64);
+    if (logo) pod_logo_draw_faded(s, left, cy - LOGO / 2, LOGO, d->engine, there ? 255 : 110);
+    ph_fit(line, DEC_TEXT_MAX + 4, whose, &ph_rg_24, w - logo - behind);
     strcat(line, between);
-    if (dot) ph_text(s, left + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
+    if (dot) ph_text(s, left + logo + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
     else strcat(line, when);
-    if (line[0]) ph_text(s, left, cy, w + 2, &ph_rg_24, grey, line);
+    if (line[0]) ph_text(s, left + logo, cy, w + 2, &ph_rg_24, grey, line);
     const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
     ph_fit(line, sizeof line, d->topic, face, w);
-    ph_text(s, left, cy + 41, w + 2, face, there ? 0xF2F7FF : 0x7C8794, line);
+    ph_text(s, left, cy + 46, w + 2, face, there ? 0xF2F7FF : 0x7C8794, line);
     if (!pick) return;
     char theirs[DEC_PICK_MAX + 4];
     fit_words(theirs, sizeof theirs, d->pick, &ph_rg_30, w);
-    ph_text(s, left, cy + 92, w + 2, &ph_rg_30, 0x8FD9EE, theirs);
+    ph_text(s, left, cy + 93, w + 2, &ph_rg_30, 0x8FD9EE, theirs);
 }
 
 // "9m", "1h", "2d"; nothing while the Pro knows no time.
