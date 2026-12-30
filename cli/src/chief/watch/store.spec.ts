@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Step } from '../types.js'
-import { dropSteps, keepSteps, openTrace, stepsFiles, stepsFolder } from './store.js'
+import { Book } from '../shared/book.js'
+import { dropSteps, keepSteps, openTrace, sayKept, stepsFiles, stepsFolder } from './store.js'
 
 const DAY = 86_400_000
 const NOON = Date.parse('2026-12-29T12:00:00Z')
@@ -44,10 +45,14 @@ describe('openTrace', () => {
     expect([existsSync(stepsFolder(folder)), said]).toEqual([false, []])
   })
 
-  it('makes no folder for a computer on which Chief has never been', () => {
-    const folder = join(unwatched(), 'nobody')
-    keepSteps(folder); dropSteps(folder)
-    expect(existsSync(folder)).toBe(false)
+  it('takes the last word on whether they are kept as the newest, also after one of a computer whose clock is ahead', () => {
+    const folder = unwatched(), ahead = new Date(Date.now() + 3_600_000).toISOString(), none = { decisions: [], talk: [], rules: [], settings: [], quiet: [], journal: [] }
+    new Book(folder).take({ ...none, settings: [JSON.stringify({ on: 'abcdefgh', n: 1, w: ahead, steps: true })] }, { decisions: {}, talk: {}, rules: {}, settings: {}, quiet: {}, journal: {} })
+    sayKept(folder, false)
+    const said = readFileSync(join(folder, 'settings.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { w: string; steps: boolean })
+    expect([said.map(({ steps }) => steps), said[1]!.w > ahead]).toEqual([[true, false], true])
+    sayKept(folder, true)
+    expect(existsSync(join(folder, 'steps'))).toBe(true)
   })
 
   it('adds to a step as a second line with its id, and no second time', async () => {
