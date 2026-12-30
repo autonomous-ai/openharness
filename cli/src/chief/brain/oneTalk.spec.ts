@@ -746,6 +746,19 @@ describe('Chief begins', () => {
       expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
     })
 
+    it.each(['; your seeing them lifts that.', '. Your seeing them lifts that.'])('keeps just the first instruction clause before %s', async (rest) => {
+      startDay()
+      shop(due(), undefined, { action, instruction: instruction.slice(0, -1) + rest })
+      await pass(21_000)
+      expect(last()).toBe([action, instruction, ask].join(' '))
+    })
+
+    it.each(['Add gift cards to the checkout. ' + against, against + ' Check the spelling.'])('quotes only the instruction that held in %s', async (source) => {
+      const d = shop(undefined, did)
+      const text = warningSaid({ ...d, warning: { did, against: source } }, 'Shop', 'en')
+      expect(text).toBe('Shop says, “' + did + '” You said, “' + against + '” What should I tell Shop?')
+    })
+
     it('speaks the two Vietnamese questions with the actual hour', () => {
       const d = shop(due())
       const before = warningSaid({ ...d, warning: {

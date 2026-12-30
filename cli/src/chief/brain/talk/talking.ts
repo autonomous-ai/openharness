@@ -60,6 +60,9 @@ export const BACK_LETTERS = 60
 export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
+/** In a place with people a tap is the yes, for so long after the last word of what was read back. A later one begins a talk, as ever: it may be meant as
+ *  "no, wait". One within [TAP_AFTER_MS] of that word was on its way before they had heard it. */
+export const TAP_MS = 8_000, TAP_AFTER_MS = 500
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
@@ -107,10 +110,15 @@ export interface Answering extends Turn {
   isFar?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
+  /** In a place with people it is not read back for a tap: it is somebody else's by the judge, or came from much farther away than theirs mostly do. With
+   *  no verdict it is once, until they touch the Pro again. */
+  hushed?: 'room' | 'far' | 'unclear'
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
   isAfterTouch?: true
+  /** No words: they tapped for what was read back. */
+  isTap?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
@@ -270,6 +278,11 @@ export interface State {
   /** When a call beside the Pro was last heard. */
   callAt?: number
   before?: Before
+  /** What was read back in a place with people and waits for their tap, over the end of the talk. [from]: when they had heard all of it. [was]: the question
+   *  it answers, as it stood. [andYes]: the tap has it before them again, and their yes sends it. */
+  tap?: { before: Before; table?: string; from?: number; was?: string; andYes?: true }
+  /** They tapped for that at [at], and a yes is still to come. */
+  tapped?: number
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
@@ -352,13 +365,17 @@ export interface Turns {
   oddsOf(turn: Answering): Promise<number | undefined>
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
+  /** What their words would send is not even read back for a tap ([hushed]). */
+  isHushed(turn: Answering): boolean
+  /** Others work here too, also where none of them speaks now: no word sends anything, and a tap is the yes (tap.spec.ts). */
+  isPlace(): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */
-  turnOf(id: string, heard: string, more?: { ms?: number; unsure?: string[]; loud?: number; whole?: string; isGuess?: true }): Answering
+  turnOf(id: string, heard: string, more?: { ms?: number; unsure?: string[]; loud?: number; whole?: string; isGuess?: true; isTap?: true }): Answering
   /** The words of [turn] are all they said: the talk goes on with them, and what a touch or a stop of theirs led up to has come. */
   isSaid(turn: Answering, more: { ms?: number; from?: string; code?: string[] }): void
   /** Brings [turn] to its answer. */

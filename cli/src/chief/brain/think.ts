@@ -34,6 +34,7 @@ import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, deadline, namedTime, plan, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
+import { restriction } from './talk/warning.js'
 import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
@@ -315,7 +316,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const message = look?.about
       const hold = look && would(look).find((a) => a.need === 'forbidden')
       const warning = hold && {
-        against: hold.forbidden_by, plan: message && (plan(message.text) ?? message.text),
+        against: restriction(hold.forbidden_by), plan: message && (plan(message.text) ?? message.text),
         action: hold.action, instruction: hold.instruction,
       }
       const at = message && (deadline(message) ?? (hold ? namedTime(message, plan(message.text)) : undefined))
@@ -822,7 +823,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
-      const warning = { against: a.forbidden_by, did: a.did!, action: a.action, instruction: a.instruction }
+      const warning = { against: restriction(a.forbidden_by), did: a.did!, action: a.action, instruction: a.instruction }
       const old = decisions.all().find((d) => d.agent === agent.id && d.message === l.message && d.warning?.did)
       if (old) return
       // A report of something already done cannot be approved. Keep it with the other outcomes.

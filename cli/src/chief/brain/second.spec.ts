@@ -86,8 +86,9 @@ describe('an answer', () => {
     const d = await ask(question)
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }
     expect(await say(words)).toContain('Docs')
-    await say(yes)
-    expect(sent()).toEqual([])
+    // Asked back, it holds what they cut it down to: a yes to the old one would send it all.
+    const back = await say(yes), part = yes.replace(/^\p{L}+, |\.$/gu, '').toLowerCase()
+    expect([back.toLowerCase(), sent()]).toEqual([expect.stringContaining(part), []])
   })
   it.each([
     ['Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, review only.'],
@@ -463,6 +464,23 @@ describe('there is one door, and every sender goes through it', () => {
     for (const unsure of [['Yes.'], ['yes']]) expect([(await go(turnOf('Yes.', { onSecond, second, before, unsure }))).ok, sent()]).toEqual([false, []])
     expect((await go(turnOf('Yes.', { onSecond, second, before, whole: 'Yes. Thanks.' }))).ok).toBe(true)
     expect(sent().length).toBeGreaterThan(0)
+  })
+  it.each(Object.keys(WAYS))('and in a place with people only once they have tapped for it: %s', async (way) => {
+    const go = WAYS[way]!()
+    let waits: Second | undefined
+    const onSecond = (second: Second): void => { waits = second }, inPlace = { isPlace: true, onSecond }
+    expect([(await go(turnOf('Yes.', inPlace))).ok, waits?.andYes, sent()]).toEqual([false, true, []])
+    const second = { key: waits!.key, agents: waits!.agents }, before = 'Should I ask Docs to delete the old photos?'
+    expect([(await go(turnOf('Yes.', { ...inPlace, second, before, whole: 'Yes. Thanks.' }))).ok, sent()]).toEqual([false, []])
+    expect((await go(turnOf('Yes.', { ...inPlace, second, before, isTapped: true }))).ok).toBe(true)
+    expect(sent().length).toBeGreaterThan(0)
+  })
+  it('nor is a question let go of there, or anything sent again, at a word', async () => {
+    const d = photos(), again: boolean[] = [], turn = { isPlace: true, onSecond: () => {}, onAgain: (andYes: boolean) => void again.push(andYes) }
+    expect((await delivery.letGo(Object.assign(turnOf('Yes.', turn), { table: d.id }), d.id)).ok).toBe(false)
+    expect((await delivery.again(turnOf('Yes.', turn), [{ agent: docs.id, text: 'Delete the old photos.' }])).ok).toBe(false)
+    expect((await delivery.again(turnOf('Yes.', turn), [{ agent: docs.id, text: 'Use the short title.' }])).ok).toBe(false)
+    expect([sent(), again]).toEqual([[], [true, false]])
   })
   it.each(['Yes. The ones from Shop.', 'Yes. Shop first.', 'Yes. Provided Shop agrees.', 'Yes. As soon as Shop is done.'])('and in the talk "%s" is read back with it', async (words) => {
     await say('Tell Docs to delete the old photos.')
