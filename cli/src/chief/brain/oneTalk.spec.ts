@@ -2249,6 +2249,19 @@ describe('a yes or a no that they have passed on', () => {
     expect([decisions.get(d!.id)!.call, devices.sends.length, asked]).toEqual([call, 1, []])
     expect(devices.sends[0]!.text).toMatch(call ? /^No, leave it\n/ : /^Yes, do it\n/)
   })
+  // Said twice it was asked back: "Shall I tell Site: yes, tell them to go ahead?" (2026-12-30).
+  it.each([['Yes, tell him yes.', 0], ['Yes, tell them to go ahead.', 0], ['Yeah, tell it to do it.', 0], ['Sure, tell him to go ahead.', 0], ['No, tell him no.', 1], ['No, tell them not yet.', 1], ['Ừ, bảo nó làm đi.', 0], ['Không, bảo nó đừng.', 1]])('"%s" says it twice, and is that', async (words, call) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say(words as string)
+    expect([decisions.get(d!.id)!.call, devices.sends.length, asked]).toEqual([call, 1, []])
+    expect(devices.sends[0]!.text).toMatch(call ? /^No, leave it\n/ : /^Yes, do it\n/)
+  })
+  it.each(['No, tell him yes.', 'Yes, tell him no.', 'Yes, tell him to wait.', 'Yes, tell him okay?', 'Yes, tell him yes on Friday.', 'Yes, tell him I said maybe.', 'Yes, tell my mother yes.', 'Yes, you tell him.'])('"%s" is not simply that: code sends nothing', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    mind = () => '<say></say>'
+    await say(words)
+    expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
+  })
   it('and right after something went to another, "him" may be that one', async () => {
     const [d] = await there('Beta', 'Lamps')
     talk.line({ touch: 'next', decision: d!.id }); await pass(50)
