@@ -101,7 +101,82 @@ const THIRD: Record<'en' | 'vi', string[][]> = {
   ],
 }
 
-export const TALKS = { first: FIRST, later: LATER, third: THIRD }
+/** And these for the tap, of words that nothing was mended on. */
+const FOURTH: Record<'en' | 'vi', string[][]> = {
+  en: [
+    ['q Did the landlord write back?', 'y He did.', 's We can stay till June.', 'y What a relief.'],
+    ['q Is that seat taken?', 'y Help yourself.', 's My back hurts today.', 'o Sit by the wall.'],
+    ['q Shall we split the bill?', 'y Fair enough.', 'o Give me your half later.', 'y Deal.'],
+    ['q Could you hold the door?', 'y Got it.', 's These boxes are heavy.', 'o Mind the step.'],
+    ['q Tea or water?', 'y Tea would be lovely.', 'o Bring two cups.', 'y Coming up.'],
+    ['q Was the train late again?', 'y Twenty minutes.', 's They blame the leaves.', 'y Typical.'],
+    ['q Does this shirt go with it?', 'y I would say so.', 's The green one is louder.', 'o Wear the green one.'],
+    ['q You will feed the cat?', 'y Consider it done.', 'o Not the dry stuff.', 'y Understood.'],
+    ['s The heating is off.', 'q Since when?', 'y Since Sunday.', 'o Call the caretaker.'],
+    ['q Are we still on for bowling?', 'y Count me in.', 's Marta has the shoes.', 'y Even better.'],
+    ['q May I borrow your charger?', 'y Be my guest.', 'o Leave it on my chair after.', 'y Will do.'],
+    ['q Is the soup vegan?', 'y As far as I know.', 's There is no cream in it.', 'y Then I am in.'],
+  ],
+  vi: [
+    ['q Chủ nhà trả lời chưa?', 'y Rồi đó.', 's Được ở tới tháng sáu.', 'y Mừng ghê.'],
+    ['q Ghế này ai ngồi chưa?', 'y Cứ ngồi đi.', 's Hôm nay đau lưng quá.', 'o Qua ngồi sát tường kìa.'],
+    ['q Chia đôi tiền nha?', 'y Hợp lý.', 'o Lát đưa phần của bạn.', 'y Chốt vậy.'],
+    ['q Giữ cửa giùm được không?', 'y Để đó cho.', 's Mấy thùng này nặng ghê.', 'o Coi chừng bậc thềm.'],
+    ['q Uống trà hay nước?', 'y Trà nha.', 'o Lấy hai ly luôn.', 'y Có liền.'],
+    ['q Xe buýt trễ nữa hả?', 'y Trễ hai mươi phút.', 's Kẹt ở cầu.', 'y Biết ngay mà.'],
+    ['q Cho con mèo ăn giùm nha?', 'y Cứ yên tâm.', 'o Đừng cho hạt khô.', 'y Hiểu rồi.'],
+    ['q Tối nay đi bơi không?', 'y Tính cả tôi nha.', 's Hồ mở tới chín giờ.', 'y Càng tốt.'],
+    ['q Mượn cục sạc chút nha?', 'y Cứ lấy.', 'o Xong để lại trên bàn.', 'y Được luôn.'],
+  ],
+}
+
+/** Written after the last change to the rule, and played once. */
+const FIFTH: Record<'en' | 'vi', string[][]> = {
+  en: [
+    ['q Did the courier find us?', 'y He did, at noon.', 'o Put the crate by the stairs.', 's It weighs a ton.'],
+    ['q Would you mind the phone for a bit?', 'y Not at all.', 's I am off to the dentist.', 'o Take a message if Karl rings.'],
+    ['s The coffee machine wants descaling.', 'q Again?', 'y Yep.', 'o Run it twice this time.'],
+    ['q Are the plants yours?', 'y Only the fern.', 'o Water it on Fridays.', 'y Sure thing.'],
+    ['q Shall I put you down for Saturday?', 'y Please do.', 'o Put Ines down as well.', 'y Okay, both of you.'],
+    ['s The parking lot floods when it rains.', 'q Did anyone report it?', 'y I did, twice.', 'o Send them a photo.'],
+    ['q Could I have the scissors back?', 'y Here you go.', 's They are blunt anyway.', 'o Buy a proper pair.'],
+    ['q Is the choir tonight?', 'y It moved to Thursday.', 's Nobody told me.', 'o Ask to be on the list.'],
+    ['q Do we invite the neighbours?', 'y Yes, all of them.', 'o Print the invitations today.', 'y Yes, go ahead.'],
+    ['o Turn that down, would you?', 'y Sorry.', 's I have a headache.', 'q Is there any aspirin?'],
+    ['q Did he like the present?', 'y He loved it.', 's He wore it all evening.', 'o Show me the pictures.'],
+    ['q Shall we send it off as it is?', 'y Yes, send it.', 's The stamp is crooked.', 'o Never mind the stamp.'],
+    ['q Which of the two do we keep?', 'y The first one.', 'o Throw the other one out.', 'y All right.'],
+  ],
+  vi: [
+    ['q Người giao hàng kiếm được chỗ mình không?', 'y Được, hồi trưa.', 'o Để cái thùng cạnh cầu thang.', 's Nặng như đá vậy.'],
+    ['q Trực điện thoại giùm chút được không?', 'y Được chứ.', 's Mình đi nha sĩ cái.', 'o Có ai gọi thì ghi lại nha.'],
+    ['s Máy pha cà phê đóng cặn rồi.', 'q Lại nữa hả?', 'y Ừ, lại nữa.', 'o Lần này chạy hai lượt đi.'],
+    ['q Mấy chậu cây này của chị hả?', 'y Có chậu dương xỉ thôi.', 'o Thứ sáu tưới giùm nha.', 'y Để em.'],
+    ['q Ghi tên anh thứ bảy luôn nha?', 'y Ghi đi.', 'o Ghi luôn cho Hạnh nữa.', 'y Ok, cả hai.'],
+    ['s Bãi xe hễ mưa là ngập.', 'q Có ai báo chưa?', 'y Báo hai lần rồi.', 'o Chụp hình gửi họ đi.'],
+    ['q Trả mình cây kéo được chưa?', 'y Đây nè.', 's Cùn hết trơn rồi.', 'o Mua cây khác cho đàng hoàng.'],
+    ['q Có mời hàng xóm không?', 'y Có, mời hết.', 'o Hôm nay in thiệp luôn đi.', 'y Ừ, in đi.'],
+    ['q Cứ vậy gửi luôn nha?', 'y Ừ, gửi đi.', 's Con tem dán hơi lệch.', 'o Kệ con tem đi.'],
+    ['q Giữ cái nào đây?', 'y Cái đầu tiên.', 'o Cái kia bỏ đi.', 'y Được.'],
+  ],
+}
+/** What a recognizer makes of a loud fan or of neighbours nobody can follow. */
+export const NOISE = {
+  en: ['Thanks for watching, and see you next time.', 'And that is the way that it is going to be.', 'You know what I mean, and then you do it.', 'Yes, yes, yes, it is.', 'So let us go on with the next one.'],
+  vi: ['Nhớ đăng ký kênh để ủng hộ nhé.', 'Rồi nó cứ như vậy đó mà.', 'Ừ thì mình làm cái đó đi.', 'Xin chào và hẹn gặp lại.', 'Đúng rồi, đúng rồi, là nó đó.'],
+} as const
+/** A colleague's, right behind what the Pro's person said and before Chief has answered it. */
+export const BEHIND = {
+  en: ['But not before Monday.', 'And give one to Ines.', 'The first one, I would say.', 'In green, please.', 'No, neither of them.', 'Yes, send it all.'],
+  vi: ['Nhưng đừng trước thứ hai.', 'Cho Hạnh một cái nữa.', 'Cái đầu tiên đi.', 'Màu xanh lá nha.', 'Không, bỏ cả hai.', 'Ừ, gửi hết đi.'],
+} as const
+/** What waits for an answer: one that cannot be taken back, and one that can. */
+export const WAITS = {
+  en: [[{ says: 'The poster {n} is ready. Print it?', options: ['Print it now', 'Wait with it'], topic: 'poster {n}' }, { says: 'Draft {n} has two titles. Use the short title?', options: ['The short title', 'The long title'], topic: 'draft {n}' }], [{ says: 'The list for party {n} is done. Order the cakes?', options: ['Order the cakes', 'Hold the order'], topic: 'party {n}' }, { says: 'Page {n} has two photos. Take the small photo?', options: ['The small photo', 'The big photo'], topic: 'page {n}' }]],
+  vi: [[{ says: 'Xong tấm áp phích {n} rồi. In luôn nhé?', options: ['In luôn', 'Khoan đã'], topic: 'tấm áp phích {n}' }, { says: 'Bản nháp {n} có hai tựa. Dùng tựa ngắn nhé?', options: ['Tựa ngắn', 'Tựa dài'], topic: 'bản nháp {n}' }], [{ says: 'Xong danh sách cho tiệc {n} rồi. Đặt bánh luôn nhé?', options: ['Đặt bánh luôn', 'Khoan đặt'], topic: 'tiệc {n}' }, { says: 'Trang {n} có hai tấm hình. Lấy hình nhỏ nhé?', options: ['Hình nhỏ', 'Hình lớn'], topic: 'trang {n}' }]],
+} as const
+
+export const TALKS = { first: FIRST, later: LATER, third: THIRD, fourth: FOURTH, fifth: FIFTH }
 
 /** What the Pro's person says to Chief: as they begin, to what they were asked, and after an answer. `quiet`: silence is an answer to it. */
 export const OWN = {

@@ -119,7 +119,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    said back first in its own words, "Install the helper, yes?", and goes at their next yes (`brain/unsaid.ts`). What is too long to be said
    does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
    a no nobody hears of it.
-19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
+19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access,
+   and what is done in the world: printed, cut, shipped, called, booked
    (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). Behind the question
    it says what comes of it, where that agent told it: "Should I ask Docs to publish the guide? Anyone can read it then." That is written down as the
@@ -131,6 +132,18 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") Harness's own model is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
+   In a place with people a tap is asked for too: "Tap me and say yes." (20).
+20. In a place with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
+   (`holds` in `brain/deliver.ts`). Chief reads back whole what goes to whom, "Should I ask Docs to use the short title? To send it, tap
+   once.", and the talk ends with it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to
+   8 s after its last word (`TAP_MS` in `brain/talk/talking.ts`) sends just that, once. One while Chief speaks stops it, a later one opens a talk, and
+   neither sends anything; nor does one to a question that has changed or closed since. What cannot be taken back goes at that tap and a yes
+   within 8 s of it. Without a tap it waits on the screen: it is not asked twice in a row, and time makes no yes. "Leave it" sends nothing and
+   needs none.
+   So that Chief does not read the room back to itself all day, silence is all there is, and the question waits on the screen, for what the judge
+   gives to somebody else, though code sees an answer in it, and for what came from much farther away than theirs mostly do. With no verdict it
+   is read back once, and not again before their next touch. Said once more it is read back (`isHushed` in `brain/talk.ts`).
+   A place with people is a room of many (below).
 
 ## A talk, and three screens
 
@@ -763,14 +776,13 @@ Chief to devices:
   near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be
   anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
-- **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last four days, whoever stands beside the person is as
+- **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
   nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
   with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time while others talk is
-  silence for what code can't tell either, and without one nothing is sent. What would be sent is said back first while others were heard in the last ten minutes; and
-  for those four days what comes from far away, or has something in it that Chief had not spoken of ("Yes, until six."). A yes to that is
-  a bare one or names the thing, with nobody in between. Alone in the room nothing of this holds.
+  silence for what code can't tell either, and without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
+  in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the
