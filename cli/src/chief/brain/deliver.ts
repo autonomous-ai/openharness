@@ -8,6 +8,7 @@ import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
 import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
+import { forYou } from './forYou.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
 import { endingIn, endsUnasked } from './ending.js'
@@ -687,7 +688,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // A yes to "Shall I ask Site?" adds nothing to what is asked.
       const what = (!turn?.currentFact && to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
       const text = turn?.currentFact ? message : plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
-      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, { name: true })] }))))
+      const order = turn?.currentFact ? message : what
+      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, forYou(text, order, agent, reader.agents()), { name: true })] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
     },

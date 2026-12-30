@@ -52,11 +52,11 @@ describe('what they tell Chief', () => {
     expect(heard()).toEqual(['The demo has moved to Friday.', 'The printer on the second floor is fixed.'])
   })
 
-  it.each([true, false])('keeps an offered fact for the page only if it did not go to the agent: %s', sent => {
+  it.each([true, false, 'with its name in it'] as const)('keeps an offered fact for the page only if it did not go to the agent: %s', sent => {
     const words = 'The demo has moved to Friday.'
     const offer = { agent: 'site', words, fact: 4 }
     talk(words, { said: 'Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?', stands: { offer } })
-    if (sent) talk('yes', { sent: [{ agent: 'site', ok: true, text: words }] })
+    if (sent) talk('yes', { sent: [{ agent: 'site', ok: true, text: sent === true ? words : `${words}\n\nThis is for you, Site. I said it aloud to Chief.` }] })
     else talk('no')
     over()
     expect(heard()).toEqual(sent ? [] : [words])

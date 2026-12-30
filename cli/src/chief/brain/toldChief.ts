@@ -13,6 +13,7 @@ import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js
 import { redact } from '../listen/redact.js'
 import { type Book, parsed } from '../shared/book.js'
 import type { Exchange } from './brief.js'
+import { isAsSent } from './forYou.js'
 import { isQuestion, isYesOrNo, plain, saysBye } from './heard.js'
 import { stamp } from './page.js'
 import { isGreeting } from './opening.js'
@@ -67,7 +68,7 @@ function wentWithYes(lines: Exchange[], i: number): boolean {
   if (offer?.fact === undefined) return false
   const next = lines[i + 1], second = next?.stands?.offer
   const reply = next?.stands?.second && second?.fact === offer.fact && second.agent === offer.agent && second.words === offer.words ? lines[i + 2] : next
-  return reply?.sent?.some((sent) => sent.agent === offer.agent && sent.ok && sent.text === offer.words) === true
+  return reply?.sent?.some((sent) => sent.agent === offer.agent && sent.ok && isAsSent(sent.text, offer.words)) === true
 }
 
 export function openToldChief({ book, folder, now = Date.now }: { book: Book; folder: string; now?: () => number }): ToldChief {
