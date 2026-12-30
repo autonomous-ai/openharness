@@ -26,7 +26,8 @@ const List<_Field> _sent = [
     label: 'Daily counts, by account',
     text:
         'For each computer that has had a dial: its system and Harness version; '
-        'how many of each agent ran in each app, such as Claude Code in Terminal; '
+        'how many of each agent ran in each app, such as Claude Code in Terminal, '
+        'or how it was started, such as over SSH; '
         'and how many turns your agents took, as a range. '
         'For each dial, under an ID made up for your account: its model and firmware; '
         'whether it was connected and used, and how often it disconnected and why, '

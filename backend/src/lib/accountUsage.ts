@@ -145,7 +145,8 @@ export async function accountUsageOf(userId: string) {
   return {
     // More are kept than are shown here.
     more: days.length > OWN_ROWS,
-    days: days.slice(0, OWN_ROWS).map(({ computer, dayUtc, system, cli, turns, dials, agents }) => ({ day: dayName(dayUtc), computer, system, cli, turns, dials, agents })),
+    days: days.slice(0, OWN_ROWS).map(({ computer, dayUtc, system, cli, turns, dials, agents, others }) =>
+      ({ day: dayName(dayUtc), computer, system, cli, turns, dials, agents, ...others !== null && { others } })),
     dials: dials.map(({ dial, board, firstDay, lastDay, earlier }) => ({ dial, board, firstDay: dayName(firstDay), lastDay: dayName(lastDay), earlier })),
   }
 }

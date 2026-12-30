@@ -113,7 +113,7 @@ it('holds who stopped, who is new and who used a dial to their days', async () =
 })
 
 it('leaves out an account with sharing off, not started or deleted, also a deleted one of the team', async () => {
-  expect((await section()).outsideTeam).toEqual({ counts: [], agents: [], turns: [], lastConnected: [], newAccounts: [] })
+  expect((await section()).outsideTeam).toEqual({ counts: [], agents: [], others: [], turns: [], lastConnected: [], newAccounts: [] })
   const [off, idle, gone, staff] = [await account(), await account(), await account(), await account('gone@autonomous.ai')]
   for (const who of [...await many(5), off, idle, gone, staff]) { await dial(who, 9, 1); await row(who, 1) }
   await prisma.productUsagePreference.update({ where: { userId: off }, data: { enabled: false } })

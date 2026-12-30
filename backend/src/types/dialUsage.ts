@@ -8,8 +8,12 @@ export const DIAL_USAGE_ENGINES = ['claude', 'codex', 'cursor', 'opencode', 'pi'
 /** The dial's hosts (APP_IDS of cable/hosts/hostDetect.ts): `-` read as `_`, the unknown app (`terminal`) as `other`. */
 export const DIAL_USAGE_HOSTS = ['harness', 'orca', 'herdr', 'rex', 'zellij', 'tmux', 'kitty', 'wezterm', 'iterm',
   'terminal_app', 'ghostty', 'cmux', 'cterm', 'vscode', 'cursor', 'warp', 'claude', 'codex', 'opencode', 'other'] as const
-/** The apps behind the Other page, by product name only: a raw bundle id or TERM_PROGRAM stops at `unlisted`. */
+/** What is behind the Other page, by fixed name only: a product, or how the agent was started where no app is known. A raw
+ *  bundle id or TERM_PROGRAM stops at `unlisted`. vscode_fork: an editor's extension tab, the editor on no list. program:
+ *  another program ran the agent. codex_no_client: Codex's daemon ran it, its terminal not found. background: it has no
+ *  terminal. terminal_unnamed: a terminal that names no app. */
 export const DIAL_OTHER_APPS = ['zed', 'alacritty', 'hyper', 'tabby', 'jetbrains', 'rio', 'wave', 'nova', 'windsurf',
+  'windows_terminal', 'vscode_fork', 'program', 'ssh', 'codex_no_client', 'background', 'terminal_unnamed',
   'unlisted', 'unknown'] as const
 /** How the dial shows a hooked agent, best first. */
 export const DIAL_RECOGNITION = ['placed', 'held', 'other', 'not_shown'] as const
@@ -172,6 +176,8 @@ export interface AccountUsageDay {
   dials: Record<string, AccountDialDay>
   /** How many agents of each engine ran in each app: the agents by engine, and by app, are its sums. */
   agents: Partial<Record<DialUsageEngine, Partial<Record<DialUsageHost, number>>>>
+  /** What is behind the agents in `other`, of every engine. None from a CLI older than it. */
+  others?: Partial<Record<DialOtherApp, number>>
 }
 
 /** Written by the devices, read by the gateway: each account's days, under this computer's record id for that account. */

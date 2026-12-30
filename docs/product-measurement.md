@@ -142,7 +142,8 @@ nobody and go on unchanged. Beside them, while an account shares product usage, 
 - a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
   and whether the computer had it before these counts began.
 
-A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
+A row holds the computer's system, Harness version, agents by engine and app, what is behind the
+agents in no known app (a product of a fixed list, or how one was started, such as over SSH), and turns as a range; and for each dial
 its made-up id, model, firmware and its day's counts: connected, used, disconnects and their causes, voice messages by
 outcome, length and language, rings and how soon they were answered, button presses, and taps that opened an agent or
 failed to. The voice language is the one set on the dial, not one heard in the words.
@@ -618,7 +619,7 @@ follows who used it, and a Value section after it shows the value counts, comput
 not proof. The dial-used margins by platform and release show only where the day's collector margin is 20 or more.
 
 The `accounts` section adds up the dial's counts kept by account, in the same columns, the team apart: how many different
-accounts and how much for each count and for each engine and app, turns, when a dial was last connected, and new accounts back
+accounts and how much for each count, for each engine and app, for each name behind the agents in no known app, turns, when a dial was last connected, and new accounts back
 on day 1, 7 and 28. Under 5 accounts show `"<5"`, with the total beside them, and a total that would give such a cell away shows
 `"hidden"`. It is a population of its own: never add it to the `dial` section. If it can't be read it is `null`, the command says
 so and ends with 1, and the rest of the report stands.

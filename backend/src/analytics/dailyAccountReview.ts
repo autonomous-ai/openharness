@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
-import { ACCOUNT_DIAL_COUNTS, ACCOUNT_DISCONNECT_CAUSES, ACCOUNT_TURN_RANGES } from '../types/dialUsage.js'
+import { ACCOUNT_DIAL_COUNTS, ACCOUNT_DISCONNECT_CAUSES, ACCOUNT_TURN_RANGES, DIAL_OTHER_APPS } from '../types/dialUsage.js'
 
 /** The `accounts` section of usage:daily (#6375): a dial's use by account, everybody's added up in the database. No account id leaves this
  *  module. */
@@ -7,7 +7,7 @@ type Count = number | '<5' | 'hidden'
 type Cells = { day: Count; d7: Count; d28: Count }
 type Counted = { name: string; accounts: Cells; total: Cells }
 type Side = {
-  counts: Counted[]; agents: Counted[]
+  counts: Counted[]; agents: Counted[]; others: Counted[]
   turns: Array<{ name: string; accounts: Count; usedInLast7: Count }>
   lastConnected: Array<{ name: string; accounts: Count }>
   newAccounts: Array<{ name: string; accounts: Count; again: Count }>
@@ -32,6 +32,9 @@ const SUMS = [/^voice_lang_/, /^voice_failed_/, /^answered_/, /^disconnected_/].
 const NOT_KNOWN = 'disconnected_not_known'
 const LAST_CAUSE = `disconnected_${ACCOUNT_DISCONNECT_CAUSES.at(-1)!}`
 const REPORTED: string[] = ACCOUNT_DIAL_COUNTS.flatMap(name => name === LAST_CAUSE ? [name, NOT_KNOWN] : [name])
+/** A name behind the Other page, as summed beside the counts. */
+const behind = (name: string) => `behind_${name}`
+const SUMMED: string[] = [...REPORTED, ...DIAL_OTHER_APPS.map(behind)]
 const TEAM_EMAIL = /@autonomous\.ai$/.source
 
 export async function dailyAccountReview(db: PrismaClient, now: Date) {
@@ -64,11 +67,12 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
   for (const column of COLUMNS) byColumn[column] = await read('accountUsageDay', [
     days(SPAN[column]),
     // The dials once as a list: opened again for each name, 280,000 rows took over 15 s.
-    { $project: { userId: 1, dials: { $map: { input: { $objectToArray: '$dials' }, in: '$$this.v' } } } },
-    { $project: { userId: 1, ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, { $sum: `$dials.${name}` }])) } },
-    { $group: { _id: '$userId', ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, { $sum: `$${name}` }])) } },
+    { $project: { userId: 1, others: 1, dials: { $map: { input: { $objectToArray: '$dials' }, in: '$$this.v' } } } },
+    { $project: { userId: 1, ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, { $sum: `$dials.${name}` }])),
+      ...Object.fromEntries(DIAL_OTHER_APPS.map(name => [behind(name), `$others.${name}`])) } },
+    { $group: { _id: '$userId', ...Object.fromEntries([...ACCOUNT_DIAL_COUNTS, ...DIAL_OTHER_APPS.map(behind)].map(name => [name, { $sum: `$${name}` }])) } },
     { $set: { [NOT_KNOWN]: { $max: [0, { $subtract: ['$disconnects', { $add: ACCOUNT_DISCONNECT_CAUSES.map(cause => `$disconnected_${cause}`) }] }] } } },
-    { $group: { _id: { team: team('$_id') }, ...Object.fromEntries(REPORTED.flatMap(name => [[`n_${name}`, some(`$${name}`)], [`s_${name}`, { $sum: `$${name}` }]])) } },
+    { $group: { _id: { team: team('$_id') }, ...Object.fromEntries(SUMMED.flatMap(name => [[`n_${name}`, some(`$${name}`)], [`s_${name}`, { $sum: `$${name}` }]])) } },
   ], BY_DAY)
   const inColumn = (column: Column) => ({ $sum: { $cond: [{ $gte: ['$dayUtc', ago(SPAN[column])] }, '$app.v', 0] } })
   const pairs = await read<Two<{ engine: string; app: string }> & Sums>('accountUsageDay', [
@@ -106,16 +110,26 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
       accounts: Object.fromEntries(COLUMNS.map(column => [column, count(accounts(column))])) as Cells,
       total: Object.fromEntries(COLUMNS.map(column => [column, accounts(column) < FEWEST ? '<5' : total(column)])) as Cells }]
     const sums = Object.fromEntries(COLUMNS.map(column => [column, mine(byColumn[column])[0]])) as unknown as Record<Column, Sums | undefined>
-    const counts = REPORTED.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0))
+    const summed = (name: string, key = name) => counted(name, column => sums[column]?.[`n_${key}`] ?? 0, column => sums[column]?.[`s_${key}`] ?? 0)
+    const counts = REPORTED.flatMap(name => summed(name)), others = DIAL_OTHER_APPS.flatMap(name => summed(name, behind(name)))
+    const hideLeast = (parts: Counted[], column: Column) => {
+      const least = parts.filter(({ total }) => typeof total[column] === 'number').sort((a, b) => Number(a.total[column]) - Number(b.total[column]))[0]
+      if (least) least.total[column] = 'hidden'
+    }
     // What few accounts did is their sum less the other parts: the smallest of those goes too.
     for (const { parts, small } of SUMS) for (const column of COLUMNS) {
       if (!counts.some(({ name, accounts }) => small.test(name) && accounts[column] === '<5' && sums[column]?.[`n_${name}`])) continue
-      const least = counts.filter(({ name, total }) => parts.test(name) && typeof total[column] === 'number').sort((a, b) => Number(a.total[column]) - Number(b.total[column]))[0]
-      if (least) least.total[column] = 'hidden'
+      hideLeast(counts.filter(({ name }) => parts.test(name)), column)
+    }
+    // The names behind Other add up to the agents in it, of every engine: few on either side are the other side's sum less the rest.
+    const inOther = mine(pairs).filter(({ _id }) => _id.app === 'other')
+    for (const column of COLUMNS) {
+      const accounts = [...DIAL_OTHER_APPS.map(name => sums[column]?.[`n_${behind(name)}`] ?? 0), ...inOther.map(row => row[`n_${column}`]!)]
+      if (accounts.some(n => n > 0 && n < FEWEST)) hideLeast(others, column)
     }
     const seen = mine(last)[0], returned = mine(back)[0]
     return {
-      counts,
+      counts, others,
       agents: mine(pairs).flatMap(row => counted(`${row._id.engine} in ${row._id.app}`, column => row[`n_${column}`]!, column => row[`s_${column}`]!)),
       turns: ACCOUNT_TURN_RANGES.flatMap((name, i) => mine(turns).filter(({ _id }) => _id.top === i).map(({ accounts, used }) => ({ name, accounts: count(accounts), usedInLast7: count(used) }))),
       lastConnected: seen ? [{ name: 'in the last 7 days', accounts: count(seen.week) }, { name: '8 to 28 days ago', accounts: count(seen.month) }, { name: 'before that', accounts: count(seen.before) }] : [],
@@ -126,9 +140,10 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
     limits: [
       'Accounts that share, had a dial and whose Harness counts by account; the rest are in the dial section alone. Never add the two.',
       'accounts are different accounts in the whole column, never account-days; any cell of fewer than 5, none too, and the total beside it, shows "<5".',
-      'hidden: this total would give away a "<5" beside it, as the voice languages, lengths and failures, the answers and the disconnect causes add up to another count.',
+      'hidden: this total would give away a "<5" beside it, as the voice languages, lengths and failures, the answers and the disconnect causes add up to another count, and the names in others to the agents in other.',
       'day is the last whole UTC day; d7 and d28 the 7 and 28 before today. A computer sends a few times a day, up to 14 days late, so the last days fill in.',
       'agents: an agent counts once a day, so its total is agent-days.',
+      'others: what is behind the agents in other: a product, or how one was started where no app is known. A CLI older than these names sends none.',
       "turns: accounts by one computer's busiest day of the 28, and how many of them used a dial in the last 7.",
       'disconnected_link: the dial kept running; one on battery whose cable was pulled is here too.',
       'disconnected_not_known: no cause was read: the dial did not come back, dropped again first or could not say, or Harness restarted meanwhile. Every disconnect of a CLI from before the causes is in it.',

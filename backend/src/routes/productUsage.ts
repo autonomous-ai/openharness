@@ -6,7 +6,7 @@ import { createRateLimiter } from '../lib/rateLimit.js'
 import { ingestProductUsage, ingestSetupUsage, productUsageChoice, setProductUsageChoice } from '../lib/productUsage.js'
 import { PRODUCT_FEEDBACK, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS } from '../types/productUsage.js'
 import { ACCOUNT_DIAL_BOARDS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURN_RANGES, ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX,
-  DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
+  DIAL_OTHER_APPS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
 import { HUB_METRICS, HUB_REPORT_MAX_COUNTERS, HUB_REPORT_MAX_VALUE } from '../lib/hubMetricsContract.js'
 import { releaseBucket } from '../types/productHealthContract.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -74,6 +74,7 @@ export const accountDaysSchema = z.strictObject({
       counts: named(ACCOUNT_DIAL_COUNTS, count).refine(counts => ACCOUNT_DIAL_FLAGS.every(flag => (counts[flag] ?? 0) <= 1)),
     })).refine(dials => Object.keys(dials).length <= ACCOUNT_USAGE_DIALS_MAX),
     agents: named(DIAL_USAGE_ENGINES, named(DIAL_USAGE_HOSTS, count)),
+    others: named(DIAL_OTHER_APPS, count).optional(),
   })).max(ACCOUNT_USAGE_DAYS).refine(days => new Set(days.map(({ day }) => day)).size === days.length),
 })
 
