@@ -8,7 +8,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsHalf } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent
 let mind: () => Promise<string>, odds: number, voices: number
@@ -22,13 +22,16 @@ beforeEach(async () => {
   odds = 6
   mind = async () => '<say>[calm] I see.</say>'
   const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, through: readsHalf(halves) })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
 const settled = async (): Promise<void> => { do await new Promise((done) => setImmediate(done)); while (talk.turn()) }
 const hears = (text: string): void => talk.line({ heard: { id: `v${++voices}`, text } })
+/** They break off, and a pause ends that: it read as half a sentence. */
+const halves = new Set<string>()
+const breaksOff = async (text: string): Promise<void> => { halves.add(text); talk.line({ perhaps: { id: `v${voices + 1}`, text } }); await new Promise((done) => setImmediate(done)); hears(text) }
 const last = (): { text: string; ends?: true } => { const { text, ends } = devices.clips.at(-1)!; return { text, ...(ends && { ends }) } }
 const answered = async (clips = devices.clips.length): Promise<void> => { await devices.until(() => devices.clips.length > clips); await settled() }
 const puts = async (): Promise<string> => {
@@ -78,7 +81,7 @@ it('takes half a sentence for all they say, and of the next one, that a pause en
   expect(last()).toEqual({ text: 'I see.' })
   const clips = devices.clips.length
   talk.line({ speaking: true })
-  hears('tell me about the')
+  await breaksOff('tell me about the')
   await devices.until(() => devices.ends === 1)
   expect(devices.clips).toHaveLength(clips)
 })
@@ -88,7 +91,7 @@ it('is of nothing that they say after it, where a pause had ended all of it befo
   talk.line({ touch: 'shut' })
   const clips = devices.clips.length
   talk.line({ speaking: true })
-  hears('tell me about the')
+  await breaksOff('tell me about the')
   await devices.until(() => devices.ends === 1)
   expect(devices.clips).toHaveLength(clips)
 })
@@ -128,7 +131,7 @@ describe('in a full office', () => {
 it('sounds that get no answer keep it listening once, and not for as long as a room hums', async () => {
   hears('how is Site')
   await answered(0)
-  for (const words of ['yeah', 'and then the', 'mm-hmm', 'okay']) { const { ends } = devices; hears(words); await devices.until(() => devices.ends > ends) }
+  for (const words of ['yeah', 'and then the', 'mm-hmm', 'okay']) { const { ends } = devices; await (words === 'and then the' ? breaksOff : hears)(words); await devices.until(() => devices.ends > ends) }
   expect([devices.ends, devices.missed]).toEqual([4, 3])
   // And which of theirs each of them ends: one that is known late is not taken for the one after it.
   expect(devices.ended).toEqual([2, 3, 4, 5].map((n) => `v${n}`))

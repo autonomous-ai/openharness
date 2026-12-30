@@ -16,7 +16,7 @@ import type { Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
-import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn } from '../heard.js'
+import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
@@ -1203,7 +1203,9 @@ export function openByCode(talk: Talking): ByCode {
       }
       if (!named_?.isIt && yesOrNoIn(heard) !== undefined && !isYesOrNo(heard) && !isQuestion(heard) && namesOther(heard, asked, [...talk.decisions.open(), ...answeredLately(talk.decisions.all(), talk.now())], talk.reader.agents())) {
         if (isTwice(asked.agent, heard)) return false
-        return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
+        if (isLedByAnswer(heard)) return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
+        turn.code.push('they name something else, and answer nothing: the model reads it')
+        return false
       }
       const isToAdvice = asked.advice !== undefined && !turn.put && !turn.question && !turn.isBack && isAt(turn, asked) === 'said'
       // "You decide.", once Chief has said what it would do, is a yes to that, and what cannot be taken back is read back at any yes (second.ts).
@@ -1254,7 +1256,7 @@ export function openByCode(talk: Talking): ByCode {
       }
       // Where they only have a word like that in them, and speak of nothing that was asked, they may be the room's: the model has them, and what it
       // would send of them is asked back all the same (deliver.ts).
-      if (endingIn(heard, talk.namesIn(heard)) && endsUnasked(heard, asked, talk.namesIn(heard))) return isTwice(asked.agent, heard) ? false : did('that may end the whole project, and nobody had put it to them: it is said back first, and nothing is sent', () => talk.askEnding(turn, { agent: asked.agent, words: heard, decision: asked.id }))
+      if (!isOrder(heard) && endingIn(heard, talk.namesIn(heard)) && endsUnasked(heard, asked, talk.namesIn(heard))) return isTwice(asked.agent, heard) ? false : did('that may end the whole project, and nobody had put it to them: it is said back first, and nothing is sent', () => talk.askEnding(turn, { agent: asked.agent, words: heard, decision: asked.id }))
       const isYesTo = asked.advice && !turn.put && !turn.question && !turn.isBack ? yesTo(asked, heard) === 'advice' : false
       if (isYesTo || isTheirAnswer(turn, asked)) {
         const sure = beforeDoubt(heard)

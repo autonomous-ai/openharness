@@ -14,9 +14,10 @@ it('each is there once', () => {
   const all = said(({ talk }) => !talk.length)
   expect(all.filter((one, n) => all.indexOf(one) !== n)).toEqual([])
 })
-it('what a message has to say, and what stands in none, they said', () => {
+it('what a message has to say, and what stands in none, was said', () => {
   const has = (text: string, words: string): boolean => words.split('|').some((one) => text.toLowerCase().includes(one))
-  expect(said(({ said: text, gets = {}, never = [] }) => [...Object.values(gets).flat(), ...never.filter((one) => !/^\d$/.test(one))].some((words) => !has(text, words)))).toEqual([])
+  const all = ({ said: text, talk }: typeof ORDER_CASES[number]): string => [text, ...talk.map((line) => ('they' in line ? line.they : line.chief))].join(' ')
+  expect(said((one) => [...Object.values(one.gets ?? {}).flat(), ...(one.never ?? []).filter((words) => !/^\d+$/.test(words))].some((words) => !has(all(one), words)))).toEqual([])
   // No agent has to say what is another's.
-  expect(said(({ gets = {}, never = [] }) => Object.entries(gets).some(([name, words]) => [...never, ...Object.entries(gets).flatMap(([other, its]) => (other === name ? [] : its))].some((one) => words.includes(one))))).toEqual([])
+  expect(said(({ gets = {}, never = [] }) => Object.entries(gets).some(([name, words]) => [...never, ...Object.entries(gets).flatMap(([other, its]) => (other === name || its.join() === words.join() ? [] : its))].some((one) => words.includes(one))))).toEqual([])
 })

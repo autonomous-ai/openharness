@@ -5,13 +5,12 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, content, doubts, isAllDoubted, isLedByAnswer, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
-import { named } from '../names.js'
-import { CHANGE_MS } from '../other.js'
-import { inWords } from '../picking.js'
+import { NAMED, named } from '../names.js'
+import { CHANGE_MS, othersNamed } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
@@ -254,6 +253,8 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
    *  asked again; else that with its options. */
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
+    // An order, or words for another agent, that did not go are no answer to what is before them: offered to the one that asked, a yes had sent them to the wrong one.
+    if (asked && !isLedByAnswer(heard) && (isOrder(heard) || othersNamed(heard, asked, talk.reader.agents()).some(({ agent, score }) => score >= NAMED && agent.id !== asked.agent))) return await talk.finish(turn, SAID.unsent[talk.tongue], { heardBySession: true })
     if (!asked) {
       if (leavesAsIs(turn.whole ?? heard, false, questionsIn(turn.before))) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }

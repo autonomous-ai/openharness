@@ -774,7 +774,8 @@ Chief to devices:
   (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
   them, or the answer, has a voice in it, and "What's new on the Pro?" is of their agents' work: theirs is "my Pro" or "this Pro", and not "our Pro".
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
-  within 12 s is heard as one with it. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
+  within 12 s is heard as one with it. Whether it is half is what the model read at that pause (`brain/through.ts`: more likely in the middle than through), and no list
+  of the words that a sentence may not end with: "bảo Docs đếm bốn con" had got no answer. With no reading, or a tap that sent it, it is all they said. An answer that they broke off ("sure. Just", "yes, but") is not lost: with nothing behind it for three
   seconds it is said back in one go ("Open it, yes?"), and nothing goes before their yes to that.
 - **A yes with a time** ("yes, tonight", "yes, in five minutes") goes with all they said. "In five minutes", "okay, five minutes" and "yes, one
   moment" want that time first, and the question comes again after it.

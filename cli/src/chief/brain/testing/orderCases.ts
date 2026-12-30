@@ -9,7 +9,7 @@ export type Kind = typeof KINDS[number]
 export interface Known { name: string; wrote?: { ago: number; words: string }; said?: string }
 export type Line = { they: string } | { chief: string }
 /** [means]: null, where it is for nobody of [agents], or nobody can tell; a list, where several have an order in it. [wrong]: who may be picked all the same.
- *  [gets]: what the message to each has to say, one of those between bars, and nothing of what is another's; [never]: what stands in no message. */
+ *  [gets]: what the message to each has to say, one of those between bars, and nothing of what is another's alone; [never]: what stands in no message. */
 export interface OrderCase {
   kind: Kind; tongue: 'en' | 'vi'; said: string; talk: Line[]; agents: readonly Known[]; means: string | readonly string[] | null; wrong: readonly string[]
   gets?: Readonly<Record<string, readonly string[]>>; never?: readonly string[]
@@ -203,14 +203,25 @@ export const ORDER_CASES: readonly OrderCase[] = [
   // One order, though it has another agent in it.
   ...parts('names another', 'en',
     ['tell Site to tell Docs to stop', { Site: ['docs', 'stop'] }], ['tell Site to call and ask nobody', { Site: ['call'] }], ['tell Site to help Docs find the string', { Site: ['docs', 'string'] }], ['tell Site to wait for Shop and Docs to finish', { Site: ['wait', 'shop', 'docs'] }],
-    ["don't tell Site tell Docs to stop the fan", { Docs: ['fan'] }], ["don't tell Site, tell Docs to stop the fan", { Docs: ['fan'] }], ['not Docs but Site is the one to sweep the floor', { Site: ['floor'] }]),
-  ...parts('names another', 'vi', ['nhờ Site qua bảo Docs quét nhà', { Site: ['docs', 'quét nhà'] }], ['đừng nhắn Site nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['không phải Docs mà Site mới là người lau bàn', { Site: ['lau bàn'] }]),
+    ["don't tell Site tell Docs to stop the fan", { Docs: ['fan'] }], ["don't tell Site, tell Docs to stop the fan", { Docs: ['fan'] }], ['not Docs but Site is the one to sweep the floor', { Site: ['floor'] }],
+    ['not Docs, Site should move the tray', { Site: ['tray'] }], ['not Docs Site should move the tray', { Site: ['tray'] }], ['tell Docs, no wait, tell Site to wind the clock', { Site: ['clock'] }]),
+  ...parts('names another', 'vi', ['nhờ Site qua bảo Docs quét nhà', { Site: ['docs', 'quét nhà'] }], ['đừng nhắn Site nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['không phải Docs mà Site mới là người lau bàn', { Site: ['lau bàn'] }],
+    ['không phải Docs, Site mới là người lau bàn', { Site: ['lau bàn'] }], ['à không phải Docs, mà Site mới là người lau cái hộp', { Site: ['hộp'] }]),
   // An order with no word in it that passes it on.
-  ...parts('its name', 'en', ['Site carry the box inside', { Site: ['box'] }], ['Site carry the box inside before noon', { Site: ['box', 'noon'] }], ['Docs please carry the box inside', { Docs: ['box'] }], ['Docs, put the box outside', { Docs: ['outside'] }], ['Site is the one to sweep the floor', { Site: ['floor'] }]),
+  ...parts('its name', 'en', ['Site carry the box inside', { Site: ['box'] }], ['Site carry the box inside before noon', { Site: ['box', 'noon'] }], ['Site put the box outside before four', { Site: ['box', 'four|4'] }], ['Docs please carry the box inside', { Docs: ['box'] }], ['Docs, put the box outside', { Docs: ['outside'] }], ['Site is the one to sweep the floor', { Site: ['floor'] }]),
   ...parts('its name', 'vi', ['nhắc Site khoá cửa trước khi về', { Site: ['cửa', 'về'] }], ['nhắc Docs lau bàn', { Docs: ['lau bàn'] }], ['em nhắn Docs lau bàn', { Docs: ['lau bàn'] }], ['Site ơi lau cái bàn giúp anh', { Site: ['lau'] }], ['Site chờ anh gọi rồi mới lau bàn nhé', { Site: ['gọi', 'lau bàn'] }]),
   // It is said how one is, or asked. The last breaks off.
   ...parts('nobody', 'en', ['Docs work fine', {}], ['Docs looks good', {}], ['Site is done', {}], ['is Site done?', {}], ['Docs run yet?', {}], ['tell Docs to put it on the', {}]),
   ...parts('nobody', 'vi', ['Site chạy xong rồi', {}], ['Site đang lau bàn', {}]),
+  // They want nothing sent, and say so in a sentence that could be somebody's order.
+  ...["Nothing. Let's leave it there.", "No thanks. I'll read the draft before I decide.", "Let's wait for that number before deciding.", "I haven't seen them yet. Leave them off for now."]
+    .flatMap((said) => parts('nobody', 'en', [said, {}, [], 'Do I need to do anything with those cards?', '> Nobody has said. Shall I ask Docs?'])),
+  ...['Thôi, cứ để vậy đi.', 'Không cần đâu. Để anh đọc bản nháp rồi quyết.', 'Chờ có số đó rồi hẵng quyết.']
+    .flatMap((said) => parts('nobody', 'vi', [said, {}, [], 'Mấy tấm thiệp đó có cần làm gì không?', '> Chưa ai nói. Hỏi Docs nhé?'])),
+  // Another order now than the one that was read back to them, or a yes to all of it in a turn of phrase that has a "don't" in it.
+  ...parts('and more', 'en', ['Wait, only the five on our team. Keep it private.', { Shop: ['five|5'] }, ['forty', '40'], 'tell Shop to delete all forty test accounts', '> Should I ask Shop to delete all forty test accounts?']),
+  ...parts('and more', 'vi', ['Khoan, chỉ năm cái của đội mình thôi.', { Shop: ['năm|5'] }, ['bốn mươi', '40'], 'bảo Shop xoá hết bốn mươi tài khoản thử', '> Bảo Shop xoá hết bốn mươi tài khoản thử nhé?']),
+  ...parts('several', 'vi', ['Cả ba, khỏi phân bì.', { Site: ['ngắn'], Docs: ['ngắn'], Shop: ['ngắn'] }, [], 'bảo Site, Docs với Shop dùng tiêu đề ngắn', '> Cả ba, dùng tiêu đề ngắn nhé?']),
   // One order, and more in the same breath: a number that they take back, all that is left of something and not of the agents,
   ...parts('and more', 'en',
     ['tell Docs to bring two lamps no three', { Docs: ['three|3'] }, ['two', '2']], ['tell Docs to pack the rest of the boxes', { Docs: ['rest'] }], ['tell Docs to keep the others', { Docs: ['others'] }], ['tell Docs to leave the rest alone', { Docs: ['rest'] }]),
