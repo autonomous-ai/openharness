@@ -273,6 +273,19 @@ describe.each([['heard of', false], ['looked at by its size', true]])('a file th
     expect(one.longest).toBeLessThanOrEqual(1024 * 1024 + 512)
   })
 
+  it('is told by whole lines when it is written anew between the two reads of a growth past a block', async () => {
+    // Its last block begins where the lines of before end, or the lines of before would not be asked for again.
+    const some = lines('old', 2_000, 300), before = [...some, line('up to the block', 1024 * 1024 - 1_000 - Buffer.byteLength(some.join('')))], other = lines('another', 2_800, 377)
+    writeFileSync(path, before.join(''))
+    await follow()
+    told.length = 0
+    // The first of them has the lines, the second what the file begins with.
+    asked.set(path, { calls: [], longest: 0, at: 2, then: () => writeFileSync(path, other.join('')) })
+    appendFileSync(path, line('new', 5_000))
+    await untilTold(wordsOf(other))
+    expect(anew).toEqual([KEY])
+  })
+
   // The first lines stay as they were in all but one: what a file begins with does not tell that the rest is another.
   describe.each<[string, (old: string[]) => string[], 'write' | 'rename' | 'cut' | 'append']>([
     ['a larger one takes its place', (old) => [...old.slice(0, old.length >> 1), ...lines('another', 60, 11)], 'rename'],
