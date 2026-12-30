@@ -2730,6 +2730,48 @@ describe('others are heard farther off', () => {
   })
 })
 
+// They asked an agent something, a colleague talked on at the next desk, and no answer was heard on the open line (2026-12-31).
+describe('a recording in which nobody comes near', () => {
+  const behind = async () => {
+    const all = deskOf(), pro = all.plug(), says = (text: string, listenedMs: number, loud: number) => { pro.loud = loud; pro.words = { text, behindMs: 200, listenedMs, isFinal: false, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('Is the boat painted?', 1_500, -20)
+    pro.pro.recorded(true)
+    pro.talks = undefined
+    pro.pro.heard('Is the boat painted?', 100)
+    all.desk.end(true, all.lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1))
+    pro.talks = 'chief'
+    pro.pro.begun()
+    pro.told.length = 0
+    const perhaps = () => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1)
+    return { ...all, pro, says, perhaps }
+  }
+  it('is the room\'s: the Pro is told of no word, and it is not held open', async () => {
+    const { desk, pro, says, perhaps } = await behind()
+    says('He plays the trombone', 900, -33)
+    says('He plays the trombone every night.', 1_800, -33)
+    expect(perhaps()).toMatchObject({ text: 'He plays the trombone every night.', late: true })
+    desk.through(perhaps()!.id, { room: true })
+    await pass(3_000)
+    expect(pro.told.map(([, what]) => what)).toEqual(['over'])
+  })
+  it('or theirs in a low voice, where Chief does not say otherwise: the Pro hears of it, and they are waited for', async () => {
+    const { pro, says, perhaps } = await behind()
+    says('And the oars.', 900, -33)
+    expect([pro.told, perhaps()!.text]).toEqual([[], 'And the oars.'])
+    await pass(750)
+    expect(pro.told[0]![1]).toBe('hold')
+  })
+  it('and as they speak up themselves it is as ever', async () => {
+    const { pro, says } = await behind()
+    says('He plays the trombone', 900, -33)
+    says('He plays the trombone Paint the oars', 1_900, -20)
+    expect(pro.told.map(([, what]) => what)).toEqual(['word'])
+  })
+})
+
 describe('a talk whose time is over', () => {
   it.each([[true, 1], [false, 0]])('a voice as near as theirs holds it: whose it is is asked at its first pause, and the room\'s ends it there (%s)', async (isRooms, overs) => {
     const { desk, lines, pro } = (() => { const all = deskOf(), pro = all.plug(); pro.control('talk'); pro.talks = 'chief'; pro.pro.begun(); return { ...all, pro } })()
