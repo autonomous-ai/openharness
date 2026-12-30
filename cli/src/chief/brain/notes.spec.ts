@@ -9,7 +9,7 @@ import { folder } from './testing/fakes.js'
 
 let at: string, notes: Notes, clock: number
 const now = (): number => clock += 1_000
-const open = (dir = at) => openNotes({ book: new Book(dir, now), log: () => {} })
+const open = (dir = at) => openNotes({ book: new Book(dir, now), log: () => {}, now: () => clock })
 const file = (dir = at) => readFileSync(join(dir, 'rules.md'), 'utf8')
 const hand = (text: string, dir = at) => writeFileSync(join(dir, 'rules.md'), text)
 /** What the devices process does with what is new on [from]. */
@@ -22,6 +22,51 @@ const give = (from: string, to: string): void => {
 beforeEach(async () => { clock = Date.parse('2026-12-29T03:00:00Z'); at = folder(); notes = await open() })
 
 describe('the rules', () => {
+  it('a deadline is one instant on both computers, even without another sync or a restart', async () => {
+    const there = folder('bbbbbbbb'), other = await open(there)
+    const until = clock + 30_000
+    expect(notes.addRule('No deploys today', until)).toBe(true)
+    notes.addRule('Always check the build')
+    give(at, there)
+    other.shared()
+    const history = readFileSync(join(at, 'rules.jsonl'), 'utf8')
+    expect(JSON.parse(history.split('\n')[0]).until).toBe(until)
+    clock = until - 1
+    expect(other.rules()).toEqual(['No deploys today', 'Always check the build'])
+    clock = until
+    expect(notes.rules()).toEqual(['Always check the build'])
+    expect(other.rules()).toEqual(notes.rules())
+    notes.shared()
+    expect(file()).toBe('- Always check the build\n')
+    expect((await open()).rules()).toEqual(notes.rules())
+    expect(readFileSync(join(at, 'rules.jsonl'), 'utf8')).toBe(history)
+  })
+
+  it('dates a temporary line added by hand once, at the next local midnight', async () => {
+    clock = new Date(2026, 11, 30, 23, 50).getTime()
+    hand('- Hôm nay đừng deploy\n')
+    notes.shared()
+    expect(notes.rules()).toEqual(['Hôm nay đừng deploy'])
+    const until = new Date(2026, 11, 31).getTime()
+    expect(notes.expired()).toEqual([])
+    clock = until
+    expect(notes.rules()).toEqual([])
+    expect((await open()).expired()).toEqual([{ rule: 'Hôm nay đừng deploy', until }])
+  })
+
+  it('a stale copy of the editable file cannot renew an expired line', async () => {
+    const until = clock + 10_000
+    notes.addRule('Hôm nay đừng deploy', until)
+    const saved = file()
+    clock = until
+    notes.shared()
+    hand(saved + '- Always ask first\n')
+    notes.shared()
+    expect(notes.rules()).toEqual(['Always ask first'])
+    expect(notes.addRule('Hôm nay đừng deploy', clock + 10_000)).toBe(true)
+    expect(notes.rules()).toEqual(['Always ask first', 'Hôm nay đừng deploy'])
+  })
+
   it('stand while their file cannot be read, or is gone as an editor saves it', async () => {
     notes.addRule('Never ship on a Friday.')
     rmSync(join(at, 'rules.md'))

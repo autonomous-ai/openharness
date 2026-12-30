@@ -1,5 +1,5 @@
 import { request as httpRequest } from 'node:http'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
@@ -45,9 +45,10 @@ beforeEach(async () => {
   const log = (line: string): void => { logged.push(line) }
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
   notes = await openNotes({ book: new Book(dir), log })
-  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log })
+  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log, now: () => Date.now() })
 })
 afterEach(async () => {
+  vi.useRealTimers()
   decisions.stop()
   await tools.close()
 })
@@ -360,6 +361,60 @@ describe('Talk', () => {
     expect([notes.rules(), devices.sends]).toEqual([[], []])
     plain.isPlain = false
     expect(await use('talk', 'search', { words: 'printer' })).toMatchObject({ refused: false })
+  })
+
+  it.each([
+    ['Deploy the site', 'Deploy the site'],
+    ['I never get any sleep, haha', 'never get any sleep'],
+    ['Never deploy again! Just kidding.', 'Never deploy again'],
+    ['Đừng bao giờ deploy, đùa thôi', 'Đừng bao giờ deploy'],
+    ['What if we always deploy?', 'always deploy'],
+    ['Remember to check the build until Friday', 'check the build'],
+    ['Never deploy until Friday', 'Never deploy'],
+    ['Từ nay đừng deploy, à không, chỉ hôm nay thôi', 'đừng deploy'],
+  ])('does not turn ambiguous words into a lasting rule: %s', async (heard, words) => {
+    saying(heard)
+    expect(await use('talk', 'remember', { words })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each([
+    ['Don’t deploy today', 'Don’t deploy'],
+    ['Hôm nay đừng deploy', 'đừng deploy'],
+  ])('keeps the deadline even if the quoted words omit it: %s', async (heard, words) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    saying(heard)
+    const saved = await use('talk', 'remember', { words })
+    expect(saved.refused).toBe(false)
+    expect(saved.text).toContain('midnight')
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each(['No deploys until 5 pm', 'Đừng deploy đến 17 giờ'])('ends a rule at the hour they gave: %s', async heard => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    saying(heard)
+    expect(await use('talk', 'remember', { words: heard })).toMatchObject({ refused: false })
+    vi.setSystemTime(new Date(2026, 11, 30, 16, 59))
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 30, 17))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('checks the whole utterance, including what came after the quoted words', async () => {
+    saying('Never deploy', { whole: 'Never deploy. Just kidding.' })
+    expect(await use('talk', 'remember', { words: 'Never deploy' })).toMatchObject({ refused: true })
+    saying('Always ask before deploying', { unsure: ['Always'] })
+    expect(await use('talk', 'remember', { words: 'ask before deploying' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('checks a replacement before dropping the existing rule', async () => {
+    notes.addRule('Never deploy')
+    saying('Forget the rule. Deploy until Friday.')
+    expect(await use('talk', 'remember', { drop: 1, words: 'Deploy' })).toMatchObject({ refused: true })
+    expect(notes.rules()).toEqual(['Never deploy'])
   })
 
   it('remembers a rule in their words alone, and drops one they take back', async () => {

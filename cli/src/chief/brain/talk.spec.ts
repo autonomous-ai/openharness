@@ -53,7 +53,7 @@ const trace: Trace = (step) => {
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
 const start = (model = session): Talk => talk = openTalk({
-  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
+  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, now: () => Date.now(), log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -93,8 +93,122 @@ beforeEach(async () => {
   start()
 })
 afterEach(async () => {
+  vi.useRealTimers()
   await talk.close()
   decisions.stop()
+})
+
+describe('a rule of their own', () => {
+  it.each([
+    ['From now on, check the build', 'check the build'],
+    ['Always ask before deploying', 'Always ask before deploying'],
+    ['Never deploy on a Friday', 'Never deploy on a Friday'],
+    ['Remember to check the build', 'check the build'],
+    ['Từ nay luôn kiểm tra bản build', 'luôn kiểm tra bản build'],
+    ['Đừng bao giờ deploy vào thứ sáu', 'Đừng bao giờ deploy vào thứ sáu'],
+    ['Nhớ kiểm tra bản build', 'kiểm tra bản build'],
+  ])('keeps and says back %s without asking a model', async (heard, rule) => {
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([rule])
+    expect(devices.clips.at(-1)?.text).toBe(`Got it. From now on, ${rule}.`)
+    expect(asked).toEqual([])
+  })
+
+  it.each(['Don’t deploy today', 'Hôm nay đừng deploy'])('ends %s at local midnight in a talk already open', async heard => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    hear(heard)
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Got it. No deploys until midnight.')
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+    hear('Which rules expired?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toContain(heard)
+    expect(devices.clips.at(-1)?.text).toContain('31 Dec')
+  })
+
+  it.each([
+    ['Don’t deploy until Friday', 'When Friday starts', 1],
+    ['Không deploy đến thứ sáu', 'Hết thứ sáu', 2],
+  ] as const)('asks which end of Friday once for %s', async (heard, answer, day) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.at(-1)?.text).toBe('Until Friday starts or until Friday ends?')
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toContain('Friday')
+    vi.setSystemTime(new Date(2027, 0, day, 0, 0, 0, -1))
+    expect(notes.rules()).toEqual([heard])
+    vi.setSystemTime(new Date(2027, 0, day))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it.each([
+    ['Don’t deploy until Friday starts', 1],
+    ['No deploys through Friday', 2],
+    ['Đừng deploy đến hết thứ sáu', 2],
+  ] as const)('uses the boundary they already gave in %s', async (heard, day) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toContain('Friday')
+    vi.setSystemTime(new Date(2027, 0, day))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('tells an open session the rule is gone without volunteering its history', async () => {
+    const until = Date.now() + 60_000
+    notes.addRule('No deploys today', until)
+    mind = () => 'All clear.'
+    await say('what is Site doing')
+    expect(asked[0]).toContain('No deploys today')
+    vi.setSystemTime(until)
+    await say('how is Docs doing')
+    expect(asked[1]).toContain('<rules>\nNone yet.\n</rules>')
+    expect(asked[1]).not.toContain('No deploys today')
+    expect(devices.clips.at(-1)?.text).toBe('All clear.')
+  })
+
+  it.each([
+    ['Don’t deploy for now', 'Just today'],
+    ['Tạm thời đừng deploy', 'Chỉ hôm nay'],
+  ])('asks once how long to keep %s', async (heard, answer) => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 59))
+    hear(heard)
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.at(-1)?.text).toBe('How long should I keep that rule?')
+    hear(answer)
+    await answered()
+    expect(notes.rules()).toEqual([heard])
+    expect(devices.clips.at(-1)?.text).toBe('Got it. No deploys until midnight.')
+    vi.setSystemTime(new Date(2026, 11, 31))
+    expect(notes.rules()).toEqual([])
+  })
+
+  it('lets an unanswered clarification go, without asking again or taking a later yes', async () => {
+    hear('Don’t deploy until Friday')
+    await answered()
+    hear('I’m not sure')
+    await answered()
+    hear('Yes')
+    await answered()
+    expect(notes.rules()).toEqual([])
+    expect(devices.clips.filter(c => c.text.includes('Friday starts'))).toHaveLength(1)
+  })
+
+  it('leaves a joke alone', async () => {
+    mind = () => 'Okay.'
+    hear('Never deploy again, just kidding!')
+    await answered()
+    expect(notes.rules()).toEqual([])
+  })
 })
 
 describe('a decision', () => {
