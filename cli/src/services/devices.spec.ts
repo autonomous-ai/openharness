@@ -39308,6 +39308,11 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(await (seen.dial as unknown as DaemonCableHost).clarify(id)).toEqual({ ok: true, agentId: ID })
     await poll
     expect(clarified.mock.calls).toEqual([[ID]])
+    // Its words' own time is the one its turn starts at, and that comes where the send was not known to arrive too.
+    port.observed(hook('turn-start'))
+    port.observed(hook('turn-stop'))
+    port.observed(hook('turn-start'))
+    expect(clarified.mock.calls).toEqual([[ID], [ID]])
   })
 
   it.each<[string, { faults?: string[] }, (() => OutsideList)?]>([

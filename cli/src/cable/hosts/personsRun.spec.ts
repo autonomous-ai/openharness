@@ -1,92 +1,160 @@
-// Whether a person started an agent's run, by its command line and its parents (personsRun.ts). Every path and word is made up.
-import { describe, expect, it } from 'vitest'
+// Whether a person is at an agent's process: by its command line, its parents and its terminal (personsRun.ts). Every path and word is
+// made up, and what holds a terminal here is a small program of this file's own.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ProcessEngine } from '../../engines/types.js'
+import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { isPersonsRun } from './personsRun.js'
+import { isolatedTmux, type IsolatedTmux } from '../../testing/isolatedTmux.js'
+import { atTheirScreen, isToldByProcess, mayBePersons } from './personsRun.js'
 
 /** From the process asked for up to the first, each by its command line. */
 function run(engine: ProcessEngine, ...lines: string[]): boolean | undefined {
-  const rows = lines.map((args, n): RunningProcess => ({ pid: 100 - n, ppid: 99 - n, executable: args.split(' ')[0], args }))
-  return isPersonsRun(engine, 100, new Map(rows.map((row) => [row.pid, row])))
+  const rows = lines.map((args, n): RunningProcess => (
+    { pid: 100 - n, ppid: n === lines.length - 1 ? 1 : 99 - n, executable: args.split(' ')[0], args }))
+  return mayBePersons(engine, 100, new Map(rows.map((row) => [row.pid, row])))
 }
 const SHELL = '-zsh', APP = '/Applications/iTerm.app/Contents/MacOS/iTerm2'
 
 describe('its command line', () => {
   it.each<[ProcessEngine, string]>([
     ['pi', 'node /made/bin/pi --model up/one'],
+    // What is left of its command line once it wrote its own name over it.
+    ['pi', 'pi'],
+    ['openclaw', 'openclaw'],
     ['cursor', '/made/bin/cursor-agent --use-system-ca /made/cursor-agent/versions/1/index.js --model one'],
     ['muse', 'muse --model one'],
-    ['copilot', 'copilot'],
     ['copilot', 'copilot --model one -i tidy'],
     ['devin', 'devin -r made-1'],
+    ['opencode', 'opencode --prompt run'],
     ['opencode', 'opencode /made/run'],
+    ['kilo', 'kilo --model one'],
     ['hermes', 'python /made/hermes-agent/hermes -p work chat -q tidy'],
     ['agy', 'agy --model one'],
-  ])('%s with no flag of a script\'s: %s', (engine, line) => {
+  ])('%s with nothing of a script\'s: %s', (engine, line) => {
     expect(run(engine, line, SHELL, APP)).toBe(true)
   })
 
   it.each<[ProcessEngine, string]>([
     ['pi', 'node /made/bin/pi -p tidy'],
-    ['pi', 'node /made/bin/pi --print tidy'],
     ['pi', 'node /made/bin/pi --mode rpc'],
-    ['cursor', 'cursor-agent -p tidy'],
     ['cursor', 'cursor-agent -fp tidy'],
     ['cursor', 'cursor-agent --print tidy'],
-    ['muse', 'muse exec tidy'],
-    ['muse', 'muse --model one serve'],
-    ['muse', 'muse acp'],
-    ['copilot', 'node /made/bin/copilot -p tidy'],
+    ['cursor', 'agent --use-system-ca /made/cursor-agent/versions/1/index.js acp'],
+    ['muse', 'muse --model one exec tidy'],
     ['copilot', 'copilot --prompt=tidy'],
     ['copilot', 'copilot --acp'],
-    ['devin', 'devin -p tidy'],
     ['devin', 'devin --print tidy'],
     ['devin', 'devin acp'],
     ['opencode', 'opencode run tidy'],
-    ['opencode', 'opencode serve'],
+    ['opencode', 'opencode daemon'],
+    ['kilo', 'kilo run tidy'],
+    ['kilo', 'kilo serve'],
     ['hermes', 'python /made/hermes-agent/hermes -z tidy'],
-    ['hermes', 'hermes --oneshot tidy'],
     ['hermes', 'hermes chat -Q -q tidy'],
-    ['hermes', 'hermes acp'],
+    ['hermes', 'hermes dashboard'],
     ['agy', 'agy -p tidy'],
-    ['agy', 'agy --prompt tidy'],
     // An odd quote in its words hides none of its flags.
     ['pi', 'node /made/bin/pi it\'s --print that\'s'],
-  ])('%s with one: %s', (engine, line) => {
+  ])('%s with something of one: %s', (engine, line) => {
     expect(run(engine, line, SHELL, APP)).toBe(false)
   })
 
-  it('one that can\'t be read: empty, another account\'s, the name a program gave itself, another program\'s', () => {
-    const row: RunningProcess = { pid: 100, ppid: 1, executable: 'copilot', args: 'copilot' }
-    const isPersons = (over: Partial<RunningProcess>): boolean | undefined => isPersonsRun('copilot', 100, new Map([[100, { ...row, ...over }]]))
-    expect([isPersons({}), isPersons({ args: ' ' }), isPersons({ other: true })]).toEqual([true, false, false])
-    expect(run('pi', 'pi', SHELL)).toBe(false)
-    expect(run('openclaw', 'openclaw', SHELL)).toBe(false)
-    expect(run('muse', '-zsh', APP)).toBe(false)
+  it('not on the list, there as the shell it was before, or another account\'s: not known', () => {
+    expect(run('pi')).toBeUndefined()
+    expect(run('muse', '-zsh', APP)).toBeUndefined()
+    const other: RunningProcess = { pid: 100, ppid: 90, executable: 'copilot', args: 'copilot', other: true }
+    expect(mayBePersons('copilot', 100, new Map([[100, other], [90, { ...other, pid: 90, ppid: 1, args: 'login' }]]))).toBeUndefined()
   })
 
-  it('one not on the list is not known yet', () => {
-    expect(isPersonsRun('pi', 7, new Map())).toBeUndefined()
-  })
-
-  it('an engine that marks a script\'s run itself is not asked about', () => {
-    expect(isPersonsRun('claude', 7, new Map())).toBe(true)
+  it('an engine that marks a script\'s run in what it writes is not asked about', () => {
+    expect((['claude', 'codex', 'grok', 'commandcode'] as const).filter(isToldByProcess)).toEqual([])
+    expect((['pi', 'cursor', 'muse', 'copilot', 'devin', 'opencode', 'kilo', 'openclaw', 'hermes', 'agy'] as const).every(isToldByProcess)).toBe(true)
   })
 })
 
 describe('who started it', () => {
-  const PI = 'node /made/bin/pi'
-
   it('another agent, by any number of shells: not a person', () => {
-    expect(run('pi', PI, 'claude', SHELL, APP)).toBe(false)
-    expect(run('pi', PI, '/bin/zsh -c tidy', 'sh -c tidy', 'codex', SHELL)).toBe(false)
+    expect(run('pi', 'pi', 'claude', SHELL, APP)).toBe(false)
+    expect(run('pi', 'pi', '/bin/zsh -c tidy', 'sh -c tidy', 'codex', SHELL)).toBe(false)
+    // A name that more than one engine has.
+    expect(run('pi', 'pi', '/bin/zsh -c tidy', 'agent chat', SHELL)).toBe(false)
   })
 
-  it('one of its own kind from its shell tool too', () => {
-    expect(run('pi', PI, '/bin/bash -c tidy', 'pi', SHELL)).toBe(false)
-  })
-
-  it('its own launcher is no other agent', () => {
+  it('one of its own kind from its shell tool too, and not its own launcher', () => {
+    expect(run('pi', 'pi', '/bin/bash -c tidy', 'pi', SHELL)).toBe(false)
     expect(run('copilot', '/made/copilot/bin/copilot', 'node /made/bin/copilot', SHELL, APP)).toBe(true)
+  })
+
+  it('nobody knows: right under the first process, or parents that are cut short', () => {
+    expect(run('copilot', 'copilot')).toBeUndefined()
+    expect(run('copilot', 'copilot', ...Array.from({ length: 18 }, () => 'zsh -c x'), 'claude')).toBeUndefined()
+    const row: RunningProcess = { pid: 100, ppid: 90, executable: 'copilot', args: 'copilot' }
+    expect(mayBePersons('copilot', 100, new Map([[100, row]]))).toBeUndefined()
+  })
+})
+
+// A real terminal each, in a tmux of its own.
+describe.skipIf(!resolveBinaryOnPath('tmux'))('at its screen', () => {
+  let tmux: IsolatedTmux, program: string
+  beforeAll(async () => {
+    tmux = await isolatedTmux({ TERM: 'xterm-256color' })
+    program = join(tmux.root, 'screen.mjs')
+    // As an agent does: with a person at it, it reads each key itself.
+    writeFileSync(program, 'if (process.stdin.isTTY && !process.argv.includes("-p")) process.stdin.setRawMode(true)\n'
+      + 'process.title = "pi"\nsetInterval(() => {}, 1000)\nprocess.stdout.write(`\\nup ${process.pid} up\\n`)\n')
+  })
+  afterAll(async () => { await tmux.close() })
+
+  /** [line] typed at a shell's prompt, NODE in it being the program: its process and its terminal. */
+  async function typed(line: string): Promise<[number, string]> {
+    const pane = await tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '80', '-y', '24', '/bin/bash', '--norc', '-i')
+    await tmux.run('send-keys', '-t', pane, line.replaceAll('NODE', `'${process.execPath}' '${program}'`), 'Enter')
+    const pid = await vi.waitFor(async () => {
+      const screen = await tmux.run('capture-pane', '-p', '-t', pane)
+      expect(screen).toMatch(/^up \d+ up$/m)
+      return Number(/^up (\d+) up$/m.exec(screen)![1])
+    }, 10_000)
+    return [pid, await tmux.run('display-message', '-p', '-t', pane, '#{pane_tty}')]
+  }
+
+  it('a person\'s run is; one with `-p`, one with its words by a pipe, one in the background and a script\'s are not', async () => {
+    const script = join(tmux.root, 'tidy.sh')
+    writeFileSync(script, `'${process.execPath}' '${program}' -p\n`)
+    const all = [await typed('NODE'), await typed('NODE -p'), await typed('echo x | NODE'), await typed('NODE -p &'), await typed(`bash '${script}'`)]
+    // The shell takes its terminal back a moment after it put one in the background.
+    await vi.waitFor(async () => expect(await atTheirScreen(new Map(all))).toEqual(new Set([all[0][0]])))
+    // Its number is not on another's terminal.
+    expect(await atTheirScreen(new Map([[all[1][0], all[0][1]]]))).toEqual(new Set())
+  }, 60_000)
+})
+
+describe('what is asked of the system', () => {
+  const none = async (): Promise<string> => ''
+  it('nothing for nobody, and nothing of what is no terminal', async () => {
+    const exec = vi.fn(none)
+    expect(await atTheirScreen(new Map(), exec)).toEqual(new Set())
+    expect(await atTheirScreen(new Map([[7, '/dev/../made/up']]), exec)).toEqual(new Set())
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it('four terminals at a time, each once, and their processes in one ask', async () => {
+    let now = 0, most = 0
+    const exec = vi.fn(async (command: string) => {
+      most = Math.max(most, ++now)
+      await new Promise((done) => setImmediate(done))
+      now--
+      return command === 'ps' ? '1 ttys001 S+\n 2 ttys001 S\n' : 'lflags: -icanon isig\n'
+    })
+    const all = new Map(Array.from({ length: 10 }, (_, n) => [n + 1, `/dev/ttys00${n < 2 ? 1 : n}`]))
+    expect(await atTheirScreen(all, exec)).toEqual(new Set([1]))
+    expect(most).toBe(4)
+    expect(exec.mock.calls.map(([command]) => command).filter((command) => command === 'ps')).toHaveLength(1)
+    expect(exec).toHaveBeenCalledTimes(9 + 1)
+  })
+
+  it('one that doesn\'t answer is not known to be', async () => {
+    expect(await atTheirScreen(new Map([[1, '/dev/ttys001']]), none)).toEqual(new Set())
   })
 })

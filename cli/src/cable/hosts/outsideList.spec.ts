@@ -17,13 +17,21 @@ const world = vi.hoisted(() => ({
   ask: (async () => ({ told: null })) as (agent: OutsideAgent) => Promise<Verdict>,
   ttys: new Map<number, string | null>(),
   gone: new Set<number>(),
+  /** Whose processes have their screen, whose were looked at, and whose terminal `ps` was asked for. */
+  screens: new Set<number>(),
+  looked: [] as number[],
+  asked: [] as number[],
   told: [] as OutsideRow[][],
 }))
 vi.mock('./conversation.js', () => ({ conversations: () => (agent: OutsideAgent) => world.ask(agent) }))
 vi.mock('../../lib/sessionSearch/externals/support.js', async (real) => ({
   ...await real<typeof import('../../lib/sessionSearch/externals/support.js')>(),
   processAlive: (pid: number) => !world.gone.has(pid),
-  processTtys: async (pids: number[]) => new Map(pids.flatMap((pid) => world.ttys.has(pid) ? [[pid, world.ttys.get(pid)!] as const] : [])),
+  processTtys: async (pids: number[]) => world.asked.push(...pids) && new Map(pids.flatMap((pid) => world.ttys.has(pid) ? [[pid, world.ttys.get(pid)!] as const] : [])),
+}))
+vi.mock('./personsRun.js', async (real) => ({
+  ...await real<typeof import('./personsRun.js')>(),
+  atTheirScreen: async (all: ReadonlyMap<number, string>) => { world.looked.push(...all.keys()); return new Set([...all.keys()].filter((pid) => world.screens.has(pid))) },
 }))
 // The real file, with what it was told noted down.
 vi.mock('../../chief/shared/outsideFile.js', async (real) => {
@@ -84,7 +92,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   folder = mkdtempSync(join(tmpdir(), 'outside-list-'))
   logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []
-  world.ttys.clear(); world.gone.clear(); world.told.length = 0
+  world.ttys.clear(); world.gone.clear(); world.screens.clear(); world.told.length = 0; world.looked.length = 0; world.asked.length = 0
   world.ask = async (one) => { asked.push(one); return words(one) }
   observed = new ObservedSource({
     now: () => Date.now(), platform: 'darwin', processes: async () => [], alive: (pid: number) => !world.gone.has(pid),
@@ -179,61 +187,222 @@ describe('how each one stands', () => {
   })
 })
 
-describe('whether a person is at it, where its engine marks nothing', () => {
-  const pi = (n: number): HostAgent => agent(n, { engine: 'pi' })
-  const runs = (pid: number, args: string, ppid = 1): RunningProcess => ({ pid, ppid, executable: args.split(' ')[0], args })
-  const held = (): unknown[] => [1, 2, 3, 4].map((n) => rows().find(({ conversation }) => conversation === `talk-${n}`)?.hasTerminal)
+describe('whether a person is at it, where only its process tells', () => {
+  const pi = (n: number, over: Partial<HostAgent> = {}): HostAgent => agent(n, { engine: 'pi', ...over })
+  const STARTED = Date.parse('2026-12-30T08:00:00.000Z')
+  const runs = (pid: number, args: string, over: Partial<RunningProcess> = {}): RunningProcess =>
+    ({ pid, ppid: 90, executable: args.split(' ')[0], args, tty: `ttys00${pid}`, started: STARTED + pid * 1_000, generation: `ps:${pid}`, ...over })
+  const SHELL: RunningProcess = { pid: 90, ppid: 1, executable: 'zsh', args: '-zsh', tty: null }
+  const of = (n: number): OutsideRow | undefined => rows().find(({ conversation }) => conversation === `talk-${n}`)
+  const shown = (n = 1): unknown => { const one = of(n); return one && { hasTerminal: one.hasTerminal, path: one.path, from: one.from } }
+  const from = (pid: number): string => new Date(STARTED + pid * 1_000).toISOString()
+  const WORDS = { hasTerminal: true, path: '/homes/talk.jsonl' }, ALONE = { hasTerminal: false, path: undefined }
+  beforeEach(() => {
+    // As conversation.ts: with no person at it, its state alone.
+    world.ask = async (one) => { asked.push(one); return { told: { folder: 'garden', ...(one.hasTerminal && { path: '/homes/talk.jsonl' }) } } }
+    processes = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
+    world.screens.add(1).add(2)
+    listed = [pi(1)]
+  })
 
-  it('plain Pi in a terminal: yes; `pi -p` in one, an agent\'s child, and one whose command line can\'t be read: no', async () => {
-    for (const n of [1, 2, 3, 4]) world.ttys.set(n, `/dev/ttys00${n}`)
-    processes = [runs(1, 'node /made/bin/pi'), runs(2, `node /made/bin/pi -p ${COMMAND}`), runs(3, 'node /made/bin/pi', 30), runs(30, 'zsh -c tidy', 31), runs(31, 'claude'), runs(4, 'pi')]
-    listed = [1, 2, 3, 4].map(pi)
+  it('at its screen: yes; `-p`, an agent\'s child, one not at its screen and one with no terminal: no', async () => {
+    processes = [SHELL, runs(1, 'pi'), runs(2, `node /made/bin/pi -p ${COMMAND}`), runs(3, 'pi', { ppid: 31 }), runs(31, 'claude'), runs(4, 'pi'), runs(5, 'pi', { tty: null })]
+    for (const pid of [3, 5]) world.screens.add(pid)
+    listed = [1, 2, 3, 4, 5].map((n) => pi(n))
     const list = await begun()
-    expect(held()).toEqual([true, false, false, false])
-    expect(asked.map((one) => one.hasTerminal)).toEqual([true, false, false, false])
+    expect([1, 2, 3, 4, 5].map((n) => of(n)?.hasTerminal)).toEqual([true, false, false, false, false])
+    // Its command line and its parents settle it with no look at its terminal.
+    expect(new Set(world.looked)).toEqual(new Set([1, 4]))
     await list.close()
     expect(text()).not.toMatch(/rm -rf|made/)
   })
 
-  it('one a hook told of before a scan saw its process: not until that scan, and then asked for again', async () => {
-    world.ttys.set(1, '/dev/ttys001')
+  it('once it is a person\'s it stays so, with an editor of its own at the screen too, and is not looked at again', async () => {
     const list = await begun()
-    listed = [pi(1)]
-    list.changed()
-    await soon()
-    expect(held()[0]).toBe(false)
-    processes = [runs(1, 'node /made/bin/pi')]
+    expect(shown()).toEqual({ ...WORDS, from: from(1) })
+    world.screens.clear(); world.looked.length = 0
+    listed[0].state = 'working'
     list.scanned()
     await soon()
-    expect(held()[0]).toBe(true)
-    expect(asked.map((one) => one.hasTerminal)).toEqual([false, true])
+    expect(shown()).toEqual({ ...WORDS, from: from(1) })
+    expect(world.looked).toEqual([])
   })
 
-  it('is judged once a process: neither a name it gives itself later nor a parent that went changes it, another process does', async () => {
-    for (const n of [1, 2, 9]) world.ttys.set(n, `/dev/ttys00${n}`)
-    processes = [runs(1, 'node /made/bin/pi'), runs(2, 'node /made/bin/pi', 31), runs(31, 'claude')]
-    listed = [pi(1), pi(2)]
-    const list = await begun()
-    processes = [runs(1, 'pi'), runs(2, 'node /made/bin/pi'), runs(9, 'node /made/bin/pi --print tidy')]
-    list.scanned()
-    await soon()
-    expect(held().slice(0, 2)).toEqual([true, false])
-    listed[0].callerPid = 9
+  it('not yet: looked at again as a turn starts and at the next scan, and on no clock of its own', async () => {
+    world.screens.clear()
+    const list = await begun(), { length } = world.looked
+    for (let i = 0; i < 20; i++) { listed[0].lastActivityAt = Date.now(); list.changed(); await soon(MINUTE) }
+    expect(world.looked).toHaveLength(length)
+    world.screens.add(1)
+    listed[0].state = 'working'
     list.changed()
     await soon()
-    expect(held()[0]).toBe(false)
+    expect(shown()).toEqual({ ...WORDS, from: from(1) })
+    listed = [listed[0], pi(2)]
+    world.screens.delete(2)
+    list.changed()
+    await soon()
+    expect(of(2)!.hasTerminal).toBe(false)
+    world.screens.add(2)
+    list.scanned()
+    await soon()
+    expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
   })
 
-  it('a list of processes that can\'t be read: no, and the rest of it is told', async () => {
+  it('one the last scan came before, or saw as the shell it was: not known until the next', async () => {
+    processes = [SHELL, runs(1, '-zsh')]
+    const list = await begun(), first = new Date(Date.now() - 200).toISOString()
+    listed.push(pi(2))
+    list.changed()
+    await soon()
+    expect([shown(1), shown(2)]).toEqual([ALONE, ALONE].map((one) => ({ ...one, from: expect.any(String) })))
+    expect(of(1)!.from! >= first).toBe(true)
+    processes = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
+    list.scanned()
+    await soon()
+    expect([shown(1), shown(2)]).toEqual([1, 2].map((n) => ({ ...WORDS, from: from(n) })))
+  })
+
+  it('another process on the same number is another', async () => {
+    const list = await begun()
+    world.screens.clear()
+    processes = [SHELL, runs(1, 'pi', { generation: 'ps:again' })]
+    list.scanned()
+    await soon()
+    expect(shown()).toMatchObject(ALONE)
+  })
+
+  it('an engine that marks a script\'s run itself has no time from which its words are the person\'s', async () => {
+    listed = [agent(1)]
+    await begun()
+    expect(row()).not.toHaveProperty('from')
+  })
+
+  describe('as another process takes its conversation up', () => {
+    let release = (): void => {}
+    /** From now on a verdict comes once it is released. */
+    const hold = (): void => { world.ask = async (one) => { await new Promise<void>((done) => { release = done }); return { told: { folder: 'garden', ...(one.hasTerminal && { path: '/homes/talk.jsonl' }) } } } }
+
+    it('its state alone until it is known whose that one is, and its words from that one\'s start', async () => {
+      const list = await begun()
+      hold()
+      listed = [pi(1, { callerPid: 2, state: 'working' })]
+      list.changed()
+      await soon()
+      expect(shown()).toMatchObject(ALONE)
+      expect(of(1)!.state).toBe('working')
+      release()
+      await soon()
+      expect(shown()).toEqual({ ...WORDS, from: from(2) })
+    })
+
+    it('an answer that was asked for the one before is no answer for it', async () => {
+      hold()
+      const list = await begun(), first = release
+      listed = [pi(1, { callerPid: 9 })]
+      list.changed()
+      await soon()
+      first()
+      await soon()
+      release()
+      await soon()
+      expect(world.told.flat().filter(({ path }) => path)).toEqual([])
+      expect(shown()).toMatchObject(ALONE)
+    })
+
+    it('a script\'s turn between two of one person\'s process is before its words', async () => {
+      const list = await begun()
+      const at = Date.now() + 1_000
+      listed = [pi(1, { callerPid: 9, state: 'working', lastActivityAt: at })]
+      list.changed()
+      await soon()
+      expect(shown()).toMatchObject(ALONE)
+      listed = [pi(1, { lastActivityAt: at + 5_000 })]
+      list.changed()
+      await soon()
+      expect(shown()).toEqual({ ...WORDS, from: new Date(at).toISOString() })
+    })
+
+    it('one that ended and is listed again has its words from then on, by the same process too', async () => {
+      const list = await begun()
+      listed = []
+      world.gone.add(1)
+      list.changed()
+      await soon()
+      expect(of(1)).toMatchObject({ state: 'stopped', hasTerminal: false, path: '/homes/talk.jsonl', from: from(1) })
+      world.gone.clear()
+      await soon(MINUTE)
+      const now = Date.now()
+      listed = [pi(1)]
+      list.changed()
+      await soon()
+      expect(Date.parse(of(1)!.from!)).toBeGreaterThanOrEqual(now)
+    })
+
+    it('one that ended has no process until its source names one', async () => {
+      const list = await begun()
+      listed = []
+      world.gone.add(1)
+      list.changed()
+      await soon()
+      listed = [pi(1, { callerPid: undefined, state: 'working' })]
+      list.changed()
+      await soon()
+      list.scanned()
+      await soon()
+      expect(shown()).toMatchObject(ALONE)
+    })
+
+    it('after a start: a row of before is told of by its state alone until then, and what ran meanwhile is not between its times', async () => {
+      listed = [pi(1), pi(2)]
+      const before = await begun()
+      const [, second] = rows()
+      await before.close()
+      expect(saved().map((one) => [one.path, one.from])).toEqual([1, 2].map((n) => ['/homes/talk.jsonl', from(n)]))
+      await soon(MINUTE)
+      hold()
+      processes = [SHELL, runs(1, 'pi', { started: STARTED + 50_000, generation: 'ps:new' })]
+      world.gone.add(2)
+      listed = [pi(1)]
+      const { length } = world.told
+      await begun()
+      expect(world.told.slice(length).flat().filter(({ conversation, path }) => conversation === 'talk-1' && path)).toEqual([])
+      expect(shown()).toMatchObject(ALONE)
+      expect(of(2)).toEqual({ ...second, state: 'stopped', hasTerminal: false })
+      release()
+      await soon()
+      expect(shown()).toEqual({ ...WORDS, from: from(50) })
+    })
+
+    it('with two homes that never answer', async () => {
+      const list = await begun()
+      world.ask = () => new Promise(() => {})
+      listed.push(pi(2), pi(3))
+      list.changed()
+      await soon(21_000)
+      listed[0] = pi(1, { callerPid: 9, state: 'working' })
+      list.changed()
+      await soon()
+      expect(shown()).toMatchObject(ALONE)
+      expect(of(1)!.state).toBe('working')
+    })
+  })
+
+  it('a `ps` that fails: nothing is known of one not judged yet, and one that is a person\'s stays so', async () => {
+    processes = [SHELL, runs(1, 'pi', { tty: undefined }), runs(2, 'pi', { tty: undefined })]
     world.ttys.set(1, '/dev/ttys001')
-    const list = open()
-    listed = [pi(1)]
+    const list = await begun()
+    world.ttys.clear()
+    listed.push(pi(2))
+    list.scanned()
+    await soon()
+    expect([shown(1), shown(2)]).toEqual([{ ...WORDS, from: from(1) }, { ...ALONE, from: from(2) }])
+  })
+
+  it('a list of processes that can\'t be read: not known, and the rest of it is told', async () => {
     processes = null
-    list.scanned()
-    await soon()
-    expect(held()[0]).toBe(false)
-    expect(rows()[0].path).toBeUndefined()
-    expect(rows()[0].state).toBe('idle')
+    await begun()
+    expect(of(1)).toMatchObject({ state: 'idle', hasTerminal: false })
   })
 })
 
@@ -317,6 +486,23 @@ describe('who is on it', () => {
     list.changed()
     await soon()
     expect(rows().map(({ id, state }) => [id, state])).toEqual([[idOf(1), 'stopped'], [idOf(2), 'idle']])
+  })
+
+  it('over 200: one that is open before all that are over', async () => {
+    listed = [agent(0, { lastActivityAt: Date.now() - DAY / 2 })]
+    const list = await begun()
+    for (const from of [1, 101]) {
+      listed = [listed[0], ...Array.from({ length: 100 }, (_, n) => agent(from + n))]
+      list.changed()
+      await soon(1_000)
+      for (let n = from; n < from + 100; n++) world.gone.add(n)
+    }
+    listed = [listed[0]]
+    list.changed()
+    await soon()
+    expect(rows()).toHaveLength(200)
+    expect(rows().filter(({ state }) => state === 'stopped')).toHaveLength(199)
+    expect(row(0)).toMatchObject({ state: 'idle' })
   })
 
   it('over 200: those that ask, then those at work, then the newest', async () => {
@@ -404,8 +590,16 @@ describe('whose it is', () => {
     const list = await begun()
     expect(rows()).toEqual([])
     await soon(20_000)
-    expect(rows().map(({ id }) => id)).toEqual([idOf(1), idOf(2)])
-    expect(rows()[0].path).toBeUndefined()
+    // The third waits for one of them, and is told of so too.
+    expect(rows().map(({ id }) => id)).toEqual([idOf(1), idOf(2), idOf(3)])
+    expect(rows().filter(({ path }) => path)).toEqual([])
+    listed.push(agent(4))
+    list.changed()
+    await soon(9_000)
+    expect(rows()).toHaveLength(3)
+    // However often the list changes meanwhile.
+    for (let i = 0; i < 20; i++) { list.changed(); await soon(100) }
+    expect(rows()).toHaveLength(4)
     listed[0].state = 'working'
     list.changed()
     await soon(MINUTE)
@@ -536,6 +730,27 @@ describe('whose it is', () => {
     answer({ told: { folder: 'garden' } })
     await soon()
     expect(rows()).toEqual([])
+  })
+})
+
+describe('what it costs', () => {
+  it('no `ps` for a terminal the scan\'s list has, and one for all it doesn\'t have', async () => {
+    processes = [1, 2].map((pid) => ({ pid, ppid: 1, executable: 'claude', args: 'claude', tty: pid === 1 ? 'ttys001' : null }))
+    listed = [agent(1), agent(2)]
+    const list = await begun()
+    expect([row(1)!.hasTerminal, row(2)!.hasTerminal, world.asked]).toEqual([true, false, []])
+    listed.push(agent(3))
+    list.changed()
+    await soon()
+    expect(world.asked).toEqual([3])
+  })
+
+  it('nothing waits once it is closed, for a home that never answers either', async () => {
+    world.ask = () => new Promise(() => {})
+    listed = [agent(1)]
+    const list = await begun()
+    await list.close()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
