@@ -6143,6 +6143,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       await cable.stop()
       fleet?.stop()
       shutdownVoiceRouter()
+      // Last: the dials said as they stopped that no message is open.
+      await voiceOpen.close()
     },
   }
   ports.devices = port
