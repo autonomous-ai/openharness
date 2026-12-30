@@ -47,7 +47,7 @@ describe('the stream', () => {
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' },
       // Of a line on LIVE.
-      { touch: 'talk', to: 'a1' }, { touch: 'next', to: 'a1' }, { nothing: true, to: 'a1' }, { heard: { id: 'v7', text: 'Make it blue.', ms: 9, to: 'a1' } }, { screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }, { note: { to: 'a1', text: 'Make it blue.' } }]
+      { touch: 'talk', to: 'a1' }, { touch: 'next', to: 'a1' }, { heard: { id: 'v7', text: 'Make it blue.', ms: 9, to: 'a1' } }, { screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }, { note: { to: 'a1', text: 'Make it blue.' } }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { sent: { id: 'h1', ok: true } }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
       { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, { screen: 'phone' }, { note: null }, { note: { to: 'a1' } }, { note: { text: 'Yes.' } }, { touch: 'next', to: 7 }, [PRO], null, 7, {})

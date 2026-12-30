@@ -66,7 +66,7 @@ function lineOf(text: string): ChiefLine | null {
   if (touch === 'talk' || touch === 'stop' || touch === 'shut') return { touch }
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
   if (MODES.includes(mode as Mode)) return { mode: mode as Mode }
-  if (nothing === true) return { nothing, ...(typeof to === 'string' && { to }) }
+  if (nothing === true) return { nothing }
   if (screen === 'light' || screen === 'live' || screen === 'decisions') return { screen }
   if (object(note) && typeof note.to === 'string' && typeof note.text === 'string') return { note: { to: note.to, text: note.text } }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }

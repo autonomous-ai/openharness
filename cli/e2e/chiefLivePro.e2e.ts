@@ -28,76 +28,115 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   const failure = (): void => { onTestFailed(() => { console.log(`---- the Pro\n${pro.log.slice(-70).join('\n')}\n---- why\n${world.why(24)}`) }) }
 
   const press = (agent: string): void => pro.tapOn('follow', agent)
-  const listens = async (agent: string, ms = 20_000): Promise<number> => {
+  /** They press its tile until its microphone is open: a green one says first what is new. How long that took from the last press on. */
+  const opens = async (agent: string): Promise<number> => {
+    if (pro.screen.news.includes(agent)) { press(agent); await sleep(900) }
     const from = Date.now()
-    await until('its microphone to be open on that line', () => (pro.screen.mic && pro.screen.line === agent) || null, ms, 5)
+    press(agent)
+    await until('its microphone to be open on that line', () => (pro.screen.mic && pro.screen.line === agent) || null, 20_000, 5)
     return Date.now() - from
   }
-  /** They say it, and [agent] has just that. How long that took from their last word on. */
+  /** They press, say it, and press again, and [agent] has just that. How long it took from that press on. */
   const says = async (agent: string, words: string): Promise<number> => {
     const had = world.allGiven(agent).length
+    await opens(agent)
     await pro.says(words)
+    await sleep(300)
     const from = Date.now()
+    press(agent)
+    await until('the microphone to be shut', () => !pro.screen.mic || null, 2_000, 5)
     await until(`it to have “${words}”`, () => world.allGiven(agent).length > had || null, 20_000, 5)
     expect(world.allGiven(agent).slice(had)).toEqual([words])
     return Date.now() - from
   }
   /** The next that is heard. [agent] has the line as it is said. */
   const hears = async (agent: string, n: number): Promise<Clip> => {
-    await until('it to speak', () => (pro.screen.light === 'speaks' && pro.screen.talk) || pro.heard.length > n || null, 30_000, 5)
-    expect(pro.screen.line, 'whose tile is lit').toBe(agent)
-    return await until('it to be done', () => pro.heard[n] ?? null, 30_000, 10)
+    await until('it to speak, with its tile lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 30_000, 5)
+    // What it says on the way to its answer is a sentence of its own.
+    return await until('its answer', () => pro.heard.slice(n).find(({ text }) => !/^considering: /.test(text)) ?? null, 30_000, 10)
   }
-  /** The line is closed. A press in that very moment would have meant to close it, and does nothing. */
-  const rests = async (): Promise<void> => { await until('the line to be closed', () => (!pro.screen.talk && !pro.screen.mic) || null, 45_000, 50); await sleep(1_200) }
+  /** Nothing is on, and nothing opens by itself. */
+  const rests = async (seconds = 2.5): Promise<void> => {
+    await until('the line to be over', () => (!pro.screen.talk && !pro.screen.mic) || null, 45_000, 50)
+    const from = Date.now()
+    while (Date.now() - from < seconds * 1_000) { expect(pro.screen.mic, 'open by itself').toBe(false); await sleep(50) }
+  }
 
-  it('three turns with one press, in one voice, and nobody else has a word of it', async () => {
+  it('three turns with one agent, a press before and a press after each: in one voice, nobody else has a word of it, and nothing opens by itself', async () => {
     failure()
-    press(harbor)
-    console.log(`the microphone is open ${await listens(harbor)} ms after the press`)
     const voices = world.relay.voiced.length
     for (const words of ['How far are you with the map?', 'Then do the harbor first.', 'Good, and call me when it is done.']) {
       const n = pro.heard.length, ms = await says(harbor, words), from = Date.now(), { text, began, ok } = await hears(harbor, n)
-      console.log(`“${words}” with the agent ${ms} ms after the last word; “${text}” ${began - from} ms later; it listens ${await listens(harbor)} ms after that`)
+      console.log(`“${words}” with the agent ${ms} ms after the second press; “${text}” ${began - from} ms later`)
       expect(ok, 'heard to its end').toBe(true)
       expect(text).toContain(words.replace(/[.?]$/, ''))
+      await rests()
     }
     expect(new Set(world.relay.voiced.slice(voices).map(({ voice }) => voice)).size, 'one voice for one agent').toBe(1)
     expect([...world.allGiven(docs), ...world.allGiven(mill)]).toEqual([])
-    await rests()
   }, 180_000)
+
+  // The owner, 2026-12-30: "it cuts me off in mid-sentence".
+  it('they stop for four seconds and for seven in the middle of a sentence: it is whole, and goes once, with the second press', async () => {
+    failure()
+    const had = world.allGiven(mill).length, all = 'Put the lighthouse … on the north side, … and paint it white.'
+    await opens(mill)
+    for (const seconds of [4, 7, 0.5]) {
+      await pro.says(all)
+      await sleep(seconds * 1_000)
+      expect([pro.screen.mic, world.allGiven(mill).length], 'cut off, or sent, before they were done').toEqual([true, had])
+    }
+    press(mill)
+    await until('it to have that', () => world.allGiven(mill).length > had || null, 20_000, 10)
+    await sleep(2_000)
+    expect(world.allGiven(mill).slice(had)).toEqual([all.replaceAll(' … ', ' ')])
+    await rests()
+  }, 120_000)
 
   it('the next tile while they still speak: each has its own words', async () => {
     failure()
     const [atHarbor, atDocs] = [world.allGiven(harbor).length, world.allGiven(docs).length]
-    press(harbor)
-    await listens(harbor)
+    await opens(harbor)
     await pro.says('Put the crane on the left and')
     press(docs)
-    await listens(docs)
-    await until('the first to have its words', () => world.allGiven(harbor).length > atHarbor || null, 20_000, 10)
+    await until('its microphone to be open on that line', () => (pro.screen.mic && pro.screen.line === docs) || null, 20_000, 5)
     const n = pro.heard.length
-    await says(docs, 'Read the second chapter again.')
+    await pro.says('Read the second chapter again.')
+    await sleep(300)
+    press(docs)
+    await until('both to have their words', () => (world.allGiven(harbor).length > atHarbor && world.allGiven(docs).length > atDocs) || null, 20_000, 10)
     expect(world.allGiven(harbor).slice(atHarbor)).toEqual(['Put the crane on the left and'])
     expect(world.allGiven(docs).slice(atDocs)).toEqual(['Read the second chapter again.'])
-    expect((await hears(docs, n)).text).toContain('second chapter')
+    // To its end: what it says on the way is a sentence of its own.
+    await until('docs to answer', () => pro.heard.slice(n).some(({ text }) => /^answer \d+: Read the second/.test(text)) || null, 30_000, 20)
+    expect(pro.heard.slice(n).map(({ text }) => text).join(' '), 'said while they were with another').not.toMatch(/crane/)
     await until('the first to be green', () => pro.screen.news.includes(harbor) || null, 30_000, 20)
+    await rests(1)
     // Pressed, it says what is new, and its green is gone.
     const next = pro.heard.length, from = Date.now()
     press(harbor)
     const { text, began } = await hears(harbor, next)
     console.log(`a green tile speaks ${began - from} ms after the press: “${text}”`)
     expect(text).toMatch(/crane/)
-    await until('no green', () => !pro.screen.news.length || null, 10_000, 20)
-    await listens(harbor)
+    await until('no green', () => !pro.screen.news.includes(harbor) || null, 10_000, 20)
     await rests()
   }, 180_000)
+
+  it('two presses with nothing said: nothing goes to anybody, and nobody says a word', async () => {
+    failure()
+    const had = world.allGiven(docs).length, n = pro.heard.length
+    await opens(docs)
+    await sleep(2_000)
+    press(docs)
+    await until('the microphone to be shut', () => !pro.screen.mic || null, 2_000, 5)
+    await rests(4)
+    expect([world.allGiven(docs).length, pro.heard.length]).toEqual([had, n])
+  }, 90_000)
 
   it('they leave with words on their lips: those go, and its answer waits as green; the light is Chief\'s', async () => {
     failure()
     const had = world.allGiven(mill).length
-    press(mill)
-    await listens(mill)
+    await opens(mill)
     await pro.says('Turn the wheel once.')
     const n = pro.heard.length
     pro.swipe('right')

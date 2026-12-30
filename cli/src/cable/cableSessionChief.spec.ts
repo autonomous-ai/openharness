@@ -378,14 +378,18 @@ describe('what the person says to Chief', () => {
 
 // LIVE is a desk phone for agents (devices/harness-pro/docs/live-talk.md).
 describe('a recording on an agent\'s line', () => {
-  const LINES = { ...PRO, lines: 'v1' }
+  const LINES = { ...PRO, lines: 'v2' }
 
   it('a Pro that knows lines is told that this computer does too, and any other is told of none', async () => {
-    const [old, pro] = [await plugged(), await plugged()]
+    const [old, before, pro] = [await plugged(), await plugged(), await plugged()]
     await old.greet()
+    // Its microphone opened by itself after each answer, for whoever spoke in the room.
+    await before.greet({ ...PRO, lines: 'v1' })
     await pro.greet(LINES)
-    expect(old.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
-    expect(old.port.of('chief.news')).toEqual([])
+    for (const one of [old, before]) {
+      expect(one.port.of('chief.ready')).toEqual([{ t: 'chief.ready' }])
+      expect(one.port.of('chief.news')).toEqual([])
+    }
     expect(pro.port.of('chief.ready')).toEqual([{ t: 'chief.ready', lines: true }])
     expect(pro.port.of('chief.news')).toEqual([{ t: 'chief.news', ids: [] }])
   })
@@ -487,17 +491,23 @@ describe('the words a note is likely to hold', () => {
 
 /** A note to Chief under way, through the backend's end of a stream (backend/src/lib/voiceStreamWs.ts), which says what the test
  *  has it say. */
-async function streamed(over: Partial<CableHost> = {}) {
+/** [to]: on that agent's line, of a Pro that knows lines. */
+async function streamed(over: Partial<CableHost> = {}, to?: string) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
   onTestFinished(() => { server.close() })
-  const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
-  /** Of each recording one, in their order. */
+  let begins = (_socket: ServerSocket): void => {}
+  const transcriber = new Promise<ServerSocket>((resolve) => { begins = resolve })
+  /** Of each recording one, in their order. The first is ready for Chief before they speak, and a line has its own. */
   const streams: ServerSocket[] = []
-  server.on('connection', (socket) => { streams.push(socket); socket.send(JSON.stringify({ type: 'ready' })) })
+  server.on('connection', (socket) => {
+    streams.push(socket)
+    socket.send(JSON.stringify({ type: 'ready' }))
+    if (streams.length === (to ? 2 : 1)) begins(socket)
+  })
   await new Promise((resolve) => server.once('listening', resolve))
   const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }), ...over })
-  await all.greet()
-  all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+  await all.greet({ ...PRO, ...(to && { lines: 'v2' }) })
+  all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1', ...(to && { to }) })
   const backend = await transcriber
   const got: Buffer[] = []
   backend.on('message', (data: Buffer, isBinary: boolean) => { if (isBinary) got.push(data) })
@@ -747,6 +757,31 @@ describe('a note to Chief whose words are still looked for', () => {
     await vi.waitFor(() => expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 5, answer: false, ends: false }]))
     // Told once that the note is over, and once that nothing was said to it.
     expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
+  })
+
+  it.each([['their press', 'tap', 'Make it blue. Did you see the game?'], ['itself, as they forgot it', 'time', 'Make it blue.']])('has all that was said on an agent\'s line where it is shut by %s', async (_by, by, goes) => {
+    const line = await streamed({}, 'a1')
+    await line.sound(Buffer.concat(heardClip()))
+    line.say({ type: 'partial', text: 'Make it blue.', final: true, start: 0, end: 2 })
+    line.say({ type: 'partial', text: 'Did you see the game?', final: true, start: 27, end: 28 })
+    await vi.waitFor(() => expect(line.port.of('chief.heard')).toHaveLength(2))
+    line.port.say({ t: 'chief.control', op: 'last', by })
+    line.over()
+    line.say({ type: 'done', text: 'Make it blue. Did you see the game?' })
+    await vi.waitFor(() => expect(line.lines.flatMap((one) => 'heard' in one ? [[one.heard.to, one.heard.text]] : [])).toEqual([['a1', goes]]))
+    // How much of it went is in the log, and no word.
+    expect(line.logged.filter((one) => one.includes('shut by itself'))).toEqual(by === 'time' ? ['cable: voice shut by itself · 13 of 35 letters go'] : [])
+  })
+
+  it('stays shut on an agent\'s line, however long they are looked for: only a press opens it there', async () => {
+    const pending = { transcribe: () => new Promise<Transcription>(() => {}) }, [line, light] = [await streamed(pending, 'a1'), await streamed(pending)]
+    for (const one of [line, light]) {
+      await one.sound(Buffer.concat(heardClip()))
+      one.over()
+    }
+    await vi.waitFor(() => expect(light.port.of('chief.end')).toEqual([{ t: 'chief.end' }]), { timeout: 5_000 })
+    await settle()
+    expect(line.port.of('chief.end')).toEqual([])
   })
 
   it('is no word as a talk begins: what waits first is brought, and a word that is found after all is answered in its place', async () => {

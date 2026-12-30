@@ -6,19 +6,22 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## What it is like
 
-1. **Press a tile, talk.** The microphone is open at once, the tile is lit as the light is while they speak, and the agent's pane comes up on the computer. They are
-   done after two seconds without a word, or as they press the tile again: it goes to that agent, word for word, as if typed. The tile says "Sent".
-2. **It answers, in its own voice.** While they are still on that line its answer is spoken as soon as it is there, in one to three short sentences, and the
-   microphone opens again, for 20 s: back and forth, with no press.
-3. **Press another tile** and they are with that one. The first goes on working. What they had said to it goes.
-4. **Green is news.** An agent that has something new for them turns its tile green, with one soft chime. They press it: it says what is new, then it listens.
+1. **Press a tile, talk, press it again.** The microphone is open from the first press to the second, and at no other time. Nothing ends it in between: they may stop and
+   think. The tile is lit as the light is while they speak, and the agent's pane comes up on the computer. With the second press it goes to that agent, word for word, as if
+   typed, and the tile says "Sent".
+2. **It answers, in its own voice.** While they are still with that one its answer is spoken as soon as it is there, in one to three short sentences. To say something
+   back they press.
+3. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
+4. **Green is news.** An agent that has something new for them turns its tile green, with one soft chime. They press it: it says what is new. A press more, also while it still
+   speaks, and they talk.
 5. Every agent has a voice of its own, and keeps it.
 
-- A press on a tile with nothing new, and 2.5 s without a word: it says where it stands, in a sentence.
-- A press on the tile that speaks: it stops and listens. On the one that listens: what they said until then goes, and the line is closed; with nothing said it is only closed.
-- A stroke up throws away what they are saying, and closes the line. A swipe to another screen closes the line; what they had said goes.
-- 20 s without a word close the line. The agent's answer still opens it again by itself for a minute after their last word to it, if they are on LIVE and on no
-  other line. Later, or from any other line, it is green.
+- A press on the tile that speaks: it stops, and the microphone is open.
+- Two presses with nothing said between them: nothing goes to anybody, and nobody says a word.
+- A stroke up throws away what they are saying. A swipe to another screen shuts the microphone; what they had said goes.
+- A microphone they forgot shuts by itself a minute after the last word, and what they had said goes: all that stands before the first 20 seconds without a word, as what comes
+  after may be the room's. By their own press all of it goes, whatever they thought about in between.
+- They are with an agent for a minute after their last word to it, on LIVE, while they press no other tile. Later, or from any other, its answer is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.
 
@@ -26,9 +29,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
 
-The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
-words were, say whose, and in doubt they are theirs. That holds as well for what was being recorded as they pressed another tile. Never doubted are a yes, a no or one
-of the ways to what the agent has just asked, the same said again within 20 s, and what they sent with a press on the tile. What is nobody's goes nowhere.
+Nobody judges whose words they are: the two presses say so. That is why the microphone never opens by itself here. In an open office, or beside a lamp that talks, a microphone that
+opened after each answer had the words of others in it, and a pause that ended a sentence cut theirs in two.
 
 An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
 is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
@@ -51,20 +53,20 @@ another app, and I answer there.", and its tile is never green.
 
 ## On the cable
 
-A line is a talk of Chief's protocol ([on the cable](chief.md#on-the-cable)) with an agent's id on it, `to`. All its rules on `heard`, the 20 s, `played`, a cut, `last` and `over`
-hold; only a pause is 2 s, not 1.05, and `pause` is not said.
+A line is a talk of Chief's protocol ([on the cable](chief.md#on-the-cable)) with an agent's id on it, `to`, and one turn long: what they said, or one clip. `over` comes after each, and
+the microphone does not open by itself. `played`, a cut and `last` hold as there; `pause`, `nothing` and `chief.heard {over}` are not said.
 
 | Frame | |
 |---|---|
-| hello of the Pro `lines:"v1"`, and `chief.ready {lines:true}` | Both know lines. Else a tap on a tile records a note, as before. |
-| `chief.control {op:"talk", to}` | A press on a tile that is not green. `voice.begin {agentId:"@chief", to}` comes with it. |
-| `chief.control {op:"next", to}` | A press on a green one: the tile thinks until its clip, no microphone. After 10 s with none it opens. |
-| `voice.begin {agentId:"@chief", to}` | Each recording of a line. Its words are for `to`, whatever is pressed meanwhile. |
-| `chief.control {op:"nothing", to}` | 2.5 s after `talk`, and nobody spoke, once a line. |
+| hello of the Pro `lines:"v2"`, and `chief.ready {lines:true}` | Both know lines. Else a tap on a tile records a note, as before. |
+| `chief.control {op:"talk", to}` | A press on a tile that is not green, or that speaks. `voice.begin {agentId:"@chief", to}` comes with it. |
+| `chief.control {op:"next", to}` | A press on a green one: the tile thinks until its clip. After 10 s with none it is at rest again. |
+| `voice.begin {agentId:"@chief", to}` | From a press to the next. Its words are for `to`, whatever is pressed meanwhile. |
+| `chief.heard` | There are more words: the minute after which a forgotten microphone shuts begins anew. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
-| `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). The microphone then opens for `to`. |
+| `chief.say {…, to}` | That agent speaks, and its tile is lit. Taken on LIVE alone and of an agent that has a tile, else refused (-1). |
 | `chief.news {ids}` | The green tiles, whole each time, 100 at most. One that was not in the last list chimes, where they are on LIVE and no talk is on. With none told 1.5 s after a `chief.ready` none is green. |
-| `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s, also while the microphone is open. |
+| `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
 shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue, a working agent's clock is grey, and no other alert makes a sound there. Two quick
@@ -75,7 +77,7 @@ the glass shows as a short green bar at the edge on its side.
 
 ## Between the processes
 
-`chief/types.ts`: `to` on `touch`, `nothing` and `heard`; `screen`; `ChiefClip.to` and `.voice`; `Devices.news`. `brain/line/`: `line.ts` (which line is open, what goes, what is spoken when),
+`chief/types.ts`: `to` on `touch` and `heard`; `screen`; `ChiefClip.to` and `.voice`; `Devices.news`. `brain/line/`: `line.ts` (which line is open, what goes, what is spoken when),
 `news.ts` (what is new for them), `says.ts` (what is spoken of a message). `chief/voices.ts`: the voices. `brain.ts` gives the line what has a `to`, and the talk with Chief all else.
 
 With a Pro that does not know lines, what they said in a note from LIVE is told as `{ note: { to, text } }`, and that agent's answer is spoken as a clip without `to`; what they say next goes to it.
