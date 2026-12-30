@@ -41,7 +41,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     } })
   }, 200_000)
   afterAll(async () => { await world?.close() })
-  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- why\n${world.why(9)}`) })
+  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- talks\n${world.pro.talks.slice(-4).map((one) => JSON.stringify(one)).join('\n')}\n---- frames\n${world.pro.dial.messages.filter(({ t }) => /^(?:chief|voice|welcome)/.test(t ?? '')).slice(-24).map((one) => JSON.stringify(one).slice(0, 160)).join('\n')}\n---- why\n${world.why(9)}`) })
   const listens = async (): Promise<void> => { const { pro } = world; if (!pro.isListening) pro.touch(); await until('it to listen', () => pro.isListening || null, 10_000, 20) }
   /** They say it, [isShut]: and tap the light, as many do. What they hear. */
   const says = async (words: string, isShut = false, gain = 1): Promise<string> => {

@@ -227,7 +227,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await sleep(1_500)
     press(docs)
     await until('its microphone to be open', () => isOn(docs) || null, 3_000, 2)
-    expect(pro.heard[n]?.ok, 'heard to its end').toBe(false)
+    expect((await until('the Pro to say what came of that clip', () => pro.heard[n] ?? null, 3_000, 5)).ok, 'heard to its end').toBe(false)
     const end = await world.works(docs, undefined, '', async (order) => { await pro.says(order) })
     await until('its microphone to be open', () => isOn(docs) || null, 20_000, 5)
     const m = pro.heard.length, had = world.allGiven(docs).length, all = 'And then the … last page as well.'
