@@ -118,11 +118,16 @@ describe('a row', () => {
     for (let i = 0; i < 100; i++) computer.agent(`a${i}`)
     await start()
     const before = lists()
+    registry.changed()
     end(shed, { lastTurn: 'failed' })
     await pass(100)
     end(door, { lastTurn: 'failed' })
     await pass(600)
     expect([told(shed), told(door), lists()]).toEqual([['working', 'failed'], ['working', 'failed'], before + 1])
+    // What nobody waits for keeps its pace.
+    registry.changed()
+    await pass(9_000)
+    expect(lists()).toBe(before + 1)
   })
 
   it('is done after 1 s where nobody says how its turn went, and at once at work again', async () => {
@@ -321,7 +326,9 @@ describe('a question', () => {
     computer.open = function (asked) { opened++; return opened === 1 || opened > 3 ? open.call(this, asked) : Promise.reject(new Error('busy: SECRET')) }
     await start()
     expect(row(agent)!.state).toBe('working')
-    await pass(3_100)
+    await pass(900)
+    expect(opened).toBe(2)
+    await pass(2_200)
     expect(row(agent)).toMatchObject({ state: 'asking', question: { id: 'r1', text: 'Which colour?' } })
     expect(logged.filter((line) => line.includes('was not read'))).toHaveLength(1)
     await pass(10 * MINUTE)
@@ -362,6 +369,7 @@ describe('a question left without an answer', () => {
   it.each<[string, (agent: FakeAgent) => Promise<unknown>]>([
     ['its turn ended', (agent) => { end(agent); return pass() }],
     ['the list says its turn is over', async (agent) => { agent.row.activity = { state: 'idle' }; registry.changed(); await pass(500) }],
+    ['it was in no list for a while', async (agent) => { computer.agents.delete(agent.id); computer.held.push(agent); computer.push(agent, 'agent_deleted'); await pass(500); computer.agents.set(agent.id, agent); registry.changed(); await pass(500) }],
     ['it stopped', async (agent) => { computer.stop(agent); computer.push(agent, 'agent_deleted'); await pass(500); agent.row.status = 'active'; registry.changed(); await pass(500) }],
   ])('is over for good once %s', async (_, leave) => {
     const agent = computer.agent('shed', { activity: { state: 'working' } })
@@ -369,6 +377,10 @@ describe('a question left without an answer', () => {
     own.standing.set(agent.id, { id: 'q1', asked: COLOUR_ASKED })
     own.tell(agent.id)
     expect(row(agent)!.state).toBe('asking')
+    // As what was on its screen is.
+    askOnScreen(agent, 'r1', COLOUR)
+    computer.questions.delete(agent.id)
+    await pass()
     await leave(agent)
     computer.push(agent, 'user_message')
     stand(agent, 'working')
@@ -626,6 +638,22 @@ describe('what stands in no conversation', () => {
     expect(added(agent)).toEqual(['one that waited'])
   })
 
+  it('is looked for no further back for one that waits for an agent that stopped', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } }), gone = computer.agent('door')
+    hand(gone, 'nobody takes it')
+    Object.assign((computer.messages[0].statuses as Array<Record<string, unknown>>)[0]!, { state: 'queued' })
+    computer.stop(gone)
+    await start()
+    for (let i = 0; i < 150; i++) { await pass(100); hand(agent, `news ${i}`) }
+    end(agent)
+    await pass(5_000)
+    for (let i = 0; i < 24; i++) hand(agent, `more ${i}`)
+    computer.requests.length = 0
+    end(agent)
+    await pass()
+    expect(computer.asked('agent_messages').map(({ limit }) => limit)).toEqual([25])
+  })
+
   it('is what came with a call that ran after the last ask too, asked for once that is 5 s ago', async () => {
     const agent = computer.agent('shed', { activity: { state: 'working' } })
     await start()
@@ -668,7 +696,9 @@ describe('what stands in no conversation', () => {
     }
     isSilent = false
     expect(added(shed)).toEqual([])
-    await pass(MINUTE)
+    // Another line is asked at once.
+    computer.drop()
+    await pass(1_100)
     expect(added(shed)).toEqual(['the last of it'])
   })
 
@@ -1089,18 +1119,23 @@ describe('whose agents', () => {
 
   it('one that stopped a day ago is told of no more, and keeps its words', async () => {
     // However long it was at rest before.
-    const [shed, door] = [computer.agent('shed', { updatedAt: new Date(NOW - 48 * HOUR).toISOString() }), computer.agent('door')]
+    const [shed, door, barn] = [computer.agent('shed', { updatedAt: new Date(NOW - 48 * HOUR).toISOString() }), computer.agent('door'), computer.agent('barn')]
     await start()
-    computer.stop(shed)
-    computer.push(shed, 'agent_deleted')
+    askOnScreen(barn, 'r1', COLOUR)
+    await pass()
+    for (const agent of [shed, barn]) { computer.stop(agent); computer.push(agent, 'agent_deleted') }
     await pass(23 * HOUR)
     registry.changed()
     await pass(500)
-    expect(states!.rows()).toHaveLength(2)
+    expect(states!.rows()).toHaveLength(3)
     await pass(2 * HOUR)
+    // One that comes back stays.
+    Object.assign(barn.row, { status: 'active', activity: { state: 'idle' } })
     registry.changed()
     await pass(500)
-    expect([states!.rows().map(({ id }) => id), own.forgot]).toEqual([[door.id], []])
+    expect([states!.rows().map(({ id }) => id), own.forgot]).toEqual([[door.id, barn.id], []])
+    // What was on its screen is not.
+    expect(row(barn)!.state).toBe('idle')
   })
 
   it('one that waits to be started again stays, and nothing is asked for that', async () => {

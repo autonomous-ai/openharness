@@ -214,7 +214,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   }
   /** Its turn ended or began. A call is read a moment after it is made: as the next begins, one is found that was not there yet. */
   const turn = (one: Followed, isOver: boolean): void => {
-    if (isOver || one.isOver) one.left = own.standing(one.id)?.id ?? one.left
+    if (isOver || one.isOver) one.left = own.standing(one.id)?.id
     one.isOver = isOver
   }
   const startedBy = ({ id, frame, row }: Followed): string | undefined => {
@@ -306,12 +306,8 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
         return { from: oldest, asked, rows: rows.filter((row) => typeof row.text === 'string' && givenAt(row) !== undefined) }
       }
     } catch (error) {
-      if (line === its) {
-        silentTo = tick() + pace.most
-        clearTimeout(timers.get('given'))
-        timers.delete('given')
-        askGiven()
-      }
+      silentTo = tick() + pace.most
+      askGiven()
       throw error
     }
   })
@@ -505,7 +501,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     // Its turn ended, and nothing told of that.
     if (isEnded) toAsk(one, one.endedAt, tick())
     if (state === 'stopped' || (isEnded && one.frame.activity?.state === 'idle')) turn(one, true)
-    if (one.screen && (state === 'stopped' || (isCloud(frame) && state !== 'asking'))) { one.screen = undefined; one.screenAt = ++events }
+    if (one.screen && (state === 'stopped' || (isCloud(frame) && state !== 'asking'))) one.screen = undefined
   }
   /** Never another account's: a guest of this computer's has agents of its own here, and the list says nothing of it. */
   const isAnothers = (frame: Frame): boolean => {

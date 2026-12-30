@@ -489,13 +489,13 @@ describe('words that stand in no conversation', () => {
     const source = agents([talk(file('shed', says('one')))]), first = start(source), leave = 'It waits for leave.'
     await first.own.settled()
     // One that was there as it was met began nobody knows when.
-    for (const one of [onScreen(leave, 'p1'), onScreen(leave, 'p2'), message('m0000001', 'a'), onScreen(leave, 'p1'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z'), message('m0000002', 'b')]) first.own.add('agent-a', [one])
-    const all = ['one', leave, leave, expect.any(String), 'Held.', 'Held.', expect.any(String)]
+    for (const one of [onScreen(leave, 'p1'), onScreen(leave, 'p2'), message('m0000001', 'a'), onScreen(leave, 'p1'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z'), message('m0000002', 'b'), onScreen('Shut.', 'shut', '2026-12-30T08:00:00.000Z')]) first.own.add('agent-a', [one])
+    const all = ['one', leave, leave, expect.any(String), 'Held.', 'Held.', expect.any(String), 'Shut.']
     expect(wordsIn(folder)).toEqual(all)
     await first.own.close()
     const { own } = start(source)
     await own.settled()
-    for (const one of [onScreen(leave, 'p2'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z')]) own.add('agent-a', [one])
+    for (const one of [onScreen(leave, 'p2'), onScreen('Shut.', 'shut'), onScreen('Held.', 'held'), onScreen('Held.', 'held', '2026-12-30T08:00:00.000Z')]) own.add('agent-a', [one])
     expect(wordsIn(folder)).toEqual(all)
     // What it stands for is told to nobody, and is no id.
     expect(JSON.stringify(first.news)).not.toMatch(/"p[12]"|"held"|about/)

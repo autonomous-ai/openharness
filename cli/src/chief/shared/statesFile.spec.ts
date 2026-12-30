@@ -1,5 +1,5 @@
 // How this computer's agents stand, from Listen to the devices' process (statesFile.ts), by the file between them.
-import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -123,10 +123,39 @@ it('is heard as soon as there is one, and nothing runs until then', async () => 
     const file = devices()
     await vi.advanceTimersByTimeAsync(70_000)
     expect(vi.getTimerCount()).toBe(0)
-    writeFileSync(`${path()}.tmp`, JSON.stringify({ rows: [row('agent-a')], purged: [] }))
-    renameSync(`${path()}.tmp`, path())
-    for (let i = 0; i < 500 && !vi.getTimerCount(); i++) await sleep(10)
+    // Another file there is none of its own: one that watches as it does has heard of that.
+    let hasHeard = false
+    const other = watch(folder, (_, name) => { hasHeard ||= name === 'other.json' })
+    for (let i = 0; i < 500 && !hasHeard; i++) { writeFileSync(join(folder, 'other.json'), `${i}`); await sleep(10) }
+    other.close()
+    expect([hasHeard, vi.getTimerCount()]).toEqual([true, 0])
+    for (let i = 0; i < 500 && !vi.getTimerCount(); i++) {
+      writeFileSync(`${path()}.tmp`, JSON.stringify({ rows: [row('agent-a')], purged: ['agent-b'] }))
+      renameSync(`${path()}.tmp`, path())
+      await sleep(10)
+    }
+    canTake = false
     await vi.advanceTimersByTimeAsync(100)
+    expect(file.rows()).toEqual([row('agent-a')])
+    // One that is not taken is told of again, but not once this is over.
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    file.close()
+    const last = devices()
+    last.close()
+    await sleep(0)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
+it('is heard also where it comes as its folder is only begun to be watched', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    devices(0).close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+    const file = devices()
+    writeFileSync(path(), JSON.stringify({ rows: [row('agent-a')], purged: [] }))
+    await vi.advanceTimersByTimeAsync(1_100)
     expect(file.rows()).toEqual([row('agent-a')])
   } finally { vi.useRealTimers() }
 })
