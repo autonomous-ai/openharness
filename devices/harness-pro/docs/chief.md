@@ -174,9 +174,11 @@ biggest feature"). `brain/opening.ts`:
   they never heard of, counts as opened.
 - At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
   or after a minute in which they did nothing Chief sees, which counts only while they are here (unlocked, a sign of them in the
-  last ten minutes); otherwise it waits for their coming back. That they type is not known: a minute with no prompt is taken
-  for a pause. What is urgent, leave to run a command, a time they said and the first words go as before, and take the rest with
-  them. What came up meanwhile is in the same opening.
+  last ten minutes). Two minutes at most after the first that waits, and what comes up later does not move that: who gave no
+  sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
+  for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
+  run a command, a time they said and the first words go as before, and take the rest with them. What came up
+  meanwhile is in the same opening.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
