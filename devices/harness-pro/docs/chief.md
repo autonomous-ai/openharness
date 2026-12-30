@@ -325,8 +325,9 @@ terminal to see.
   once, in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders,
   greetings and ideas wait. Who taps and says nothing hears nothing; who picks one or asks something is answered that
   alone, with nothing of Chief's own behind it, and what is private is not said: "Not out loud now. Open Mail to read it." (`quiet.ts`,
-  by its words, money above all: it takes too much for private rather than too little). "Be quiet" is the same for ten minutes
-  ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
+  by its words, money above all: it takes too much for private rather than too little). A question they pick themselves, by a touch or by its name, is
+  read out while it is quiet too, unless a look marked it private: of one they touch they hear "It's on screen. To hear it out loud, say 'read it to me.'"
+  "Be quiet" is the same for ten minutes ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
   "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
   yet." where Chief would have had to ask first, and that. An answer that its agent refuses after that is told as the quiet ends:
   "Your answer to Site did not arrive. Send it again?" Where that agent took something else of theirs since, typed or by Chief at any

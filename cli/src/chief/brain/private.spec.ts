@@ -302,3 +302,38 @@ describe('where others may hear', () => {
     expect(last()).toBe(tapped)
   })
 })
+
+describe('where it is quiet, what they pick themselves', () => {
+  const quiet = async () => { await start(); talk.line({ pro: true, quiet: true, pros: [pro] }); await pass(50) }
+  const price = () => row('Shelf price', { spoken: 'Raise it by five?', isPrivate: false })
+  it('is read out as they touch it, and their yes is to it', async () => {
+    await quiet()
+    await touch(price())
+    expect(last()).toBe('Raise it by five?')
+    await ask('Yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('is read out as they name it', async () => {
+    await quiet()
+    row('Shelf photo', { spoken: 'Shelf photo: use the blue one?', isPrivate: false }); price()
+    expect(await ask('Just the shelf photo and the shelf price.')).toContain('use the blue one?')
+    await ask('Yes')
+    expect(last()).toContain('Raise it by five?')
+  })
+  it('and is private stays on the screen until they want to hear it', async () => {
+    await quiet()
+    const d = row('Raise for Omar', { spoken: 'Give Omar 4,500 more?' })
+    await touch(d)
+    expect([last(), devices.sends]).toEqual([tapped, []])
+    expect(await ask('Read it to me.')).toContain('Give Omar 4,500 more?')
+    await ask('Yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('of what is private nothing is read that they did not touch, and a yes is to nothing', async () => {
+    await quiet()
+    row('Raise for Omar', { spoken: 'Give Omar 4,500 more?' })
+    expect(await ask('Read it to me.')).not.toMatch(/4,500/)
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+})

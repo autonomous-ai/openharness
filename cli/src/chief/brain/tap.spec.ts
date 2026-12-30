@@ -424,11 +424,11 @@ describe('what cannot be taken back needs the tap and a yes there', () => {
     await people(); const d = await ask('Publish the offer?', { options: ['Yes, publish it and pay the 4,500 dollars', 'No'], yes: 0, no: 1 })
     talk.line({ pro: true, quiet: true })
     talk.line({ touch: 'next', decision: d.id }); await new Promise((done) => setTimeout(done, 20)); while (talk.turn()) await new Promise((done) => setImmediate(done))
-    expect(await say('Yes.')).toContain('Not out loud now.')
+    expect(await say('Yes.')).toContain('on screen')
     ends(1_500); tap()
     while (talk.turn()) await new Promise((done) => setImmediate(done))
-    // Their yes is to nothing they heard: the question comes again.
-    expect(await say('Yes.')).toBe('Publish the offer?')
+    // Their yes is to nothing they heard.
+    await say('Yes.')
     expect([sent(), open_()]).toEqual([[], [d.id]])
   })
   it('quiet between the tap and the yes cancels the read-back', async () => {
@@ -516,8 +516,16 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
   })
   it('and what they did not say is not: it stays on the screen, and no tap sends it', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Yes.')).toBe('Not out loud now. Open Docs to read it.')
+    expect(await say('Yes.')).toContain('on screen')
     ends(1_500); tap(); await say('she is back on Thursday')
     expect(devices.sends).toEqual([])
+  })
+  it('and once they wanted it read out, it goes as anything does: read back, and then their tap and a yes', async () => {
+    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
+    expect(await say('Read it to me.')).toBe('Pay the 900 dollars to Anna?')
+    expect(await say('Yes.')).toMatch(/900 dollars to Anna.*Tap me and say yes/)
+    expect(devices.sends).toEqual([])
+    ends(1_500); tap(); await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
   })
 })
