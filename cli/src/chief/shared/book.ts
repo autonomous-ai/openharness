@@ -422,7 +422,7 @@ export class Book {
     for (const kind of ['talk', 'quiet', 'journal'] as const) {
       const log = this.logs[kind], { path } = log, most = kind === 'journal' ? JOURNAL_BYTES : Infinity
       // One that was killed as it wrote the file anew has left its copy, words and all.
-      const copies = readdirSync(this.folder).filter((name) => name.startsWith(`${kind}.jsonl.`) && name.endsWith('.tmp'))
+      const copies = readdirSync(this.folder).filter((name) => name.endsWith('.tmp') && (name.startsWith(`${kind}.jsonl.`) || name.startsWith('page.md.') || name.startsWith('page.json.')))
       if (copies.length) this.locked(() => { for (const name of copies) rmSync(join(this.folder, name), { force: true, maxRetries: 10, retryDelay: 50 }) })
       if (!log.broken && !log.isCut && !(log.oldest !== undefined && log.oldest < this.oldest(kind)) && log.size <= most) continue
       this.locked(() => {
@@ -513,13 +513,29 @@ export class Book {
     const { forgot } = this, all = left.filter((one) => !isFromBefore(forgot, 'journal', one as unknown as Line))
     if (!all.length) return
     this.readOn()
-    const log = this.logs.journal, had = new Map<string, number[]>(), keyOf = ({ project, text }: Left | Line): string => `${String(project).toLowerCase()}\n${String(text)}`
+    const log = this.logs.journal, had = new Map<string, number[]>(), latest = new Map<string, number>()
+    const projectOf = (one: Left | Line): string => String(one.project).toLowerCase()
+    const keyOf = (one: Left | Line): string => `${projectOf(one)}\n${String(one.text)}`
     let blocksRead = 0
     for (const lines of log.back()) {
-      for (const line of lines) { had.set(keyOf(line), [...had.get(keyOf(line)) ?? [], Date.parse(String(line.at))]); }
+      for (const line of lines) {
+        const at = Date.parse(String(line.at)), name = projectOf(line)
+        if (!Number.isFinite(at)) continue
+        latest.set(name, Math.max(latest.get(name) ?? 0, at))
+        had.set(keyOf(line), [...had.get(keyOf(line)) ?? [], at])
+      }
       if (++blocksRead === 3) break
     }
-    const news = all.filter((one) => !had.get(keyOf(one))?.some((at) => Math.abs(at - Date.parse(one.at)) <= ZONES_MS))
+    const news = all.filter((one) => {
+      const time = Date.parse(one.at), last = latest.get(projectOf(one)) ?? 0
+      return !had.get(keyOf(one))?.some((at) => {
+        if (at === time) return true
+        // A newer fact between two occurrences is a change, even at the same hour tomorrow.
+        if (at < last && last < time) return false
+        const difference = Math.abs(at - time)
+        return difference <= ZONES_MS && difference % (15 * 60_000) === 0
+      })
+    })
     if (!news.length) return
     let n = log.have[this.me] ?? 0
     const w = writtenAt(this.now(), forgot?.w)

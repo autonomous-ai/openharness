@@ -23,20 +23,30 @@ const FAR = words(`last (?:week|month|year|time|spring|summer|autumn|fall|winter
   '(?:tuần|tháng|năm|quý) (?:trước|rồi|vừa rồi|vừa qua|qua)', 'năm ngoái', '\\S+ (?:ngày|tuần|tháng|hôm) trước', 'hồi (?:đầu|cuối|giữa|tháng|tuần|năm|trước)', 'lâu rồi')
 /** A month or a day by its name is as often one to come: it takes a word that something is over. */
 const DATED = words(`(?:in|during|since|around|on|by|until|early|late|mid|end of|of) (?:the )?(?:\\d{1,2}(?:st|nd|rd|th)?(?: of)? )?(?:${MONTH}|${WEEKDAY})`, '(?:ngày \\d{1,2} )?tháng \\d{1,2}', 'ngày \\d{1,2}', 'thứ (?:hai|ba|tư|năm|sáu|bảy)')
-const OVER = words('did', 'was', 'were', 'had', 'happened', 'been', 'done', 'went', 'đã', 'làm (?:được )?(?:gì|những gì)', 'xong', 'có gì')
+const OVER = words('did', 'was', 'were', 'had', 'happened', 'been', 'went', 'đã', 'làm (?:được )?(?:gì|những gì)', 'xong')
+const CURRENT = words('still', 'open', 'fixed', 'yet', 'since', 'has to', 'have to', 'can', 'where are we', 'chưa', 'vẫn', 'còn', 'tuần sau', 'tuần tới')
+const HISTORY = words('(?:the )?past (?:week|month|year)', '(?:week|month|year) before last', 'how did .+ go', 'what was decided', 'what did .+ do this (?:week|month|year)', 'tell me about ' + MONTH)
 
 const TO_COME = words('will', 'going to', 'due', 'shall', 'should', 'sẽ', 'sắp', 'phải')
 
 /** Their words name a time that is over. */
-const namesLong = (text: string): boolean => { const said = plain(text); return FAR.test(said) || (DATED.test(said) && OVER.test(said) && !TO_COME.test(said)) }
-export const namesPast = (text: string): boolean => namesLong(text) || NEAR.test(plain(text))
+const namesLong = (text: string): boolean => {
+  const said = plain(text)
+  return !CURRENT.test(said) && !TO_COME.test(said) && (FAR.test(said) || HISTORY.test(said) || (DATED.test(said) && OVER.test(said)))
+}
+export const namesPast = (text: string): boolean => namesLong(text) || (!CURRENT.test(plain(text)) && NEAR.test(plain(text)))
 /** They want to know of days that the page has no more: it is looked up at once. */
-export const asksPast = (text: string): boolean => namesLong(text) && (isQuestion(text) || wantsAnswer(text))
+export const asksPast = (text: string): boolean => namesLong(text) && (isQuestion(text) || wantsAnswer(text) || /^(?:remind me what|tell me about) /u.test(plain(text)))
+
+/** "And in November?" has a subject only where the last question had one. */
+export const followsPast = (text: string, before?: string): boolean =>
+  !!before && asksPast(before) && new RegExp('^(?:and |what about |còn )(?:in |during |tháng )?(?:' + MONTH + '|\\d{1,2})$', 'u').test(plain(text))
 
 /** "12 Nov", as the model gives a day. It knows no year, and one it made up counts for nothing: the last such day there was. */
 export function dayOf(text: string, now: number): number | undefined {
   const [, day, name] = /(\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})/i.exec(text) ?? [], [, month, date] = /^\d{4}-(\d\d)-(\d\d)/.exec(text) ?? []
-  const m = month ? Number(month) - 1 : MONTHS.findIndex((one) => one.slice(0, 3).toLowerCase() === name?.toLowerCase()), d = Number(date ?? day)
+  const [, first, number] = /^([a-z]{3})[a-z]*\.? (\d{1,2})/i.exec(text) ?? []
+  const m = month ? Number(month) - 1 : MONTHS.findIndex((one) => one.slice(0, 3).toLowerCase() === (name ?? first)?.toLowerCase()), d = Number(date ?? day ?? number)
   if (m < 0 || m > 11 || !(d >= 1 && d <= 31)) return undefined
   const year = new Date(now).getFullYear(), at = new Date(year, m, d).getTime()
   return at > now ? new Date(year - 1, m, d).getTime() : at
@@ -80,11 +90,13 @@ export const daySaid = (at: number | string, tongue: Tongue = 'en'): string => {
 /** What was found, as a model reads it. */
 export const backSaid = (found: Left[]): string => found.map(({ at, project, text }) => `- ${daySaid(at)}, ${project}: ${withoutOrders(text).replace(/\s+/g, ' ')}`).join('\n')
 
-const DATES = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${MONTH})\\b|\\b(${MONTH}) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?\\b|(?:ngày |mùng )?(\\d{1,2})(?:\\/| tháng )(\\d{1,2})`, 'giu')
+const DATES = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${MONTH})\\b|\\b(${MONTH})\\.? (?:the )?(\\d{1,2})(?:st|nd|rd|th)?\\b|(?:(?:ngày |mùng )?(\\d{1,2}) tháng (\\d{1,2})|(?<=on |ngày |hôm )(\\d{1,2})\\/(\\d{1,2}))`, 'giu')
 interface Named { at: number; words: string }
 const datesIn = (text: string, now: number): Named[] => [
-  ...[...text.matchAll(DATES)].flatMap(([its, d1, m1, m2, d2, d3, m3]) => {
-    const at = dayOf(m3 ? `0000-${m3.padStart(2, '0')}-${d3!.padStart(2, '0')}` : `${d1 ?? d2} ${(m1 ?? m2)!.slice(0, 3)}`, now)
+  ...[...text.matchAll(DATES)].flatMap(([its, d1, m1, m2, d2, d3, m3, d4, m4]) => {
+    if (m1 === 'may') return []
+    const month = m3 ?? m4
+    const at = dayOf(month ? `0000-${month.padStart(2, '0')}-${(d3 ?? d4)!.padStart(2, '0')}` : `${d1 ?? d2} ${(m1 ?? m2)!.slice(0, 3)}`, now)
     return at === undefined ? [] : [{ at, words: its }]
   }),
   ...[...text.matchAll(/\b(?:yesterday|last night)\b|(?:hôm|tối) qua/giu)].map(([its]) => ({ at: now - DAY_MS, words: its })),
@@ -92,31 +104,71 @@ const datesIn = (text: string, now: number): Named[] => [
 const IS_NOW = words('now', 'today', 'currently', 'at the moment', 'still', 'giờ', 'bây giờ', 'hiện', 'hiện tại', 'hôm nay', 'đang', 'vẫn')
 const MARK = /^\[\p{L}+\] /u
 
-/**
- * [text], said out of what was found, with its day before each thing that has none: "On 12 November: ". A day that nothing found is of is
- * taken out, and so is a sentence that tells something of then as if it were so now. What the page has at least as much of is of now, and
- * needs no day. Undefined where it tells something and nothing says of when. [said]: what they have heard of it already.
- */
-export function dated(text: string, { found, page, now, tongue, said = '' }: { found: Left[]; page: string; now: number; tongue: Tongue; said?: string }): string | undefined {
-  const its = found.map((left) => ({ day: new Date(left.at).getTime(), text: left.text, words: new Set(content(`${left.project} ${left.text}`)) }))
-  const ofNow = sectionsOf(page, now).flatMap(({ project, lines }) => lines.map((line) => new Set(content(`${project} ${bare(line)}`))))
-  const dayIn = (one: string): number | undefined => datesIn(one, now).find(({ at }) => its.some(({ day }) => sameDay(day, at)))?.at
-  let day = sentences(said).map(dayIn).findLast((at) => at !== undefined), isLost = false
-  const all = sentences(text).flatMap((one) => {
-    if (saysUnseen(one) || one.endsWith('?')) return [one]
-    const named = dayIn(one)
-    if (named !== undefined) { day = named; return [one] }
-    const own = content(one), shared = (of: Set<string>): number => own.filter((word) => of.has(word)).length
-    const near = its.map((left) => ({ ...left, n: shared(left.words) })).reduce<{ day: number; text: string; n: number } | undefined>((top, left) =>
-      (!top || left.n > top.n || (left.n === top.n && day !== undefined && sameDay(left.day, day) && !sameDay(top.day, day)) ? left : top), undefined)
-    if (!near?.n) { if (day === undefined) isLost = true; return [one] }
-    if (Math.max(0, ...ofNow.map(shared)) >= near.n) { day ??= now; return [one] }
-    if (IS_NOW.test(plain(one))) { isLost = true; return [] }
-    if (day !== undefined && sameDay(near.day, day)) return [one]
-    day = near.day
-    const mark = MARK.exec(one)?.[0] ?? '', wrong = datesIn(one, now).filter(({ words: date }) => !plain(near.text).includes(plain(date)))
-    const rest = wrong.reduce((so, { words: date }) => so.replace(new RegExp(`(?:^|,? )?(?:(?:on|since|by|vào|hôm) )?${date.replace(/[/]/g, '\\/')},?`, 'iu'), ''), one.slice(mark.length)).trim()
-    return [`${mark}${tongue === 'vi' ? `Ngày${daySaid(near.day, 'vi').slice(4)}` : `On ${daySaid(near.day)}`}: ${rest}`]
+/** The words that distinguish opposite claims survive even where content() drops them. */
+const negative = words('no', 'not', 'never', 'nothing', 'without', 'cannot', '\\S+ n t', 'không', 'chưa', 'chẳng')
+function evidence(text: string) {
+  const said = plain(text)
+  const terms = new Set(content(text))
+  const numbers = said.split(' ').filter(word => /^\d+$/.test(word))
+  return { said, terms, negative: negative.test(said), numbers }
+}
+
+function match(own: ReturnType<typeof evidence>, source: ReturnType<typeof evidence>): number {
+  if (own.negative !== source.negative || own.numbers.some(n => !source.numbers.includes(n))) return 0
+  const shared = [...own.terms].filter(word => source.terms.has(word)).length
+  if (!shared) return 0
+  // "Testing refunds now" matches "testing refunds" more closely than "tested refunds".
+  const phrase = own.said.replace(/ (?:now|today|currently|bây giờ|hôm nay)$/u, '')
+  return shared + Number((' ' + source.said + ' ').includes(' ' + phrase + ' '))
+}
+
+/** Keep the period in "Nov. 12" with its date, and never cut a date out of the middle of a fact. */
+function statements(text: string): string[] {
+  const all: string[] = []
+  for (const one of sentences(text)) {
+    if (/\b(?:jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\.$/i.test(all.at(-1) ?? '') && /^\d/.test(one)) all[all.length - 1] += ' ' + one
+    else all.push(one)
+  }
+  return all
+}
+
+/** A day belongs to a fact, not to the answer as a whole. On a tie the journal needs its date. */
+export function dated(text: string, { found, page, sources = [], now, tongue, said = '', followUp = false }: {
+  found: Left[]; page: string; sources?: string[]; now: number; tongue: Tongue; said?: string; followUp?: boolean
+}): string | undefined {
+  const its = found.map(left => ({ day: Date.parse(left.at), fact: evidence(left.project + ' ' + left.text) }))
+  const ofNow = sectionsOf(page, now).flatMap(({ project, lines }) => lines.map(line => evidence(project + ' ' + bare(line))))
+  for (const source of sources) for (const line of source.split('\n')) ofNow.push(evidence(line))
+  let day = statements(said).flatMap(one => datesIn(one, now)).at(-1)?.at
+  const all = statements(text).flatMap(one => {
+    if (saysUnseen(one)) return [one]
+    const mark = MARK.exec(one)?.[0] ?? '', body = one.slice(mark.length)
+    const dates = datesIn(body, now)
+    const leading = dates.find(date => /^(?:on |ngày |hôm )?$/iu.test(body.slice(0, body.indexOf(date.words))))
+    const rest = leading ? body.slice(body.indexOf(leading.words) + leading.words.length).replace(/^[,: ]+/u, '') : body
+    const own = evidence(rest)
+    const nowScore = ofNow.reduce((best, source) => Math.max(best, match(own, source)), 0)
+    let best: { day: number; score: number } | undefined
+    for (const left of its) {
+      const score = match(own, left.fact)
+      if (!score) continue
+      if (!best || score > best.score || (score === best.score && leading && sameDay(left.day, leading.at))) best = { day: left.day, score }
+    }
+    if (nowScore > (best?.score ?? 0)) { day = undefined; return [one] }
+    if (!best) {
+      if (one.endsWith('?') && isQuestion(one) && !IS_NOW.test(own.said)) return [one]
+      return followUp && !dates.length ? [one] : []
+    }
+    const backThen = words('back then', 'at the time', 'lúc đó', 'hồi đó').test(own.said)
+    if ((!backThen && IS_NOW.test(own.said)) || words('since', 'kể từ').test(own.said)) return []
+    // A question appended to a claim cannot excuse a wrong day. A direct question makes no claim.
+    if (one.endsWith('?') && isQuestion(one)) return [one]
+    const already = dates.some(date => sameDay(date.at, best!.day)) && (!leading || sameDay(leading.at, best.day))
+    const was = day
+    day = best.day
+    if (already || (!leading && was !== undefined && sameDay(was, day))) return [one]
+    const year = new Date(day).getFullYear() < new Date(now).getFullYear() ? (tongue === 'vi' ? ' năm ngoái' : ' last year') : ''
+    return [mark + (tongue === 'vi' ? 'Ngày' + daySaid(day, 'vi').slice(4) : 'On ' + daySaid(day)) + year + ': ' + rest]
   })
-  return (isLost && day === undefined) || (!all.length && text) ? undefined : all.join(' ')
+  return !all.length && text ? undefined : all.join(' ')
 }

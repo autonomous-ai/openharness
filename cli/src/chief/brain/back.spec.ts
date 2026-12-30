@@ -10,6 +10,22 @@ const on = (day: number, month: number, project: string, text: string, year = 20
 
 describe('whether they ask of the past', () => {
   it.each([
+    'What has to be done by Friday?', 'Can it be done by Friday?', 'Is the bug from last week fixed?',
+    'What is still open from last week?', 'How are things since last week?', 'Where are we with what we started last week?',
+    'Thứ sáu có gì?', 'Thứ hai tuần sau làm gì?', 'Lỗi tuần trước đã sửa chưa?',
+  ])('leaves current and future work to the usual answer: %s', words => {
+    expect(asksPast(words)).toBe(false)
+    expect(namesPast(words)).toBe(false)
+  })
+  it.each([
+    'What happened over the past month?', 'What happened the week before last?', 'How did the launch go?',
+    'How did November go?', 'Tell me about November.', 'What did Shop do this month?', 'What was decided about euros?',
+    'Remind me what Docs did last week.',
+  ])('takes a past question to the journal: %s', words => {
+    expect(namesPast(words)).toBe(true)
+    expect(asksPast(words)).toBe(true)
+  })
+  it.each([
     'What did we do on payments last month?', 'When did the cards go live?', 'What happened with the shop two weeks ago?', 'Did we ever try euros?', 'What was done in November?', 'What did Docs do on Monday?', 'Remind me what we did on the shop last week.',
     'Tháng trước mình làm gì với thanh toán?', 'Tuần trước có gì mới không?', 'Hôm qua làm được gì?', 'Tháng 11 đã làm gì?', 'Hai tuần trước cửa hàng thế nào?',
   ])('"%s"', (words) => { expect(namesPast(words)).toBe(true) })
@@ -57,6 +73,31 @@ describe('what is said of it', () => {
   const page = '## Payments\n- The cart keeps its items (22 Dec 09:00)\n'
   const said = (text: string, more = {}): string | undefined => dated(text, { found, page, now: NOW, tongue: 'en', ...more })
 
+  it('dates each fact by its own evidence, even if another entry has the date they gave', () => {
+    expect(said('On 20 November cards went live in test.')).toBe('On 12 November: cards went live in test.')
+    expect(said('On Nov. 12 cards went live.')).toBe('On Nov. 12 cards went live.')
+    expect(said('On 20 November refunds work. The basket drops things now.')).toBe('On 20 November refunds work.')
+    expect(said('Back then the cart was still broken.')).toBe('On 3 November: Back then the cart was still broken.')
+    expect(said('The cart has been broken since 3 November.')).toBeUndefined()
+    expect(said('The cart is still broken now, shall I tell Payments?')).toBeUndefined()
+    expect(said('Cards went live on 12 November and the cart is still broken now.')).toBeUndefined()
+  })
+  it('distinguishes a negative and a single digit from their opposites', () => {
+    const old = [on(20, 11, 'Shop', 'Cards work.'), on(12, 11, 'Shop', 'Cards did not work.'), on(3, 11, 'Shop', 'The shop takes no cards.'), on(4, 11, 'Shop', 'Ships to 3 countries.')]
+    const current = '## Shop\n- The shop takes cards (22 Dec 09:00)\n- Ships to 9 countries (22 Dec 09:00)\n'
+    expect(said('Cards did not work.', { found: old, page: current })).toBe('On 12 November: Cards did not work.')
+    expect(said('The shop takes no cards.', { found: old, page: current })).toBe('On 3 November: The shop takes no cards.')
+    expect(said('Ships to 3 countries.', { found: old, page: current })).toBe('On 4 November: Ships to 3 countries.')
+    expect(said('Ships to 9 countries now.', { found: old, page: current })).toBe('Ships to 9 countries now.')
+  })
+  it.each(['Version 2 may break the cart.', 'The launch moved from 1 December to 10 December.', 'The launch is planned for December 3rd.', 'The shop passes 9/10 tests.'])('keeps dates and numbers inside the sentence intact: %s', text => {
+    expect(said(text, { found: [on(3, 11, 'Shop', text)] })).toBe('On 3 November: ' + text)
+  })
+  it('distinguishes a date in the previous year and reads a month before its day', () => {
+    expect(said('Cards went live.', { found: [on(28, 12, 'Shop', 'Cards went live.', 2025)] })).toBe('On 28 December last year: Cards went live.')
+    expect(dayOf('November 1', NOW)).toBe(new Date(2026, 10, 1).getTime())
+    expect(dayOf('Nov 1', NOW)).toBe(new Date(2026, 10, 1).getTime())
+  })
   it('has its day', () => {
     expect(said('Cards went live in test.')).toBe('On 12 November: Cards went live in test.')
     expect(said('Last month cards went live in test, and that was that.')).toBe('On 12 November: Last month cards went live in test, and that was that.')

@@ -18,7 +18,7 @@ import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, isShaky, plain, takenBack, takesBack, theirWords } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
-import { backSaid, daySaid, dayOf, namesPast } from './back.js'
+import { backSaid, daySaid, dayOf, followsPast, namesPast } from './back.js'
 import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
@@ -174,7 +174,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     looksAt: (input) => `${content(text(input.words)).sort().join(' ') || plain(text(input.words))} from ${dayOf(text(input.from), now()) ?? 0} to ${dayOf(text(input.to), now()) ?? 0}`,
     async run(input) {
       const turn = session === 'talk' ? talk?.turn() : undefined, given = text(input.words)
-      if (turn && !namesPast(turn.whole ?? turn.heard)) throw new Refused('They ask how it is now, and this only tells what was. Answer from the page and the agents.')
+      if (turn && !namesPast(turn.whole ?? turn.heard) && !turn.followsPast && !followsPast(turn.heard, turn.wish)) throw new Refused('They ask how it is now, and this only tells what was. Answer from the page and the agents.')
       const from = dayOf(text(input.from), now()), last = dayOf(text(input.to), now()), to = last === undefined ? undefined : new Date(last).setHours(24, 0, 0, 0)
       const asked = { words: given, most: LEFT, now: now() }, isWithin = from !== undefined || to !== undefined
       let found = await notes.lookBack({ ...asked, ...(from !== undefined && { from }), ...(to !== undefined && to > (from ?? 0) && { to }) })
@@ -390,7 +390,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       const end = looksNoMore(turn) ? `\n\n${ANSWER_NOW}` : ''
       try {
         const found = await tool.run(input)
-        if (!/^Nobody has written of|^Nothing was kept|Nothing was written/.test(found)) { turn.hasFound = true; (turn.found ??= []).push(found) }
+        if (!/^Nobody has written of|^Nothing was kept|Nothing was written/.test(found)) {
+          turn.hasFound = true
+          // The journal goes in turn.past. Only the other tools supply evidence for the present.
+          if (tool.name !== 'look_back') (turn.found ??= []).push(found)
+        }
         return `${found}${end}`
       } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
     },

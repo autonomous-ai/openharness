@@ -414,6 +414,21 @@ describe('the journal', () => {
     expect(texts(a).filter((text) => text === one.text)).toHaveLength(2)
   })
 
+  it('keeps a second outage after a recovery, even on the next day at the same hour', () => {
+    const a = book(), outage = left('The shop is down')
+    leave(a, outage)
+    leave(a, { ...outage, text: 'The shop is back up', at: new Date(clock + 3_600_000).toISOString() })
+    leave(a, { ...outage, at: new Date(clock + DAY).toISOString() })
+    expect(texts(a)).toEqual(['The shop is down', 'The shop is back up', 'The shop is down'])
+  })
+
+  it('clears unfinished page replacements with the other crash copies', () => {
+    const a = book()
+    for (const name of ['page.md.123.tmp', 'page.json.123.tmp', 'page.md', 'page.md.saved']) writeFileSync(join(a.folder, name), 'old words')
+    a.prune()
+    expect(readdirSync(a.folder).filter(name => name.startsWith('page.')).sort()).toEqual(['page.md', 'page.md.saved'])
+  })
+
   it('is never written beside the lock: two processes write it, and one number would be two lines\'', () => {
     const a = book()
     a.writePage(`## Shop\n- Old (29 Dec 09:00)\n`)

@@ -6,7 +6,7 @@ import { alike, isIdea } from '../check.js'
 import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
-import { asksPast, dated, namesPast } from '../back.js'
+import { asksPast, dated, followsPast, namesPast } from '../back.js'
 import { beside } from '../beside.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
@@ -62,6 +62,8 @@ export function openByModel(talk: Talking): ByModel {
 
   const byModel = async (turn: Answering, early?: Unheard): Promise<void> => {
     const { asked, heard, signal, code } = turn
+    if (followsPast(heard, talk.past.at(-1)?.heard)) turn.followsPast = true
+    const pastQuestion = asksPast(heard) || turn.followsPast
     const from = turn.step
     /** [doing], as soon as it is known that the model answers them. */
     const onceTheirs = (doing: () => void): void => { if (early) void early.isTheirs.then((is) => { if (is) doing() }); else doing() }
@@ -164,14 +166,20 @@ export function openByModel(talk: Talking): ByModel {
     const isIts = (one: string): boolean => asked !== undefined
       && ((one.endsWith('?') && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
     /** What it says of the past, with its day. */
-    const ofThen = (one: string): string | undefined => dated(one, { found: turn.past!, page: talk.notes.page(), now: talk.now(), tongue: talk.tongue, said: turn.words })
+    const ofThen = (one: string): string | undefined => {
+      const found = talk.brief.journal(turn.past)
+      if (!found.length) return one
+      const page = talk.notes.page()
+      const sources = [...talk.brief.sources(asked).filter(line => line !== page), ...written, ...turn.found ?? []]
+      return dated(one, { found, sources, page, now: talk.now(), tongue: talk.tongue, said: turn.words, followUp: !turn.past })
+    }
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
     const mayBegin = (one: string): boolean => !isEcho(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** The first sentence that may be said, as soon as it stands there whole: the rest can take seconds more. */
     const begins = (soFar: string, besideTool: boolean): void => {
       // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
-      if (turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      if (pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       // Who only asked something has no tool behind the answer: one that claims to have sent or done something is heard to its end first, and none of it is said.
       if (turn.isPlain && wholeSoFar(soFar).some((one) => withoutClaims(talk.feelings.words(one), { sentBefore }).isDone)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one))
@@ -199,7 +207,7 @@ export function openByModel(talk: Talking): ByModel {
         const whole = sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), promised = turn.sent.length ? undefined : tellPromised(whole)
         const said = withoutClaims(whole, { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
-        const bare = /^[\s.–—-]*$/.test(said.text) ? '' : said.text, then = turn.past && bare ? ofThen(bare) : bare, text = then ?? ''
+        const bare = /^[\s.–—-]*$/.test(said.text) ? '' : said.text, then = bare ? ofThen(bare) : bare, text = then ?? ''
         if (then !== bare) code.push(then === undefined ? 'it told what was with no day, or as if it were so now: none of that is said' : 'it told what was: the day is said with it, by code')
         // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.
         return { claimed: said.claimed, isDone: said.isDone, text, isUndated: then === undefined, isMarked: heardOf !== undefined && (text !== '' || then === undefined || said.claimed || talk.feelings.words(heardOf).trim() === ''), isLost: reply.run?.strayed, promised }
@@ -247,7 +255,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     let reply: Awaited<ReturnType<typeof ask>>
     // Who wants to know something is answered from what stands before the model, with no tool: the first sentence is there within a second.
-    turn.isPlain = wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier && !asksPast(heard)
+    turn.isPlain = wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier && !pastQuestion
     try {
       reply = await ask(told.text)
     } catch (error) {

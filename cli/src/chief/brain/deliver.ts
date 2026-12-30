@@ -112,6 +112,8 @@ export interface Turn {
   found?: string[]
   /** What they found of the past: whatever is said of it has its day (back.ts). */
   past?: Left[]
+  /** An elliptical question, e.g. "And in November?", after one about the past. */
+  followsPast?: true
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */

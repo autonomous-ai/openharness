@@ -1351,6 +1351,45 @@ describe('it begins to speak with its first sentence', () => {
       }
       return told
     }
+    it('keeps the day in the same session even when the next turn uses no tool', async () => {
+      looks('Card payments went live in test.')
+      await say('What did we do on payments last month?')
+      await answered()
+      mind = () => 'Card payments went live in test.'
+      const next = await say('And what about the cards?')
+      expect(next.text).toContain('On ' + day)
+      await answered()
+      talk.fresh()
+      expect((await say('How are card payments?')).text).not.toContain('On ' + day)
+    })
+
+    it('uses present evidence from the agents and a search without dating it as past', async () => {
+      reader.write(site, 'agent', 'Site is testing refunds.')
+      mind = () => {
+        const turn = talk.turn()!
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Site tested refunds.' }]
+        turn.found = ['#12 · Site: The cart is working now.']
+        return 'Site is testing refunds now. The cart is working now.'
+      }
+      const clip = await say('What happened to payments last month?')
+      expect(clip.text).toContain('Site is testing refunds now.')
+      expect(clip.text).toContain('The cart is working now.')
+      expect(clip.text).not.toContain('On ' + day)
+    })
+
+    it('does not speak before the look gives the first sentence its date', async () => {
+      mind = (_text, options) => {
+        options.onText?.('<say>Card payments went live in test. Another thing.', false)
+        const turn = talk.turn()!
+        turn.past = [{ at: then.toISOString(), project: 'Payments', text: 'Card payments went live in test.' }]
+        turn.hasFound = true
+        return 'Card payments went live in test.'
+      }
+      const clip = await say('What did we do on payments last month?')
+      expect(clip.text).toContain('On ' + day)
+      expect(clip.text.match(/went live/g)).toHaveLength(1)
+    })
+
     it('looks back at once, and says the day, by code', async () => {
       const told = looks('Card payments went live in test.')
       hear('What did we do on payments last month?')

@@ -521,6 +521,12 @@ describe('look_back', () => {
     expect(await use('talk', 'look_back', { words: 'payments' })).toMatchObject({ refused: true })
     expect(turn!.past).toBeUndefined()
   })
+  it('accepts a short follow-up only in the context of an earlier question about the past', async () => {
+    saying('And in November?')
+    expect((await use('talk', 'look_back', { words: 'payments' })).refused).toBe(true)
+    saying('And in November?', { wish: 'What did we do on payments last month?' })
+    expect((await use('talk', 'look_back', { words: 'payments' })).refused).toBe(false)
+  })
   it('says so where nothing was kept, and where it is of other days', async () => {
     saying('What did we do last month?')
     expect((await use('talk', 'look_back', { words: 'euros' })).text).toMatch(/^Nothing was kept of euros/)

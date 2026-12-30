@@ -4,7 +4,7 @@
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
 import { asksIn, outward } from './outward.js'
-import { asksPast } from './back.js'
+import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
@@ -17,7 +17,7 @@ import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
-import { sectionsOf, stamp } from './page.js'
+import { sectionsOf, stamp, type Left } from './page.js'
 import { aloudOf } from './passing.js'
 
 /** How many exchanges a new session is told. */
@@ -140,6 +140,8 @@ export interface Brief {
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
   /** All that an answer can be from, whole, and nothing of what the model is to do with it: what it states is held against that (borne.ts). */
   sources(asked?: Decision): string[]
+  /** What this session has read in the journal, until it starts anew. */
+  journal(found?: Left[]): Left[]
   /** Who cannot go on: those that wait for the person, by id, and those that ask or have failed without a word of it to them yet. */
   cannot(): { theirs: string[]; asking: ChiefAgent[]; failed: ChiefAgent[] }
   /** One agent's line, as the model reads it. */
@@ -187,6 +189,7 @@ const itsLine = (text: string, most: number): string => outward(text, { most, as
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
+  const history = new Map<string, Left>()
   /** The newest thing each agent said, in a line, and when. */
   const lastWords = new Map<string, { text: string; at: string }>()
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
@@ -304,9 +307,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
       }
       if (asked && doubts(turn.heard)) text += `They are not sure yet: that is no answer, so call nothing. Say the one fact that matters most for it, in a few words, and ask whether to leave it for later.\n`
-      const isPast = !isBare && !background && !isWhy && asksPast(turn.heard), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
+      const isPast = !isBare && !background && !isWhy && (asksPast(turn.heard) || turn.followsPast || followsPast(turn.heard, turn.wish)), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
       // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
-      const touched = asked || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
+      const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
       if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} Where what they say goes against it, name the agent and ask once whether to tell it.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })
@@ -359,7 +362,11 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         asked ? [asked.spoken, asked.about, asked.facts.join('; ')].filter(Boolean).join('\n') : '',
       ].filter(Boolean)
     },
-    fresh() { told.clear() },
+    journal(found) {
+      for (const one of found ?? []) history.set(JSON.stringify(one), one)
+      return [...history.values()]
+    },
+    fresh() { told.clear(); history.clear() },
     isFresh: () => told.isEmpty,
     close: unfollow,
   }
