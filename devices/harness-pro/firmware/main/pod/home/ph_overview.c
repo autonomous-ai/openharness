@@ -163,7 +163,7 @@ static pod_live_key_t *key_of(pod_out_frame_t *f, const char *id, bool green, bo
 // The place at (x, y) is this agent's. It takes as many runs whatever it shows, so that nothing else is drawn anew for it.
 static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, int x, int y, uint32_t now)
 {
-    enum { DIM = 96, FIRST = 44, SECOND = 70 };   // the baselines, from the middle of its face
+    enum { DIM = 96, FIRST = 43, SECOND = 69 };   // the baselines, from the middle of its face
     ht_scene_t *s = f->scene;
     const bool talks = pod_talks_on(m, a->id), awaited = pod_is_awaited(m, a->id);   // a green one that they pressed stays lit until its agent speaks
     const bool news = awaited || (!talks && pod_is_green(m, a)), works = m->linked && pod_model_eff(m, a) == POD_WORKING;

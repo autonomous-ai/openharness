@@ -439,7 +439,7 @@ static int name_rows(const char *name, const char *row[2])
     for (int r = 0; r < S.count; r++) {
         const ht_run_t *t = &S.runs[r];
         if (t->pro_kind != K_TEXT || t->y <= POD_LIVE_TOP) continue;
-        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 70 : 44));   // their baselines, whatever its length
+        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 69 : 43));   // their baselines, whatever its length
         row[n++] = t->text;
     }
     return n;
