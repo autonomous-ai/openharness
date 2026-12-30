@@ -174,6 +174,8 @@ export class ChiefRelay {
       if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)
     }
     if (path.endsWith('/chat/completions') && body.includes('The person, since they began: ')) return this.through(body, res)
+    // What they said beside an order goes along with it (brain/needed.ts).
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
