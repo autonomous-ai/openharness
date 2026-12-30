@@ -228,6 +228,8 @@ export interface State {
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
+  /** That their own model for talking failed was said: once while Chief runs on it. */
+  toldTheirs: boolean
   /** The last one ended as nobody said anything more. */
   isFaded?: boolean
   /** Since when a Pro is there. */

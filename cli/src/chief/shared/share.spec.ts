@@ -9,7 +9,7 @@ import type { ChiefLine } from '../types.js'
 import { openNotes } from '../brain/notes.js'
 import { stamp } from '../brain/page.js'
 import { Book, none, TALK_DAYS } from './book.js'
-import { OWN_FILE, readOwn } from './ownModel.js'
+import { chosenOf, OWN_FILE, readOwn } from './ownModel.js'
 import { AGAIN_MS, FIRST_MS, GONE_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
@@ -285,6 +285,7 @@ describe('their own model', () => {
   const KEY = 'sk-made-up-0123456789abcdef', NEW_KEY = 'sk-made-up-fedcba9876543210'
   const talk = (url: string, key?: string) => ({ url, model: 'their-talk', ...(key && { key }) })
   const chosen = (computer: Computer) => readOwn(computer.folder).talk
+  const keyOf = (computer: Computer) => chosenOf(readOwn(computer.folder), 'talk')?.key
 
   it('is on every other computer at once, on one that was off when it is back, and Chief starts again on it there', async () => {
     const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
@@ -301,7 +302,7 @@ describe('their own model', () => {
     mini.isOn = true
     desk.share.back('mini')
     await quiet()
-    expect(chosen(mini)?.key).toBe(KEY)
+    expect(keyOf(mini)).toBe(KEY)
   })
 
   it('changed or taken back on one is so on every one, and a computer taken out of the account gets no more of it', async () => {
@@ -312,12 +313,12 @@ describe('their own model', () => {
     old.isOut = true
     await laptop.share.own('talk', talk('https://models.example', NEW_KEY))
     await quiet()
-    expect([chosen(desk)?.key, chosen(laptop)?.key, chosen(old)?.key]).toEqual([NEW_KEY, NEW_KEY, KEY])
+    expect([keyOf(desk), keyOf(laptop), keyOf(old)]).toEqual([NEW_KEY, NEW_KEY, KEY])
     await desk.share.own('talk', null)
     await quiet()
     expect(chosen(desk)).toEqual({ n: 3, by: expect.any(String), gone: true })
     expect(chosen(laptop)).toEqual(chosen(desk))
-    expect(chosen(old)?.key).toBe(KEY)
+    expect(keyOf(old)).toBe(KEY)
     expect(sent.filter(({ to, from, text }) => (to === 'old' || from === 'old') && text.includes(NEW_KEY))).toEqual([])
   })
 

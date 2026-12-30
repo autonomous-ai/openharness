@@ -69,11 +69,13 @@ export async function runModelCommand(args: string[], given: Partial<ModelComman
 }
 
 /** Each mind as the window shows it: no key, only whether one is here. */
-function shown(models: OwnModels): Record<Mind, Record<string, unknown>> {
-  return Object.fromEntries(MINDS.map((mind) => {
+type Shown = { own: false } | { own: true; url: string; model: string; key: boolean }
+function shown(models: OwnModels): Record<Mind, Shown> {
+  const each = (mind: Mind): Shown => {
     const chosen = chosenOf(models, mind)
-    return [mind, chosen ? { own: true, url: chosen.url, model: chosen.model, key: chosen.key !== undefined } : { own: false }]
-  })) as Record<Mind, Record<string, unknown>>
+    return chosen ? { own: true, url: chosen.url, model: chosen.model, key: chosen.key !== undefined } : { own: false }
+  }
+  return { talk: each('talk'), ideas: each('ideas'), think: each('think') }
 }
 
 /** What stdin gives, with the key saved for that address where none is given; or what is wrong with it. */
