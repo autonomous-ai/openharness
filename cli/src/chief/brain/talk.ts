@@ -398,8 +398,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
     const own = turn.sent.length || turn.words || isActing || isMissing ? undefined : await talk.known(turn)
     talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
-    // One text may be refused, where all else is answered: that has failed as any other.
-    if (error.kind === 'refused' && !own) {
+    // One text may be refused, where all else is answered: that has failed as any other. A refusal of their own model says nothing of ours.
+    if (error.kind === 'refused' && !own && talk.isTheirs !== true) {
       if (await talk.checkOut()) return await talk.toldOut(turn)
       talk.bareUntil = talk.now() + BARE_MS
       talk.brief.fresh()
