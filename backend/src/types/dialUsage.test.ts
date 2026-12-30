@@ -13,3 +13,8 @@ it.each(['too_short', 'silent', 'speech_no_words', 'no_speech', 'no_words'])('na
   expect(DIAL_VOICE_FAILURES).toContain(cause)
   expect(DIAL_USAGE_METRICS).toContain(`dial_voice_failed_${cause}`)
 })
+
+// #6459: a tap on a card of an agent no list holds opens nothing, and is no failed open.
+it('names a tap on a card of an agent no list holds', () => {
+  expect(DIAL_USAGE_METRICS).toContain('dial_open_unlisted')
+})
