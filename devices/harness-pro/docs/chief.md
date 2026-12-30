@@ -692,7 +692,10 @@ Chief to devices:
   instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, only the order
   they have now is asked back and goes (`brain/withChange.ts`): "Send the invitation to forty customers", "Send the invoice to Mina, not Maya".
   The old one never stands beside it, and where their words alone give no clear order the whole is asked for. Their yes stands in no order,
-  whichever word it is ("Đúng rồi, gửi cho mười ba khách nhé.", `yesFirst`). A limit stands beside it as before. One of
+  whichever word it is ("Đúng rồi, gửi cho mười ba khách nhé.", `yesFirst`). Another thing with their
+  yes, to what cannot be taken back ("Yes, the videos.", to "delete the photos"), has the two named: "The photos, or the videos?", "Ảnh hay
+  video?". Only the answer goes, read back whole, and a yes to the two is none to either (`brain/otherThing.ts`). "The whole lot" and "cả lũ"
+  are no other thing. A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the

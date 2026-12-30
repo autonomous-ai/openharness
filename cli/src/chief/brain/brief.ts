@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
 import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
@@ -114,6 +115,8 @@ export interface Stands {
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
   which?: { agents: string[]; message: string; words: string; isDoubted?: true }
+  /** They said yes to what cannot be taken back, and named another thing: it asked which of the two (otherThing.ts). */
+  things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */
