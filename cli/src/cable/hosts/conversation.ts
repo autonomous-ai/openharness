@@ -10,7 +10,7 @@
  */
 import { realpath, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { isAnothers } from '../../chief/listen/own/owner.js'
+import { isAnothers, mayOthersWrite } from '../../chief/listen/own/owner.js'
 import { HEADLESS_SOURCES } from '../../deviceClaude/stop.js'
 import { HERMES_HOMES, hermesDbPath } from '../../engines/hermes/contract.js'
 import { readStoreHomes } from '../../engines/kit/storeHomes.js'
@@ -84,7 +84,7 @@ async function inHome(path: string, homes: readonly string[]): Promise<string> {
     if (root === null || real === root || !within(root, real)) continue
     const info = await stat(root, { bigint: true })
     if (isAnothers(info)) throw new NotRead('another user\'s')
-    if (process.getuid !== undefined && (info.mode & 0o22n) !== 0n) throw new NotRead('in a home others write to')
+    if (process.getuid !== undefined && mayOthersWrite(info)) throw new NotRead('in a home others write to')
     return real
   }
   throw new NotRead('outside its home')

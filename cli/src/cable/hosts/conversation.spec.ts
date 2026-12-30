@@ -96,7 +96,8 @@ describe('a real path inside this engine\'s own homes', () => {
 
   it.skipIf(!posix)('a home others may write to is none, but on a system that names no owner', async () => {
     const path = claudeFile()
-    for (const mode of [0o775, 0o757]) {
+    // A group is only the user's own on many Linux systems (chief/listen/own/owner.spec.ts).
+    for (const mode of [0o777, 0o757]) {
       chmodSync(projects(), mode)
       expect(await ask(claude({ path }))).toEqual(state())
     }
