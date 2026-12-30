@@ -184,6 +184,8 @@ export interface ShareDeps {
   over?(): void
   /** Whether Chief is to be quiet changed, at this computer or another, or its time ran out. */
   quiet?(): void
+  /** Stop reading pages here when the account's choice changes. */
+  history?(): void
   log(line: string): void
   now?: () => number
 }
@@ -293,6 +295,7 @@ export class Share {
   wrote(to?: string): void {
     if (isTime(to)) this.to = to
     this.begin()
+    this.book()?.news('settings', () => {})
     this.arm('soon', SOON_MS, () => { this.exchangeAll() })
   }
 
@@ -427,6 +430,11 @@ export class Share {
   /** The newest word on the log of Chief's steps (watch/store.ts), and that it is about to be done here. */
   private steps: { w: string; on: string; is: boolean; isToDo?: boolean } | undefined
   private setTo(line: Line): void {
+    if (typeof line.history === 'boolean') {
+      this.deps.history?.()
+      this.deps.tell({ shared: true })
+      return
+    }
     if (typeof line.steps === 'boolean') return this.setSteps(line, line.steps)
     const { on, w, pro, volume: level, mode } = line as Line & { pro: string; volume: number; mode?: string }, had = this.volumes.get(pro)
     if (mode !== undefined && !(this.mode && (this.mode.w > w || (this.mode.w === w && this.mode.on > on)))) this.mode = { w, on, is: mode }

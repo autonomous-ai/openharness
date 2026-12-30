@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision, OwnAccess, Step, Trace } from '../types.js'
 import { isDue, linesOf, openTrainer, type Trainer } from './trainer.js'
 
@@ -68,10 +68,11 @@ describe('what it is sent', () => {
 
 describe('at work', () => {
   let folder: string, server: Server, own: OwnAccess | undefined, asked: Array<{ method: string; path: string; key?: string; body?: { zone: string; calls: Decision[] } }>, state: object, status: number
+  let accepted: number
   let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
   beforeEach(async () => {
     folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
-    asked = []; status = 200; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
+    accepted = 0; asked = []; status = 200; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
     server = createServer((request, response) => {
       let body = ''
       request.on('data', (part) => { body += part }).on('end', () => {
@@ -86,13 +87,31 @@ describe('at work', () => {
   afterEach(async () => { await trainer?.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); rmSync(folder, { recursive: true, force: true }) })
   const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
   const open = (againMs = 10): void => {
-    trainer = openTrainer({ book: { folder }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, own: () => own, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now: () => Date.parse('2027-01-20T03:00:00.000Z'), againMs })
+    trainer = openTrainer({ book: { folder }, accepted: () => { accepted++ }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, own: () => own, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now: () => Date.parse('2027-01-20T03:00:00.000Z'), againMs })
   }
   const sent = () => asked.filter(({ method }) => method === 'PUT')
+
+  it('discards a pending upload even if the state request replies after it stops', async () => {
+    let reply!: (state: Response) => void
+    const state = new Promise<Response>((resolve) => { reply = resolve })
+    const fetch = vi.fn(() => state)
+    vi.stubGlobal('fetch', fetch)
+    try {
+      has(many(300))
+      open()
+      expect(fetch).toHaveBeenCalledOnce()
+      const stopped = trainer!.close()
+      reply(Response.json({ ready: false, learning: false }))
+      await stopped
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(accepted).toBe(0)
+    } finally { vi.unstubAllGlobals() }
+  })
 
   it('learns as soon as there is enough, says what came of it, and asks nobody anything', async () => {
     open(10_000)
     await until(() => asked.length === 1)
+    expect(accepted).toBe(0)
     expect(asked[0]).toEqual({ method: 'GET', path: '/v1/state', key: 'Bearer theirs' })
     has(many(299))
     await new Promise((done) => setTimeout(done, 30))
@@ -112,6 +131,7 @@ describe('at work', () => {
     await until(() => sent().length === 1)
     state = { ready: true, learning: false, at: '2027-01-20T02:59:00.000Z', calls: 300, newest: at(299), right: 98, of: 120, recalled: 93, alone: null }
     await until(() => steps.length === 1)
+    expect(accepted).toBe(1)
     expect(steps[0]).toEqual({ kind: 'think', title: 'Your own model learned from 300 of your calls: 98 right of 120 it had not seen, 93 without it' })
     expect(logs).toEqual(['[chief] their own model: it learns from 300 calls', '[chief] their own model: it learned from 300 calls, right 98 of 120, recalling 93, in use'])
     expect(sent()).toHaveLength(1)

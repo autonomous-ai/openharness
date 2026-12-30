@@ -85,11 +85,12 @@ export interface Trainer {
   close(): Promise<void>
 }
 
-export function openTrainer({ book, decisions, past, own, log, trace, now = Date.now, againMs = AGAIN_MS }: {
+export function openTrainer({ book, decisions, past, own, accepted, log, trace, now = Date.now, againMs = AGAIN_MS }: {
   book: Pick<Book, 'folder'>
   decisions: Pick<Decisions, 'all' | 'past' | 'follow'>
   past: Pick<Past, 'isOver'>
   own(): OwnAccess | undefined
+  accepted?(): void
   log: Log
   trace: Trace
   now?: () => number
@@ -112,10 +113,13 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
     if (!access) return
     const before = is
     is = await ask(access, '/v1/state', 'GET')
+    if (stop.signal.aborted) return
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now())) {
       is = await ask(access, '/v1/calls', 'PUT', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
+      if (stop.signal.aborted) return
+      if (is.learning) accepted?.()
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
     said = undefined

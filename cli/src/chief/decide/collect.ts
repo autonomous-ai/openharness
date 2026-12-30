@@ -301,6 +301,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   }
 
   const fromFile = async (path: string, engine: Engine): Promise<Row[]> => {
+    if (isClosed) return []
     const its = answersOf(times, mayBeGuest), isPacked = path.endsWith('.zst'), handle = await openTranscript(path)
     let isOthers = false
     try {
@@ -325,11 +326,14 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
     const found = new Map<string, Session>(), { claude: projects, codex: homes } = places(), seen = new Set<string>()
     const roots = [...projects.map((root) => ({ root, engine: claude })), ...homes.flatMap((home) => ['sessions', 'archived_sessions'].map((folder) => ({ root: join(home, folder), engine: codex })))]
     for (const { root, engine } of roots) {
+      if (isClosed) break
       // An account's folder may be a link to another's.
       const real = await realpath(root).catch(() => root)
+      if (isClosed) break
       if (seen.has(real)) continue
       seen.add(real)
       for (const name of await readdir(root, { recursive: true }).catch(() => [])) {
+        if (isClosed) break
         // What an agent asked of its helpers is in files of their own.
         if (!/\.jsonl(?:\.zst)?$/.test(name) || /(?:^|[\\/])(?:subagents[\\/]|agent-[^\\/]*$)/.test(name)) continue
         const path = join(root, name), info = await stat(path).catch(() => null)
@@ -370,6 +374,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
           log(`past: a session cannot be read · ${errorKind(error)}`)
           return []
         })
+        if (isClosed) break
         kept.set(key, had = { before, rows })
       }
       for (const row of had.rows) if (row.at < before) read.push({ row, session })
@@ -392,6 +397,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
   }
 
   const read = async (before: number, limit: number): Promise<PastPage> => {
+    if (isClosed) return { answers: [], more: false }
     mayBeGuest = guests()
     const opened = SessionSearchStore.openReader(join(dataDir, SESSION_SEARCH_FILE)), store = opened instanceof SessionSearchStore ? opened : null
     try {
@@ -401,6 +407,7 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
         const { found, more } = await newest(store, to, limit), answers = new Map<string, PastAnswer>()
         let letters = 0, last = 0
         for (const one of found) {
+          if (isClosed) break
           if (letters > PAGE_LETTERS && one.row.at !== last) return { answers: [...answers.values()], more: true }
           last = one.row.at
           const its = await answer(one)
@@ -417,13 +424,14 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
 
   return {
     page({ before, limit }) {
+      if (isClosed) return Promise.resolve(null)
       clearTimeout(idle)
       idle = setTimeout(letGo, IDLE_MS)
       idle.unref()
       const its = working.then(() => read(before === undefined ? began ||= Date.now() : Date.parse(before), limit))
       working = its.catch(() => {})
       let late: NodeJS.Timeout | undefined
-      return Promise.race([its, new Promise<null>((done) => { late = setTimeout(done, waitMs, null) })]).finally(() => clearTimeout(late))
+      return Promise.race([its, new Promise<null>((done) => { late = setTimeout(done, waitMs, null) })]).then((page) => isClosed ? null : page).finally(() => clearTimeout(late))
     },
     close() {
       isClosed = true
