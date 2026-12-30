@@ -486,8 +486,13 @@ describe('with somebody there, nothing but what became of their word and the qui
   })
 })
 // "Nothing aloud till they open it again" (2026-12-30): asked for by voice or by a hold, and the four things that had to stand.
-describe.each([['Please stay quiet for the next hour. I have a client here.', 'en'], ['Giữ im lặng một tiếng nhé, đang có khách.', 'vi'], ['a hold of the light', 'en']] as const)('once it is quiet: %s', (words, tongue) => {
+describe.each([['Please stay quiet for the next hour. I have a client here.', 'en'], ['Giữ im lặng một tiếng nhé, đang có khách.', 'vi'], ['a hold of the light', 'en'], ['at another computer', 'en']] as const)('once it is quiet: %s', (words, tongue) => {
   const begins = async (): Promise<number> => {
+    // Asked at another computer while this one's Pro slept: the record comes, and the Pro wakes to it.
+    if (words === 'at another computer') {
+      talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true })
+      return devices.clips.length
+    }
     talk.line({ touch: 'talk' })
     if (tongue === 'vi') await say('Mọi thứ sao rồi?')
     if (words !== 'a hold of the light') { await say(words); talk.line({ over: 'end' }) } else talk.line({ over: 'lost' })
@@ -555,6 +560,32 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(devices.felt.join(' ')).not.toMatch(/480|charged|trừ/)
     expect([...steps.values()].some((step) => step.code?.some((line) => line.includes('480')))).toBe(true)
   })
+})
+// Opened again at another computer while this one's Pro sleeps: the quiet they asked for here is over here too.
+it('quiet said here, opened again at another computer while no Pro is awake here, is over here too', async () => {
+  talk.line({ touch: 'talk' })
+  await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
+  talk.line({ pro: true, quiet: true })
+  const phone = waits('Phone prices')
+  talk.line({ pro: false, quiet: true }); await pass(10 * 60_000)
+  expect(devices.clips).toHaveLength(1)
+  talk.line({ pro: false, quiet: false })
+  talk.line({ pro: true, quiet: false }); talk.changed()
+  await pass(2_000)
+  expect(last()).toContain(phone.spoken)
+})
+it('what Chief had asked as they wished for quiet is asked again as soon as it is opened at another computer', async () => {
+  waits('Phone prices')
+  talk.changed(); await pass(2 * 60_000)
+  expect(last()).toMatch(/phone prices/i)
+  await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
+  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
+  const clips = devices.clips.length
+  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false })
+  talk.line({ pro: true, quiet: false }); talk.changed()
+  await pass(2_000)
+  expect(devices.clips.length).toBeGreaterThan(clips)
+  expect(last()).toMatch(/phone prices/i)
 })
 it('and "Docs, be quiet for an hour" is to Docs', async () => {
   talk.line({ touch: 'talk' }); mind = () => '<say>[curious] What should Docs do?</say>'
