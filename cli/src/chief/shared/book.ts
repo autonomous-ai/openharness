@@ -169,6 +169,7 @@ function isOne(kind: Kind, line: string): boolean {
   if (kind === 'decisions') return typeof record.id === 'string' && /^[\w-]{1,40}$/.test(record.id) && ['t', 'agent', 'question', 'spoken', 'why'].every((key) => typeof record[key] === 'string') && Array.isArray(record.options) && Array.isArray(record.facts)
   if (kind === 'talk') return typeof record.t === 'string' && typeof record.heard === 'string' && typeof record.said === 'string'
   if (kind === 'rules') return typeof record.rule === 'string'
+  if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
   return (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
 }
 
