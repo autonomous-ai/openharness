@@ -10,15 +10,15 @@ describe('whether a sentence is borne out', () => {
     vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => { sent.push({ url, body: JSON.parse(body) }); return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: says }] } }] }), { status }) })
   })
   afterEach(() => { vi.unstubAllGlobals() })
-  const ask = (sentences: string[]) => bears({ told: ['Harbor: four boats are in, two are out.', ''], sentences }, model, new AbortController().signal)
+  const ask = (sentences: string[]) => bears({ asked: 'how many boats are in the harbor?', told: ['Harbor: four boats are in, two are out.', ''], sentences }, model, new AbortController().signal)
 
-  it('gives the model what Chief was told and one sentence, and asks for one word', async () => {
+  it('gives the model what Chief was told, their question and one sentence, and asks for one word', async () => {
     says = [{ token: 'yes', logprob: -0.01 }]
     await ask(['Four boats are in the harbor.'])
     expect(sent).toHaveLength(1)
     expect(sent[0]!.url).toMatch(/\/v1\/chat\/completions$/)
     expect(sent[0]!.body.max_tokens).toBe(1)
-    expect(sent[0]!.body.messages[1]!.content).toBe('The notes:\nHarbor: four boats are in, two are out.\n\nThe sentence: "Four boats are in the harbor."')
+    expect(sent[0]!.body.messages[1]!.content).toBe('The notes:\nHarbor: four boats are in, two are out.\n\nThey asked: "how many boats are in the harbor?"\nThe sentence: "Four boats are in the harbor."')
   })
   it('keeps the sentences that are, each by itself, in their order', async () => {
     vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
@@ -39,7 +39,7 @@ describe('whether a sentence is borne out', () => {
     expect(await ask(['Four boats are in the harbor.'])).toEqual([])
     vi.stubGlobal('fetch', async () => { throw new TypeError('no way there') })
     expect(await ask(['Four boats are in the harbor.'])).toEqual([])
-    expect(await bears({ told: ['', '  '], sentences: ['Four boats are in the harbor.'] }, model, new AbortController().signal)).toEqual([])
+    expect(await bears({ asked: 'how many boats are in the harbor?', told: ['', '  '], sentences: ['Four boats are in the harbor.'] }, model, new AbortController().signal)).toEqual([])
     expect(await ask([])).toEqual([])
   })
 })

@@ -65,6 +65,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   const heed = (one: Exchange): void => {
     const at = Date.parse(one.t)
     talk.reports.line(one)
+    if (one.wished) talk.ideas?.wish?.(at)
     for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)

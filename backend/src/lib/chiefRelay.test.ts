@@ -90,6 +90,14 @@ describe('what goes on of a stream', () => {
     expect(through(wordEvent('a') + event('error', { error: { message: 'why' } }) + answer, size)).toEqual([wordEvent('a'), 'failed'])
   })
 
+  // The fields it had on staging, 2026-12-30: no thought is signed, and what has not ended says nothing of it.
+  it('is an answer as our relay gives it, which leaves some of the format out', () => {
+    const message = { id: 'msg_1', type: 'message', role: 'assistant', model: 'qwen/qwen4-35b-a3b', content: [], usage: { input_tokens: 9, output_tokens: 0 } }
+    const thought = block(0, { type: 'thinking', thinking: '' }, { type: 'thinking_delta', thinking: 'hm' }), call = block(1, { type: 'tool_use', id: 't1', name: 'n', input: {} }, { type: 'input_json_delta', partial_json: '{}' })
+    expect(through(event('message_start', { message }) + thought + call + event('message_delta', { delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 2 } }) + event('message_stop')))
+      .toEqual([startEvent(message.usage) + thought + call + event('message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 2 } }) + event('message_stop'), 'whole'])
+  })
+
   it('is an event as soon as it is whole', () => {
     const events = eventsOf()
     expect(Buffer.from(events.read(bytes(wordEvent('a') + wordEvent('b').slice(0, -1)))).toString()).toBe(wordEvent('a'))

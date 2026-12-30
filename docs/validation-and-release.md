@@ -41,7 +41,7 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `engines.node` (CI tests 24, its `CLI_NODE_VERSION`), and `--run` refuses any other. Put that Node's `bin` first on
   PATH and add tmux's folder after it, never before: a Homebrew Node in that folder would otherwise run `npm` and
   `npx`. Check with `node -v` under the same PATH.
-- Heavy workflows (OS images, VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
+- Heavy workflows (VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
 - Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`, run in the merge clone
   from a clean checkout of `origin/main` with the PR's head fetched (`git fetch origin main pull/N/head`,
@@ -91,8 +91,8 @@ PR CI is deliberately fast. Each changed component runs its own Linux suite, and
 (`PR_READS` in `scripts/ci-plan.py`, each inside the broader `DEPENDS` that reuse checks) runs that suite too: #4033 changed a CLI file Desktop's
 tests read, ran the CLI's suite only, and turned main's Desktop CI red. The table lists each directory's own check; the
 broad reads on top: `companions` and `pty` import the CLI's code, so a `cli/` change runs them (about a minute each,
-beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop reads `store/` and `docs/images/`, `os-checks` reads
-`term/` and `tui/`, and `store-checks` reads `store/agents/`, `store/viewers/` and the rest of `store/tools/`:
+beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop reads `store/` and `docs/images/`,
+and `store-checks` reads `store/agents/`, `store/viewers/` and the rest of `store/tools/`:
 
 | Changed directory | PR check | Typical time |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ the PR run already tested the change. Queue setup is not required to merge or re
 ### Actions of others
 
 Every action that is not ours is named by its full commit, with its release beside it, and one commit has one release
-name everywhere (`scripts/tests/test_action_pins.py`; Harness OS's workflows stay as they are). To raise one: read the
+name everywhere (`scripts/tests/test_action_pins.py`). To raise one: read the
 release's notes, take the commit its tag names (`gh api repos/<owner>/<name>/commits/<tag> --jq .sha`), and change it
 in every file at once. Read what the action itself uses too: the rule sees our files only. `dtolnay/rust-toolchain`
 takes a commit of its `master`, since those of its other branches are deleted in time, and each use names its
@@ -292,7 +292,6 @@ the planner, refuses a receipt whose members differ from the head's merges.
 | Harness Device end to end on macOS (`device-app/scripts/e2e/macos.sh`) and an AppImage with no `libfuse2` (`appimage-starts.sh`); PR CI runs `linux.sh`, `windows.ps1`, `update-pair.sh` and `linux-install.sh` | nowhere automatically | `macos.sh` (with `--update` and `update-pair.sh` for the update check) when you change how the app installs, starts, follows the app in front, shows its tray or updates itself on macOS: it prints `ok:` per check and runs a debug build against the fake CLI, never a person's account or a backend. `appimage-starts.sh <AppImage> <name>`, on a computer with no `libfuse2`, when you change how an AppImage starts: it starts any AppImage it is given, Desktop's public release too, in a scratch HOME from which it may reach the backend. |
 | TUI native fixtures and connected shells | nowhere automatically | optional locally: `scripts/validate-tui-native.py` |
 | Experience, authoring, Home Assistant and Desktop logging browser checks | **Run workflow** on their own workflows | when you change their area |
-| OS image builds, VM and hardware acceptance | **Actions → Harness OS** and the other OS workflows, by hand only | for installer, image or session changes; start once with the needed inputs |
 
 Record what you ran, with run links, in the PR. Release workflows are not a full
 test suite: the CLI release runs typecheck and bundle checks, and the Desktop release
@@ -326,7 +325,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `ends nothing of the row that has lost its process to another` (`cli/src/lib/paneOwnServer.spec.ts`): the row's process had ended, though this Stop should leave it running, once in a whole run, on a PR that changes no pane or Stop code (#6408); 30 of 30 alone; #6307 found that Stop did not end it, and what did is not found yet | `cli-core`, run locally on a Mac | 2026-12-29 | #6408 at `11acdd34c9` |
 | `at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile` (`cli/e2e/accountSwitch.e2e.ts`, codex): the offered switch was refused `unsure`, as the core's answer to the agent's message came late, with the Mac Studio's load at 17-20, on a PR that changes no switch (#5976); 3 of 3 alone; its cause is #5985 | account e2e, run locally on a Mac | 2026-12-22 | #5976 at `269b2b94aa` |
 | `concurrent test actually overlaps requests and retains failed samples` (`store/tools/local-ai/test/vllm.test.mjs:44`): `ENOENT … rename state.json.tmp`; the test reads its folder back with a second `Store` (line 64) while the first still saves the finished job, and both rename one `state.json.tmp`; on a PR that changes nothing under `store/` (#6198). No fix: the Store folder is no longer maintained; the record goes when the folder does | `store-checks` | 2026-12-25 | [51721249456](https://github.com/autonomous-ai/openharness/actions/runs/51721249456) |
-| `test_a_wrong_password_is_said_so_and_many_make_the_phone_wait` (`os/tests/test_unlock.py:141`): `AssertionError: 29 != 30`; it reads the seconds left in two requests and wants them equal, and a second went by in between; on a PR that changes nothing under `os/` (#6266). No fix: `os/` is no longer maintained; the record goes when the folder does | `os-checks` | 2026-12-26 | [51881203807](https://github.com/autonomous-ai/openharness/actions/runs/51881203807) |
+| `test_a_wrong_password_is_said_so_and_many_make_the_phone_wait` (`os/tests/test_unlock.py:141`): `AssertionError: 29 != 30`; it reads the seconds left in two requests and wants them equal, and a second went by in between; on a PR that changes nothing under `os/` (#6266). Not mended yet | `os-checks` | 2026-12-26 | [51881203807](https://github.com/autonomous-ai/openharness/actions/runs/51881203807) |
 | `desktop-tests` shard 4 stopped at its 600 s limit with 9 files not reached and no test failed (1,816 passed): loading one file took up to 40 s on that runner, the shard's other runs that day took 4.5 to 7 minutes in all, and the pull request changes three files of the web link (#6229). No fix: a slow runner; if it comes again, the shards are balanced anew | `desktop-tests` (4) | 2026-12-25 | [51757402597](https://github.com/autonomous-ai/openharness/actions/runs/51757402597) |
 | `that has stalled is ended, to be started again where it stopped` (`cli/src/lib/localModels.spec.ts`): red in two runs of the whole `src/core`, `src/lib` and `src/messages` with the Mac Studio's load at 25-35, on a change that touches no models code (#6258); green alone at the same head; the test's stall limit is 40 ms of real time; its cause is not found yet | the CLI's specs outside `test:core`, run locally on a Mac | 2026-12-26 | #6258 at `cbe83c1277` |
 | `names the title it was given in its hooks, as the Claude app's sessions do` and `names none when given none` (`cli/src/testing/fakeEngineUntil.spec.ts`): `ENOTEMPTY` as the first one's folder was removed after it (line 25), then `no SessionStart hook yet` after 20 s in the second (line 62), once with the files run in three parts side by side (#6273); 3 of 3 alone. `afterEach` kills the engine and removes the folder without waiting for the hooks it started, which still write there; the failed removal leaves `root` set, so the next test starts in the half-removed folder. Not mended yet | the CLI's specs outside `test:core`, run locally on a Mac | 2026-12-26 | #6273 at `e00e351e5a` |
@@ -939,11 +938,6 @@ concurrency identities. The full CLI end-to-end suite runs nightly and on demand
 runs after each merge. A passing older run does not validate newer source. The nightly
 run remains advisory, and missing required acceptance still prevents an authorized
 release.
-
-OS workflows run only when started by hand. Pushing to an `os/**`, `os-polish/*` or
-`os-candidate/*` branch builds nothing. Start **Harness OS** (or the specific OS
-workflow) on the branch once, with the inputs the change needs, and reuse its
-`image_run_id` for follow-up assessments instead of building again.
 
 **CI health** runs Mondays (05:23 UTC) and compares the last 7 days of `ci.yml` and `cli-e2e.yml` with the 7 before
 (`scripts/ci-health.py`). It opens one issue labelled `proposal`, or adds one comment a week to the one open, when:

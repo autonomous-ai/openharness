@@ -16,9 +16,8 @@ python3 -m http.server 18092 --bind 127.0.0.1 --directory website/public
 ```
 
 Open `http://127.0.0.1:18092/os/`. The existing website host serves the same static
-page at `/os`; `os/site` is a compatibility symlink. The `<base href="/os/">`
-keeps assets correct with either entry URL. Hosting and cache-header verification
-belong to the [website release process](../../README.md#releasing).
+page at `/os`. The `<base href="/os/">` keeps assets correct at that URL. Hosting and
+cache-header verification belong to the [website release process](../../README.md#releasing).
 
 ## Content
 

@@ -501,8 +501,9 @@ DEPENDS = {
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
+    # voiceTerms.ts: voiceTerms.spec.ts holds the daemon's words for the ear to the backend's.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/lib/voiceTerms.ts",
             "backend/src/routes/voice.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
@@ -539,9 +540,6 @@ DEPENDS = {
                "backend/src/types/productUsage.ts", "cli/src/", "daemons/banner.json", "daemons/frames.json",
                "daemons/plates.json", "daemons/roster.json", "desktop/", "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
-    # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
-    # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
-    "os": ("cli/", "devices/harness-device/firmware/README.md", "docs/naming-system.md", "docs/terminology.md", "term/", "tui/"),
     "pty": ("cli/", "desktop/windows/runner/resources/app_icon.ico"),
     # store-checks: the local AI packages' packaging test compares their toolchain/node.sh copies, port-holder.test.mjs
     # imports four agents' libs, and sync-runtimes.mjs --check compares every agent's and viewer's runtimes.sh copy
@@ -550,8 +548,7 @@ DEPENDS = {
     # job does not own is a shared input still (ALSO).
     "store": ("store/agents/", "store/tools/", "store/viewers/"),
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
-    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
-            "tests/fixtures/shared-pane-layouts.json"),
+    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
@@ -568,11 +565,13 @@ DEPENDS.update({
         "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
         "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
+    # devices/harness-pro/scripts/: chiefInstall.e2e.ts runs a tester's install of Chief (on macOS alone).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.
     "linux-e2e": DEPENDS["cli"] + ("cli/", "tests/", "plugins/harness-device-orca/", "plugins/harness-device-vscode/",
                                    "plugins/harness-device/", "plugins/harness/", ".claude-plugin/marketplace.json",
-                                   "backend/", "device-app/src-tauri/", ".github/actions/"),
+                                   "backend/", "device-app/src-tauri/", "devices/harness-pro/scripts/",
+                                   ".github/actions/"),
     "dial-hosts": DEPENDS["cli"] + ("cli/", "tests/", "plugins/harness-device-orca/", "plugins/harness-device-vscode/",
                                     "plugins/harness-device/", "plugins/harness/", ".claude-plugin/marketplace.json",
                                     ".github/actions/"),
@@ -607,11 +606,13 @@ PR_READS = {
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
+    # voiceTerms.ts: voiceTerms.spec.ts holds the daemon's words for the ear to the backend's.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/routes/voice.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/lib/voiceTerms.ts",
+            "backend/src/routes/voice.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
-            "desktop/lib/widgets/engine_identity.dart",
+            "desktop/lib/state/agent_handoff_file.dart", "desktop/lib/widgets/engine_identity.dart",
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
@@ -677,13 +678,14 @@ PR_READS = {
         "main/cable/cable_frame.c", "main/cable/cable_frame.h", "main/cable/cable_json_guard.c",
         "main/cable/cable_json_guard.h",
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
-        "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
+        "main/cable/cable_machines.h",
         "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
         "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/gt911.c", "main/display/gt911.h",
         "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
-        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c",
         "main/display/terminal.h", "main/display/touch_health.c", "main/display/touch_health.h",
+        "main/pod/decisions.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
         "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_apps.c",
         "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
@@ -792,15 +794,10 @@ PR_READS = {
                "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
-    # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
-    # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
-    "os": ("cli/package.json", "cli/src/cable/serial.ts", "devices/harness-device/firmware/README.md", "docs/naming-system.md",
-           "docs/terminology.md", "term/", "tui/"),
     "pty": ("cli/", "desktop/windows/runner/resources/app_icon.ico"),
     "store": DEPENDS["store"],
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
-    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
-            "tests/fixtures/shared-pane-layouts.json"),
+    "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
@@ -815,7 +812,11 @@ PR_READS = {
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
 # tests cover src/ (end to end runs elsewhere). backend/integration is read: backend-integration runs it.
 # CrossReadTests fails when a file outside the folder refers into it.
-NOT_READ = {"cli": ("cli/e2e/",)}
+# The Pro's are run by hand, with cli's packages or a model's: both ends of the cable, a tester's install, the training.
+PRO_BY_HAND = tuple(f"devices/harness-pro/{path}" for path in (
+    "firmware/test/real_cable.config.ts", "firmware/test/real_cable.spec.ts", "firmware/test/real_cable.ts",
+    "scripts/test_chief_install.sh", "training/"))
+NOT_READ = {"cli": ("cli/e2e/",), "firmware": PRO_BY_HAND, "pro": PRO_BY_HAND}
 # Strings in a suite's files that name another directory's path but are not read by its PR jobs:
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
 # A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
@@ -884,7 +885,6 @@ NOT_READS = {
     "desktop/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
     "mobile/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
-    "os/tests/build-update-fixture.py": ("the CLI bundle a hand-run build copies from its work folder", {"cli/"}),
     "pty/src/desktop/shortcut.rs": ("test data: a shortcut in a temporary user's Desktop folder, "
                                     "\"desktop/My Harness.lnk\" (#5407's repointed shortcuts)", {"desktop/My"}),
     "tui/src/runtime_model.rs": ("test data: a model name", {"provider/"}),

@@ -9,19 +9,3 @@ void ph_text(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsign
 {
     ht_pro_text(s, x, ty(f, cy), w, f, ht_rgb(rgb), t);
 }
-
-unsigned ph_mix(unsigned a, unsigned b, unsigned pct)
-{
-    unsigned r = 0;
-    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
-    return r;
-}
-
-void ph_engine_tint(const char *best, unsigned *c1, unsigned *c2)
-{
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
-}

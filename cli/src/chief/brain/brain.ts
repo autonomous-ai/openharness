@@ -84,6 +84,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
+  /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
+  let wished: number | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
     probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
@@ -100,7 +102,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
+  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, log })
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
@@ -140,7 +142,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(model), log, trace, tongues: () => talk?.tongues() ?? [],
+          folder, reader, decisions, notes, ask: asking(model), log, trace, wished, tongues: () => talk?.tongues() ?? [],
           looks: tools.looks,
           open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: { ...model, ...model.minds?.ideas }, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
@@ -153,7 +155,14 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
-    ideas: { next: async () => think?.ideas.next() },
+    ideas: {
+      next: async () => think?.ideas.next(),
+      when: () => think?.ideas.when(),
+      wish(at) {
+        wished = Math.max(at, wished ?? 0)
+        think?.ideas.wish(at)
+      },
+    },
     isElsewhere: model.minds?.talk !== undefined,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },

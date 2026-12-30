@@ -77,9 +77,14 @@ describe('to a question that waits', () => {
     expect(Math.round((Date.parse(decisions.get(d.id)!.until!) - Date.now()) / 60_000)).toBe(5)
   })
   // "Yes, in five minutes." got "I'm here when you're ready.", and nobody heard the yes (chief-check, 2026-12-30).
-  it.each(['yes, in five minutes', 'yeah, in ten minutes', 'sure, in an hour', 'yes, but in half an hour', 'yes, tonight', 'yeah, tomorrow at nine', 'yes, on Friday'])('"%s" is a yes, and when: it goes with all they said', async (words) => {
+  it.each(['yes, in five minutes', 'yeah, in ten minutes', 'sure, in an hour', 'yes, but in half an hour', 'yes, tonight'])('"%s" is a yes, and when: it goes with all they said', async (words) => {
     expect(await say(words)).toMatch(/^Sent/)
     expect(sends()).toEqual([words])
+  })
+  // To "Open the shop tonight?" another day may have been a yes to somebody else in the room: in doubt it is said back (chief-brain.md, open 3).
+  it.each(['yeah, tomorrow at nine', 'yes, on Friday'])('"%s" moves the question\'s time: it is said back first', async (words) => {
+    expect(await say(words)).toMatch(/\?$/)
+    expect(sends()).toEqual([])
   })
   it.each(['in five minutes, please', 'yes, in a minute', 'yes, one moment', 'yes, five minutes', 'okay, in five minutes', 'yes, later', 'yes, later today', 'yes, another day', 'ừ, lát nữa', 'ừ, chờ năm phút'])('"%s" wants that time first, and tells its agent nothing', async (words) => {
     await say(words)

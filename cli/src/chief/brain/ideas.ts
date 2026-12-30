@@ -37,9 +37,9 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 const TICK_MS = 5 * MINUTE
 /** So often it thinks over all there is, and opens the next one. After each no in a row it waits twice as long, up to a day. */
 const EVERY_MS = 2 * HOUR
-/** Where they ask for an idea and none is ready it thinks at once, but not again so soon after the last time. */
+/** Where they ask for an idea and none is ready it thinks at once, but not again so soon after the last time: then as soon as that is over. */
 const ASKED_MS = 15 * MINUTE
-/** Nobody is there to hear it: thought up in the night it would be over in the morning. */
+/** Nobody is there to hear it: thought up in the night it would be over in the morning. So long they wait for one that they asked for, too. */
 const AWAKE_MS = 2 * HOUR
 /** One that waits, or is ready, is held against what was written since so often. One that nobody answered for a day is none any more. */
 const AGAIN_MS = 30 * MINUTE
@@ -70,7 +70,7 @@ const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave i
 export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string }
 /** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. [step]: the round it came of. */
 interface Good extends Idea { is?: string; at: string; step?: string }
-interface Kept { /** When it last thought all over. */ at: string; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
+interface Kept { /** When it last thought all over. */ at: string; /** That round gave nothing yet: it is on, or was cut off; or it had no answer, and is asked again after half an hour. */ none?: 'begun' | 'failed'; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
 
 /** Asked to do it: "Delete the old ones", "and buy a second", "at 50 pause it". That something was paid, or is clear, asks for nothing. */
 const told = (verbs: string): RegExp => new RegExp(`(?:^|[.;:,!?]\\s+|\\b(?:and|then|to|also|please|or)\\s+|\\b(?:at|above|past|over|after)\\s+\\$?\\d\\S*\\s+)(?:${verbs})(?![\\p{L}])`, 'iu')
@@ -130,27 +130,38 @@ export interface IdeasOptions {
   trace: Trace
   log: Log
   now?: () => number
+  /** When they last asked for one, before this was there (ms). */
+  wished?: number
   /** Off in a test, which says itself when to look. */
   timed?: boolean
 }
 
-export interface IdeaMind extends Ideas {
+export interface IdeaMind extends Required<Ideas> {
   /** It may be time to think, to open the next, or to see whether the one that waits still holds. */
   look(): void
   done(): Promise<void>
   close(): Promise<void>
 }
 
-export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], trace, log, now = Date.now, timed = true }: IdeasOptions): IdeaMind {
+export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], trace, log, now = Date.now, wished: before, timed = true }: IdeasOptions): IdeaMind {
   const file = join(folder, FILE), found = readState(file, 'cache', (all) => JSON.parse(all) as Kept), stop = new AbortController(), { signal } = stop
   const kept: Kept = found.state === 'ok' && Array.isArray(found.value.ready) && Array.isArray(found.value.dropped) ? found.value : { at: '', ready: [], dropped: [] }
   let running: Promise<void> | undefined
-  /** They asked for one, and none was ready. */
-  let isAsked = false
+  /** Of another computer whose clock is ahead: no later than it is here, or no round would ever be after it. */
+  let wished = before === undefined ? undefined : Math.min(before, now())
+  /** It thinks all over just now. */
+  let isThinking = false
+  let due: NodeJS.Timeout | undefined
   /** When the one that waits was last held against what was written. */
   const held = new Map<string, number>()
 
   const tongue = (): Tongue => tongues()[0] ?? 'en'
+  /** When the last one was opened. */
+  const last = (): number => Math.max(0, ...decisions.ideas().map((d) => Date.parse(d.t)))
+  /** They asked for one, and since then none was opened, and no round held to its end. */
+  const isAsked = (): boolean => wished !== undefined && now() - wished < AWAKE_MS && wished > Math.max(last(), kept.none ? 0 : Date.parse(kept.at) || 0)
+  /** From when on the next round may be. */
+  const begins = (): number => (Date.parse(kept.at) || 0) + (kept.none === 'failed' ? AGAIN_MS : isAsked() ? ASKED_MS : EVERY_MS)
   const waits = (): Decision | undefined => decisions.ideas().find(isOpen)
   const save = (): void => {
     kept.dropped = kept.dropped.filter(({ at }) => now() - Date.parse(at) < 7 * DAY).slice(-DROPPED)
@@ -242,8 +253,12 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   /** One round: a mind of its own thinks over the notes, looks up what it wants to be sure of, and writes down the best. */
   const over = async (): Promise<void> => {
     const names = handles(reader.agents()), all = await told(names), began = now()
+    if (signal.aborted) return
     kept.at = new Date(began).toISOString()
-    if (tokens(all) < LEAST_TOKENS) return save()
+    kept.none = 'begun'
+    // Before the round, not after it: one that a restart cuts off was paid for, and is not begun again.
+    save()
+    if (tokens(all) < LEAST_TOKENS) return
     const agents = new Map(reader.agents().filter(runs).map((agent) => [plain(names.get(agent.id) ?? agent.name), agent])), runsOf: Run[] = []
     const step = trace({ kind: 'think', title: 'Ideas: thinking for itself', in: all, prompt: 'ideas', code: ['Nobody asked: it looks for what has slipped through, and for what is new.'] }), mind = openMind()
     let read: ReturnType<typeof readIdeas>
@@ -276,7 +291,11 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       code: [read ? `${ideas.length} to be held against all that was written of them.` : 'It is asked again in half an hour.', ...bad.map((why) => `Not one to bring, ${why}.`)],
     })
     // With no answer it is asked again before the two hours are over.
-    if (!read) kept.at = new Date(began - EVERY_MS + AGAIN_MS).toISOString()
+    if (!read) kept.none = 'failed'
+    if (ideas.length) {
+      kept.ready = [...ideas.map((idea) => ({ ...idea, at: kept.at, step })), ...before]
+      save()
+    }
     await sift([...ideas, ...before], step)
     if (!signal.aborted) log(`[chief] ideas: ${ideas.length} thought of in ${Math.round((now() - began) / 1000)} s, ${kept.ready.filter(({ is }) => is !== undefined).length} worth bringing`)
   }
@@ -296,7 +315,6 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       ...(idea.because && { because: idea.because }), ...(idea.about && { about: idea.about }),
     })
     held.set(d.id, Date.parse(idea.at))
-    isAsked = false
     trace({ kind: 'decision', title: `An idea of its own, ${d.id}: ${idea.topic}`, ...(idea.step && { from: [idea.step] }), agent: d.agent, decision: d.id, code: [`They hear, ${d.tone}: "${d.spoken}"`, `On a yes ${names.get(d.agent)} gets: "${d.order}"`] })
     return d
   }
@@ -314,28 +332,55 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   const turn = async (): Promise<void> => {
     const waiting = waits()
     if (waiting) return stands(waiting)
-    if (!isAsked && !isAwake()) return
-    const last = Math.max(0, ...decisions.ideas().map((d) => Date.parse(d.t)))
-    const isDue = isAsked || now() - last >= rest()
-    if (isDue && now() - (Date.parse(kept.at) || 0) >= (isAsked ? ASKED_MS : EVERY_MS)) await over()
+    const asked = isAsked(), isUnjudged = kept.ready.some(({ is }) => is === undefined)
+    if (!asked && !isAwake()) return
+    // What was paid for comes before another round: the one that is ready, and those that only have to be held against what was written.
+    if (asked && open()) return
+    if (asked && isUnjudged && now() >= begins()) {
+      await sift(kept.ready)
+      if (signal.aborted || open()) return
+    }
+    const isDue = asked || now() - last() >= rest()
+    if (isDue && now() >= begins()) {
+      isThinking = true
+      try { await over() } finally { isThinking = false }
+      // Whoever asked while it thought has had this round.
+      if (kept.none === 'begun' && !signal.aborted) { kept.at = new Date(now()).toISOString(); delete kept.none; save() }
+    }
     // They may ask for one at any time: those that are ready are kept true.
     else if (kept.ready.some(({ at }) => now() - Date.parse(at) >= AGAIN_MS)) await sift(kept.ready)
-    if (!isDue || signal.aborted) return
-    isAsked = false
-    open()
+    if (isDue && !signal.aborted) open()
   }
-  const look = (): void => { running ??= turn().catch((error: unknown) => { if (!signal.aborted) log(`[chief] ideas: it could not look (${errorKind(error)})`) }).finally(() => { running = undefined }) }
+  /** Where they wait for one, it looks at the very time that it may think. */
+  const arm = (): void => {
+    clearTimeout(due)
+    if (timed && !signal.aborted && isAsked() && now() < begins()) due = setTimeout(look, begins() - now())
+  }
+  const look = (): void => {
+    if (signal.aborted) return
+    running ??= turn().catch((error: unknown) => { if (!signal.aborted) log(`[chief] ideas: it could not look (${errorKind(error)})`) }).finally(() => { running = undefined; arm() })
+  }
+  const wish = (at: number): void => {
+    wished = Math.max(Math.min(at, now()), wished ?? 0)
+    if (!isAsked()) return
+    // What it does now was begun without knowing of that.
+    if (running) void running.then(look)
+    else look()
+  }
   const ticks = timed ? setInterval(look, TICK_MS) : undefined
+  arm()
 
   return {
     look,
     next: async () => {
       const one = waits() ?? open()
-      if (!one) { isAsked = true; look() }
+      if (!one) wish(now())
       return one
     },
+    when: () => (!isThinking && isAsked() && now() < begins() ? begins() : undefined),
+    wish,
     done: async () => { await running },
-    close: async () => { clearInterval(ticks); stop.abort(); await running },
+    close: async () => { clearInterval(ticks); clearTimeout(due); stop.abort(); await running },
   }
 }
 

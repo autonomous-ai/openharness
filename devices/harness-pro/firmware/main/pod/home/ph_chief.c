@@ -1,6 +1,6 @@
-// Chief's own screen, and all talk with him: a light, no words. Bright, it moves with the voice of whoever talks, his or theirs. At
-// rest it is a dim blue, silver while he is to begin nothing; grey and still, nobody is there. His microphone is open here and nowhere
-// else, so the two screens beside it have no sign of him.
+// Chief's own screen, and all talk with him: a light, no words. Its colour says whose turn it is: orange theirs, violet he thinks,
+// blue he speaks; and it moves with the voice that is heard. At rest it is a dim blue, silver while he is to begin nothing; grey and
+// still, nobody is there. His microphone is open here and nowhere else, so the two screens beside it have no sign of him.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
@@ -55,16 +55,15 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     const struct pod_chief *c=&m->chief;
     ph_title(s,a->name,75);
     const bool direct=!strcmp(c->direct,a->id);
-    if (pod_on_line(m,a->id) || (direct && c->recording && !c->sending)) {
-        ph_line_light(f,m,360,365,1,now);
-        if (pod_told(m,a->id)) centered(s,360,365,&ph_sb_34,PH_LIGHT_INK,"Sent");
+    if (direct && c->recording && !c->sending) {
+        ph_note_light(s,360,365,now,f->mic_level);
     } else {
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
         const pod_state_t state=pod_model_eff(m,a);
         const ht_need_t *request=pod_home_request(m,a);   // what its tile's "?" stands for
         char answer[POD_UNREAD_TEXT];
         pod_model_recap_joined(a,answer,sizeof answer);
-        const char *line=direct && c->sending ? "Sending" : pod_told(m,a->id) ? "Sent" :
+        const char *line=direct && c->sending ? "Sending" : direct && c->sent_until ? "Sent" :
             state==POD_OFFLINE ? "Offline" : request ? request->text : state==POD_WORKING ? a->activity :
             state==POD_ASKING ? a->question : answer;
         if (*line) {
@@ -82,13 +81,13 @@ void ph_chief_sleep(ht_scene_t *s)
     centered(s,360,356,&ph_sb_26,STEEL,"Waiting for Mac");
 }
 
-// What Chief does, as the light shows it. A pause that may be the end of their words has him think already: they know that they
-// were heard. If they go on he listens on.
+// What Chief does, as the light shows it. In a pause that may be the end of their words the glint runs already: they know that they
+// were heard. It is still their turn, and their colour, until the recording is over.
 static ph_motion_t motion(const struct pod_chief *c)
 {
     // From his last sound to the open microphone he is still the one: then it is theirs, in one picture.
     const bool still = c->listen_at && !c->led && !c->thinking;
-    return c->recording && !c->direct[0] ? (c->hushed ? PH_LIGHT_THINK : PH_LIGHT_LISTEN) : (c->speaking && !c->gap) || still ? PH_LIGHT_SPEAK :
+    return c->recording && !c->direct[0] ? (c->hushed ? PH_LIGHT_HUSH : PH_LIGHT_LISTEN) : (c->speaking && !c->gap) || still ? PH_LIGHT_SPEAK :
            c->speaking || c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
 }
 
@@ -105,14 +104,6 @@ static int open(const struct pod_chief *c, uint32_t now)
     return STEP + (int)((100 - STEP) * x * x * (3 - 2 * x));
 }
 
-void ph_line_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, int cols, uint32_t now)
-{
-    const struct pod_chief *c = &m->chief;
-    const bool note = c->recording && c->direct[0];   // it stands open until their second tap
-    const ph_motion_t mode = note ? PH_LIGHT_LISTEN : motion(c);
-    ph_tile_light(f->scene, x, y, cols, now, mode, energy(f, mode), note ? 100 : open(c, now));
-}
-
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
@@ -127,6 +118,6 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         ph_sent_light(s, now, now - c->sent_at);
         return;
     }
-    const ph_motion_t mode = c->talk && c->line[0] ? PH_LIGHT_IDLE : motion(c);   // a line's last words are on their way: his light rests
+    const ph_motion_t mode = motion(c);
     ph_light(s, now, rest(c), mode, energy(f, mode), open(c, now));
 }

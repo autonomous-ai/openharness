@@ -76,19 +76,24 @@ seed_settings() {
 }
 
 # drive <N-1 checkout> <install> <pid> [<tauri key>]: N-1's own updater installs N over <install> (drive_old_updater.dart),
-# with the app's pid; the app is then ended as its own exit(0) would.
+# with the app's pid; the app is then ended as its own exit(0) would. It runs beside test/, not in it: it changes the
+# installed app in the real home, which the tests' guard rightly refuses (#6473).
 drive() {
   local old="$1" install="$2" pid="$3" key="${4:-}"
-  cp "$here/drive_old_updater.dart" "$old/desktop/test/update_pair_drive_test.dart"
+  mkdir -p "$old/desktop/update_pair"
+  mkdir -p "$out/driver-home"
+  cp "$here/drive_old_updater.dart" "$old/desktop/update_pair/update_pair_drive_test.dart"
   pair state-keys "$state" "$out/settings-before" || fail "N-1's settings could not be read before the update"
   # The environment N-1 was started with, for its swap's helper (drive_old_updater.dart says why). Kept out of logs.
   env -0 >"$out/environment"
   if ! (
     cd "$old/desktop"
+    # A home of the driver's own, which it refuses to start without: no guard protects the real one there.
+    export HOME="$out/driver-home" UPDATE_PAIR_OUT="$out"
     export UPDATE_PAIR_ENVIRONMENT="$out/environment"
     export UPDATE_PAIR_METADATA="$METADATA_URL" UPDATE_PAIR_RUNNING="$old_version" UPDATE_PAIR_EXPECTED="$new_version"
     export UPDATE_PAIR_ARCH="$arch" UPDATE_PAIR_PID="$pid" UPDATE_PAIR_INSTALL="$install" UPDATE_PAIR_TAURI_KEY="$key"
-    flutter test --no-pub test/update_pair_drive_test.dart
+    flutter test --no-pub update_pair/update_pair_drive_test.dart
   ) >"$logs/drive.log" 2>&1; then
     tail -n 40 "$logs/drive.log" >&2
     fail "N-1's updater did not install $new_version (drive.log)"

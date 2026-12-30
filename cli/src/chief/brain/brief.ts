@@ -63,6 +63,8 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** They asked for an idea, and there was no other: the Chief that thinks, on whichever computer, comes with one. */
+  wished?: true
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true

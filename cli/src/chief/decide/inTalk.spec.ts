@@ -211,11 +211,13 @@ describe('their own words', () => {
     await settle()
     expect(devices.sends).toEqual([])
   })
-  it('"Yes, tomorrow." is theirs, and no "Monday it is"', async () => {
+  it('"Yes, tomorrow." is no "Monday it is": another time than the question has is said back, and goes as they said it', async () => {
     const d = open(site, DAYS, 1)
     takesIt(d)
     await tap(d)
-    expect((await say('Yes, tomorrow.')).text).toMatch(WENT)
+    expect((await say('Yes, tomorrow.')).text).toBe('Shall I tell Site: yes, tomorrow?')
+    expect(devices.sends).toEqual([])
+    expect((await say('Yes.')).text).toMatch(WENT)
     expect(got()).toMatch(/^Yes, tomorrow\.\n/)
   })
   it("Chief's own voice, back from the room, is none of theirs", async () => {

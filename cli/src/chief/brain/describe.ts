@@ -43,9 +43,6 @@ export function shown(m: ChiefMessage, limit: number): string {
   return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
 }
 
-/** Whether [text], of `describe`, has all of message [m] that it shows of one: there was room for it. */
-export const has = (text: string, m: ChiefMessage): boolean => text.includes(`#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`)
-
 const STATE = {
   working: 'still at work', idle: 'finished its turn and waits', asking: 'stopped, with a question open on its screen',
   failed: 'stopped on a failure', stopped: 'closed', gone: 'gone',
@@ -70,8 +67,9 @@ function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: str
  * One agent. [told]: what it was asked before [news] began, oldest first. [asked]: what the person asked it for in the last day, before that. [circle]: the call it makes again and again.
  * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
  */
-export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], circle, waits = [], judge, now }: {
+export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], circle, waits = [], judge, now, included, oldestFirst }: {
   news: ChiefMessage[]; told: ChiefMessage[]; asked?: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision[]; judge?: number; now: number
+  included?: Set<number>; oldestFirst?: boolean
 }): string {
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
@@ -86,13 +84,15 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
 
   // Its last words first, or those to judge, then what was said to it, then back from the end while there is room; of its
   // calls only the last few.
-  const last = news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => (m.from === 'agent' && !m.update) || m.from === 'harness') ?? news.findLast((m) => m.from === 'agent')
+  const last = oldestFirst ? news.find((m) => m.from !== 'tool')
+    : news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => (m.from === 'agent' && !m.update) || m.from === 'harness') ?? news.findLast((m) => m.from === 'agent')
   const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
   const fits = new Map<ChiefMessage, string>()
   if (last) fits.set(last, shown(last, LAST_CHARS))
   let room = AGENT_TOKENS - tokens([...head, ...fits.values()].join('\n'))
   const isTheirs = (m: ChiefMessage) => m.from === 'person'
-  for (const m of [...news.filter(isTheirs).reverse(), ...news.filter((one) => !isTheirs(one)).reverse()]) {
+  const rest = news.filter((m) => !isTheirs(m))
+  for (const m of [...news.filter(isTheirs).reverse(), ...(oldestFirst ? rest : rest.reverse())]) {
     if (room < LEAST_TOKENS) break
     if (m === last || (m.from === 'tool' && !calls.has(m))) continue
     const part = shown(m, isTheirs(m) ? TOLD_CHARS : TEXT_CHARS)
@@ -100,6 +100,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
     room -= tokens(part)
     fits.set(m, part)
   }
+  if (included) for (const m of [...told, ...fits.keys()]) included.add(m.n)
   const parts = news.flatMap((m) => fits.get(m) ?? [])
   const left = news.length - fits.size
   if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')

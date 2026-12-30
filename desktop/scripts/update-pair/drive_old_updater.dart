@@ -1,8 +1,14 @@
 // The update an installed N-1 makes when a person presses Update (README.md):
 // N-1's own DesktopUpdater, from N-1's own source, against the installed app
 // and its running process. Each OS driver copies this file into N-1's
-// checkout as test/update_pair_drive_test.dart and runs it there with
+// checkout as update_pair/update_pair_drive_test.dart and runs it there with
 // `flutter test`, so the code that runs is N-1's, whatever this branch's is.
+//
+// Beside test/, not in it: this changes the installed app, which is in the
+// runner's real home on purpose, and the guard every file under test/ gets
+// rightly refuses that (#6473). So no guard protects a home here. Instead the
+// driver starts only in its own home, driver-home in the run's folder, which
+// each OS driver gives to this process alone.
 //
 // Only the press is not the app's: a fresh runner never shows N-1's Update
 // band (its first start installs the CLI, shows the tour and asks to sign
@@ -11,6 +17,8 @@
 // with the app's pid. The driver then ends the app, as that method's exit(0)
 // does.
 //
+// UPDATE_PAIR_OUT            the run's folder: its driver-home must be this
+//                            process's home (HOME, on Windows USERPROFILE too)
 // UPDATE_PAIR_METADATA       the manifest, http://127.0.0.1:<port>/metadata.json
 // UPDATE_PAIR_RUNNING        N-1's version
 // UPDATE_PAIR_EXPECTED       N's version, which the manifest must offer
@@ -40,6 +48,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/update/desktop_updater.dart';
 import 'package:harness/update/tauri_signature.dart';
 import 'package:harness/update/update_signature.dart';
+import 'package:path/path.dart' as p;
 
 String _env(String name) {
   final value = Platform.environment[name];
@@ -64,7 +73,36 @@ Map<String, String> _appEnvironment() {
   return environment;
 }
 
+/// Refuses any home but the driver's own, driver-home in the run's folder: a
+/// person's, were the driver started by hand. It names no path, as the log is
+/// public.
+void refuseUnlessHomeIsTheRuns(Map<String, String> environment) {
+  // Both as the file system spells them: through links (a Mac's /var), and on
+  // Windows by their long names.
+  String folder(String name) {
+    final value = environment[name];
+    if (value == null || value.isEmpty) {
+      fail('update-pair: $name is not set');
+    }
+    try {
+      return Directory(value).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      fail('update-pair: $name names no folder');
+    }
+  }
+
+  // Not resolved itself: a driver-home that links to a person's home is theirs.
+  final own = p.join(folder('UPDATE_PAIR_OUT'), 'driver-home');
+  // What N-1's homeDir() reads first, and on Windows what it falls back to.
+  for (final name in ['HOME', if (Platform.isWindows) 'USERPROFILE']) {
+    if (!p.equals(own, folder(name))) {
+      fail("update-pair: $name is not driver-home in the run's folder");
+    }
+  }
+}
+
 void main() {
+  refuseUnlessHomeIsTheRuns(Platform.environment);
   test("N-1's updater installs N over the installed app", () async {
     final install = _env('UPDATE_PAIR_INSTALL');
     final running = _env('UPDATE_PAIR_RUNNING');

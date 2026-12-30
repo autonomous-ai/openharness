@@ -26,10 +26,10 @@ let steps: Step[], logged: string[], asked: string[], then: string[], mayLook: n
 let thinks: (asked: string) => object[] | string | Error, says: (text: string, nth: number) => object | string | Error
 
 const FREELY = 'Step one: think freely, from these notes alone, and write down ten ideas as plain lines.'
-const open = async (): Promise<IdeaMind> => {
+const open = async (wished?: number): Promise<IdeaMind> => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'qwen', log: () => {} })
   return openIdeas({
-    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false,
+    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false, wished,
     trace: (({ id, ...more }) => { const step = steps.find((one) => one.id === id); if (step) return Object.assign(step, more).id; steps.push({ ...more as Omit<Step, 'id' | 'at'>, id: `s${steps.length + 1}`, at: '' }); return steps.at(-1)!.id }) as Trace,
     looks: (most) => mayLook.push(most),
     open: () => {
@@ -130,6 +130,154 @@ describe('what Chief thinks up by itself', () => {
     expect(asked).toHaveLength(2)
   })
 
+  it('is thought of as soon as it may be where they asked too soon after the last round, and they can be told when that is', async () => {
+    thinks = () => []
+    const ideas = await open()
+    expect(await look(ideas)).toBeUndefined()
+    vi.setSystemTime(START + 5 * MINUTE)
+    expect(await ideas.next()).toBeUndefined()
+    expect(ideas.when()).toBe(START + 15 * MINUTE)
+    await ideas.done()
+    thinks = () => [slow]
+    expect(await look(ideas, 9 * MINUTE)).toBeUndefined()
+    expect(asked).toHaveLength(1)
+    expect((await look(ideas, MINUTE))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(2)
+    // That was what they had asked for: the next comes in its own time.
+    answered(0)
+    expect(await look(ideas, 20 * MINUTE)).toBeUndefined()
+    expect(asked).toHaveLength(2)
+  })
+
+  it('is being thought of while they ask: no other time is named', async () => {
+    const ideas = await open()
+    let when: number | undefined = 0
+    thinks = () => { vi.setSystemTime(Date.now() + MINUTE); void ideas.next(); when = ideas.when(); vi.setSystemTime(Date.now() + MINUTE); return [] }
+    await look(ideas)
+    expect(when).toBeUndefined()
+    await look(ideas, 20 * MINUTE)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is thought of for one who asked while the model was down, half an hour after that', async () => {
+    decisions?.stop()
+    thinks = () => new SessionFailed('model')
+    const ideas = await open()
+    expect(await ideas.next()).toBeUndefined()
+    await ideas.done()
+    expect(ideas.when()).toBe(START + 30 * MINUTE)
+    thinks = () => [slow]
+    expect(await look(ideas, 29 * MINUTE)).toBeUndefined()
+    expect((await look(ideas, MINUTE))?.topic).toBe('Lost orders')
+  })
+
+  it('is thought of at once where they asked for one at another computer, unless a round was begun since, or that is long ago', async () => {
+    thinks = () => []
+    const ideas = await open()
+    ideas.wish(START - 3 * HOUR)
+    await ideas.done()
+    expect(asked).toHaveLength(0)
+    ideas.wish(START)
+    await ideas.done()
+    expect(asked).toHaveLength(1)
+    vi.setSystemTime(START + 20 * MINUTE)
+    ideas.wish(START)
+    await ideas.done()
+    expect(asked).toHaveLength(1)
+    ideas.wish(START + 16 * MINUTE)
+    await ideas.done()
+    expect(asked).toHaveLength(2)
+  })
+
+  it('is thought of once for one who asked at a computer whose clock is ahead', async () => {
+    thinks = () => []
+    const ideas = await open()
+    ideas.wish(START + HOUR)
+    await ideas.done()
+    expect(asked).toHaveLength(1)
+    await look(ideas, 20 * MINUTE)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is the one that is ready where they asked for one at another computer: no round is paid for', async () => {
+    thinks = () => [slow, menu]
+    const ideas = await open()
+    await look(ideas)
+    answered(0)
+    vi.setSystemTime(START + 20 * MINUTE)
+    ideas.wish(Date.now())
+    await ideas.done()
+    expect(decisions.open().map(({ topic }) => topic)).toEqual(['Vietnamese menu'])
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is thought of after all where a restart cut off the round they had asked for, a quarter of an hour after that had begun', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    thinks = () => { closed = ideas.close(); return new SessionFailed('cancelled') }
+    expect(await ideas.next()).toBeUndefined()
+    await ideas.done()
+    await closed
+    thinks = () => [slow]
+    decisions.stop()
+    ideas = await open(START)
+    expect(await look(ideas, 14 * MINUTE)).toBeUndefined()
+    expect(asked).toHaveLength(1)
+    expect((await look(ideas, MINUTE))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(2)
+  })
+
+  it('is one that was thought up already and not held against anything yet, before another round is paid for', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    says = () => { closed = ideas.close(); return new LookFailed('cancelled') }
+    await look(ideas)
+    await closed
+    says = () => good
+    decisions.stop()
+    vi.setSystemTime(START + 2 * MINUTE)
+    ideas = await open()
+    await ideas.next()
+    await ideas.done()
+    expect((await look(ideas, 13 * MINUTE))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is thought of once the one that waits is answered, where they had asked for another', async () => {
+    const ideas = await open()
+    await look(ideas)
+    vi.setSystemTime(START + MINUTE)
+    ideas.wish(Date.now())
+    await ideas.done()
+    thinks = () => [menu]
+    answered(0)
+    expect((await look(ideas, 14 * MINUTE))?.topic).toBe('Vietnamese menu')
+  })
+
+  it('is not begun any more once this is closed', async () => {
+    says = () => new LookFailed('timeout')
+    const ideas = await open()
+    await look(ideas)
+    const before = kept().at
+    let closed: Promise<void> | undefined
+    says = () => { if (!closed) { ideas.wish(Date.now()); closed = ideas.close() } return new LookFailed('cancelled') }
+    await look(ideas, 40 * MINUTE)
+    await closed
+    await new Promise((done) => setTimeout(done, 20))
+    expect([minds.length, kept().at]).toEqual([1, before])
+  })
+
+  it('is thought of the first time it looks where they had asked before it was there', async () => {
+    thinks = () => []
+    let ideas = await open()
+    await look(ideas)
+    decisions.stop()
+    vi.setSystemTime(START + 10 * MINUTE)
+    ideas = await open(START + 10 * MINUTE)
+    await ideas.done()
+    expect(asked).toHaveLength(1)
+    await look(ideas, 16 * MINUTE)
+    expect(asked).toHaveLength(2)
+  })
+
   it('comes after two hours, after a no twice as long, and after a yes as before', async () => {
     let n = 0
     thinks = () => [{ ...slow, topic: `the ${['blue', 'red', 'green', 'white', 'black'][n]} door`, spoken: `The ${['blue', 'red', 'green', 'white', 'black'][n]} door squeaks. Shall I ask Checkout to oil it?` }]
@@ -210,6 +358,34 @@ describe('what Chief thinks up by itself', () => {
     answered(0)
     expect((await ideas.next())?.topic).toBe('Vietnamese menu')
     expect(asked).toHaveLength(2)
+  })
+
+  it('is not thought of anew after a restart that cut the round off: it was paid for, and the next comes when it would have come', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    thinks = () => { closed = ideas.close(); return new SessionFailed('cancelled') }
+    expect(await look(ideas)).toBeUndefined()
+    await closed
+    thinks = () => [slow]
+    for (const later of [5 * MINUTE, HOUR]) {
+      decisions.stop()
+      ideas = await open()
+      expect(await look(ideas, later)).toBeUndefined()
+      expect(asked).toHaveLength(1)
+    }
+    expect((await look(ideas, HOUR))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(2)
+  })
+
+  it('is still held against what was written where a restart came in between: what the round thought of is not lost', async () => {
+    let ideas = await open(), closed: Promise<void> | undefined
+    says = () => { closed = ideas.close(); return new LookFailed('cancelled') }
+    expect(await look(ideas)).toBeUndefined()
+    await closed
+    says = () => good
+    decisions.stop()
+    ideas = await open()
+    expect((await look(ideas, 30 * MINUTE))?.topic).toBe('Lost orders')
+    expect(asked).toHaveLength(1)
   })
 
   it('holds one that nobody could judge for neither good nor bad, and asks again after half an hour', async () => {
