@@ -474,6 +474,29 @@ describe('a choice between two things that is put as one of them', () => {
     const all = wordings({ name: 'Page', answers: [asks('The field is next. Make it round?', 'Round, 12 pixels, or square?', ['Round', 'Square'])] }).map((one) => one.spoken)
     expect(all.slice(0, 2)).toEqual(['The field is next. Round, 12 pixels, or square?', 'The field is next. Make it round?'])
   })
+  describe('where the look lost it in its own question too, by what the agent wrote', () => {
+    const lost = (wrote: string, spoken: string, options: string[], more: Partial<Answer> = {}) => wordings({ name: 'Page', answers: [asks(spoken, spoken, options, more)], wrote })[0]!.spoken
+    it.each([
+      ['Trang đăng nhập gần xong. Ô mật khẩu nên bo góc hay để vuông?\n1. Bo góc\n2. Để vuông', 'Bo góc cho ô mật khẩu nhé?', ['Bo góc', 'Để vuông'], 'Ô mật khẩu', 'Ô mật khẩu: Bo góc, hay để vuông?'],
+      ['I am at the chart. Should I draw the arrows straight or curved? Both are quick.', 'Draw the arrows straight?', ['Straight', 'Curved'], 'Chart arrows', 'Chart arrows: Straight, or curved?'],
+    ])('%j: "%s"', (wrote, spoken, options, topic, all) => { expect(lost(wrote, spoken, options, { topic })).toBe(all) })
+    it.each([
+      ['Delete them all? They are old or broken.', 'Delete them all?', ['Delete them all', 'Keep them'], 'Old photos'],
+      ['Should I archive the old or broken orders, and keep the rest?', 'Archive the old orders?', ['Archive them', 'Keep them'], 'Old orders'],
+      ['Straight or curved, I draw both. Make the arrows straight?', 'Make the arrows straight?', ['Straight', 'Curved'], 'Chart arrows'],
+      ['Is it live or not? Shall I run the tests tonight?', 'Run the tests tonight?', ['Run them tonight', 'Wait until morning'], 'Test run'],
+      ['Should I use Redis or Postgres?', 'Dùng Redis nhé?', ['Redis', 'Postgres'], 'Bộ nhớ đệm'],
+      ['If it fails, should I retry or stop? For now: shall I retry it?', 'Retry it now?', ['Retry it', 'Stop it'], 'Test run'],
+      ['Hôm qua em hỏi: bo góc hay để vuông? Anh chọn bo góc. Bo góc luôn các ô còn lại nhé?', 'Bo góc luôn các ô còn lại nhé?', ['Bo góc hết', 'Để vuông'], 'Các ô'],
+      ['The draft is done. Should I send it to Mia or keep it?', 'Send the draft contract to Mia tonight?', ['Send it', 'Keep it'], 'Contract'],
+    ])('%j: "%s" stays', (wrote, spoken, options, topic) => { expect(lost(wrote, spoken, options, { topic })).toBe(spoken) })
+    it('stays where nothing would say what it is about', () => { expect(lost('Should I make it round or square?', 'Make it round?', ['Round', 'Square'])).toBe('Make it round?') })
+    it('is read from its message as it is brought', async () => {
+      const at = desk({ shop: 'The page is next. Should the field be round or square?' }), one = asks('Make the field round?', 'Make the field round?', ['Round', 'Square'], { topic: 'The field', yes: 0, no: 1 })
+      const { decision } = await bring(seen(at, 'shop', [one]), at)
+      expect([decision!.spoken, decision!.yes, decision!.no]).toEqual(['The field: Round, or square?', undefined, undefined])
+    })
+  })
   it('two ways that its screen does not have are not said', () => {
     expect(put(asks('Make it round?', 'Round or square?', ['Round', 'Square']), ['Accept', 'Reject']).spoken).toBe('Make it round?')
   })
