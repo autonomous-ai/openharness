@@ -219,6 +219,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(6_000)
     await it.says(shop, BUTTON.words)
     await it.pro.light(2)
+    // Beside Shop they would hear of Site alone.
+    await it.elsewhere()
     const heard = await it.pro.says(0, 60_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened).toBeLessThan(40_000)
