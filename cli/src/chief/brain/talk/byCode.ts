@@ -453,12 +453,14 @@ export function openByCode(talk: Talking): ByCode {
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
-    const hush = turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet()) turn.hush ??= talk.hushed.until
+    const hush = turn.hush !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, goes = rest && !isQuestion(rest) && (asked || questionsIn(turn.before) || isOrder(rest) || order(rest, talk.reader.agents()) !== undefined)
       // From here on finish and speak (says.ts) let nothing through but what became of their word, and the quiet.
       turn.hush = until
+      talk.hushed = { until }
       turn.code.push(`they want quiet, or somebody is there: the talk is over, and Chief begins none for ${Math.round((until - talk.now()) / 60_000)} minutes`)
       if (goes) {
         Object.assign(turn, { whole: turn.whole ?? heard, isLast: true, heard: rest }, talk.looksLike(rest, asked, undefined))
@@ -593,7 +595,7 @@ export function openByCode(talk: Talking): ByCode {
     if (fact?.fact !== undefined) {
       const before = talk.before, words = turn.whole ?? heard
       const current = (): boolean => {
-        if (!before?.step || talk.before !== before || before.text !== turn.before || talk.pro?.quiet || turn.signal.aborted) return false
+        if (!before?.step || talk.before !== before || before.text !== turn.before || talk.isQuiet() || turn.signal.aborted) return false
         const plan = talk.brief.plan(fact.words, talk.tongue)
         return plan?.offer.agent === fact.agent && plan.offer.fact === fact.fact && plan.offer.words === fact.words
       }
@@ -612,7 +614,7 @@ export function openByCode(talk: Talking): ByCode {
         return did('nothing goes to the agent', () => talk.finish(turn, beginsNo(words) ? SAID.okay[talk.tongue] : SAID.unsent[talk.tongue]))
       }
     }
-    if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.spoken && !turn.earlier && !talk.pro?.quiet &&
+    if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.spoken && !turn.earlier && !talk.isQuiet() &&
         !isShaky(heard, turn.unsure) && !isOrder(heard) && !isQuestion(heard) && !isYesOrNo(heard) && !turn.acting && !turn.maybe) {
       const plan = talk.brief.plan(turn.whole ?? heard, talk.tongue)
       if (plan && !talk.past.some((one) => Date.parse(one.t) >= talk.endedAt && one.stands?.offer?.agent === plan.offer.agent &&

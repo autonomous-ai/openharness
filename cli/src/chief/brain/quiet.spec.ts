@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { hushSaid, quietWish } from './quiet.js'
+import { hushSaid, isPrivate, quietWish } from './quiet.js'
 
 const now = new Date(2026, 11, 30, 15, 26).getTime(), HOUR = 60
 const minutes = (heard: string): number | undefined => { const wish = quietWish(heard, now); return wish && Math.round((wish.until - now) / 60_000) }
@@ -27,12 +27,15 @@ it.each<[string, number]>([
   ['Say nothing for an hour.', HOUR], ['The client can hear you.', HOUR], ['I have a client in front of me.', HOUR], ['Is it okay if you stay quiet for an hour?', HOUR], ['I have a visitor.', HOUR], ["Don't read anything out loud for an hour.", HOUR],
   ['No reading aloud for the next hour.', HOUR], ['Somebody can hear us.', HOUR], ['I am in front of a client.', HOUR], ['A client is about to walk in.', HOUR], ['The clients have arrived.', HOUR], ['My client is here for an hour.', HOUR], ['Docs can wait, there is a client here.', HOUR],
   ['Khách đang ngồi đây.', HOUR], ['Bên cạnh anh có người.', HOUR], ['Nói nhỏ thôi, có khách.', HOUR], ['Im một lát đi.', HOUR], ['Nhà đang có khách.', HOUR], ['Anh có khách.', HOUR], ['Đừng đọc to lên nhé.', HOUR], ['Suỵt, có người.', HOUR],
+  ['Give me some privacy.', HOUR], ['I have a client on the other line.', HOUR], ['My wife is asleep.', HOUR], ['Be quiet until half past four.', 64], ['Sếp anh vừa vào.', HOUR], ['Khách tới rồi.', HOUR], ['Thôi không nói nữa.', HOUR], ['Stay quiet for a couple of hours.', 120], ['Im lặng đến 9 giờ sáng mai.', 1054],
   ['Be quiet for an hour and a half.', 90], ['Stay quiet for two and a half hours.', 150], ['My client is here for three hours.', 180], ['Im lặng một tiếng rưỡi.', 90], ['Im lặng tới 5 giờ chiều nhé.', 94], ['Be quiet for the rest of the day.', 514], ['Be quiet until I call you.', 514],
 ])('"%s" is one too, for %d minutes', (heard, lasts) => { expect(minutes(heard)).toBe(lasts) })
 
 it.each<[string, string]>([
   ['The boss has.', 'Did the client approve it, or the boss?'], ['No sound.', 'Should the page play a sound?'], ['The customers are in the shop.', 'Where are the customers in the photo?'], ['The team is in the office.', 'Who opens the page first?'], ['Stop talking when it fails.', 'Should the bot keep talking when it fails?'],
   ["Don't say it until the price is final.", 'Should I announce the price now?'], ["No, don't say it until Friday.", 'Should I announce the price now?'], ['Không nói gì.', 'Khách trả lời gì?'], ['Silence.', 'Silence, or a short tune?'], ['The client is here.', 'Where does the arrow for the client go?'],
+  ['The clients can see it.', 'Who can open it?'], ["I'm with the boss.", 'The client wants blue, the boss wants red. Which one?'], ['Silence.', 'What should play at the start?'], ['Whisper.', 'Which voice for the ad?'], ['No noise.', 'What do you want in the recording?'],
+  ['Say nothing.', 'What shall Mail write back to them?'], ['Keep quiet for now.', 'Shall I tell the press about the launch?'], ['We have visitors.', 'Is anybody on the new page yet?'], ['Có khách rồi.', 'Đơn đó có ai mua chưa?'], ['Two customers have arrived.', ''],
   ['There are customers in the shop.', ''], ['Never interrupt me while I type.', ''], ['Keep quiet when the test passes.', ''], ['The customer came in.', ''], ['Mẹ đây.', ''], ['Con đang nghe.', ''],
 ])('"%s" to "%s" is about their work', (heard, before) => { expect(quietWish(heard, now, before)).toBeUndefined() })
 
@@ -40,3 +43,9 @@ it.each<[string, string]>([
   ['Yes, but not on the first page. I have a client here.', 'Yes, but not on the first page.'], ['Tell Docs to add the logo, but not on the first page, and be quiet for an hour.', 'Tell Docs to add the logo, but not on the first page'], ['Three pixels, and be quiet for an hour.', 'Three pixels'],
   ['Yes, and tell Docs to stop, there is a client here.', 'Yes, and tell Docs to stop'], ['Be quiet for an hour, I have a client here.', ''],
 ])('"%s" says beside it: "%s", as they said it', (heard, rest) => { expect(quietWish(heard, now)!.rest).toBe(rest) })
+
+it.each(['They charged you 480 dollars.', 'They took four hundred and eighty from your Visa twice.', 'That comes to twelve thousand.', 'Mail nói bị trừ 480 đô.', 'Khách chuyển ba triệu rồi.', 'Anna is leaving the company.', 'Your mother is in hospital.', 'They want to buy the company.'])('"%s" is not for aloud', (text) => {
+  expect(isPrivate(text)).toBe(true)
+})
+it.each<[string, string[], string]>([['The pin on the map is done.', [], ''], ['The token colours are done.', [], ''], ['Cái thẻ ở trang đầu xong rồi.', [], ''], ['Sent to Billing!', ['Billing'], ''], ['Two: phone prices and menu words. Which one first?', ['Phone prices'], ''],
+  ['Shall I tell Docs: delete the old receipts?', [], 'Tell Docs to delete the old receipts.']])('"%s" is, beside the names %j and their own words "%s"', (text, names, theirs) => { expect(isPrivate(text, names, theirs)).toBe(false) })

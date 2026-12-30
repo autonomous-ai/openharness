@@ -285,6 +285,9 @@ export interface State {
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
+  /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). */
+  hushed?: { until: number; isTold?: true }
+  isQuiet(): boolean
   isLocked: boolean
   /** What an agent had written was refused by the model server: until then none of it is quoted to Talk. */
   bareUntil: number

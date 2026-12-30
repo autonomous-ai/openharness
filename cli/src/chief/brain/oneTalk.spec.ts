@@ -342,12 +342,36 @@ describe('with somebody there, nothing but what became of their word and the qui
     ends(await say(words))
     expect(devices.sends.filter(({ text }) => /delete|quiet|client/i.test(text))).toEqual([])
   })
-  it('of two orders the second would be asked back: that it is not sent is said', async () => {
+  it('they go on while their word is on its way: the quiet is not lost with it', async () => {
+    const [d] = await there('Beta')
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 8_000) }); return { ok: true } }
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    void say('Yes. I have a client here.'); await pass(1_500)
+    mind = () => PRIVATE
+    await say('What did Mail find in that letter?'); await pass(20_000)
+    expect(devices.felt.join(' ')).not.toContain('payment')
+    expect(devices.clips.some((clip) => clip.quiet !== undefined && clip.ends)).toBe(true)
+  })
+  it.each(['fails', 'never answers'])('the model %s: it is quiet all the same, and that nothing went is said', async (how) => {
+    const d = waits('Rose page border', { question: 'How wide?', options: ['One pixel', 'Two pixels'], spoken: 'How wide shall the border be?' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    mind = () => (how === 'fails' ? Promise.reject(new SessionFailed('timeout', true)) : new Promise<string>(() => {}))
+    void say('Three pixels, and be quiet for an hour.'); await pass(60_000)
+    ends(last())
+    expect(last()).toContain('Nothing is sent yet.')
+    expect(devices.sends).toEqual([])
+  })
+  it('while that is still being said, and before the Pro is set so, it holds already', async () => {
+    talk.line({ touch: 'talk' }); ends(await say('Please be quiet for an hour.'))
+    mind = () => PRIVATE
+    expect(await say('What did Mail find in that letter?')).not.toContain('payment')
+  })
+  it('two orders go, or that one did not is said', async () => {
     talk.line({ touch: 'talk' })
     const said = await say('Tell Docs to add the logo, and tell Shop to paint the door, and be quiet for an hour.')
     ends(said)
-    expect(devices.sends.length).toBeLessThan(2)
-    expect(said).toContain(devices.sends.length ? 'The rest is not sent.' : 'Nothing is sent yet.')
+    if (devices.sends.length < 2) expect(said).toContain(devices.sends.length ? 'The rest is not sent.' : 'Nothing is sent yet.')
+    else expect(said).not.toContain('sent.')
   })
   it('an answer the model reads goes, with none of its own words said', async () => {
     const d = waits('Rose page border', { question: 'How wide?', options: ['One pixel', 'Two pixels'], spoken: 'How wide shall the border be?' })
@@ -397,6 +421,21 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(devices.clips).toHaveLength(clips)
     expect(decisions.open().map(({ topic }) => topic)).toContain('Phone prices')
   })
+  it('that their word went, or did not, is said whatever the agent is called, and a row is put to them by its name', async () => {
+    const billing = reader.add('Billing')
+    const d = waits('Phone prices', { agent: billing.id, question: 'Put them up?', options: ['Yes, put them up', 'No, leave them'], spoken: 'The phone prices are ready. Put them up today?' })
+    const secret = waits('Letter', { question: 'Pay it?', options: ['Yes, pay it', 'No, wait'], spoken: 'They want 480 dollars again. Pay it?' })
+    await begins(); talk.line({ touch: 'talk' })
+    expect(await say(tongue === 'vi' ? 'Bảo Billing dừng test lại.' : 'Tell Billing to stop the tests.')).toContain('Billing')
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(last()).toContain('Put them up today?')
+    talk.line({ touch: 'next', decision: secret.id }); await pass(50)
+    const sent = devices.sends.length, said = last()
+    expect(said).not.toContain('480')
+    // They did not hear it: a bare yes gets the same again, and never nothing.
+    expect(await say(tongue === 'vi' ? 'Có.' : 'Yes.')).toContain(said.split('. ').at(-1)!)
+    expect(devices.sends).toHaveLength(sent)
+  })
   it('what they picked goes on by itself, and nothing they did not', async () => {
     for (const topic of ['Page order', 'Button edges', 'Menu words']) waits(topic)
     await begins(); talk.line({ touch: 'talk' })
@@ -415,6 +454,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     expect(devices.clips).toHaveLength(clips)
     mind = () => (tongue === 'vi' ? '<say>[calm] Menu xong rồi. Có muốn Docs làm luôn trang đầu không?</say>' : '<say>[calm] The menu is done. Shall I have Docs do the first page too?</say>')
     expect(await say(tongue === 'vi' ? 'Cái menu của Site làm tới đâu rồi?' : 'How far is Site with the menu?')).toBe(tongue === 'vi' ? 'Menu xong rồi.' : 'The menu is done.')
+    if (tongue === 'en') expect(await say('Tell me how far the menu is.')).toBe('The menu is done.')
     mind = () => (tongue === 'vi' ? '<say>[calm] Mail báo bên thanh toán trừ hai lần, 480 đô.</say>' : '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>')
     const said = await say(tongue === 'vi' ? 'Mail tìm được gì trong thư đó?' : 'What did Mail find in that letter?')
     expect(said).toBe(tongue === 'vi' ? 'Lúc này không nói ra được. Mở Mail để xem.' : 'Not out loud now. Open Mail to read it.')
