@@ -26,6 +26,20 @@ beforeEach(async () => {
   beta = open(site, 'Open the beta to the testers tonight?')
 })
 
+describe('what an agent reads is what they said, as a person writes it', () => {
+  const goes = async (heard: string, d: Decision, option?: string): Promise<string | undefined> => {
+    await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, ...(option !== undefined && { option }), words: heard, clear: true })
+    return devices.sends.at(-1)?.text.split('\n')[0]
+  }
+  it.each(['No. Keep it hidden today.', 'Only our town. I still want it off until I have read it.', 'Không. Giữ kín hôm nay.', 'Chỉ trong nước. Anh vẫn muốn tắt tới khi đọc xong.'])('a full stop of theirs gets no comma behind it: "%s"', async (words) => {
+    const d = open(site, 'Where should the beta open: here only, or wider?', ['Here only', 'Wider'])
+    expect(await goes(words, d)).toBe(words)
+  })
+  const which = (): Decision => decisions.add({ kind: 'choice', agent: site.id, message: reader.write(site, 'agent', 'Which title: Fresh bread, or Warm rolls?').n, question: 'Go with "Fresh bread"?', options: ['Yes, "Fresh bread"', 'No, "Warm rolls"'], facts: [], spoken: 'The title is ready. Go with "Fresh bread"?', pick: 0, why: '', yes: 0, no: 1 })
+  it('one of two that they name goes without the "No," of the question', async () => { expect(await goes('Warm rolls.', which(), 'No, "Warm rolls"')).toBe('"Warm rolls"') })
+  it('and with it where they said no', async () => { expect(await goes('No.', which(), 'No, "Warm rolls"')).toBe('No, "Warm rolls"') })
+})
+
 describe('an answer says what it is to, and its agent\'s computer holds it to that', () => {
   const says = (heard: string, d: Decision) => delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option: 'Yes', words: heard })
 

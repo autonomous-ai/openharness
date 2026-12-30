@@ -17,7 +17,7 @@ export function couldDo(words: string, agents: ChiefAgent[]): { agent: string; w
   const said = words.normalize('NFC').replace(LEAD, ''), at = COULD.exec(` ${said}`)
   if (!at) return undefined
   // One place in front of it was put there for the pattern.
-  const who = ` ${said}`.slice(0, at.index).trim(), does = ` ${said}`.slice(at.index + at[0].length).trim().replace(/[\s.!]+$/, '')
+  const who = ` ${said}`.slice(0, at.index).trim(), does = ` ${said}`.slice(at.index + at[0].length).trim().replace(/[\s.!]+$/, '').replace(/^you (?=\S)/iu, '')
   const all = mentioned(agents, who).filter(({ score }) => score >= NAMED), [one] = all
   // "The Bakery one", "Bakery": more is said of it than whom it is.
   const rest = one ? plain(who).replace(plain(one.heard), ' ').replace(/(?<=^| )(?:the|my|our|agent|one|pm|guy|team|bên|con|thằng|đứa|em)(?= |$)/gu, ' ').trim() : ''

@@ -5,12 +5,13 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, content, doubts, isAllDoubted, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
+import { saidFor } from '../plain.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
@@ -58,6 +59,7 @@ export interface AsksBack {
    *  their own: the same once more would get the same. It is the model's then, which has all of the talk: "Shall I tell Site?" came twice
    *  in a row (2026-12-29). */
   isTwice(turn: Answering, agent: string, words: string): boolean
+  askOwed(turn: Answering): Promise<boolean>
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
@@ -232,10 +234,21 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     await talk.finish(turn, text ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
   }
 
+  /** An order for an agent that nothing was done with is said back in their own words, and goes with their yes. False: there is none, or that was just asked. */
+  const askOwed = async (turn: Answering): Promise<boolean> => {
+    const { heard } = turn, its = saidFor(heard, talk.reader.agents(), turn.isNext), [only] = its?.agents ?? []
+    if (!its || turn.mayBeCall || forbidden(heard) || stopsShort(heard) || breaksOff(heard) !== undefined || doubts(heard) || (its.agents.length === 1 && isTwice(turn, only!, its.message))) return false
+    turn.code.push('nothing was done with an order of theirs: it is said back in their own words, and nothing is sent')
+    const { agents, message } = its
+    await talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(only!), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: only!, words: message } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
+    return true
+  }
+
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
+    if (await askOwed(turn)) return
     if (!asked) {
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }
       return await talk.finish(turn, text, { offer, heardBySession: true })
@@ -265,5 +278,5 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, askOwed, inOwnWords }
 }

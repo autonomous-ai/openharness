@@ -98,13 +98,12 @@ describe('two orders in one breath', () => {
     expect(await say('Yes.')).toEqual({ said: expect.stringMatching(/Docs.*wrap the cups\?$/), sent: ['Site: Wrap the cards, but only the red ones.'] })
   })
 
-  it('the model has the first alone, and the second is asked for where it made nothing of the first', async () => {
+  it('the model has the first alone, and the second comes after it where nothing was made of the first', async () => {
     let had = ''
     tries = async () => { had += talk.turn()!.heard }
-    const { said, sent } = await say('tell Site to do that thing again and tell Docs to stop')
+    expect(await say('tell Site to do that thing again and tell Docs to stop')).toEqual({ said: 'Shall I tell Site: do that thing again?', sent: [] })
     expect(had).not.toContain('Docs')
-    expect(sent).toEqual([])
-    expect(said).toMatch(/Docs.*stop\?$/)
+    expect(await say('No.')).toEqual({ said: expect.stringMatching(/Docs.*stop\?$/), sent: [] })
   })
 })
 
@@ -124,7 +123,18 @@ describe('a clear order never ends in nothing', () => {
     expect((await say(words)).said).not.toMatch(/(?:Shall I tell|Should I ask|Bảo) /)
   })
 
-  it.each(['nhờ Docs mang ba cái', 'nhờ Docs mang hai cái đèn à ba cái', 'bảo Docs đếm bốn con'])('a number and its word is no half of a sentence: "%s"', async (words) => { expect((await say(words)).said).not.toBe('') })
+  it.each([
+    ["Tell Site to keep those twelve private. No sharing or deleting. I'll check the lists myself.", "Site: keep those twelve private. No sharing or deleting. I'll check the lists myself"],
+    ["Tell Docs to stop. I'll decide on the rest later.", "Docs: stop. I'll decide on the rest later"], ['Nhắn Docs dừng lại. Anh tự xem phần còn lại.', 'Docs: dừng lại. Anh tự xem phần còn lại'], ['Nhắn Site giữ riêng tư. Để anh xem đã.', 'Site: giữ riêng tư. Để anh xem đã'],
+  ])('with a question before them, what they do themselves is no wish for time: "%s" reaches the agent whole, and the question stays', async (words, sent) => {
+    const { id } = decisions.add({ kind: 'choice', agent: reader.agents()[0]!.id, message: reader.write(reader.agents()[0]!, 'agent', 'Twelve lists have no date. Move them aside?').n, question: 'Move them aside?', options: ['Yes, move them aside', 'No, leave them'], detail: '', facts: [], spoken: 'Twelve lists have no date. Move them aside?', pick: 0, why: '', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: id })
+    await devices.until(() => devices.clips.length > 0)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    expect(await all(words)).toEqual([sent])
+    expect(decisions.get(id)!.how).toBeUndefined()
+  })
+  it.each(['nhờ Docs mang ba cái', 'nhờ Docs mang hai cái đèn à ba cái', 'bảo Docs đếm bốn con', 'tell Docs to bring two lamps no three'])('a number and its word is no half of a sentence: "%s"', async (words) => { expect((await say(words)).said).not.toBe('') })
   it('one that breaks off is asked for, where nothing more comes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     expect((await say('tell Docs to put it on the')).said).toBe('')

@@ -146,6 +146,9 @@ export interface Answering extends Turn {
   isFresh?: boolean
   /** What they said after a yes that had a full stop behind it: that is heard after it. */
   rest?: string
+  /** What they said beside this, that is heard once it is over. [isNext]: this is that, behind an order for another agent. */
+  besides?: string
+  isNext?: true
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
@@ -169,7 +172,7 @@ export interface Before extends Stands { text: string; at: number; step: string;
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, besides, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
