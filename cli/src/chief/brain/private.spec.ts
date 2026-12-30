@@ -264,6 +264,20 @@ describe('what can be heard', () => {
     await pass(120_000)
     expect(ordinary).toHaveBeenCalledTimes(2)
   })
+  it('uses the judgment on an unmarked service test before the first list answer', async () => {
+    const ordinary = vi.fn(async () => '**No**\n\nThis is a routine test of the service.')
+    await start(undefined, false, { ordinary })
+    row('Máy chủ', { spoken: 'Kiểm tra sức khỏe máy chủ bị lỗi. Chạy lại nhé?', isPrivate: undefined })
+    talk.line({ touch: 'talk' })
+    expect(await ask('Có gì cần anh không?')).toContain('máy chủ')
+    expect(ordinary).toHaveBeenCalledTimes(1)
+  })
+  it.each(['no change', 'I think no', '**no** or yes', 'not sure', 'yes\n\nno'])('does not clear an unmarked row for "%s"', async reply => {
+    await start(undefined, false, { ordinary: async () => reply })
+    const d = row('Staff records', { spoken: 'Include the last column?', isPrivate: undefined })
+    await pass(0)
+    expect(talk.covered(d)).toBe(true)
+  })
   it('speaks ordinary work once judged public', async () => {
     await start(undefined, false, { ordinary: async () => 'no' })
     row('Service status', { spoken: 'The health check timed out. Run another?', isPrivate: undefined })
@@ -517,6 +531,29 @@ describe('where others may hear', () => {
       await ask('Yes.')
       expect(devices.sends).toEqual([])
     })
+  })
+  it.each([true, undefined])('counts a tapped offer once after silence, with mark %s', async isPrivate => {
+    await start()
+    const d = row('Return label', { spoken: 'Show the address on the label?', isPrivate })
+    await touch(d)
+    expect(last()).toBe(question)
+    await pass(20_000)
+    talk.line({ over: 'silence' })
+    await pass(100_000)
+    expect(devices.clips.map(clip => clip.text)).toEqual([question])
+    expect(decisions.open()).toContainEqual(d)
+    await touch(d)
+    expect(devices.clips.map(clip => clip.text)).toEqual([question, question])
+  })
+  it('still offers a private row if the tap was refused', async () => {
+    await start()
+    const d = row('Return label')
+    devices.takes = () => false
+    await touch(d)
+    devices.takes = () => true
+    talk.line({ over: 'silence' })
+    await pass(100_000)
+    expect(last()).toBe(question)
   })
   it('a general request says only the agent and where to look', async () => {
     await start()
