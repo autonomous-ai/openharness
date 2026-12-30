@@ -8,7 +8,7 @@
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { hadEnough, isHum, isNo, isYes, plain, type Tongue } from './heard.js'
+import { beforeNo, hadEnough, isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, isMany, type Waits } from './picking.js'
@@ -440,8 +440,9 @@ export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
  *  "Hi." it once said "Yes, I'm here.", and never told what it had come for (the first talk it began, 2026-12-29). */
 export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) || isGreeting(words) || /^(?:hu+h|h+m+) ?\?$/iu.test(words.trim()) || (GO_ON.test(plain(words)) && !isBusy(words) && !/^[hm ]+$/u.test(plain(words)))
 /** Or not now. "He is in a meeting" and "is Shelf busy" are none: they would have silenced Chief for an hour. */
-export const isBusy = (words: string): boolean => {
-  const said = plain(words)
+export const isBusy = (heard: string): boolean => {
+  // The "không" of "vậy được không?" is no "not now".
+  const words = beforeNo(heard), said = plain(words)
   if (isNo(words) || isWait(words) || hadEnough(words)) return true
   // Something in it has to say so, and not only greet or agree.
   return NOT_NOW_THEN.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => { const part = all.slice(from, from + more + 1).join(' '); return PUTS_OFF.test(part) && !SAYS_NOTHING.test(part) }))
@@ -451,8 +452,8 @@ const IS_AT_IT = new RegExp(`(?:^| )(?:${AT_IT.join('|')})(?= |$)`, 'u')
 /** They are busy with something else, name no time, and say it of nothing: "not now", "I'm in a meeting". */
 export const isAtIt = (words: string): boolean => AT_IT_THEN.test(plain(words)) && IS_AT_IT.test(plain(words))
 /** They are busy, or want a moment or some minutes: all of what they say is that. No quiet, and no "no". */
-export const hasNoTime = (words: string): boolean => {
-  const said = plain(words)
+export const hasNoTime = (heard: string): boolean => {
+  const words = beforeNo(heard), said = plain(words)
   return isWait(words) || (HAS_NO_TIME.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => SAYS_NO_TIME.test(all.slice(from, from + more + 1).join(' ')))))
 }
 /** Of NOT_NOW, by themselves no "not now". */

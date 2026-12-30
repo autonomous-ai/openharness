@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { busyUntil, isBusy, isNear, isWait, newsAndSaid, openingSaid, openOpening, restMs, wantsIt, type Around, type Opening, type Raised } from './opening.js'
+import { type Around, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, type Raised, restMs, wantsIt } from './opening.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
@@ -325,4 +325,9 @@ describe('until when they want none of it', () => {
     for (const words of ['not really', 'I do not have time', "I don't have time right now", "I'd rather not", "I'm good, thanks.", "I'm good", "We're all set, thank you."]) expect([wantsIt(words), isBusy(words)], words).toEqual([false, true])
     for (const words of ['wait until Monday', 'the page is back', 'tell Docs to wait', 'is it ready', 'five new pages']) expect(isWait(words), words).toBe(false)
   })
+})
+
+describe('a question that ends in a no is no "not now"', () => {
+  it.each(['Vậy được không?', 'Vậy ok không em?', 'Được chưa em?', 'Đi không?', 'Rồi được chưa?', 'Được không vậy?', 'Chắc không?'])('"%s"', (words) => { expect([hasNoTime(words), isBusy(words)]).toEqual([false, false]) })
+  it.each(['Để sau được không?', 'Để mai được không?', 'Lát nữa được không?', 'Chờ chút được không?', 'Đợi anh chút được không?', 'Mai được không?', 'Để tối nay được không?', 'Năm phút nữa được không?', 'Để sau được chưa?', 'Anh đang bận.', 'Không rảnh.', 'Để sau nhé?'])('"%s" is one all the same', (words) => { expect(hasNoTime(words)).toBe(true) })
 })

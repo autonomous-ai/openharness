@@ -142,7 +142,7 @@ const forms = (words: string): string[] => { const said = plain(words).replace(/
 /** To what Chief had just asked: "Correct." was no yes to code, and the opposite of what they had agreed to went (2026-12-29). */
 const CORRECT = whole('(?:(?:yes|yeah|yep|ok|okay|oh|ah|hmm?|well|sure|ừ|dạ|vâng) )*(?:correct|exactly(?: right)?|precisely|indeed|that s (?:right|correct|it|true)|that is (?:right|correct|true)|you(?: ve)? got it|you re right|quite right|đúng(?: (?:rồi|vậy|thế))?|chính xác(?: rồi)?|chuẩn(?: rồi)?)(?: (?:yes|yeah|chief|exactly|correct|đó|đấy|nha|nhé))*')
 export const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form) || CORRECT.test(form))
-export const isNo = (words: string): boolean => HUM_NO.test(words) || forms(words).some((form) => SAID_NO.test(form))
+export const isNo = (words: string): boolean => HUM_NO.test(words) || (forms(words).some((form) => SAID_NO.test(form)) && !(MARK.test(words) && asksByNo(words)))
 const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?(?:ask|tell)(?: (?:it|them|him|her|that|away))?|(?:hỏi|nói|bảo)(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
 /** Yes, ask it: to "Shall I ask Site?". */
 export const wantsAsked = (words: string): boolean => !isQuestion(words) && (isYes(words) || ASK_IT.test(plain(words)))
@@ -164,6 +164,20 @@ const MARK = /\?\s*$/, SAID_SO = /(?:^| )(?:why not|sao không)$|^\S+ \S+.* (?:o
 /** "Dark green?", "Go ahead?" and "Yes?", as a recognizer writes a voice that goes up: what they want, or what they ask. "Why not?" is a yes all
  *  the same, and "open it, okay?" an order. */
 export const endsAsking = (words: string): boolean => MARK.test(words) && !SAID_SO.test(plain(words))
+/** The word at the end of a question that is a no by itself: "được chưa?", "vậy ok không em?". */
+const ASKING_NO = / (?:không|chưa)(?: (?:vậy|thế|ạ|hả|nhỉ|ta|em|anh|chị|chief))*$/u
+/** Before it stands no more than a sound, or what makes it one: "dạ không?", "vẫn chưa", "không không", "chắc là không". */
+const ONLY_NO = new RegExp(`^${led(['sounds', 'calls'], 'dạ|ừ|vâng|thôi|vẫn|cũng|thì')}$|(?:^| )(?:là|không|chưa) $`, 'u')
+const AFTER_STOP = /[,.;:!…]\s*(?:không|chưa)(?:\s+(?:không|chưa|vậy|thế|ạ|hả|nhỉ|ta|em|anh|chị|chief))*[\s?.!…]*$/iu
+/** It asks by that word, and says no no: "ok không?" does, and "ok, không." does not. */
+export const asksByNo = (words: string): boolean => {
+  const said = plain(words)
+  return ASKING_NO.test(said) && isQuestion(words) && !ONLY_NO.test(`${said.replace(ASKING_NO, '')} `) && !AFTER_STOP.test(words)
+}
+/** All of it asks whether that is so: "vậy được không?", "chắc chưa?". It is about what was just said, whatever that was. */
+export const asksIfSo = (words: string): boolean => asksByNo(words) && (isYes(beforeNo(words)) || /(?:^| )(?:chắc|ổn)$/u.test(beforeNo(words)))
+/** What they say without that word: "để sau được" of "để sau được không?" is a time all the same. */
+export const beforeNo = (words: string): string => asksByNo(words) ? plain(words).replace(ASKING_NO, '') : words
 /** What they say there, without its mark. */
 export const unasked = (words: string): string => words.replace(MARK, '')
 /** When: an answer by itself. "Thứ hai" is Monday, and the second one after "cái". */
@@ -241,7 +255,8 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
   // "Great.", "I think so.", "not really": said back.
-  const [mayBe, mayNot] = IS_MAYBE.map((one) => one.test(plain(words)))
+  // "Chắc không." is "probably not", and with its mark "are you sure?".
+  const [mayBe, mayNot] = IS_MAYBE.map((one) => one.test(plain(words)) && !(MARK.test(words) && asksByNo(words)))
   if (!isYesOrNo(words) && (mayBe || mayNot || isGladYes(words))) {
     if (put?.option !== undefined) return mayNot ? 'neither' : { option: put.option, sure: true }
     const takes = !offered.one || isBack ? undefined : mayNot ? d.no ?? no ?? other(yes) : d.yes ?? yes ?? other(no)
@@ -811,7 +826,7 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   if (proposes(said) || OF_THE_DAY.test(said) || asksSent(words, []) || asksSent(said.replace(GOT_IT, '$1it'), []) || asksDecided(words)) return false
   // "Why now?", "how much?", "xong chưa?": what names nothing at all is about what lies before them, and not about Chief or people.
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
-  return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))
+  return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố|đi)(?= |$)/u.test(said))
 }
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)

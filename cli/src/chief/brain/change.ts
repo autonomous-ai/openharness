@@ -4,7 +4,7 @@
  * whether that agent is told, and it goes with their yes.
  */
 import type { Decision } from '../types.js'
-import { clauses, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
+import { asksByNo, clauses, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { bareOption } from './speech.js'
 import { holdsBack, led } from './words.js'
@@ -66,9 +66,12 @@ export function isForNext(heard: string, asked: Decision): boolean {
 
 /** "Chưa được" is one no: its second word alone would be a yes, and "Open it, đúng không?" came back to that. */
 const NOT_YET = /(?:^| )(?:không|chưa|chẳng|chả) (?:được|có|ổn|ok|oke|okay|đúng|phải)(?= |$)/gu
+/** "No, okay?" is a no: what stands right behind it wants their nod, and turns nothing. */
+const NO_OKAY = /(?:^| )(no|nope|nah) (?:ok|okay|alright|fine)$/u
 const BETWEEN = new Set('wait actually sorry hmm hm oh well i mean meant uh um à ơ mà khoan đã thì là'.split(' '))
-/** Both yes and no, and nothing else: the last of them, which they are asked about. "No, wait, yes" had gone as it was. */
+/** Both yes and no, and nothing else: the last of them, which they are asked about. "No, wait, yes" had gone as it was. "Được chưa?" is neither. */
 export function lastOf(heard: string): string | undefined {
+  if (asksByNo(heard)) return undefined
   const all = plain(heard).replace(NOT_YET, ' không').trim().split(' ').filter((word) => !BETWEEN.has(word)), kind = all.map((word) => word === 'thôi' || isNo(word) ? 'no' : isYes(word) ? 'yes' : undefined)
-  return all.length > 1 && !kind.includes(undefined) && kind.includes('yes') && kind.includes('no') ? kind.at(-1) : undefined
+  return all.length > 1 && !kind.includes(undefined) && kind.includes('yes') && kind.includes('no') ? NO_OKAY.exec(plain(heard))?.[1] ?? kind.at(-1) : undefined
 }

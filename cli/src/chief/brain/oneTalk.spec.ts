@@ -2318,3 +2318,56 @@ describe('small words after an answer', () => {
     expect([asked.length > 0, devices.sends]).toEqual([true, []])
   })
 })
+
+// Two words that ask, in Vietnamese, and the second is a no by itself (2026-12-30).
+describe('"được chưa?" to what they were just asked', () => {
+  const asks = async (): Promise<Decision> => { const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50); mind = () => '<say>[calm] Thử xong hết rồi.</say>'; return d! }
+  it.each(['Chắc không?', 'Chắc chưa?', 'Ổn không?', 'Đi chưa?'])('"%s" is answered, and sends nothing', async (words) => {
+    const d = await asks()
+    expect(await say(words)).toContain('Thử xong hết rồi.')
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each(['Được không?', 'Vậy được không?', 'Đi không?', 'Chắc không?'])('"%s" is answered, and a yes after it has the question again, as after "is that okay?"', async (words) => {
+    const d = await asks()
+    await say(words)
+    expect(await say('Ừ, làm đi.')).toMatch(/\?$/)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Ừ.')
+    expect(decisions.get(d.id)!.call).toBe(0)
+  })
+  it('"Chắc không?" is for Chief also where they had spoken English before', async () => {
+    await asks()
+    mind = () => '<say>[calm] All tested.</say>'
+    await say('is it tested?')
+    await say('Shop, use the short title.')
+    const from = devices.clips.length
+    await say('what waits?')
+    expect(devices.clips.length).toBeGreaterThan(from)
+    expect(await say('Chắc không?')).toBe('[calm] All tested.'.slice(7))
+  })
+  it.each(['Được chưa?', 'Đúng không?', 'Có chưa?', 'Rồi được chưa?', 'Được chưa'])('"%s" is answered, sends nothing, and their yes after it counts', async (words) => {
+    const d = await asks()
+    expect(await say(words)).toContain('Thử xong hết rồi.')
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    await say('Ừ, làm đi.')
+    expect(decisions.get(d.id)!.call).toBe(0)
+  })
+  it.each(['Không?', 'Chưa?', 'Dạ không?', 'Ok, không.', 'Có. Không.'])('"%s" is a no they are not sure of: it is said back', async (words) => {
+    const d = await asks()
+    expect(await say(words)).toMatch(/đúng không\?$/)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each(['Để sau được không?', 'Chờ chút được không?', 'Mai được không?'])('"%s" puts it off, as before', async (words) => {
+    const d = await asks()
+    await say(words)
+    expect([devices.sends, decisions.get(d.id)!.how, asked]).toEqual([[], 'later', []])
+  })
+})
+
+describe('"No, okay?" is the no', () => {
+  it.each([['No, okay?', /^Leave it, yes\?$/], ['No, okay.', /^Leave it, yes\?$/], ['No, alright?', /^Leave it, yes\?$/], ['No, yes.', /^Do it, yes\?$/], ['No, wait. Okay.', /^Do it, yes\?$/]])('"%s"', async (words, back) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say(words)).toMatch(back)
+    expect(devices.sends).toEqual([])
+  })
+})
