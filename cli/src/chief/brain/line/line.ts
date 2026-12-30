@@ -233,6 +233,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if (typeof one === 'object' && one.sure) { news.called(to, options[one.option]!, iso(now())); answer = await send(options[one.option]!) }
     }
     if (answer.id) underway.set(answer.id, to)
+    if (agent?.state === 'asking' || (!answer.ok && !answer.unknown)) news.nowhere(to)
     /** What it says of these words itself. */
     let became: string | undefined
     if (answer.ok) {
@@ -256,10 +257,13 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
 
   const changed = (change: ChiefChange): void => {
     news.change(change)
-    const { agent, messages, ended, older } = change, was = asked.get(agent.id)
+    const { agent, messages, ended, older } = change, isThere = news.stands(agent.id)
+    // They have typed to it since, and see at the computer what it answers.
+    if (isThere === undefined) asked.delete(agent.id)
+    const was = asked.get(agent.id)
     if (was && !older) {
-      // Their words stand in its conversation now: what it writes from there on answers them, also in the middle of a turn.
-      if (was.p === undefined && agent.person > was.n) was.p = agent.person
+      // Their words stand in its conversation now: what it writes from there on answers them, also in the middle of a turn. What was there before may be of words they typed.
+      if (was.p === undefined && isThere && agent.person > was.n) { was.p = agent.person; was.first = undefined }
       const from = was.p ?? (ended ? was.n : Infinity), newest = ended ? news.last(agent.id) : undefined
       const first = was.first === undefined ? messages.find((one) => one.from === 'agent' && one.n > from && !saysNothingYet(one.text)) : undefined
       if (first) {
@@ -268,7 +272,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         news.answers(agent.id, newest && newest.n > from && !saysNothingYet(newest.text) ? newest : first)
       }
       // What it writes in a turn that others begin is no answer to them.
-      if (ended && ((newest && newest.n > from) || ((agent.state === 'asking' || agent.state === 'failed') && news.of(agent.id)))) asked.delete(agent.id)
+      if (ended && isThere && ((newest && newest.n > from) || ((agent.state === 'asking' || agent.state === 'failed') && news.of(agent.id)))) asked.delete(agent.id)
     }
     soon()
   }
@@ -332,7 +336,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         underway.delete(id)
         // They are there, and wait no more.
         if (ok) { if (WAITS.includes(news.of(to)?.text ?? '')) news.lost(to) }
-        else { asked.delete(to); news.lost(to, whyNot({ reason }, tongueWith(to))) }
+        else { asked.delete(to); news.nowhere(to); news.lost(to, whyNot({ reason }, tongueWith(to))) }
         look()
         return true
       }
