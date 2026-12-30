@@ -166,12 +166,12 @@ it('but as much in it of what they were asked, or of an agent of theirs, is for 
   expect([...asked, ...devices.sends.map((one) => one.text), ...devices.clips.map((one) => one.text)].join(' ')).toMatch(/cái cổng bị kẹt/)
 })
 
-it('the question is put again once in a talk at most, and never for words that were no answer to it', async () => {
+it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('the question is put again once in a talk at most, and never for words that were no answer to it: "%s"', async words => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
   expect(await say('and who are they')).toBe('They come at nine.')
   mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
-  expect(await say('the painters, hm, right')).toBe('')
+  expect(await say(words)).toBe('')
   // It is still before them.
   await say('yes')
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
