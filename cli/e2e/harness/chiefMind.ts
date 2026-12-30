@@ -16,8 +16,9 @@ const messagesIn = (text: string): Message[] => [...text.matchAll(/^#(\d+) · [^
 export const quoted = (batch: string): Quoted[] =>
   batch.split(/^=== /m).slice(1).flatMap((part) => messagesIn(part).map((message) => ({ agent: part.slice(0, part.indexOf(' · ')), ...message })))
 
-/** The fake engine answers what it is given with it, `answer 3: …`: no question of its own, whatever words are in it. */
-const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
+/** The fake engine says what it is given twice, `considering: …` as it begins and `answer 3: …` as it ends: no question of its own, whatever
+ *  words are in it. An answer holds the question it is to, and by the first of these each came back as it was answered (2026-12-30). */
+const isEcho = (text: string): boolean => /^(?:considering|answer \d+): /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; /** What it is about, written once it is open. */ about?: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
