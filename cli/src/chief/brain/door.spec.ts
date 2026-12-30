@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, openMindDoor, openTalkDoor, type Door } from './door.js'
+import { accessOf, openDoor, openMindDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -247,6 +247,15 @@ describe('between Talk and the model', () => {
     expect(statuses).toEqual([200, 200, 503])
     expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/relay/v1/messages', 'our other'], ['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own']])
     await Promise.all(doors.map((one) => one.close()))
+  })
+
+  // Chief's own calls (part 9): a mind of theirs takes all of its own, ours none of them; a mind of ours or of our relay, ours.
+  it('gives Chief\'s own calls of a mind to the person\'s model where they chose one, with its key, and else to ours', async () => {
+    const ours = { baseUrl: 'https://ours.example', model: 'our own', key: async () => 'ours', keyHelper: 'x' }
+    const model = { ...ours, minds: { talk: { baseUrl: 'https://theirs.example', model: 'their talk', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const }, ideas: { baseUrl: 'https://relay.example', model: 'our other', isOurs: true as const } } }
+    const talk = accessOf(model, 'talk')
+    expect([talk.baseUrl, talk.model, talk.isTheirs, await talk.key()]).toEqual(['https://theirs.example', 'their talk', true, 'theirs'])
+    expect([accessOf(model, 'ideas'), accessOf(model, 'think')]).toEqual([model, model])
   })
 
   // Ideas is told what the person wrote over two days: the same mask as Talk's on the way out, and nobody answers in its place.
