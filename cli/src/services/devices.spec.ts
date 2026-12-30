@@ -1739,6 +1739,8 @@ describe('Chief at the devices', () => {
     expect(moves.at(-1)!.move.n).toBe(3)
     focus('a2')
     await eventually(() => expect(moves.at(-1)).toMatchObject({ move: { n: 5 }, seen: true }))
+    // Which agent they went to is told to Chief for its count alone; staying on one is no going.
+    expect(lines.filter((line) => typeof line === 'object' && line !== null && 'opened' in line)).toEqual([{ opened: 'a2' }])
     const taken = tell('chiefSay', { id: 9, text: 'Got a minute?' })
     expect(taken).toBeInstanceOf(Promise)
     pro.close()
