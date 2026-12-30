@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { Exchange } from './brief.js'
 import { stamp } from './page.js'
-import { ENDS_MS, openToldChief, type ToldChief } from './toldChief.js'
+import { dayOf, ENDS_MS, openToldChief, theirWords, toldToday, type ToldChief } from './toldChief.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-told-'))
 let folders = 0, clock: number, dir: string, book: Book, told: ToldChief
@@ -153,5 +153,36 @@ describe('what they tell Chief', () => {
     talk(`The shop key is ${key} now.`)
     over()
     expect(heard()[0]).not.toContain(key)
+  })
+})
+
+describe('what they told Chief today, for a conversation begun anew', () => {
+  const day = new Date(2026, 11, 30, 9).getTime(), at = (minutes: number): string => new Date(day + minutes * 60_000).toISOString()
+  const one = (minutes: number, heard: string, said = 'Noted.', more: Partial<Exchange> = {}): Exchange => ({ t: at(minutes), heard, said, ...more })
+  it('is read of the whole day from the talk file, far past what the talk holds, and nothing of yesterday', async () => {
+    clock = dayOf(clock) - 60 * MINUTE
+    talk('The bank comes on Tuesday.')
+    clock += 2 * 60 * MINUTE
+    talk('The bank comes on Wednesday at four.')
+    for (let i = 0; i < 80; i++) { clock += MINUTE; talk(`How far is Mail with part ${i}?`) }
+    expect((await toldToday(book, clock)).map((one) => one.words)).toEqual(['The bank comes on Wednesday at four.'])
+  })
+  it('is their words, a yes or a no with the question it was to, and not what they took back, asked or may not have said', () => {
+    const lines = [
+      one(-600, 'The bank comes on Tuesday.'),
+      one(1, 'The bank comes on Wednesday at four.', 'Got it. Send the build to the testers now?'),
+      one(2, 'No.', 'Okay, I will not.'),
+      one(3, 'My limit for the ads is two hundred euros.'),
+      one(4, 'Thôi bỏ đi.'),
+      one(5, 'Mình tự kiểm tra hoá đơn.'),
+      one(6, 'Clara paints the window.', 'Noted.', { isDoubted: true }),
+      one(7, 'How far is Mail?', 'Half done.'),
+      one(8, 'Send it to Shop, no wait, scratch that.'),
+    ]
+    expect(theirWords(lines, day)).toEqual([
+      { t: at(1), words: 'The bank comes on Wednesday at four.' },
+      { t: at(2), words: 'No.', to: 'Send the build to the testers now?' },
+      { t: at(5), words: 'Mình tự kiểm tra hoá đơn.' },
+    ])
   })
 })

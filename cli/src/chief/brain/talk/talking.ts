@@ -2,6 +2,7 @@
 import type { Book } from '../../shared/book.js'
 import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
+import type { Theirs } from '../toldChief.js'
 import type { Decisions } from '../decisions.js'
 import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
@@ -298,6 +299,8 @@ export interface State {
   short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  /** What they told Chief today, for a conversation begun anew (toldChief.ts): of the talk held here at once, of the whole day once read. */
+  theirs: Theirs[]
   /** When they last came back after being away. */
   backAt: number
   late: Late

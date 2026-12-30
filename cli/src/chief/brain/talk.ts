@@ -55,6 +55,7 @@ import { openEarly } from './talk/early.js'
 import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
+import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
 
@@ -143,6 +144,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     put: new Set<string>(),
     reminded: new Set<string>(),
     finished: [],
+    theirs: [],
     backAt: Infinity,
     byes: 0,
     garbled: { in: '', times: 0 },
@@ -369,10 +371,17 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return before ? [...new Set([...took(before), ...named(talk.reader.agents(), before.heard).one.map((one) => one.agent.id)])] : []
   }
 
+  /** What they told Chief today: of the talk held here at once, so that no turn waits for it, and of the whole day once it is read. */
+  function readTheirs(): void {
+    const at = talk.now()
+    talk.theirs = theirWords(talk.past, dayOf(at))
+    toldToday(talk.book, at).then((all) => { talk.theirs = all }, (error) => talk.log(`talk: what they told today was not read: ${errorKind(error)}`))
+  }
   /** The session holds nothing that it can be sure of: it is told all of it again. */
   const tellAnew = (): void => {
     talk.brief.fresh()
     talk.unheard = talk.past.slice(-EXCHANGES)
+    readTheirs()
   }
   /** The model gave no answer to [turn]: what code can say, or it is asked once more. */
   const failed = async (turn: Answering, error: unknown): Promise<void> => {
@@ -742,6 +751,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
   talk.readOn()
+  readTheirs()
   // Harness started again in between: that broke it as well.
   if (talk.before) talk.before.broke = true
   talk.unheard = talk.past.slice(-EXCHANGES)

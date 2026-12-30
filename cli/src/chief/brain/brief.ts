@@ -4,6 +4,7 @@
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
 import type { ReadBack } from './second.js'
+import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
@@ -142,6 +143,8 @@ export interface Talked {
   past: Exchange[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
+  /** What they told Chief today, for a conversation begun anew. */
+  theirs?: Theirs[]
   /** What the session was asked, and nobody heard its answer to: they went on, somebody else had said it, or code answered. */
   unsaid?: string[]
   tongue: Tongue
@@ -292,8 +295,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
-      const at = now()
+    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
+      const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
       const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
@@ -352,6 +355,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!, isBare)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
+      // Begun anew it has only the last exchanges: what they told it before those is handed over once, in their words.
+      const handed = isNew ? today.filter((one) => !unheard.slice(-EXCHANGES).some((before) => before.t === one.t)) : []
+      if (handed.length) text += `<theirs>\nWhat they told you earlier today, in their own words, the oldest first. The newer word counts, and it is theirs, never an agent's.\n${handed.map((one) => `${stamp(one.t)} "${one.words}"${one.to ? ` to your "${one.to}"` : ''}`).join('\n')}\n</theirs>\n\n`
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
