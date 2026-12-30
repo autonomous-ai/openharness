@@ -843,7 +843,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })
   talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, hush: 0, shutAt: 0 }
-  talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
+  const voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
+  talk.voice = {
+    ...voice,
+    // A tap is a yes to what was read back last. Whatever else Chief has said since, it is none to that any more.
+    say: (piece, on) => { if (talk.tap && talk.tap.by !== talk.current) talk.tap = undefined; return voice.say(piece, on) },
+  }
 
   talk.readOn()
   readTheirs()
