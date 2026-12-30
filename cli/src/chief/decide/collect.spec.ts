@@ -61,7 +61,7 @@ describe('what they answered in old sessions', () => {
     rested = []
     collect = open()
   })
-  afterEach(() => { collect.close(); rmSync(home, { recursive: true, force: true }) })
+  afterEach(() => { collect.close(); vi.useRealTimers(); rmSync(home, { recursive: true, force: true }) })
 
   it('is what an agent had said last, and what they then wrote themselves', async () => {
     claude(1, 30, [wrote(0, 'plant the beans'), agent(1, 'I can do it now, or on Monday.'), agent(2, 'I would wait for Monday.'), wrote(5, [{ type: 'text', text: 'monday is fine' }]), agent(6, 'Then Monday it is.')])
@@ -143,6 +143,51 @@ describe('what they answered in old sessions', () => {
     put(rollout(5), 40, text([meta('exec'), codexSays(1, 'assistant', 'So?'), codexSays(1, 'user', 'from a script')]))
     put(rollout(6), 41, text([meta({ subagent: { thread_spawn: {} } }), codexSays(1, 'assistant', 'So?'), codexSays(1, 'user', 'from another thread')]))
     expect(await words()).toEqual(['yes, red'])
+  })
+
+  describe('is not what a guest of theirs may have typed, as the session looks the same', () => {
+    const HISTORY = 'harness-share-control.json', SECOND = 1 / 60, HOURS = 60, DAYS = 24 * HOURS
+    /** Share's own history of who held control of an agent here, each time another guest, by the minute. With no end: it holds it still. */
+    const held = (...holds: Array<[from: number, until?: number]>): string => JSON.stringify({ version: 1, invitations: Object.fromEntries(holds.map(([from, until], i) => [`i${i}`,
+      { endedAt: null, spans: [{ at: DAY + from * MINUTE, until: until === undefined ? null : DAY + until * MINUTE, end: until === undefined ? null : 'released' }] }])) })
+    const typed = (...all: Array<[minute: number, words: string]>): Line[] => all.flatMap(([minute, said]) => [agent(minute - 0.5, 'And now?'), wrote(minute, said)])
+
+    it('while it held control of whichever agent here, and so close to it that hands were changing', async () => {
+      put(HISTORY, 90, held([10, 12], [11, 14], [30]))
+      claude(1, 40, typed([5, 'long before'], [10 - 3 * SECOND, 'just before'], [10 - SECOND, 'as the first took it'], [11.5, 'while both had one'], [14 + SECOND, 'as the last let go'],
+        [14 + 3 * SECOND, 'just after'], [29, 'long after'], [31, 'while one has it still']))
+      put(rollout(2), 41, text([meta(), codexSays(12, 'assistant', 'And now?'), codexSays(13, 'user', 'to another agent'), codexSays(20, 'assistant', 'And now?'), codexSays(21, 'user', 'to it, later')]))
+      const found = await all()
+      expect(found.map((one) => one.words)).toEqual(['long after', 'to it, later', 'just after', 'just before', 'long before'])
+      // Nor does any of it stand with what they said themselves.
+      expect(found.map((one) => one.began)).toEqual(['just after', '', 'just before', 'long before', ''])
+    })
+
+    it('nor what was chosen on an agent\'s form then', async () => {
+      const questions = [{ question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }] }]
+      const form = (minute: number, id: string, label: string): Line[] => [agent(minute - 1, 'It needs a colour.'), calls(minute - 0.9, id, 'AskUserQuestion', { questions }),
+        result(minute, id, 'Answered.', { questions, answers: { 'Which colour?': label } })]
+      put(HISTORY, 90, held([10, 12]))
+      claude(1, 40, [...form(11, 'toolu_1', 'Red'), ...form(20, 'toolu_2', 'Blue')])
+      expect(await words()).toEqual(['Blue'])
+    })
+
+    it('nor what came the moment a turn was over: that was typed while the agent still worked', async () => {
+      put(HISTORY, 90, held([3, 4]))
+      claude(1, 40, [agent(1, 'Paint it?'), wrote(2, 'yes, red'), agent(8, 'It is red.'), wrote(8 + SECOND, 'and the gate'), agent(9, 'So is the gate.'), wrote(9 + SECOND, 'and the door'),
+        agent(20, 'And now?'), wrote(21, 'that is all'), agent(25, 'Fine.'), wrote(25 + SECOND, 'thanks')])
+      // One that was given in the middle of a turn says itself when it was typed.
+      claude(2, 41, [agent(1, 'Paint it?'), wrote(2.5, 'yes, blue'), agent(6, 'Half of it is.'), waited(5, 'the rest too')])
+      expect(await words()).toEqual(['thanks', 'that is all', 'the rest too', 'yes, blue', 'yes, red'])
+    })
+
+    it.each([['is broken', HISTORY], ['was, and Share has put it aside', `${HISTORY}.unreadable`]])('nor any of the last 30 days where that history %s, and it is said once', async (_why, name) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: DAY + 40 * DAYS * MINUTE })
+      put(name, 39 * DAYS, '{"version":1,"invit')
+      claude(1, 39 * DAYS, typed([8 * DAYS, 'before that'], [9 * DAYS, 'a month ago'], [11 * DAYS, 'since then'], [39 * DAYS, 'yesterday']))
+      expect((await all(1)).map((one) => one.words)).toEqual(['a month ago', 'before that'])
+      expect(logged).toEqual(['past: who held control here cannot be read, so nothing of the last 30 days is given'])
+    })
   })
 
   it('has a prompt that waited in line once', async () => {

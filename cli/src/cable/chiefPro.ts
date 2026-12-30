@@ -471,7 +471,7 @@ export class ChiefPro {
   /** An agent may speak up at it by itself: they are on LIVE. */
   get takesLines(): boolean { return this.port.lines === true && this.screen === 'live' }
   /** They run their agents themselves there, and Chief begins nothing. */
-  get isTheirs(): boolean { return this.screen === 'live' && performance.now() - this.touchedAt < LEAD_THEMSELVES_MS }
+  get isTheirs(): boolean { return this.screen === 'live' && Date.now() - this.touchedAt < LEAD_THEMSELVES_MS }
   /** It has the cable to itself: in a talk, and while anything is said. */
   get hasCable(): boolean { return this.talks || this.clip !== undefined }
   get about(): string | undefined { return this.talk?.about }
@@ -644,7 +644,8 @@ export class ChiefPro {
 
   /** The microphone opened, for Chief or for an agent. */
   here(): void {
-    this.touchedAt = performance.now()
+    // By the clock on the wall: the other stands still while the computer sleeps.
+    this.touchedAt = Date.now()
     this.desk.here(this)
   }
 
