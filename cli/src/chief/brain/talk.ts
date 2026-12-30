@@ -189,16 +189,21 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** What they said last, what stood before them then, and whether they heard its answer to the end. */
   let newest: { turn: Answering; before: Talking['before']; table: Talking['table']; isHeard?: true } | undefined
   /** [goesOn]: at another Pro, or here once the cable is back. After any other end nothing it asked is before them any more. */
-  const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost', code: string[] = []): void => {
-    const goesOn = how === 'lost'
+  const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost' | 'elsewhere', code: string[] = []): void => {
+    const goesOn = how === 'lost' || how === 'elsewhere'
     newest = undefined
     if (goesOn && talk.before?.offer?.fact !== undefined) talk.before = undefined
+    if (how === 'lost' && (talk.before || talk.table)) {
+      if (talk.before) talk.before = { ...talk.before, broke: true }
+      else talk.forget({ id: talk.table!.id, at: talk.table!.at })
+      try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', lost: true }, talk.lastAt).w } catch (error) { talk.log(`talk: that its line broke was not kept: ${errorKind(error)}`) }
+    }
     if (!goesOn && (talk.before || talk.table)) {
       const d = talk.onTable()
       talk.forget(d && { id: d.id, at: talk.now() })
       try { talk.lastAt = talk.book.write('talk', { t: iso(talk.now()), heard: '', said: '', over: true, ...(how === 'touch' && { by: 'tap' }), ...(talk.talking && room.isOfMany() && room.saidSince(talk.talking.at) && { many: true }), ...(d && { table: d.id }) }, talk.lastAt).w } catch (error) { talk.log(`talk: its end was not kept: ${errorKind(error)}`) }
     }
-    if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
+    if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how === 'elsewhere' ? 'lost' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
     talk.garbled = { in: '', times: 0 }
     // What it says by itself after that is in the language they mostly talk to it in, whatever the last words were in.
@@ -522,7 +527,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped, isAfterTouch = isTouched
     const turn: Answering = {
-      id, heard, ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
+      id, heard, ...(last?.broke && { broke: last.broke }), ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [], ...(isGuess && { isGuess }),
       step: talk.listening?.step ?? '',
     }
@@ -673,6 +678,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
   talk.readOn()
+  // Harness started again in between: that broke it as well.
+  if (talk.before) talk.before.broke = true
   talk.unheard = talk.past.slice(-EXCHANGES)
   const isAnIdea = (id: string): boolean => { const d = talk.decisions.get(id); return d !== undefined && isIdea(d) }
   const isLeave = (id: string): boolean => talk.decisions.get(id)?.isAtKeyboard === true
@@ -855,7 +862,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('over' in line) {
         // What is on its way to an agent goes on.
         cut()
-        if (line.over === 'elsewhere') talkEnds('lost', ['they took it over at another Pro, where it goes on'])
+        if (line.over === 'elsewhere') talkEnds('elsewhere', ['they took it over at another Pro, where it goes on'])
         else talkEnds(talk.talking?.isShut ? 'touch' : ({ silence: 'silence', tap: 'touch', end: 'goodbye', lost: 'lost' } as const)[line.over])
       } else if ('sent' in line) {
         go(talk.landed(line.sent))

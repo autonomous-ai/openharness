@@ -8,7 +8,7 @@
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { beforeNo, doubts, hadEnough, isHum, isNo, isQuestion, isYes, letsItBe, plain, saysNot, type Tongue } from './heard.js'
+import { beforeNo, doubts, hadEnough, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { timeIn } from './when.js'
 import { stamp } from './page.js'
@@ -581,7 +581,13 @@ export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
 export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) || isGreeting(words) || /^(?:hu+h|h+m+) ?\?$/iu.test(words.trim()) || (GO_ON.test(plain(words)) && !isBusy(words) && !/^[hm ]+$/u.test(plain(words)))
 /** A yes and at most three words more, misheard or misspelt ("Yes, go ahed."): to "Got a minute?" that can only open, whatever the rest was. */
 const YES_LED = /^(?:ye+s+|ye+a+h*|ye+p+|yu+p+|sure|ok|okay|oke|alright|ừ+m*|dạ|vâng|được|có|rồi)(?: \S+){1,3}$/u
-export const opensIt = (words: string): boolean => wantsIt(words) || (YES_LED.test(plain(words)) && !isQuestion(words) && !isBusy(words) && !letsItBe(words) && !saysNot(words) && !doubts(words))
+/** "Yes, stop them all." is an order. */
+const STOPS = /(?:^| )(?:stop|cancel|halt|pause|dừng|ngừng|huỷ|hủy)(?= |$)/u
+/** "Ừ, làm đi" is "yes, go ahead". */
+const YES_DO = /^\S+ (?:\S+ )?đi$/u
+/** A yes, and what may be the rest of it misheard. */
+export const leadsWithYes = (words: string): boolean => YES_LED.test(plain(words)) && !isQuestion(words) && !isBusy(words) && !letsItBe(words) && !saysNot(words) && !doubts(words) && (!ordersIt(words, []) || YES_DO.test(plain(words))) && !STOPS.test(plain(words))
+export const opensIt = (words: string): boolean => wantsIt(words) || leadsWithYes(words)
 /** Or not now. "He is in a meeting" and "is Shelf busy" are none: they would have silenced Chief for an hour. */
 export const isBusy = (heard: string): boolean => {
   // The "không" of "vậy được không?" is no "not now".

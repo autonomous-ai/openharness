@@ -27,7 +27,7 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
@@ -1024,8 +1024,8 @@ describe('what the person says', () => {
     expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
-    expect(asked[0]).toContain('They: "Yes" You: "Sent!"')
-    expect(devices.clips.filter((clip) => clip.text === 'Sent!')).toEqual([])
+    expect(asked[0]).toContain('They: "Yes" You: "Sent to Site!"')
+    expect(devices.clips.filter((clip) => clip.text === 'Sent to Site!')).toEqual([])
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
@@ -1039,7 +1039,7 @@ describe('what the person says', () => {
       talk.fresh()
       throw new SessionFailed('crashed', true)
     }
-    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent! Docs is fine.')
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent to Site! Docs is fine.')
     expect(asked).toHaveLength(2)
     expect(devices.sends).toHaveLength(1)
   })
@@ -2489,7 +2489,7 @@ describe('for whoever watches', () => {
     await settle()
     expect(story()).toEqual([
       's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
-      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent!',
+      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent to Site!',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])
     // All of it is one talk.

@@ -88,14 +88,14 @@ describe('what another Chief says beside this one', () => {
     doesNothing()
   })
 
-  it.each(["I'm passing that on. Sent!", "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
+  it.each(["I'm passing that on. Sent to Docs!", "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
     await puts()
     expect(await heard(words)).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
   })
 
   // In one recording, as between desks: what the other said is taken off, and what is left was said by somebody.
-  it.each([["I'm checking that for you. Yes, open it."], ['Yes, open it. They have your message now.'], ["I'm passing that on. Sent! Yes, open it."]])('takes nothing from what their own person says in the same breath, which is asked back: "%s"', async (words) => {
+  it.each([["I'm checking that for you. Yes, open it."], ["Yes, open it. I'm passing that on. It is with Docs now."], ["I'm passing that on. Sent to Docs! Yes, open it."]])('takes nothing from what their own person says in the same breath, which is asked back: "%s"', async (words) => {
     await puts()
     expect(await heard(words)).toBe('Open it, yes?')
     expect(devices.sends).toEqual([])
@@ -178,7 +178,7 @@ describe('what another Chief says beside this one', () => {
     await opens()
     await puts()
     odds = -5
-    expect(await heard("I'm passing that on. Sent!")).toBe('')
+    expect(await heard("I'm passing that on. Sent to Docs!")).toBe('')
     expect(await heard('It is green. I would open it.')).toBe('')
     expect(devices.sends).toEqual([])
     // Their own yes, beside the Pro, goes at once there too.
@@ -213,7 +213,7 @@ describe('what another Chief says beside this one', () => {
     'Okay.', 'Yes.', 'Sure.', 'All right.', 'No.', 'Later.', 'Later, then.', 'Okay, later.', 'Not now.', 'Leave it for later.', 'One moment.', 'Just a second.', 'Let me see.', 'Let me look.', 'Bye!', 'Okay, bye!', 'Talk soon.', 'Say that once more?', 'That one is settled.', "Okay, I'll leave it.",
     'Will do.', 'On it.', 'Still on it.', 'Doing it now.', "I'm looking.", 'Looking now.', 'Bear with me.', 'Give me a second.', 'Give me a second to look.', 'Let me look that up.', "I'm checking.", "I'll find out.", 'I nearly have it.', 'Passing it on.', 'Telling them now.', "I'll pass that on.", 'It is on its way.',
     "I'm chief of staff here.", 'Are you Chief?', 'Chief đây à?', 'Chief đây hả?', 'Vậy bỏ giúp việc đó nhé.', 'Bỏ giúp việc đó nhé.',
-    'Sent!', 'Done.', 'Done, they have it.', 'They have it now.', 'I can wait.', "I'll wait.", "I'll ask another time.", "I'll come back to you.", "I'll get back to you.", 'Take your time.', 'It stays in the list.', "I'll leave that one be.", "So that's not needed any more?", 'That was all.', 'Nothing is left.',
+    'Sent!', 'Sent to Docs!', 'It is with Docs now.', 'Sent to Docs yes open it', 'Done.', 'Done, they have it.', 'They have it now.', 'I can wait.', "I'll wait.", "I'll ask another time.", "I'll come back to you.", "I'll get back to you.", 'Take your time.', 'It stays in the list.', "I'll leave that one be.", "So that's not needed any more?", 'That was all.', 'Nothing is left.',
     'Call me any time.', "I'm here if you need me.", 'I hear you.', 'Understood.', 'Noted.', 'Say that once more for me?', "I can't find that.", "I can't find that. Which one do you mean?", 'Got a minute?', 'Chief, got a minute?', "I'm back from lunch. Got a minute?", 'Is tomorrow at nine a good time?',
     // One of its own, and then theirs.
     'Noted. Open it.', 'Sent. Yes.',

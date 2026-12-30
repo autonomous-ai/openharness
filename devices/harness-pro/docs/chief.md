@@ -318,7 +318,8 @@ tabs, the agents, the drawer, the needs and the clock wait for the end of a talk
 it works is left out. Whenever lists go, there is a breath after each frame: 20 ms, and 1 ms for each 32 bytes. And a `resync` that
 names the frames it lost gets those again and no more: of a list the whole of it. A Pro that is back within 15 s of a talk that its
 cable cut off goes on with it: "Sorry, I dropped out for a second. Go on.", once, and the microphone opens. The devices say that
-themselves, and Chief, which keeps a talk that was `lost`, is told of no clip.
+themselves, and Chief, which keeps a talk that was `lost`, is told of no clip. What stood before them then takes no bare yes or no, here,
+at another computer or after Harness started again: it is put once more, and the yes to that counts. A choice in its own words goes at once.
 
 ## At the devices' listener
 
@@ -663,7 +664,7 @@ Chief to devices:
 - **For whom the words are** (`brain/room.ts`, `brain/toWhom.ts`). What is plainly somebody else's in the room gets no model, no
   answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its very name, an answer to
   what it had asked with nothing else in it) is answered. What a colleague may say too ("how is it going", "no, she told me", a word
-  that sounds like a name) is answered at home, as is what they add in a few words right after "Sent!", and asked about in a full
+  that sounds like a name) is answered at home, as is what they add in a few words right after "Sent to Van!", and asked about in a full
   office. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
   0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges that surely were theirs at this desk: with an agent of theirs by its name, the first after a touch, or from as near as theirs
