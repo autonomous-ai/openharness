@@ -21,6 +21,7 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/widgets/command_row.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -187,6 +188,7 @@ void main() {
     bool thisComputer = true,
     bool visible = true,
     Size size = const Size(480, 600),
+    TerminalPane? pane,
   }) async {
     app.browser(browser);
     await tester.pumpWidget(
@@ -202,6 +204,7 @@ void main() {
               agentId: 'a1',
               thisComputer: thisComputer,
               visible: visible,
+              pane: pane,
               onClose: () => closed++,
               newView: () {
                 final view = FakeBrowserView(ready: true);
@@ -223,8 +226,9 @@ void main() {
   Future<void> showOpen(
     WidgetTester tester, {
     Size size = const Size(480, 600),
+    TerminalPane? pane,
   }) async {
-    await show(tester, ready, size: size);
+    await show(tester, ready, size: size, pane: pane);
     app.answer();
     await tester.pump();
     await tester.pump();
@@ -864,6 +868,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(app.streams.single.frames.last.$1, 'agent_browser_close');
     expect(await app.streams.single.stream.closed, 'closed');
+  });
+
+  // #6414: focusing the tile puts Flutter's focus on its page, where nothing types, as a press on the page does.
+  testWidgets('the screen holds its tile\'s focus on the page, where nothing '
+      'types', (tester) async {
+    final pane = TerminalPane(
+      id: 1,
+      machineId: 'm',
+      kind: PaneKind.browser,
+      ownerAgentId: 'a1',
+    );
+    await showOpen(tester, pane: pane);
+
+    expect(pane.focusViewerInput?.call(), isTrue);
+    await tester.pump();
+    final holder = FocusManager.instance.primaryFocus!;
+    expect(
+      holder.context!.findAncestorWidgetOfExactType<BrowserPanel>(),
+      isNotNull,
+    );
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(pane.focusViewerInput, isNull);
   });
 
   testWidgets('a tile out of sight ends its stream, and opens another back '

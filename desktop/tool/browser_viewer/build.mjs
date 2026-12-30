@@ -1,7 +1,8 @@
 // Builds desktop/assets/browser/browser_viewer.html: viewer.js and the pinned
 // noVNC as one inlined classic script. loadHtmlString has no base URL, so a
 // module, an import or a second file would not load on every native webview.
-// Run `npm ci && node build.mjs` here after changing viewer.js or a version.
+// Run `npm ci && node build.mjs` here after changing viewer.js, composition.js
+// or a version.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,20 +16,26 @@ const output = new URL('../../assets/browser/browser_viewer.html', import.meta.u
 // the handshake, so the probe resolves into it instead. Xvnc sends no H.264.
 const probe = 'supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();';
 // viewer.js reads noVNC's internals: RFB's _updateScale, _display and
-// _fixScrollbars to clip to Chrome's window, and its Websock's queue to ack
-// what was drawn. A noVNC that renames any fails here, not as a page that
-// silently stops clipping or stalls its stream.
+// _fixScrollbars to clip to Chrome's window, its Websock's queue to ack what
+// was drawn, and its Websock's send queue to send the text message.
+// composition.js moves RFB's _keyboard onto its textarea by the Keyboard's
+// _target. A noVNC that renames any fails here, not as a page
+// that silently stops clipping, stalls its stream or types nowhere.
 const internals = {
-  'rfb.js': ['    _updateScale() {', 'this._display = new Display(', '    _fixScrollbars() {', 'this._sock = new Websock('],
-  'websock.js': ['    rQlen() {'],
+  'rfb.js': [
+    '    _updateScale() {', 'this._display = new Display(', '    _fixScrollbars() {', 'this._sock = new Websock(',
+    'this._keyboard = new Keyboard(this._canvas);',
+  ],
+  'websock.js': ['    rQlen() {', '    sQpush8(num) {', '    sQpush16(num) {', '    sQpushBytes(bytes) {', '    flush() {'],
+  'keyboard.js': ['this._target = target || null;', "this._target.addEventListener('keydown', this._eventHandlers.keydown);"],
 };
 const noVnc = {
   name: 'novnc',
   setup(b) {
-    b.onLoad({ filter: /novnc[\\/]core[\\/](rfb|websock)\.js$/ }, async ({ path }) => {
+    b.onLoad({ filter: /novnc[\\/]core[\\/](rfb|websock|input[\\/]keyboard)\.js$/ }, async ({ path }) => {
       const source = readFileSync(path, 'utf8');
       const parts = internals[basename(path)];
-      if (!parts.every((part) => source.includes(part))) throw new Error(`noVNC changed what viewer.js reads in ${basename(path)}; update viewer.js`);
+      if (!parts.every((part) => source.includes(part))) throw new Error(`noVNC changed what the viewer reads in ${basename(path)}; update viewer.js or composition.js`);
       return { contents: source };
     });
     b.onLoad({ filter: /novnc[\\/]core[\\/]util[\\/]browser\.js$/ }, async ({ path }) => {

@@ -61,8 +61,8 @@ class MachineDevices extends ChangeNotifier {
   /// The error is a state to review again (another account, a list that changed), not a failure: amber.
   bool errorIsNotice = false;
 
-  /// The key of the device whose removal the error says is not confirmed yet.
-  String? _asked;
+  /// The devices whose removal the error says is not confirmed yet, by key, with their names.
+  Map<String, String> _asked = const {};
 
   /// The computer whose removal the error says failed, while it can't be opened: once it can, or is gone,
   /// that is no longer what the page is about.
@@ -122,9 +122,11 @@ class MachineDevices extends ChangeNotifier {
     loaded = true;
     stamp++;
     _settled.clear();
-    if (_asked case final asked?
-        when !unread && !app.removalAsked(asked, devices)) {
-      _say(null);
+    if (_asked.isNotEmpty && !unread) {
+      _sayAsked({
+        for (final MapEntry(key: pub, value: name) in _asked.entries)
+          if (app.removalAsked(pub, devices)) pub: name,
+      });
     }
     _changed();
   }
@@ -257,13 +259,17 @@ class MachineDevices extends ChangeNotifier {
   void _say(String? message, {bool notice = false}) {
     error = message;
     errorIsNotice = notice;
-    _asked = null;
+    _asked = const {};
     _shut = null;
   }
 
-  void _sayAsked(String pub, String name) {
-    _say(removalAskedMessage(name), notice: true);
-    _asked = pub;
+  void _sayAsked(Map<String, String> asked) {
+    _say(switch (asked.values.toList()) {
+      [] => null,
+      [final name] => removalAskedMessage(name),
+      final names => removalAskedMessage('${names.length} of them'),
+    }, notice: asked.isNotEmpty);
+    _asked = asked;
   }
 
   void _sayFailed(String name, String machineId) {
@@ -285,8 +291,8 @@ class MachineDevices extends ChangeNotifier {
       failure = 'UNREACHABLE';
     }
     removing.remove(d.pub);
-    if (failure == AppNotifier.removalUnconfirmed) {
-      _sayAsked(d.pub, name);
+    if (AppNotifier.removalStands(failure)) {
+      _sayAsked({d.pub: name});
     } else if (failure != null) {
       _sayFailed(name, d.machineId);
     }
@@ -330,7 +336,7 @@ class MachineDevices extends ChangeNotifier {
       final asked = app.computersAsked[machineId];
       if (asked != null &&
           (app.removalUnderWay(asked) || app.removalAsked(asked, list))) {
-        _sayAsked(asked, name);
+        _sayAsked({asked: name});
         _changed();
         return null;
       }
@@ -351,8 +357,8 @@ class MachineDevices extends ChangeNotifier {
       }
       removing.remove(device.pub);
       _changed();
-      if (failure == AppNotifier.removalUnconfirmed) {
-        _sayAsked(device.pub, name);
+      if (AppNotifier.removalStands(failure)) {
+        _sayAsked({device.pub: name});
         _changed();
         return null;
       }
@@ -379,6 +385,7 @@ class MachineDevices extends ChangeNotifier {
   Future<void> removeUnused(DeviceConfirm confirm) async {
     final list = unused();
     if (list.isEmpty || removingUnused) return;
+    final account = app.accountGeneration;
     final confirmed = await confirm(
       'Remove ${list.length} unused app${list.length == 1 ? '' : 's'}?',
       [
@@ -387,12 +394,12 @@ class MachineDevices extends ChangeNotifier {
       ].join('\n'),
       'Remove',
     );
-    if (!confirmed || _disposed) return;
+    if (!confirmed || _disposed || app.accountGeneration != account) return;
     removingUnused = true;
     _say(null);
     _changed();
     final failed = <String>[];
-    AccountDevice? asked;
+    final asked = <String, String>{};
     for (final d in list) {
       String? failure;
       try {
@@ -400,18 +407,39 @@ class MachineDevices extends ChangeNotifier {
       } catch (_) {
         failure = 'UNREACHABLE';
       }
-      // The backend does not answer: the rest would each wait as long.
-      if (failure == AppNotifier.removalUnconfirmed) {
-        asked = d;
-        break;
+      // The rest is another account's list by now.
+      if (app.accountGeneration != account) {
+        removingUnused = false;
+        _changed();
+        return;
       }
-      if (failure != null) failed.add(d.label.isEmpty ? 'an app' : d.label);
+      final name = d.label.isEmpty ? 'an app' : d.label;
+      if (AppNotifier.removalStands(failure)) {
+        asked[d.pub] = name;
+      } else if (failure != null) {
+        failed.add(name);
+      }
+      // The backend does not answer: the rest would each wait as long.
+      if (failure == AppNotifier.removalUnconfirmed) break;
     }
     removingUnused = false;
+    app.removalsStillAsked(asked.keys);
     if (failed.isNotEmpty) {
       _say('Couldn’t remove ${failed.join(', ')}. Try again.');
-    } else if (asked != null) {
-      _sayAsked(asked.pub, asked.label.isEmpty ? 'an app' : asked.label);
+    } else if (asked.isNotEmpty) {
+      _sayAsked(asked);
+    }
+    _changed();
+    if (asked.isEmpty) return;
+    // Read to where the others left it: a read from before made that a change since.
+    await load();
+    if (app.accountGeneration != account) return;
+    app.removalsStillAsked(asked.keys);
+    // Unless it says something else by now.
+    if (error == null ||
+        _asked.isNotEmpty && _asked.keys.every(asked.containsKey)) {
+      asked.removeWhere((pub, _) => !app.removalAsked(pub, devices));
+      _sayAsked(asked);
     }
     _changed();
   }

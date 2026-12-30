@@ -21,6 +21,8 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
+import 'package:harness_mobile/accounts/account_lines.dart'
+    show kAccountUnknown;
 import 'package:harness_mobile/accounts/accounts_controller.dart'
     show AccountsStatus;
 import 'package:harness_mobile/accounts/agent_account_line.dart';
@@ -1503,7 +1505,6 @@ class _TerminalPageState extends State<TerminalPage>
     machineId: widget.machineId,
     agentId: widget.agentId,
     onUseCodex: (agent) => unawaited(_changeAgent(agent)),
-    onRestart: (agent) => unawaited(_restart(agent)),
   );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
@@ -5289,16 +5290,19 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Account',
           value: account.line(DateTime.now()),
           chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: with one
-          // account, where its computer doesn't say they switch (#5982), or hasn't said which it runs on.
+          // Its accounts, where it can go on with another, as this menu read them (#5897), also from none of them (#6416);
+          // else all of them: with one account, where its computer doesn't say they switch (#5982), or hasn't said which it
+          // runs on.
           onTap: () {
             final engine = account.engine;
-            if (account.hasChoice &&
-                account.line(DateTime.now()) != null &&
-                widget.notifier.accounts.switchesAgents(
-                  widget.machineId,
-                  engine,
-                )) {
+            final switches = widget.notifier.accounts.switchesAgents(
+              widget.machineId,
+              engine,
+            );
+            if (switches &&
+                (account.leaves ||
+                    account.hasChoice &&
+                        account.line(DateTime.now()) != null)) {
               accountHandedOn = true;
               unawaited(
                 showAgentAccounts(
@@ -5311,6 +5315,11 @@ class _TerminalPageState extends State<TerminalPage>
                 ),
               );
             } else {
+              if (switches && account.isUnknown) {
+                ScaffoldMessenger.maybeOf(
+                  context,
+                )?.showSnackBar(const SnackBar(content: Text(kAccountUnknown)));
+              }
               Navigator.of(context).push(
                 phoneRoute(
                   (_) => AccountsPage(

@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include "esp_log.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "usj_fifo.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/ringbuf.h"
@@ -97,7 +98,7 @@ static void usb_serial_jtag_isr_handler_default(void *arg)
 
             if (queued_buf != NULL && queued_size > 0) {
                 // We have some data to send. Send it.
-                uint32_t sent_size = usb_serial_jtag_ll_write_txfifo(queued_buf, queued_size);
+                uint32_t sent_size = usj_fifo_write(queued_buf, queued_size);
                 usb_serial_jtag_ll_txfifo_flush();
 
                 // Check if we were able to send everything.
@@ -155,7 +156,7 @@ static void usb_serial_jtag_isr_handler_default(void *arg)
         usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT);
         // Read RX FIFO and send available data to ringbuffer.
         uint8_t buf[USB_SER_JTAG_RX_MAX_SIZE];
-        uint32_t rx_fifo_len = usb_serial_jtag_ll_read_rxfifo(buf, USB_SER_JTAG_RX_MAX_SIZE);
+        uint32_t rx_fifo_len = usj_fifo_read(buf, USB_SER_JTAG_RX_MAX_SIZE);
         atomic_fetch_add_explicit(&s_isr_rx_bytes, rx_fifo_len, memory_order_relaxed);
         if (xRingbufferSendFromISR(p_usb_serial_jtag_obj->rx_ring_buf, buf, rx_fifo_len, &xTaskWoken) != pdTRUE) {
             atomic_fetch_add_explicit(&s_ring_drops, 1, memory_order_relaxed);

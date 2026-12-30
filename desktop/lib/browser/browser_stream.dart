@@ -46,6 +46,10 @@ class BrowserStream {
   final TerminalBinarySender _sendBinary;
 
   String? streamId;
+
+  /// The machine types committed text sent as one message (HARNESS_TEXT); else the page sends it as keys.
+  bool get text => _text;
+  bool _text = false;
   String? _requestId;
   Completer<void>? _opening;
   int _seq = 0;
@@ -105,6 +109,7 @@ class BrowserStream {
       case 'agent_browser_open_result':
         if (_requestId == null || payload['requestId'] != _requestId) return;
         _requestId = null;
+        _text = payload['text'] == true;
         _answered(payload['error'], payload['streamId']);
         _settle();
       case 'agent_browser_close':

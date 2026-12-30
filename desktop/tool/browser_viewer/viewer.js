@@ -2,14 +2,48 @@
 // (Dart, through the webview's HarnessBrowser channel) carries its bytes over
 // the terminal's encrypted stream and draws every state. The page draws no copy.
 //
-// Host to page: harnessBrowserReceive({t:'config', mac} | {t:'open'} |
+// Host to page: harnessBrowserReceive({t:'config', mac, text} | {t:'open'} |
 // {t:'data', b64} | {t:'closed', reason} | {t:'paste', text} |
 // {t:'window', width, height}).
 // Page to host: {t:'ready'} | {t:'data', b64} | {t:'consumed', bytes} |
 // {t:'copy', text} | {t:'state', connected}.
 
+import { createKeyTarget } from './composition.js';
+
 const XK_Control_L = 0xffe3;
+const XK_Shift_L = 0xffe1;
 const XK_v = 0x76;
+// What a Mac browser does with Cmd and an arrow, as the remote's own keys: the
+// keysym, its code, and whether Ctrl is held around it (#6414 took Cmd from them).
+const CMD_ARROWS = {
+  ArrowLeft: [0xff50, 'Home', false],
+  ArrowRight: [0xff57, 'End', false],
+  ArrowUp: [0xff50, 'Home', true],
+  ArrowDown: [0xff57, 'End', true],
+};
+
+// HARNESS_TEXT, the CLI's private RFB client message: u8 type, u8 padding,
+// u16 big-endian length, then that many bytes of UTF-8 text, at most 4096.
+const HARNESS_TEXT = 200;
+const TEXT_MAX_BYTES = 4096;
+
+// Through noVNC 1.7.0's own Websock, as its RFB sends its messages:
+// package.json pins the version exactly, and build.mjs fails on one that
+// renames what this calls.
+function sendTextMessages(sock, text) {
+  const bytes = new TextEncoder().encode(text);
+  for (let at = 0; at < bytes.length;) {
+    let end = Math.min(at + TEXT_MAX_BYTES, bytes.length);
+    // Never inside a character: a UTF-8 continuation byte is 10xxxxxx.
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    sock.sQpush8(HARNESS_TEXT);
+    sock.sQpush8(0);
+    sock.sQpush16(end - at);
+    sock.sQpushBytes(bytes.subarray(at, end));
+    at = end;
+  }
+  sock.flush();
+}
 
 function toBase64(bytes) {
   let binary = '';
@@ -31,12 +65,21 @@ export function startViewer(RFB, win) {
   const post = (message) => win.HarnessBrowser.postMessage(JSON.stringify(message));
   const screen = win.document.getElementById('screen');
   let mac = false;
+  // The remote takes HARNESS_TEXT.
+  let acceptsText = false;
   let rfb = null;
   let channel = null;
   let connected = false;
   // Chrome's window on the screen, at 0,0, in screen pixels. Until the host
   // sends one, the page scales the whole screen.
   let chromeWindow = null;
+  const keys = createKeyTarget(win, (keysym, code, down) => {
+    if (connected && rfb) rfb.sendKey(keysym, code, down);
+  }, (text) => {
+    if (!acceptsText) return false;
+    if (connected && rfb) sendTextMessages(rfb._sock, text);
+    return true;
+  });
 
   // Bytes noVNC has read out of its receive queue, which the host acks. Fed
   // faster than it draws, noVNC holds the rest and disconnects at 40 MiB, so
@@ -121,6 +164,7 @@ export function startViewer(RFB, win) {
     reported = 0;
     channel = openChannel();
     const current = new RFB(screen, channel);
+    keys.attach(current);
     const updateScale = current._updateScale.bind(current);
     current._updateScale = () => {
       updateScale();
@@ -133,11 +177,12 @@ export function startViewer(RFB, win) {
     current.addEventListener('connect', () => {
       connected = true;
       post({ t: 'state', connected: true });
-      current.focus();
+      keys.focus();
     });
     current.addEventListener('disconnect', () => {
       connected = false;
       if (rfb === current) rfb = null;
+      keys.remoteGone();
       post({ t: 'state', connected: false });
     });
     current.addEventListener('clipboard', (e) => {
@@ -159,13 +204,14 @@ export function startViewer(RFB, win) {
     if (!connected || !text) return;
     rfb.clipboardPasteFrom(text);
     ctrlCombo(XK_v, 'KeyV');
-    rfb.focus();
+    keys.focus();
   }
 
   win.harnessBrowserReceive = (message) => {
     switch (message.t) {
       case 'config':
         mac = message.mac;
+        acceptsText = message.text === true;
         break;
       case 'open':
         open();
@@ -194,7 +240,7 @@ export function startViewer(RFB, win) {
     }
   };
 
-  // Capture phase on the window runs before noVNC's listeners on its canvas.
+  // Capture phase on the window runs before noVNC's listeners on the key target.
   // A Mac sends no keyup for a letter while Cmd is held, so each combo is sent
   // whole and the later keyups are swallowed too (noVNC never saw their keydown).
   const swallowedUps = new Set();
@@ -219,6 +265,18 @@ export function startViewer(RFB, win) {
     // Cmd+V: unprevented, so the webview fires the paste event below.
     if (e.code === 'KeyV') return;
     e.preventDefault();
+    // noVNC sends a Shift pressed while Cmd is held as a press and release at
+    // once (a Mac sends no keyup then), so Shift is held here around the key.
+    const arrow = CMD_ARROWS[e.code];
+    if (arrow && rfb) {
+      const [keysym, code, ctrl] = arrow;
+      const held = [ctrl && [XK_Control_L, 'ControlLeft'], e.shiftKey && [XK_Shift_L, 'ShiftLeft']].filter(Boolean);
+      for (const [sym, name] of held) rfb.sendKey(sym, name, true);
+      rfb.sendKey(keysym, code, true);
+      rfb.sendKey(keysym, code, false);
+      for (const [sym, name] of held.reverse()) rfb.sendKey(sym, name, false);
+      return;
+    }
     const letter = /^Key([A-Z])$/.exec(e.code);
     if (letter && !e.repeat && rfb) ctrlCombo(letter[1].toLowerCase().charCodeAt(0), e.code);
   }, true);
