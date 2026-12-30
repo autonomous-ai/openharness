@@ -322,6 +322,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       wasMicHeld = false
       returned = { finished: returned?.finished ?? 0, isQuiet: true }
     }
+    // The look can take over a second: what came in it counts.
+    if (hold(ids) || ids.some((id) => !open().includes(id))) {
+      isBeginning = false
+      return attempt()
+    }
     const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false
     if (!told) {

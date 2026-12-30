@@ -288,8 +288,10 @@ terminal to see.
   would begin, and again a minute later, never more often; once the microphone is free, what waited comes as after quiet. An
   answer to their own words is never held back. Where an app takes it while a talk is on, that talk is over the way quiet ends
   one: what they say now is for that app. A talk they began beside a call goes on.
-  On a Mac CoreAudio tells it with no permission (`microphone.ts`, 0.11 s a look, and every half second while a talk is on);
-  the Pro's own microphone never shows there. On Windows and Linux it is not known yet, and nothing changes.
+  The computer's own sound system tells it, with no permission and nothing opened (`microphone.ts`): CoreAudio on a Mac (0.11 s a
+  look), Core Audio on Windows (1.6 s), PulseAudio or PipeWire on Linux through `pactl` (4 ms), and at each change, or every half
+  second, while a talk is on. What comes while it looks counts: quiet, a talk of theirs, an answer. Where it cannot be told,
+  nothing changes. The Pro's own microphone never shows there.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
 - Chief's microphone is open on the light and nowhere else, so the two screens beside it need no sign of it. Who swipes
