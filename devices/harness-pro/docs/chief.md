@@ -198,6 +198,9 @@ biggest feature"). `brain/opening.ts`:
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
+  Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
+  The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
   go on the page. For a conflict, Chief names the instruction and the time, or speaks soon if none was named.

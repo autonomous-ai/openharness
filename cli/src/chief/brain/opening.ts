@@ -113,7 +113,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -139,6 +139,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isFirst?: (id: string) => boolean
   /** They had put it off, and its time has come. */
   isBack?: (id: string) => boolean
+  /** The time of a promise, kept with the decision even once the row has returned. */
+  reminder?: (id: string) => number | undefined
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
@@ -179,7 +181,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const from = came.get(id)!
     return end - from < NOTICE_MS ? from + (end - from) / 2 : end - NOTICE_MS
   }
-  const pressing = (id: string): boolean => isWarning(id) || isUrgent(id) || warning(id) <= now()
+  const promised = (id: string): boolean => {
+    const at = reminder(id)
+    return at !== undefined && at <= now() && (begun().raised.get(id)?.at ?? 0) < at
+  }
+  const pressing = (id: string): boolean => promised(id) || isWarning(id) || isUrgent(id) || warning(id) <= now()
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
@@ -190,6 +196,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
     }
     const was = raised(id), end = deadline(id)
+    if (promised(id) && (end === undefined || end > now())) return reminder(id)!
     if (end !== undefined) {
       // A missed opening or a return never repeats a deadline. A time they asked for still stands.
       if (end <= now() || (was && (!was.isTheirs || was.due >= end))) return Infinity
@@ -205,14 +212,15 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    if (!there) return { why: 'they are away' }
+    if (!there && !ids.some(promised)) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
-    if (at < endedAt + AFTER_MS && !ids.some((id) => isWarning(id) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
-    if (at < before.until) return { why: 'they said not now', until: before.until }
+    if (at < endedAt + AFTER_MS && !ids.some((id) => promised(id) || isWarning(id) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
+    if (at < before.until && !ids.some(promised)) return { why: 'they said not now', until: before.until }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
     const shutUntil = before.shutAt + SHUT_MS
     if (at < shutUntil && !ids.some((id) => {
+      if (promised(id)) return true
       const end = deadline(id)
       return end === undefined ? returned !== undefined || isUrgent(id) || raised(id)?.isTheirs || (isBack(id) && !raised(id)) : end <= shutUntil
     })) return { why: 'they tapped the last talk shut', until: shutUntil }
@@ -282,9 +290,9 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return false
     })
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
-    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id)))
+    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id) && !promised(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
-    const priority = (id: string) => isWarning(id) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
+    const priority = (id: string) => promised(id) || isWarning(id) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
     // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
     ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
