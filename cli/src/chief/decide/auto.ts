@@ -33,7 +33,7 @@ export function never(d: Decision): string | undefined {
   if (d.also?.length) return 'more than one agent waits for it'
   if (isUntold(d)) return 'nobody could put it in words'
   // As it was asked, and as they would be asked it.
-  if (d.final) return 'the model says that it cannot simply be taken back'
+  if (d.final) return 'by what its agent wrote it cannot simply be taken back'
   if (cannotBeUndone(d) || cannotBeUndone({ ...d, question: questionsIn(d.spoken) || d.spoken })) return 'it cannot be taken back'
   return undefined
 }
