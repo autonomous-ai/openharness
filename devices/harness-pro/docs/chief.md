@@ -108,7 +108,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    "hỏi em" keeps it. The "không" or "chưa" at the end of a question is no no: "được chưa?" is answered.
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
    not sure" is asked back. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
-   each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
+   each has its own. One order goes to an agent once, also where it stood in their answer and the model words it again
+   (`brain/sameOrder.ts`); two orders for one agent go both. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
    is surely for Chief and of another agent; one that asks something first ("yes, but is it tested?") is none yet: that is answered, and
    the question put again. To an idea of Chief's own every question behind a yes is one of those, whomever it names ("yes, what does Docs

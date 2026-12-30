@@ -19,6 +19,7 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { hasMore } from './byName.js'
+import { isSameOrder } from './sameOrder.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, limitToIdea, withLimit } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
@@ -1025,8 +1026,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const textOf = (aloud: string): string => input.warning ? what : turn?.currentFact ? message : plain(message) === plain(aloud) ? aloud : earlier && plain(message) === plain(earlier) && isBare(heard) ? message : `${message}\n\nWhat I said aloud to Chief: "${aloud}"`
       // One order is known by all that they said, not by what of it is quoted: a second call for it may quote more or less.
       const text = textOf(shown), order = plain(textOf(aloud))
+      // What goes to the same agent beside this one is waited for, and nothing is waited for between that and this one's own start: of two at the same moment, one is the second.
+      const beside = (): Array<Promise<Delivered>> => [...said.turn.done].flatMap(([key, its]) => (!key.startsWith('tell ') || ids.some((id) => key.startsWith(`tell ${id} `)) ? [its] : []))
+      for (let seen = 0; seen !== beside().length;) { seen = beside().length; await Promise.allSettled(beside()) }
       if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
-      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, forYou(text, message, agent, reader.agents()))] }))))
+      const wentAs = (agent: ChiefAgent): Sent | undefined => said.turn.sent.find((one) => one.agent === agent.id && (one.ok || one.unknown) && one.text && isSameOrder(message, { went: one.text.split('\n\n')[0]!, words, heard: aloud, names: [agent.name, nameOf(agent)] }))
+      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, forYou(text, message, agent, reader.agents()))] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
     },

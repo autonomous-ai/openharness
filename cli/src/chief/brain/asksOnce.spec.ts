@@ -105,3 +105,36 @@ describe('and what stays as it was', () => {
     expect(sent()).toEqual(['Docs: Sort the list by town.', 'Docs: Use the short title.'])
   })
 })
+
+describe('one order of theirs goes to an agent once a turn, however the second call words it', () => {
+  const PINS = ['Docs can sort the map pins by distance. Do it?', 'Sort the map pins by distance.', 'No'] as const, AND_SHOW = 'Yes, and show the distance next to each pin.'
+  it.each(['Show the distance next to each pin.', 'Show the distance next to each map pin.', 'Next to each pin, show its distance.'])('their answer went with it, and "%s" is no second order', async (tell) => {
+    const d = await ask(...PINS)
+    calls({ decide: d.id }, { tell })
+    await say(AND_SHOW)
+    expect([told, sent()]).toEqual([[true, true], [expect.stringContaining('show the distance next to each pin')]])
+  })
+  it.each([
+    ['Tell Docs to sort the list by town.', 'Sort the list by town.', 'Sort by town, the list.'],
+    ['Bảo Docs xếp danh sách theo thành phố.', 'Xếp danh sách theo thành phố.', 'Xếp theo thành phố cái danh sách.'],
+  ])('"%s" as two orders, "%s" and "%s": the first goes', async (says, first, second) => {
+    calls({ tell: first }, { tell: second })
+    await say(says)
+    expect([told, sent()]).toEqual([[true, true], [`Docs: ${first}`]])
+  })
+  it('both called at the same moment: one goes', async () => {
+    model = async () => { const turn = talk.turn()!; await Promise.all(['Sort the list by town.', 'Sort by town, the list.'].map((message) => delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard, beside: ['Docs'] }))) }
+    await say('Tell Docs to sort the list by town.')
+    expect(sent()).toEqual(['Docs: Sort the list by town.'])
+  })
+  it.each([
+    ['Tell Docs to print page one and print page two.', 'Print page one.', 'Print page two.'],
+    ['Tell Docs to run the tests, fix the list, and run the tests again.', 'Run the tests and fix the list.', 'Run the tests again.'],
+    ['Tell Docs to sort the list by town and sort the shops by town.', 'Sort the list by town.', 'Sort the shops by town.'],
+    ['Bảo Docs in trang một rồi in trang hai.', 'In trang một.', 'In trang hai.'],
+  ])('"%s" is two, and both go: "%s" "%s"', async (says, first, second) => {
+    calls({ tell: first }, { tell: second })
+    await say(says)
+    expect([told, sent()]).toEqual([[true, true], [`Docs: ${first}`, `Docs: ${second}`]])
+  })
+})
