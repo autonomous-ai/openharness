@@ -860,22 +860,23 @@ describe('what stands in no conversation', () => {
     const other = computer.agent('door', { activity: { state: 'working' } }), agent = computer.agent('shed', { activity: { state: 'working' } })
     await start()
     await pass(10_000)
+    own.tell(other.id, { hasCalled: true })
+    await pass(1_000)
     hand(agent, 'one that waits')
     const [status] = computer.messages[0]!.statuses as Array<Record<string, unknown>>
     status!.state = 'queued'
-    // Both ask at once: the other first, and as that is answered it is given.
+    for (let i = 0; i < 30; i++) { await pass(10); hand(other, `news ${i}`) }
+    // Both ask once they may again: the other first, and as that is answered it is given.
     const { answer } = computer
     let isGiven = false
     computer.answer = async (type, payload) => {
       const reply = structuredClone(await answer.call(computer, type, payload))
-      if (type === 'agent_messages' && payload.action === 'history' && !isGiven) { isGiven = true; Object.assign(status!, { state: 'delivered', at: Date.now() }) }
+      if (payload.action === 'history' && !isGiven && JSON.stringify(reply).includes('one that waits')) { isGiven = true; Object.assign(status!, { state: 'delivered', at: Date.now() }) }
       return reply
     }
-    own.tell(other.id, { hasCalled: true })
-    own.tell(agent.id, { hasCalled: true })
-    await pass()
+    for (const one of [other, agent]) own.tell(one.id, { hasCalled: true })
+    await pass(3_800)
     expect(isGiven).toBe(true)
-    for (let i = 0; i < 30; i++) hand(other, `news ${i}`)
     for (let i = 0; i < 20; i++) { own.tell(agent.id, { hasCalled: true }); await pass(1_000) }
     expect(added(agent)).toEqual(['one that waits'])
   })

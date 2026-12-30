@@ -56,6 +56,8 @@ export interface Own {
   forget(agent: string): void
   /** Every agent there are words of here, also one that is long gone. */
   kept(): string[]
+  /** Those that had a conversation before [agent], which had it last. */
+  before(agent: string): string[]
   /** Resolves once all that the source has is read to its end. */
   settled(): Promise<void>
   close(): Promise<void>
@@ -716,6 +718,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if (read && isTimeless(read)) void passOver(read, files.readNow(read.key)).catch((error: unknown) => unread(read, error))
     },
     kept: () => kept.files().flatMap((file) => (file.machine === machine ? [file.agent] : [])),
+    before: (agent) => [...new Set(Object.values(saved.talks).flatMap((had) => (had?.at(-1) === agent ? had.slice(0, -1) : [])))],
     stands: readNow,
     add,
     settled,

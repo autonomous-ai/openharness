@@ -83,11 +83,13 @@ export interface States {
 export interface StatesOptions {
   /** A line to this computer's daemon. [asked]: each question that is open as it opens, with its words. */
   open(asked: (agent: string, payload: Record<string, unknown>) => void): Promise<Daemon>
-  own: Pick<Own, 'follow' | 'standing' | 'stands' | 'add' | 'forget' | 'kept'>
+  own: Pick<Own, 'follow' | 'standing' | 'stands' | 'add' | 'forget' | 'kept' | 'before'>
   roster(changed: () => void): Pick<Roster, 'knows' | 'isGuest' | 'clouds' | 'close'>
   /** Every agent the daemon still has by its own files, running or stopped, of the registries that were set aside only by those
    *  since [after]; null where that is not known (../roster.ts). */
   remains(after?: number): Set<string> | null
+  /** Whether [agent] was set aside, as another had its conversation, and no agent there is has that now (../roster.ts). */
+  isLeftAlone(agent: string): boolean
   /** Tells of each agent whose record leaves the daemon's folder of those that stopped, until it is called off (../roster.ts). */
   gone(heard: (agent: string) => void): () => void
   /** The agent that started this one, by name, as this computer recorded it. */
@@ -188,7 +190,7 @@ const statusesOf = ({ statuses }: Message & { statuses?: unknown }): Array<Parti
 const givenAt = (message: Message, agent?: string): number | undefined =>
   statusesOf(message).flatMap(({ via, state, agentId, at }) => (via === 'hook' && state === 'delivered' && (agent === undefined || agentId === agent) ? Number(at) || [] : []))[0]
 
-export function openStates({ open, own, roster: openRoster, remains, gone: watchGone, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
+export function openStates({ open, own, roster: openRoster, remains, isLeftAlone, gone: watchGone, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
   const followed = new Map<string, Followed>(), followers = new Set<(news: StatesNews) => void>(), said = new Set<string>()
   const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
   let line: Daemon | null = null, watches: Array<{ line: Daemon; key: string }> = [], watched = new Set<string>()
@@ -311,9 +313,10 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
     if (ms > 0) { if (!timers.has('given')) arm('given', ms, askGiven); return }
     for (const one of followed.values()) if (one.toAsk) due(one)
   }
-  /** Has what waited for [one] and was given to it since asked for, from when the first of that was sent. */
-  const askWaited = async (one: Followed, its: Daemon): Promise<void> => {
+  /** Has what waited for [one] and was given to it since asked for, from when the first of that was sent. True: there is any. */
+  const askWaited = async (one: Followed, its: Daemon): Promise<boolean> => {
     const { id, waits } = one
+    let isAny = false
     for (const [message, at] of waits) if (at < now() - DAY_MS) waits.delete(message)
     const ids = [...waits.keys()]
     for (let i = 0; i < ids.length; i += WAITING_MOST) {
@@ -322,10 +325,13 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
       for (const { id: message } of messages as Message[]) {
         const at = waits.get(message)
         if (at === undefined || !one.toAsk) continue
-        one.toAsk.from = Math.min(one.toAsk.from, at)
+        // Before that moment: others may have been sent at the same.
+        one.toAsk.from = Math.min(one.toAsk.from, at - 1)
         waits.delete(message)
+        isAny = true
       }
     }
+    return isAny
   }
   /** What was given since [from], and to [one] of what waited for it. One ask at a time: what one agent needs is most often enough
    *  for the next. */
@@ -335,9 +341,9 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
     const its = line
     if (!its || tick() < silentTo) throw UNASKED
     try {
-      await askWaited(one, its)
+      // What is known already may be from just before one was given.
+      if (!await askWaited(one, its) && isEnough) return known
       const from = Math.min(since, one.toAsk?.from ?? Infinity)
-      if (isEnough && from === since) return known
       for (let limit = MESSAGES; ; limit *= 4) {
         const asked = givenAskedAt = tick(), { messages } = await its.request('agent_messages', { action: 'history', limit }, pace.words)
         if (!Array.isArray(messages)) throw new AgentClientError('NO_MESSAGES', 'no messages')
@@ -498,7 +504,7 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
     if (isWhole) wholeAt = tick()
     const listed = new Set<string>()
     for (const frame of (agents as Frame[]).filter((one) => isAgent(one) && isFileName(one.id))) {
-      if (isAnothers(frame)) { if (followed.has(frame.id)) forget(frame.id); continue }
+      if (isAnothers(frame)) { if (followed.has(frame.id)) letGo(frame.id); continue }
       listed.add(frame.id)
       unrecorded.delete(frame.id)
       take(frame, from)
@@ -601,8 +607,11 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
     for (const [id] of [...lost].filter(([id, since]) => isLong(id, since)).slice(0, LOST_MOST)) if (forget(id)) lost.delete(id)
     if (lost.size) arm('gone', pace.gone, () => ask('whole'))
   }
-  /** Lets an agent go with its words. False: they could not be taken, and it is kept until they can. */
-  const forget = (id: string): boolean => {
+  /** Lets an agent that was deleted go with its words, and those of whoever was set aside for it: the daemon keeps such a record for
+   *  good, and tells nothing more of it. */
+  const forget = (id: string): boolean => own.before(id).filter(isLeftAlone).every(letGo) && letGo(id)
+  /** Lets one go with its words. False: they could not be taken, and it is kept until they can. */
+  const letGo = (id: string): boolean => {
     const one = followed.get(id)
     try { own.forget(id) } catch (error) { sayOnce(`[chief] listen: the words of an agent that is gone were not taken · ${errorKind(error)}`); return false }
     if (one) leave(one)
@@ -615,11 +624,12 @@ export function openStates({ open, own, roster: openRoster, remains, gone: watch
     followed.delete(one.id)
   }
   const stopWaiting = ({ ended, words, how }: Followed): void => { clearTimeout(ended); words?.done(); how?.done() }
-  /** What nobody pushes: where nothing is pushed at all, a cloud agent's changes, also one that the list has not yet, and the
-   *  commands that a turn left. */
+  /** What nobody pushes: where nothing is pushed at all, a cloud agent's at work or one that the list lacks, and the commands
+   *  that a turn left. One at rest its service's file tells of. */
   const lookLater = (): void => {
     const all = [...followed.values()].filter(({ frame }) => stateIn(frame) !== 'stopped')
-    const ms = !isPushed || all.some(({ frame }) => isCloud(frame)) || roster.clouds().size ? pace.list : all.some(({ frame }) => backgroundIn(stateOf(frame), backgroundOf(frame)).background) ? pace.left : 0
+    const isAway = [...roster.clouds()].some((id) => followed.get(id)?.missingSince !== undefined || !followed.has(id))
+    const ms = !isPushed || isAway || all.some(({ frame }) => isCloud(frame) && stateIn(frame) !== 'idle') ? pace.list : all.some(({ frame }) => backgroundIn(stateOf(frame), backgroundOf(frame)).background) ? pace.left : 0
     if (ms) arm('later', ms, () => ask('live'))
   }
 

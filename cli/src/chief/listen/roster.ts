@@ -31,48 +31,49 @@ const BROKEN = 'registry.json.corrupt-'
 
 const namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
 
-/** An agent's record, and how many of the conversations it had before that has at most (lib/registry.ts). */
 interface Row { agentId?: unknown; sessionId?: unknown; earlierSessionIds?: unknown }
-const EARLIER_MOST = 32
 
 /** Every agent the daemon in [dataDir] still has, running or stopped: by its file's name alone, as one that can't be read is lost
  *  and not deleted. So is one of a registry set aside, which may still run; of those alone that were so since [after], by the
  *  clock. Null where that is not known for all of them. */
 export function remainsIn(dataDir: string, after = -Infinity): Set<string> | null {
   const folder = join(dataDir, STOPPED)
+  try {
+    const running = rowsOf(dataDir, after).map((row) => String(row?.agentId))
+    // After the registry: one that stops is kept there before it leaves that. With no folder nothing is known: one that is deleted
+    // for good is stopped first, and so was kept there.
+    const stopped = namesIn(folder), aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
+    return new Set([...running, ...stopped, ...aside])
+  } catch { return null }
+}
+
+/** The rows of the daemon's registry and of those set aside since [after]. */
+function rowsOf(dataDir: string, after = -Infinity): Array<Row | null> {
   const rowsIn = (name: string): Array<Row | null> => {
     const rows = JSON.parse(readFileSync(join(dataDir, name), 'utf8')) as unknown
     if (!Array.isArray(rows)) throw new Error('no list')
     return rows as Array<Row | null>
   }
-  try {
-    // One set aside before any word that is kept was said says nothing of them.
-    const isBroken = (name: string): boolean => {
-      if (!name.startsWith(BROKEN)) return false
-      const { mtimeMs, ctimeMs } = statSync(join(dataDir, name))
-      return Date.now() - mtimeMs < KEPT_DAYS * 86_400_000 && ctimeMs >= after
-    }
-    const rows = [...rowsIn('registry.json'), ...readdirSync(dataDir).filter(isBroken).flatMap(rowsIn)]
-    // After the registry: one that stops is kept there before it leaves that. With no folder nothing is known: one that is deleted
-    // for good is stopped first, and so was kept there.
-    const stopped = namesIn(folder), aside = stopped.includes(ASIDE) ? asideIn(folder, rows) : []
-    return new Set([...rows.map((row) => String(row?.agentId)), ...stopped, ...aside])
-  } catch { return null }
+  // One set aside before any word that is kept was said says nothing of them.
+  const isBroken = (name: string): boolean => {
+    if (!name.startsWith(BROKEN)) return false
+    const { mtimeMs, ctimeMs } = statSync(join(dataDir, name))
+    return Date.now() - mtimeMs < KEPT_DAYS * 86_400_000 && ctimeMs >= after
+  }
+  return [...rowsIn('registry.json'), ...readdirSync(dataDir).filter(isBroken).flatMap(rowsIn)]
 }
 
-/** Those set aside in [folder] whose conversation an agent still has, of [rows] or stopped: what they said goes with that, as the
- *  daemon keeps their records for good. One of which that can't be told remains. */
-function asideIn(folder: string, rows: Array<Row | null>): string[] {
-  const rowIn = (path: string): Row | null => { try { return (JSON.parse(readFileSync(path, 'utf8')) as { session?: Row }).session ?? null } catch { return null } }
-  const all = readdirSync(join(folder, ASIDE)), had = new Set<unknown>()
-  let isKnown = true
-  if (!all.length) return []
-  for (const row of [...rows, ...readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => rowIn(join(folder, name)))]) {
-    const earlier = Array.isArray(row?.earlierSessionIds) ? row.earlierSessionIds : []
-    if (!row || earlier.length >= EARLIER_MOST) isKnown = false
-    for (const session of [row?.sessionId, ...earlier]) had.add(session)
-  }
-  return all.filter((name) => { const session = rowIn(join(folder, ASIDE, name))?.sessionId; return !isKnown || !session || had.has(session) }).map((name) => name.split('.')[0]!)
+/** Whether [agentId] was set aside, as another had its conversation, and no agent there is names that now. That alone says nothing
+ *  of a deletion: the daemon may let a conversation go and name it nowhere. False where it can't be told. */
+export function isLeftAlone(dataDir: string, agentId: string): boolean {
+  const folder = join(dataDir, STOPPED)
+  const rowIn = (...path: string[]): Row => (JSON.parse(readFileSync(join(folder, ...path), 'utf8')) as { session: Row }).session
+  try {
+    const { sessionId } = rowIn(ASIDE, `${agentId}.json`)
+    if (!sessionId) return false
+    const all = [...rowsOf(dataDir), ...readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => rowIn(name))]
+    return !all.some((row) => row?.sessionId === sessionId || (Array.isArray(row?.earlierSessionIds) && row.earlierSessionIds.includes(sessionId)))
+  } catch { return false }
 }
 
 /** A folder's own watch may take so long to take hold, and hears nothing of before (lib/replacedFile.ts). */

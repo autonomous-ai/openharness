@@ -90,6 +90,20 @@ describe('what an agent says', () => {
     expect(readFileSync(join(folder, 'events', 'computer-1', 'agent-a.jsonl'), 'utf8')).not.toMatch(/listen-own|talk-1|claude|-\d{3}-/)
   })
 
+  it('is known by who had its conversation before, for whoever had it last, also after a restart', async () => {
+    const path = file('shed', typed('Paint the shed')), other = file('door', typed('Paint the door')), source = agents([talk(path)])
+    let { own } = start(source)
+    await own.settled()
+    source.set([talk(path, 'agent-b'), talk(other, 'agent-a', 'talk-2')])
+    await own.settled()
+    source.set([talk(path, 'agent-c')])
+    await own.settled()
+    for (const isAgain of [false, true]) {
+      if (isAgain) { await own.close(); own = start(source).own; await own.settled() }
+      expect(['agent-a', 'agent-b', 'agent-c', 'agent-d'].map((agent) => own.before(agent))).toEqual([[], [], ['agent-a', 'agent-b'], []])
+    }
+  })
+
   it('has its question told, and that a command ran', async () => {
     const path = file('shed', typed('Paint the shed')), { own, news } = start(agents([talk(path)]))
     await own.settled()
