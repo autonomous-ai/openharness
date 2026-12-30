@@ -3,20 +3,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, shop: ChiefAgent, clock: number, voices: number, odds: number | undefined, reply: string
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, shop: ChiefAgent, clock: number, voices: number, odds: number | undefined, reply: string, delivery: Delivery, does: () => Promise<unknown>
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; reply = 'I see.'
+  clock = Date.now(); voices = 0; odds = 4; reply = 'I see.'; does = async () => {}
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session: { ask: async () => ({ text: `<say>${reply}</say>`, tokens: 1 }), close: async () => {} }, log: () => {}, whom: async () => odds, now })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, session: { ask: async () => { await does(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, whom: async () => odds, now })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Shop')
@@ -81,6 +81,27 @@ describe('where others are about', () => {
   it('and what nobody can tell in time is met with silence too', async () => {
     await ask(POSTER); odds = undefined
     expect([await say('Then I am in.'), sent()]).toEqual(['', []])
+  })
+  it('nor does a no with no verdict drop an order of theirs that is read back', async () => {
+    await ask(POSTER); await say('On Friday.'); const before = sent().length
+    const asked = devices.clips.at(-1)!.text; expect(asked).toMatch(/^Shall I tell Shop/)
+    odds = -5; await say('they moved the desk over there'); odds = undefined
+    expect([await say('No.'), sent().length]).toEqual(['', before])
+    await say('Yes, Shop.')
+    expect(sent()).toHaveLength(before + 1)
+  })
+  it('nor does a yes with no verdict choose one of several', async () => {
+    await ask(POSTER); await ask('The label is ready. Print it?'); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+    odds = 5; expect(await say('What waits for me?')).toMatch(/\?$/)
+    odds = -5; await say('they moved the desk over there'); odds = undefined
+    expect([await say('Yes.'), sent()]).toEqual(['', []])
+  })
+  it.each([[-4, []], [0.5, ['Put the big poster in the window.']]])('an order that a colleague says twice goes to nobody unasked, though the model would send it (%s)', async (is, goes) => {
+    const words = 'Put the big poster in the window.'
+    await say('How is Shop?'); odds = is
+    does = async () => { await delivery.tell(talk.turn(), { agents: ['Shop'], message: words, words }) }
+    await say(words); await say(words)
+    expect(sent()).toEqual(goes)
   })
   it.each([['with no verdict', undefined], ['and the judge against it', -5]])('a yes with the name goes after the cue, long after it, with others in between, %s', async (_how, is) => {
     await ask(POSTER); expect(await say('Yes.')).toBe(CUE)
