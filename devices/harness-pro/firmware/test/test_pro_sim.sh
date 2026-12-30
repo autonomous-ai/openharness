@@ -143,6 +143,8 @@ def boot(name, *frames, args=()):   # a Pro on the cable of a computer that runs
 
 
 def ends(what):
+    began, closed = [m["uploadId"] for m in sim.sent if m["t"] == "voice.begin"], [m["uploadId"] for m in sim.sent if m["t"] in ("voice.end", "voice.abort")]
+    check(all(len(u) == 16 for u in began) and len({*began}) == len(began) and {*closed} <= {*began}, f"{what}: each recording has an id of its own, whole: {began}")
     sim.p.stdin.close()
     check(sim.p.wait(timeout=5) == 0, what + " exits cleanly")
 
