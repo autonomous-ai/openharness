@@ -19,7 +19,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 7. Every agent has a voice of its own, and keeps it.
 
 - **A press on the tile whose line is open** sends what they have said, at once, and that was it: the line is over. With nothing said it is only over.
-- A press on it while it speaks: it stops, and the microphone is open.
+- A press on it while it speaks: it stops, and the microphone is open. One that comes within 0.7 s of its last word was on its way for that: it shuts nothing, unless they have
+  said something since.
 - A stroke up throws away what they are saying. A swipe to another screen ends the line; what they had said goes.
 - What an agent writes while they are saying something waits until that has gone. What it writes after the line is over is green right then.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
