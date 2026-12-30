@@ -250,6 +250,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     failure()
     const press = await world.agent('press')
     for (const words of ['How many pages are set?', 'Take the thick paper.', 'And the blue ink.']) await live.talks(press, words)
+    // It may say something first, and its answer behind that.
+    await until('its answer to the last of it', () => pro.heard.some(({ text }) => /^answer \d+: And the blue ink/.test(text)) || null, 20_000, 20)
+    await live.listens(press)
     const had = live.given(press).length, heard = pro.heard.length
     world.tell('Yes.', pro, 0.12)
     await sleep(WHOLE_MS + 2_500)
