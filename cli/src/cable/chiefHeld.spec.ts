@@ -357,6 +357,34 @@ describe('an order for an agent that asks something on its screen', () => {
     await pass(5_000)
     expect([sent, told]).toEqual([['Then the page.'], [{ sent: { id: other, agentId: 'a1', ok: true } }]])
   })
+  it('goes before those said after it, each as the one before it has gone', async () => {
+    const { agent, held, sent, told } = setup()
+    agent.state = 'waits'
+    waits(held, STOP)
+    waits(held, { ...STOP, agentId: 'a2', text: 'Of another.' })
+    expect([held.waits('a1'), held.waits('a3')]).toEqual([true, false])
+    // Its question is over by now, and nobody had said so.
+    agent.state = 'working'
+    waits(held, { ...STOP, text: 'Go on, all is well.' })
+    await pass(0)
+    expect(sent).toEqual(['Stop.', 'Go on, all is well.'])
+    expect([told.length, held.waits('a1')]).toEqual([2, false])
+  })
+  it('is written nowhere any more once this process ends: the next one tells of those that waited', async () => {
+    const all = setup()
+    let land = (_: Sent): void => {}
+    all.send.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    all.agent.state = 'waits'
+    const ids = [waits(all.held, STOP), waits(all.held, { ...STOP, text: 'Then the page.' })]
+    all.agent.state = 'working'
+    all.held.closed('a1')
+    await pass(0)
+    all.held.stop()
+    land({ ok: true, held: true, asks: true, id: 'x' })
+    await pass(0)
+    const { held } = JSON.parse(readFileSync(all.deps.file, 'utf8')) as { held: Array<{ id: string }> }
+    expect(held.map(({ id }) => id)).toEqual(ids)
+  })
   it('is dropped on its way as far as it did not get there', async () => {
     const LATE = 2_000
     for (const [sent, is, isAfter, end] of [

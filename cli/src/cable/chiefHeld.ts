@@ -128,6 +128,8 @@ const isHeld = (one: unknown): one is Held => {
 export class ChiefHeld {
   private held: Held[]
   private timer: NodeJS.Timeout | undefined
+  /** The file is the next process's. */
+  private isOver = false
   /** The orders that wait, and those of them that are on their way. */
   private readonly orders = new Map<string, ChiefWords>()
   private readonly going = new Map<string, Promise<Sent>>()
@@ -159,10 +161,16 @@ export class ChiefHeld {
   /** An order for an agent that asks something on its screen: it goes by itself once that is answered or gone. False where too many wait. */
   wait({ id, machine, ...words }: ChiefWords & { id: string; machine: string }): boolean {
     if (this.orders.size >= KEPT_MAX) return false
+    const isBehind = this.waits(words.agentId)
     this.orders.set(id, { ...words, machine })
     this.follow({ id, agentId: words.agentId, machine, words: words.text, at: Date.now(), said: 'held', first: true })
+    // What the one before it waits for may be over by now.
+    if (isBehind) this.closed(words.agentId)
     return true
   }
+
+  /** Whether an order for that agent has yet to go. One that is said now goes behind it: "Stop." had come after "Go on." */
+  waits(agentId: string): boolean { return this.waiting.some((one) => one.agentId === agentId && (one.first || this.going.has(one.id))) }
 
   /** They want it no more. False: it went. Undefined: nobody knows, it is typed later, or it is none of these, but of another computer. */
   async drop(id: string): Promise<boolean | undefined> {
@@ -213,6 +221,7 @@ export class ChiefHeld {
   /** What waits is followed on by the next process. */
   stop(): void {
     clearTimeout(this.timer)
+    this.isOver = true
     this.held = []
     this.orders.clear()
   }
@@ -270,6 +279,8 @@ export class ChiefHeld {
     } finally {
       this.going.delete(one.id)
       this.unwanted.delete(one.id)
+      // The next one goes at once, and none does while this waits on.
+      if (!one.first) this.closed(one.agentId)
     }
   }
 
@@ -304,6 +315,7 @@ export class ChiefHeld {
   }
 
   private keep(): void {
+    if (this.isOver) return
     try {
       atomicWriteJson(this.deps.file, { held: this.held }, 'cache')
     } catch (error) {

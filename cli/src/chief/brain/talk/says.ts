@@ -91,6 +91,11 @@ export function openSays(talk: Talking): Says {
       if (asks(words.text || on?.text)) talk.talking.isShut = undefined
       else words = { ...words, ends: true }
     }
+    // What came of an order they took back is said first, whatever answers the rest.
+    if (words.answers !== undefined && words.text && talk.talking?.canceled) {
+      words = { ...words, text: `${talk.talking.canceled} ${words.text}` }
+      delete talk.talking.canceled
+    }
     const under = on || words.answers === undefined ? undefined : talk.voice.under(), turn = talk.current
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
     if (laid) {

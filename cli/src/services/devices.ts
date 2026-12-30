@@ -2010,6 +2010,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
     follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
     wait: (words) => chiefHeld.wait(words),
+    waits: (agentId) => chiefHeld.waits(agentId),
     taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)

@@ -61,7 +61,7 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
   const deps = {
     here: () => 'm1', machineOf: () => 'm1', machine: () => ({ name: 'studio', off: false }),
     take: vi.fn<ChiefSendDeps['take']>(async () => SENT), ask: vi.fn<ChiefSendDeps['ask']>(async (_machine, chief) => 'ready' in chief ? READY : { became: SENT }),
-    follow: vi.fn<ChiefSendDeps['follow']>(), wait: vi.fn<ChiefSendDeps['wait']>(() => true), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
+    follow: vi.fn<ChiefSendDeps['follow']>(), wait: vi.fn<ChiefSendDeps['wait']>(() => true), waits: vi.fn<ChiefSendDeps['waits']>(() => false), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
   }
   return { deps: vi.mocked(deps as ChiefSendDeps), logged, send: createChiefSend(deps) }
 }
@@ -140,9 +140,21 @@ describe('an order for an agent that asks something on its screen', () => {
     for (const { deps } of [no, answer]) expect(deps.wait).not.toHaveBeenCalled()
     expect(await setup({ take: async () => ASKS, wait: () => false }).send(TO)).toEqual({ ok: false, reason: REASONS.full })
   })
+  it('waits behind one that waits already, and an answer does not', async () => {
+    const { deps, send } = setup({ waits: (agentId) => agentId === 'a1' })
+    expect(await send(TO)).toEqual({ ok: true, held: true, asks: true, id: ID })
+    expect([deps.wait.mock.calls, deps.take.mock.calls]).toEqual([[[{ ...TO, machine: 'm1', id: ID }]], []])
+    expect([await send({ ...TO, about: ABOUT }), await send(TO, 'w0')]).toEqual([SENT, SENT])
+  })
+  it('waits on where its computer cannot be reached just then, and is given up where that takes none', async () => {
+    const off = { ok: true, held: true, asks: true, id: 'w0' }, far = { ...TO, machine: 'm2' }
+    expect(await setup({ machine: () => ({ name: 'studio', off: true }) }).send(far, 'w0')).toEqual(off)
+    expect(await setup({ ask: async () => { throw new Error(NOT_CONNECTED) } }).send(far, 'w0')).toEqual(off)
+    expect(await setup({ ask: async () => { throw new Error(NOT_LINKED) } }).send(far, 'w0')).toEqual({ ok: false, reason: 'studio is not linked to this computer.' })
+  })
   it('is sent anew each time it is tried, waits on under the one id they were told, and has its end under that alone', async () => {
-    const setups = ([ASKS, { ok: true, held: true, follow: 'held' }, { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }, SENT] as Became[]).map((became) => setup({ take: vi.fn(async () => became) }))
-    expect(await Promise.all(setups.map(({ send }) => send(TO, 'w0')))).toEqual([{ ok: true, held: true, asks: true, id: 'w0' }, { ok: true, held: true, id: 'w0' }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'w0' }, SENT])
+    const setups = ([ASKS, { ok: true, held: true, follow: 'held' }, { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }, SENT, { ok: true, held: false, follow: 'taken' }] as Became[]).map((became) => setup({ take: vi.fn(async () => became) }))
+    expect(await Promise.all(setups.map(({ send }) => send(TO, 'w0')))).toEqual([{ ok: true, held: true, asks: true, id: 'w0' }, { ok: true, held: true, id: 'w0' }, { ok: false, reason: REASONS.unknown, unknown: true, id: 'w0' }, SENT, { ok: true, held: true, id: 'w0' }])
     for (const { deps } of setups) expect([deps.take.mock.calls, deps.wait.mock.calls, deps.follow.mock.calls]).toEqual([[[{ ...TO, id: ID }]], [], []])
   })
 })

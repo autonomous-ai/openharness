@@ -1345,7 +1345,9 @@ export function openByCode(talk: Talking): ByCode {
       return offThen(turn, SAID.later[talk.tongue], { goesOn: true }, 'what they were just asked is put off', did)
     }
     // In a new talk too: only what it asked is over with the one before.
-    const said_ = talk.before?.text ?? talk.past.at(-1)?.said
+    const saidLast = talk.before?.text ?? talk.past.at(-1)?.said, waited = talk.past.at(-1)?.sent?.filter(({ id }) => id !== undefined) ?? []
+    // That an order waits is said again only while it does.
+    const said_ = saidLast && waited.length && !waited.some(({ asks }) => asks) ? [true, false].reduce((all, isBrought) => all.replace(waitsSaid(waited.map(({ agent }) => talk.nameOf(agent)), talk.tongue, isBrought), ''), saidLast).trim() : saidLast
     // "Later." "I'll remind you." "What was it?" is of what was put off.
     const theirLast = asksWhatItWas(heard) && !said_?.includes('?') ? talk.past.findLast((one) => one.heard !== '') : undefined
     const putOff = theirLast && talk.decisions.all().findLast((d) => d.how === 'later' && isOpen(d) && Date.parse(d.called ?? d.t) >= Date.parse(theirLast.t))

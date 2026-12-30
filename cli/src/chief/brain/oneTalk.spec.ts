@@ -1659,6 +1659,13 @@ describe('an order for an agent that asks something on its screen', () => {
     expect(await say(words)).toMatch(/^(?:I've canceled your message\. Docs still needs an answer\.|Đã hủy lời nhắn\. Docs vẫn đang chờ trả lời\.)$/)
     expect([devices.dropped, devices.sends.length, decisions.get(d.id)!.how]).toEqual([['w1'], 1, undefined])
   })
+  it.each(['Never mind, say that again.', 'Never mind, continue.', 'Never mind, go on.', 'Never mind, next one.', 'Never mind, what waits?', 'Never mind, louder please.'])('is said to go nowhere at once, and once, after "%s"', async (words) => {
+    await asks()
+    await say('tell Docs to stop until tomorrow')
+    const said = await say(words)
+    expect(said).toMatch(/^I've canceled your message\./)
+    expect([said.match(/canceled/g)!.length, /pass your message/.test(said)]).toEqual([1, false])
+  })
   it('is said to go nowhere with the next answer, where they spoke on before they heard it', async () => {
     await asks()
     await say('tell Docs to stop until tomorrow')
