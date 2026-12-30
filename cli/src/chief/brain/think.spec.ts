@@ -113,6 +113,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     moved: async () => false,
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
     busy: (id: string, isSaid = false) => busy.has(id) && !isSaid,
+    sentByUs: () => false,
     follow: () => () => {},
     better: (id: string, more: Partial<Decision>) => { const d = made.find((one) => one.id === id)!; return d.how ? undefined : Object.assign(d, more) },
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),

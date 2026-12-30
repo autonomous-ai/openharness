@@ -590,6 +590,7 @@ Chief to devices:
   options or needs no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
   An answer that Chief gave names its question, and is none to another of that agent's, whatever the model says; only where they
   said that it is for both, or speak of what the other asks, does the model tell. "What else?" with that one closed as it is looked at: that is said.
+  An order that Chief sent settles none. The checks know such a message by its number, so the same words typed later can still answer a question.
   The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means that it
   stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a decision, this
   is asked once more when anything was written since, beside the talk that all else gives way to.
