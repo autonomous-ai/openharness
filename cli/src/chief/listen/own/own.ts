@@ -287,7 +287,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if (line.p) written.set(key, [...written.get(key) ?? [], line.at])
       else (one.unplaced ??= new Map<string, number>()).set(key, (one.unplaced.get(key) ?? 0) + 1)
       return false
-    }, '', Infinity, since)
+    }, '', Infinity, since, true)
   }
 
   /** [marked]: whether its engine marks a prompt as no person's. */
@@ -566,7 +566,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     // agent had the conversation then.
     for (const agent of agentsOf(one)) {
       const newest = kept.find(machine, agent, () => true)
-      if (newest) for (const answer of kept.findAll(machine, agent, ({ q }) => q !== undefined, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString())) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(agent, answer)
+      if (newest) for (const answer of kept.findAll(machine, agent, ({ q }) => q !== undefined, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString(), true)) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(agent, answer)
     }
     // It could not be put right: this begins once it is.
     if (byKey.get(one.key) !== one) return

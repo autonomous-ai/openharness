@@ -115,9 +115,9 @@ function controlledIn(path: string, agentId: string): boolean | null {
 /** The cloud agents, written at each change of one by their service (cloud/service.ts). */
 const CLOUD = join('cloud', 'harnesses.json')
 
-/** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named; or a cloud
- *  agent changed, which it tells no tool. */
-export function watchRoster(dataDir: string, changed: () => void): Roster {
+/** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named; or, with
+ *  [hasClouds], for Listen's own reading (own/), a cloud agent changed, which it tells no tool. */
+export function watchRoster(dataDir: string, changed: () => void, hasClouds = false): Roster {
   const path = join(dataDir, 'registry.json'), cloudPath = join(dataDir, CLOUD), programs = new ProgramRecords(dataDir)
   let clouds = new Set<string>(), cloudText = ''
   let guests = new Set<string>(), all = new Set<string>(), seen: string | null = null
@@ -147,9 +147,9 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
       return true
     } catch { return false }
   }
-  const stops = [watchReplaced(path, AGAIN_MS, read), watchReplaced(cloudPath, AGAIN_MS, () => { if (readClouds()) changed() })]
+  const stops = [watchReplaced(path, AGAIN_MS, read), ...(hasClouds ? [watchReplaced(cloudPath, AGAIN_MS, () => { if (readClouds()) changed() })] : [])]
   read()
-  readClouds()
+  if (hasClouds) readClouds()
   // One that comes later is news.
   seen ??= ''
   return {
