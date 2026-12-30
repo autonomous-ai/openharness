@@ -123,6 +123,10 @@ The owner's words, 2026-12-29.
   and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed. Nor is a tap within 0.7 s of the one
   before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
   first had begun. A hold counts at any time.
+- What Chief can make nothing of it asks about: "Which one, the door or the lamp?" Where others were heard it does so once in a row, as
+  each question opens the microphone anew: the second time it says "It's loud here. Tap me when you want to talk.", and the talk is
+  over. After a tap that shut the microphone it asks nothing of the kind there. An order, a question of theirs, which agent they
+  mean and what Chief offers to do for them are asked as ever.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
   gets none either, begins them anew once after each clip. A pause ends a recording only
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
@@ -336,7 +340,8 @@ Chief to devices:
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
-- **Look.** The model reasons about one message of one agent the moment that finishes, asks, fails or goes in circles, and at
+- **Look.** The model reasons about one message of one agent the moment that finishes, asks, fails or goes in circles (which counts
+  only with the agent's own words that the same thing failed again: one that waits is not stuck), and at
   each message in which it asks something while it works on. Each look says what is left open, whether the person has answered
   it already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start again.

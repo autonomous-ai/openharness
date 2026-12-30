@@ -12,7 +12,7 @@ import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
-import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
+import { aloud, asksMeaning, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
@@ -464,8 +464,9 @@ export function openByModel(talk: Talking): ByModel {
     if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
     // It made nothing of them, and only asks what they meant. Where others speak to each other there is always more of that, and each question
     // opens the microphone anew: one is enough there, and they lead from then on; none once they have shut it with a tap. What was an
-    // order or a question of theirs is asked back as ever.
-    if (!asked && !acting && !maybe && !did() && !turn.clip && !isQuestion(heard) && !isOrder(heard) && reply.text.endsWith('?')) {
+    // order or a question of theirs is asked back as ever, and so is which agent they mean. What it offers to do is no such question:
+    // "The site still has the old price." is an order as many give one, and it was lost with the offer.
+    if (!asked && !acting && !maybe && !did() && !turn.clip && !isQuestion(heard) && !isOrder(heard) && asksMeaning(questionsIn(reply.text)) && !mentioned(talk.reader.agents(), questionsIn(reply.text)).length) {
       if (talk.talking?.isShut && talk.isCrowded()) {
         code.push('they have shut the microphone, others speak here, and it could only ask what they meant: nothing is said')
         turn.spoken = true

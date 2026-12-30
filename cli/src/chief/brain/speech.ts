@@ -396,6 +396,10 @@ const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
+const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu
+const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
+/** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
+export const asksMeaning = (question: string): boolean => MEANING.test(question) && !DOES.test(question)
 const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
 /** [text] is that nobody has said it, and asks nothing. */
 export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.includes('?')

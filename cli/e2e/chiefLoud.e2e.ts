@@ -1,0 +1,102 @@
+/**
+ * Where others speak too Chief asks once what they meant, and then lets them lead (brain/talk/byModel.ts). That takes nothing from them: what they want done and
+ * say in a way of their own is offered as ever, whether the microphone was shut with a tap or not. And at home nothing of it happens: there a talk goes on
+ * however often it has to ask. The model does what a good one does. The world of chief.e2e.ts.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+const AGENTS = ['docs', 'site'] as const
+/** What people at the next desk say to each other. */
+const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.', 'Anna, your lunch is here.', 'He said the train was late again.']
+/** What they want done, and say as a thing that is so: no word of it is an order. */
+const WANTED: Array<[string, string]> = [
+  ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
+]
+const UNCLEAR = ['That one over there.', 'The other thing we had.', 'Like the last time.']
+
+describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
+  const story = new StoryMind(), ids = new Map<string, string>()
+  let world: ChiefWorld
+  beforeAll(async () => {
+    world = await ChiefWorld.start({ clock: true })
+    world.relay.mind = story.mind
+    for (const [i, id] of (await Promise.all(AGENTS.map((name) => world.agent(name)))).entries()) ids.set(AGENTS[i]!, id)
+    await world.plug()
+    world.pro.setQuiet(true)
+    world.relay.whom = (heard) => (OTHERS.includes(heard) ? 0.02 : 0.97)
+    // What it can make nothing of it asks about, and what they want done it offers to pass on.
+    story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; return [to ? `Shall I tell ${to} about that?` : 'Which one do you mean?'] } })
+  }, 200_000)
+  afterAll(async () => { await world?.close() })
+  const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- why\n${world.why(9)}`) })
+  const listens = async (): Promise<void> => { const { pro } = world; if (!pro.isListening) pro.touch(); await until('it to listen', () => pro.isListening || null, 10_000, 20) }
+  /** They say it, [isShut]: and tap the light, as many do. What they hear. */
+  const says = async (words: string, isShut = false, gain = 1): Promise<string> => {
+    await listens()
+    const { pro } = world, since = pro.heard.length, ends = pro.ended
+    if (isShut) { world.backend.speech = words; pro.press(); await sleep(250); pro.touch() } else world.tell(words, pro, gain)
+    await until(`an end to “${words}”`, () => (pro.thinking === null && !pro.speaking && (pro.heard.length > since || pro.ended > ends)) || null, 12_000, 20).catch(() => {})
+    await sleep(900)
+    return pro.heard.slice(since).map(({ text }) => text).join(' | ')
+  }
+  /** Others are heard in the microphone, one after the other. */
+  const isLoud = async (): Promise<void> => { for (const one of OTHERS) await says(one, false, 0.35); world.pro.hangUp(); await sleep(600) }
+  const given = (): number => AGENTS.reduce((sum, name) => sum + world.allGiven(ids.get(name)!).length, 0)
+  /** Eleven minutes on nobody else was heard "lately". */
+  const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true) }
+  beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
+
+  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office: %s', async (_, isShut) => {
+    failure()
+    const lost: string[] = []
+    for (const [words, to] of WANTED) {
+      await isLoud()
+      const heard = await says(words, isShut)
+      if (!heard.includes(`tell ${to}`)) lost.push(`“${words}”: heard “${heard}”`)
+      else {
+        const before = given(), sent = await says('Yes.')
+        if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${sent}”`)
+      }
+      world.pro.hangUp()
+      await sleep(400)
+    }
+    expect(lost).toEqual([])
+  }, 300_000)
+
+  it('and right after something that nothing could be made of', async () => {
+    failure()
+    const lost: string[] = []
+    for (const [words, to] of WANTED.slice(0, 4)) {
+      await isLoud()
+      const first = await says(UNCLEAR[0]!), heard = await says(words)
+      if (!heard.includes(`tell ${to}`)) lost.push(`“${UNCLEAR[0]}” “${first}” “${words}”: heard “${heard}”`)
+      world.pro.hangUp()
+      await sleep(400)
+    }
+    expect(lost).toEqual([])
+  }, 300_000)
+
+  it('in a loud office it asks once, then lets them lead; a tap, and it is there again', async () => {
+    failure()
+    await isLoud()
+    expect(await says(UNCLEAR[0]!)).toBe('Which one do you mean?')
+    expect(await says(UNCLEAR[1]!)).toMatch(/loud here/i)
+    expect(world.pro.talk).toBeNull()
+    world.pro.touch()
+    expect(await says('Docs needs the new logo by Friday.')).toContain('tell docs')
+  }, 120_000)
+
+  it('at home a talk goes on, however often it has to ask', async () => {
+    failure()
+    await isQuiet()
+    for (const words of [...UNCLEAR, UNCLEAR[0]!]) expect(await says(words), words).toBe('Which one do you mean?')
+    expect(world.pro.talk).not.toBeNull()
+    // One sentence of the television makes no office of it.
+    await says(OTHERS[3]!, false, 0.35)
+    for (const words of UNCLEAR) expect(await says(words), words).toBe('Which one do you mean?')
+  }, 180_000)
+})

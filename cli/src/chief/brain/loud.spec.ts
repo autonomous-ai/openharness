@@ -24,7 +24,7 @@ beforeEach(async () => {
   odds = 5
   voices = 0
   const session: Session = { ask: async () => ({ text: mind, tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, trace: ((step: { title?: string; code?: string[] }) => { if (process.env.SHOW) console.log(step.title, step.code); return 's' }) as never })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -74,6 +74,19 @@ describe('what makes no sense to Chief', () => {
     mind = WHICH
     talk.line({ touch: 'shut' })
     expect((await heard('okay, I mean, something green')).said).toBe('')
+  })
+  it.each([
+    ['The front page looks too dark.', 'Shall I tell Site about that?'], ['The site still has the old price.', 'Want me to tell Site to change it?'],
+    ['Someone should look at the shelf again.', 'Should I ask Shelf to look at it?'], ['It needs the new logo by Friday.', 'Which one do you mean, Site or Shelf?'],
+  ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back) => {
+    await isFull()
+    mind = `<say>[curious] ${back}</say>`
+    talk.line({ touch: 'shut' })
+    expect(await heard(words)).toEqual({ said: expect.stringContaining(back), ends: false })
+    mind = WHICH
+    await heard('okay, I mean, something green')
+    mind = `<say>[curious] ${back}</say>`
+    expect(await heard(words)).toEqual({ said: expect.stringContaining(back), ends: false })
   })
   it('but an order that names nobody is, as it would be lost', async () => {
     await isFull()
