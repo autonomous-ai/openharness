@@ -157,7 +157,8 @@ export function openSays(talk: Talking): Says {
     // An idea they want none of: nobody was told, and they hear no more of it.
     return turn.declined ? SAID.leave[talk.tongue] : ''
   }
-  const isDoubted = ({ heard, unsure }: Answering): boolean => isShaky(heard, unsure) || isAllDoubted(heard, unsure)
+  /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
+  const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => ({
     t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }),
     ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, held, id, text: words, decision }) => ({ agent, ok, ...(held && { held }), ...(id && { id, text: words, ...(decision && { decision }) }) })) }),
