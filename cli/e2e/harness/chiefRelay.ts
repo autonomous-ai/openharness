@@ -136,9 +136,10 @@ export class ChiefRelay {
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString('utf8')
     this.sent.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}`)
-    for (const key of [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')]) if (key) this.keys.add(String(key))
+    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')].filter((key) => key)
+    for (const key of keys) this.keys.add(String(key))
     const path = req.url!.split('?')[0]
-    if (this.isKeyRefused) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
+    if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)

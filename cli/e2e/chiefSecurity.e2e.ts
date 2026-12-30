@@ -180,14 +180,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
   it('answers its tools\' port to its own two sessions alone', async () => {
     const { chief, sessions } = world.chiefPids()
     const listening = execFileSync('lsof', ['-nP', '-a', '-p', chief.join(','), '-iTCP', '-sTCP:LISTEN'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes('LISTEN'))
-    expect(listening).toHaveLength(1)
-    expect(listening[0]).toMatch(/TCP 127\.0\.0\.1:\d+ \(LISTEN\)/)
-    const port = Number(/127\.0\.0\.1:(\d+)/.exec(listening[0])![1])
-    const ask = (method: string, headers: Record<string, string>) => new Promise<number>((done, fail) => {
-      const asking = request({ host: '127.0.0.1', port, method, path: '/', headers }, (answer) => { answer.resume(); done(answer.statusCode!) })
+    // Whoever else has an account here can list the arguments of these: no token and no key is in one.
+    const commands = execFileSync('ps', ['-ww', '-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => [...chief, ...sessions].includes(Number(line.trim().split(' ')[0]))).join('\n')
+    // Two of them, for this computer alone: its tools, which its sessions are told of in their arguments, and the way to the model (brain/door.ts).
+    expect(listening).toHaveLength(2)
+    for (const line of listening) expect(line).toMatch(/TCP 127\.0\.0\.1:\d+ \(LISTEN\)/)
+    const ports = listening.map((line) => Number(/127\.0\.0\.1:(\d+)/.exec(line)![1])), port = ports.find((one) => commands.includes(`127.0.0.1:${one}`))!, door = ports.find((one) => one !== port)!
+    const send = (to: number, path: string, body: object, method: string, headers: Record<string, string>) => new Promise<number>((done, fail) => {
+      const asking = request({ host: '127.0.0.1', port: to, method, path, headers }, (answer) => { answer.resume(); done(answer.statusCode!) })
       asking.on('error', fail)
-      asking.end(method === 'POST' ? JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) : undefined)
+      asking.end(method === 'POST' ? JSON.stringify(body) : undefined)
     })
+    const ask = (method: string, headers: Record<string, string>) => send(port, '/', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, method, headers)
     const json = { 'content-type': 'application/json' }
     expect(await ask('POST', json)).toBe(401)
     expect(await ask('POST', { ...json, authorization: `Bearer ${'x'.repeat(43)}` })).toBe(401)
@@ -195,8 +199,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     expect(await ask('GET', {})).toBe(401)
     // A web page that has given this address a name of its own.
     expect(await ask('POST', { ...json, host: 'evil.example' })).toBe(403)
-    // Whoever else has an account here can list the arguments of these: no token and no key is in one.
-    const commands = execFileSync('ps', ['-o', 'command=', '-p', [...chief, ...sessions].join(',')], { encoding: 'utf8' })
+    // The way to the model has no key of its own: who comes without one is told so by the model's server, and a web page not even that.
+    const words = { model: 'e2e', max_tokens: 1, messages: [{ role: 'user', content: 'Hello.' }] }, keys = [...world.relay.keys]
+    expect(await send(door, '/v1/messages', words, 'POST', { ...json, host: 'evil.example' })).toBe(403)
+    expect(await send(door, '/v1/messages', words, 'POST', json)).toBe(401)
+    expect([...world.relay.keys]).toEqual(keys)
     expect(sessions.length).toBeGreaterThanOrEqual(2)
     expect(commands).toContain(`127.0.0.1:${port}`)
     expect(commands).not.toContain(KEY)

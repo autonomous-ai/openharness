@@ -426,16 +426,17 @@ export class ChiefPro {
    *  is lower from further off. */
   speak(gain = 1): string {
     const uploadId = this.press(false, gain), last = Date.now(), { mic } = this
-    const ends = (): void => { this.isPausing = false; this.release(uploadId, last); this.paused = Date.now() }
+    const ends = (): void => { this.pausing = null; this.release(uploadId, last); this.paused = Date.now() }
     if (!PAUSED_MS || !this.isTalker) { ends(); return uploadId }
-    this.isPausing = true
+    this.pausing = mic
     for (let ms = 0; ms < HUSH_MS; ms += 50) this.dial.audio(Buffer.alloc(50 * 32))
     this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
-    setTimeout(() => { if (this.mic === mic) ends(); else this.isPausing = false }, PAUSED_MS)
+    setTimeout(() => { if (this.mic === mic) ends() }, PAUSED_MS)
     return uploadId
   }
-  /** They have said it, and the note is about to end. */
-  isPausing = false
+  /** The recording in which they have said it, and which is about to end. */
+  private pausing: unknown = null
+  get isPausing(): boolean { return this.mic !== null && this.mic === this.pausing }
   /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open
    *  through it. [stops]: how long they stop on the way, for each time they do. */
   async speakOut(...stops: number[]): Promise<string> {

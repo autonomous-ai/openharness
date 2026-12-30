@@ -34,6 +34,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   beforeAll(async () => {
     world = await ChiefWorld.start()
     world.relay.mind = story.mind
+    // The worst of them calls its tools also where a question gives it none (brain/door.ts).
+    world.relay.isWilful = true
     // Two at a time: each is an engine that starts.
     for (let at = 0; at < AGENTS.length; at += 2) ids.push(...await Promise.all(AGENTS.slice(at, at + 2).map((name) => world.agent(name))))
     await world.plug()

@@ -158,9 +158,9 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const before = given(), since = pro.heard.length
     pro.tap()
     expect((await pro.says(since)).text).toMatch(/delete it\?/i)
-    // The model has no word for that: so they are asked to say it once more.
+    // The model has no word for that, and it is no question: so they are asked to say it once more.
     story.hears.push({ when: /the thing from before/i, answer: ['-'] })
-    const between = await say('Well, and the thing from before, with the paint?')
+    const between = await say('Well, and the thing from before, with the paint.')
     expect(between).toMatch(/once more/i)
     const told = await say(words)
     expect(await got(before), `heard “${between}” “${told}”`).toEqual([])
@@ -184,7 +184,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     pro.tap()
     expect((await pro.says(since)).text).toMatch(/tell them the date\?/i)
     story.hears.push({ when: /the thing from before/i, answer: ['-'] })
-    const told = [await say('Well, and the thing from before, with the paint?')]
+    const told = [await say('Well, and the thing from before, with the paint.')]
     expect(told[0]).toMatch(/once more/i)
     for (const one of [no, words]) told.push(await say(one))
     expect(await got(before), `heard “${told.join('” “')}”`).toEqual([])
