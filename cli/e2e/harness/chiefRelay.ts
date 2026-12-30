@@ -20,6 +20,7 @@ export interface ModelRequest {
   system?: unknown
   tools?: ModelTool[]
   stream?: boolean
+  tool_choice?: { type: string }
   messages: Array<{ role: string; content: string | Array<Record<string, any>> }>
 }
 /** `use` names a tool as chief.md does; Claude Code's own name for it is found among those it offered. */
@@ -72,12 +73,16 @@ export class ChiefRelay {
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
+  /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
+  isWilful = false
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
    *  out, or undefined: it says nothing, and what goes is what one reader says. */
   reads?: (heard: string) => string | undefined
   /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
+  /** How long that word takes. */
+  whomMs = 0
   /** Whether the notes of a project bear out what is to be said of it, where Chief asks the model for that one word (brain/passing.ts): how
    *  likely it is a yes, 0 to 1. Without it the server has no such question, as before. */
   bears?: (sentence: string) => number | { status: number }
@@ -150,7 +155,7 @@ export class ChiefRelay {
     if ('status' in answer) { res.writeHead(answer.status, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })); return }
     res.writeHead(200, { 'content-type': look.request.stream ? 'text/event-stream' : 'application/json' })
     if ('raw' in answer) { res.end(answer.raw); return }
-    if (look.request.stream) return this.stream(look, answer, res)
+    if (look.request.stream) return this.stream(look, look.request.tool_choice?.type === 'none' && !this.isWilful ? answer.filter((block) => typeof block === 'string') : answer, res)
     res.end(JSON.stringify({
       id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 20 },
       content: answer.map((block) => ({ type: 'text', text: typeof block === 'string' ? block : '' })),
@@ -167,6 +172,7 @@ export class ChiefRelay {
     this.judged.push(heard)
     const is = this.whom!(heard)
     if (typeof is === 'object' && 'hang' in is) return
+    if (this.whomMs) return void setTimeout(() => this.word(['chief', 'room'], is, res), this.whomMs)
     this.word(['chief', 'room'], is, res)
   }
   private bear(body: string, res: ServerResponse): void {

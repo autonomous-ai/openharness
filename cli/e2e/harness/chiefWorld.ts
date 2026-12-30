@@ -283,7 +283,7 @@ export class ChiefWorld {
    *  again, while Chief is still about to answer. */
   get isOver(): boolean {
     const isLate = (this.backend.speechStream?.finalMs ?? 0) > 100
-    return this.pro.thinking === null && !this.pro.speaking && (!isLate || this.pro.heard.length > this.said.heard || Date.now() - this.said.at > 7_000)
+    return this.pro.thinking === null && !this.pro.speaking && !this.pro.isPausing && (!isLate || this.pro.heard.length > this.said.heard || Date.now() - this.said.at > 7_000)
   }
 
   /** So much later on this computer: its clock is moved on, and [ms] of it pass in no time. */

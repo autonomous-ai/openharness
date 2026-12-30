@@ -38,6 +38,9 @@ const DRY_MS = 25_000
 /** A pause this long ends what the person says to Chief, and one of the first length is told, as it may (firmware/main/app/pro_app.c
  *  CHIEF_PAUSE_MS, CHIEF_HUSH_MS). */
 const PAUSE_MS = 1_050
+/** `CHIEF_PAUSE=250`: whatever they say has a pause at its end, as with a real Pro, which tells of it half a second after their last word and ends
+ *  the note half a second later: here so many ms, with the sound of the whole pause in it. Else the note ends with their last word. */
+const PAUSED_MS = Number(process.env.CHIEF_PAUSE ?? 0)
 const HUSH_MS = 450
 /** A talk in which nobody speaks for so long is over; and a light was tapped so long ago with no word since, that Chief may begin. */
 const TALK_MS = 20_000
@@ -211,7 +214,7 @@ export class ChiefPro {
     const last = this.talks.at(-1)
     return last && !last.over ? last : null
   }
-  get isListening(): boolean { return this.mic !== null }
+  get isListening(): boolean { return this.mic !== null && !this.isPausing }
 
   /** They want to hear what waits: the first, or the one at [light]. Before v5, a touch of a light that waits: 0 the big one, 1 to
    *  5 a small one, and with [agentId] a tile that waits on Live. */
@@ -422,11 +425,17 @@ export class ChiefPro {
   /** The person speaks to Chief. What they say is what the fake backend's speech to text is set to by the test. [gain]: of their voice, which
    *  is lower from further off. */
   speak(gain = 1): string {
-    const uploadId = this.press(false, gain)
-    this.release(uploadId)
-    this.paused = Date.now()
+    const uploadId = this.press(false, gain), last = Date.now(), { mic } = this
+    const ends = (): void => { this.isPausing = false; this.release(uploadId, last); this.paused = Date.now() }
+    if (!PAUSED_MS || !this.isTalker) { ends(); return uploadId }
+    this.isPausing = true
+    for (let ms = 0; ms < HUSH_MS; ms += 50) this.dial.audio(Buffer.alloc(50 * 32))
+    this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
+    setTimeout(() => { if (this.mic === mic) ends(); else this.isPausing = false }, PAUSED_MS)
     return uploadId
   }
+  /** They have said it, and the note is about to end. */
+  isPausing = false
   /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open
    *  through it. [stops]: how long they stop on the way, for each time they do. */
   async speakOut(...stops: number[]): Promise<string> {
@@ -456,7 +465,7 @@ export class ChiefPro {
     if (this.isTalker) {
       if (!this.mic) this.touch()
       const { mic } = this
-      if (!mic) throw new Error('no microphone to speak into: the light thinks')
+      if (!mic || this.isPausing) throw new Error('no microphone to speak into: the light thinks')
       mic.isHeard = true
       clearInterval(mic.room)
       clearTimeout(mic.lead)
