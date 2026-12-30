@@ -1085,7 +1085,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         ...messages.flatMap((m) => {
           if (!included.has(m.n)) return []
           const at = deadline(m)
-          return at !== undefined && at <= now() ? [`The agent settled #${m.n} at ${stamp(at)}. Tell it as done, with no choice left open.`] : []
+          if (at === undefined || at > now()) return []
+          const worked = messages.some((later) => later.n > m.n && (later.from === 'agent' || later.from === 'tool') && Date.parse(later.at) > at)
+          return worked
+            ? [`The agent settled #${m.n} at ${stamp(at)}. Tell it as done, with no choice left open.`]
+            : [`For #${m.n} it said it would at ${stamp(at)}. Nothing from it since.`]
         }),
         ...taken_.flatMap((l) => {
           const [yes] = would(l)

@@ -1568,9 +1568,32 @@ describe('by itself', () => {
     expect(made).toEqual([])
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain(choice)
-    expect(asked[0]).toContain('The agent settled #1')
+    expect(asked[0]).toContain('For #1 it said it would at 29 Dec 17:00. Nothing from it since.')
     await turn(211)
     expect(asked).toHaveLength(1)
+  })
+
+  it.each([
+    ['a limit', 'failed', [55, 'tool', 'Preparing A'], [61, 'harness', 'Reached the limit']],
+    ['a crash', 'failed', [58, 'agent', 'Still checking'], [61, 'harness', 'Stopped on a failure']],
+    ['closure', 'stopped', [59, 'tool', 'Preparing A'], [61, 'person', 'Thanks']],
+  ] as const)('does not count %s as work after the promised time', async (_, state, before, after) => {
+    const { turn, asked, made } = open(kept({ film: [
+      [50, 'agent', 'In ten minutes I take A unless you say no'], [...before], [...after],
+    ] }, { film: { state } }), { looks: (text) => three(text.includes('The message to judge is #1.') ? 3 : 0) })
+    await turn(61)
+    expect(made).toEqual([])
+    expect(asked[0]).toContain('For #1 it said it would at 29 Dec 15:00. Nothing from it since.')
+    expect(asked[0]).not.toContain('The agent settled #1')
+  })
+
+  it.each(['agent', 'tool'] as const)('counts a later %s message as work after the promised time', async (from) => {
+    const { turn, asked, made } = open(kept({ film: [
+      [50, 'agent', 'In ten minutes I take A unless you say no'], [61, from, 'Checking A'],
+    ] }, { film: { state: 'idle' } }), { looks: () => three(0) })
+    await turn(61)
+    expect(made).toEqual([])
+    expect(asked[0]).toContain('The agent settled #1 at 29 Dec 15:00')
   })
 
   it('does not open a choice that expired while its looks ran', async () => {

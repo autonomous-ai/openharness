@@ -391,8 +391,9 @@ Chief to devices:
   have on the agent's screen. A second look may bring again what was taken back.
 - **A choice with a deadline.** “In ten minutes I take A unless you say no” gets a look and goes on the page as it arrives,
   even while the agent works. The ten minutes run from the agent’s message. “At 5 pm” means five on that day in the computer’s
-  local time. If the time has passed, the page tells what the agent settled and Chief leaves the choice closed. The person
-  can still be asked when the time is unclear. A time for something else, such as how long a build takes, gives it no deadline.
+  local time. Once the time has passed, Chief leaves the choice closed. The page tells it as settled only if the agent wrote
+  or worked after that time. Otherwise it says what the agent promised and that nothing came from it since. The person can
+  still be asked when the time is unclear. A time for something else, such as how long a build takes, gives it no deadline.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
