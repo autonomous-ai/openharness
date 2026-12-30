@@ -282,7 +282,7 @@ export class VoiceStream implements VoiceRecording {
     return !this.confirmed || (this.batch ? !this.isRestWordless : this.tentative) ? 0 : this.spokenFrom(this.confirmedMs)
   }
 
-  isNear(fromMs: number): boolean { return this.heardIn.isNear(fromMs) }
+  isNear(fromMs: number, toMs?: number): boolean { return this.heardIn.isNear(fromMs, toMs) }
 
   spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
   mayHaveSpoken(): number { return this.heardIn.mayHaveSpoken() }

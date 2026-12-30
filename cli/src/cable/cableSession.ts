@@ -3189,7 +3189,7 @@ export class CableSession {
         return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
-      isNear: (fromMs) => this.voiceSegments?.isNear?.(fromMs) ?? true,
+      isNear: (fromMs, toMs) => this.voiceSegments?.isNear?.(fromMs, toMs) ?? true,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
       lines: msg.lines === 'v3',
       focus: (agentId) => {
