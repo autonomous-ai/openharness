@@ -157,6 +157,8 @@ it.each([['a name', { claude: { other: 20 } }, { ssh: 20 }], ['an engine in Othe
     for (const who of people) { await dial(who, 9, 1); await row(who, 1, {}, { agents: { claude: { other: 11 } }, others: { program: 9, unlisted: 2 } }) }
     await row(people[0]!, 2, {}, { agents, others })
     const side = (await section()).outsideTeam
+    const few = 'ssh' in others ? line(side.others, 'ssh') : line(side.agents, 'codex in other')
+    expect(few).toMatchObject({ accounts: { d7: '<5' }, total: { d7: '<5' } })
     expect(line(side.others, 'program')).toMatchObject({ total: { day: 90 } })
     expect(line(side.others, 'unlisted')).toEqual({ name: 'unlisted', accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
   })

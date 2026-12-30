@@ -617,7 +617,7 @@ model AccountUsageDay {
   dials     Json
   /// Engine, then app: how many agents, at most 40 pairs.
   agents    Json
-  /// What is behind the agents in no known app, by a name of DIAL_OTHER_APPS: how many. None from an older CLI.
+  /// What is behind the agents on the dial's Other page, by a name of DIAL_OTHER_APPS: how many. None from an older CLI.
   others    Json?
   expiresAt DateTime
 
