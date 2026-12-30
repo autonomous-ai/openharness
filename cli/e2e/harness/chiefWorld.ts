@@ -42,7 +42,7 @@ const person = (letter: string, name: string) => ({
 })
 const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
 
-/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would take the first way of everything. What they
+/** `CHIEF_MODE=advice`: the stories that say nothing of it go in that one, with a model of the person's own that would say yes to everything. What they
  *  hear is more than those stories expect; what is sent has to be the same. */
 const MODE = process.env.CHIEF_MODE as Mode | undefined
 
@@ -117,7 +117,8 @@ export class ChiefWorld {
     const relay = await ChiefRelay.start()
     if (MODE) {
       relay.trainer = new ChiefTrainer(true)
-      relay.trainer.picks = ({ options }) => ({ option: [...options].sort()[0]!, sure: 0.8 })
+      // What a yes to the question takes, so that a bare yes is the same with its advice and without.
+      relay.trainer.picks = ({ options }) => ({ option: options.find((one) => /^(?:yes|có)\b/i.test(one)) ?? [...options].sort()[0]!, sure: 0.8 })
     }
     const clock = join(folder, 'clock')
     writeFileSync(clock, '0')
