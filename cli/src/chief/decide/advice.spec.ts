@@ -64,3 +64,11 @@ describe('the pick on record', () => {
     expect([takes(of(BETA, ['Yes, open it', 'No, keep it closed'], 0, { yes: 0, no: 1 })), takes(of('Topics, or dates?', ['Topics', 'Dates'], 0))]).toEqual([0, undefined])
   })
 })
+
+it.each<[string, string[], number, string]>([
+  // Neither what stands before a thing nor a letter is done, and "another" is a thing.
+  ['Through it, or round it?', ['Through it', 'Round it'], 0, "I'd say through it."], ['Through it, or round it?', ['Through it', 'Round it'], 1, "I'd say round it."], ['Draft A, or draft B?', ['Draft A', 'Draft B'], 0, "I'd say draft A."],
+  ['Get another box, or use this one?', ['Get another box', 'Use this one'], 0, "I'd get another box."], ['Draft the reply, or wait?', ['Draft the reply', 'Wait'], 0, "I'd draft the reply."],
+])('"%s" of %j is said so that it can be followed', (spoken, options, pick, said) => {
+  expect(adviceSaid({ spoken, options, pick, why: '' }, pick)).toBe(said)
+})

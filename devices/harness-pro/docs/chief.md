@@ -203,7 +203,7 @@ terminal to see.
   opens after them. A talk that is on ends with the hold. Quiet, Chief begins nothing, and whoever taps is answered as ever.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
-- Chief's microphone is open on the light and nowhere else, so the two screens beside it need no sign of it. Who swipes
+- Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that tile is lit. Who swipes
   away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
@@ -211,8 +211,9 @@ terminal to see.
   the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
   Behind the agent stands what they would choose, and at the top right what Chief does with that ([decision-model.md](decision-model.md)).
-- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
-  names over them run on to the edge of the glass, and travel under a finger.
+- LIVE is the agents, and a desk phone to them: each tile is a line, a press picks it up, they talk with that agent turn by turn, in its own voice, and
+  green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. The names over the tiles run on to the edge of the glass, and
+  travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
