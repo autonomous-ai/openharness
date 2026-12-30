@@ -14,6 +14,7 @@ import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
+import type { Late } from './late.js'
 import type { Order } from '../undone.js'
 import type { Says } from './says.js'
 import type { AsksBack } from './asksBack.js'
@@ -281,6 +282,7 @@ export interface State {
   short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  late: Late
   byes: number
   closed: boolean
   /** From their first word on, looks give way. */

@@ -57,9 +57,14 @@ export function openByList(talk: Talking): ByList {
       return false
     }
     if ('all' in got) {
+      const late = talk.late.notes()
+      if (late.length) {
+        const text = late.map((one) => one.text).join(' ')
+        return did('they ask what became of the deadlines', () => talk.finish(turn, text, { tells: true, told: late.map((one) => one.id) }))
+      }
       if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id), told: talk.toldFirst('found') }))
       turn.spoken = true
-      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
+      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open().filter((d) => !talk.late.has(d.id)), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
     }
     if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
     if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map(({ topic }) => topic), talk.tongue), { picks: got.which, asks: asked?.id }))

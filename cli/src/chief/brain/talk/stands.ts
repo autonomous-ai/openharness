@@ -116,7 +116,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
   const row = (d: Decision): Waits => ({ id: d.id, topic: d.topic ?? `${talk.nameOf(d.agent)}'s question`, agent: talk.nameOf(d.agent), question: d.question, options: d.options })
   /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */
-  const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d)).map(row)
+  const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d) && !talk.late.has(d.id)).map(row)
   const ideaRows = (): Waits[] => talk.decisions.open().filter(isIdea).map(row)
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {

@@ -182,6 +182,10 @@ biggest feature"). `brain/opening.ts`:
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
+- If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
+  agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
+  that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
+  Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
 - Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
