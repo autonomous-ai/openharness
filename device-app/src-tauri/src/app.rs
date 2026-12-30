@@ -1945,6 +1945,32 @@ mod tests {
         assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
     }
 
+    // Chief models holds what the person typed, or an ask under way: the relaunch waits for it to be empty or closed.
+    #[test]
+    fn chief_models_holding_what_is_typed_delays_the_relaunch() {
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        app.handle(Event::ChiefHeld(true));
+        app.handle(Event::UpdateInstalled);
+        assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
+        app.handle(Event::ChiefHeld(false));
+        assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+
+        let mut app = found();
+        answer(&mut app, true);
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        app.handle(Event::ChiefHeld(true));
+        app.handle(Event::UpdateInstalled);
+        assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
+        // Closing empties the page.
+        app.handle(Event::WindowClosed);
+        assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+        // Shown again, it holds nothing until it says so.
+        app.handle(Event::Menu(MenuAction::ChiefModels));
+        assert!(!app.relaunch_waits());
+    }
+
     /// The first check finds 0.1.3, downloads it and installs it.
     fn installed(app: &mut App) {
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));

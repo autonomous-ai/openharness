@@ -399,8 +399,11 @@ mod tests {
             "think": { "own": false }
         });
         assert_eq!(read(&later.to_string())["talk"], json!({ "own": true, "url": URL, "model": MODEL, "key": true }));
-        let signed_out = sent(parse(Verb::Read, &ended(1, r#"{"error":"signed out"}"#)));
-        assert_eq!(signed_out, json!({ "error": "signed out" }));
+        // Signed out meanwhile, a test, a save or a clear is told so, as a read is: not as no answer.
+        for verb in [Verb::Read, Verb::Test, Verb::Set, Verb::Clear] {
+            let signed_out = sent(parse(verb, &ended(1, r#"{"error":"signed out"}"#)));
+            assert_eq!(signed_out, json!({ "error": "signed out" }));
+        }
 
         let done = |verb: Verb, code: i32, stdout: &str| sent(parse(verb, &ended(code, stdout)));
         for word in ["passed", "https", "unreachable", "key", "model", "format"] {
