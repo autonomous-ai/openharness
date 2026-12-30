@@ -355,7 +355,7 @@ export function openSays(talk: Talking): Says {
     // "That was all.": they went on from what was before them, and a yes is not to that any more.
     const left = d ? undefined : wasAt()
     if (left) talk.table = undefined
-    const its: Stands = standsOf(heardOf({ asks: d?.id, ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...(began && { tells: true }), asks: d?.id, ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
     const one: Exchange = { t: talk.iso(talk.now()), heard, said: text, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...(told?.length && { told }), stands: its }
     const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)

@@ -366,38 +366,20 @@ export function newsAndSaid(news: string, all: Waits[], { isBack, tongue }: { is
   return `${isBack ? 'Welcome back. ' : ''}${news}${n ? n === 1 ? ` And ${topic} ${isMany(topic) ? 'need' : 'needs'} you. Got a minute?` : ` And ${count(n, tongue)} things need you, ${topic} first. Got a minute?` : ''}`
 }
 
-/** Of more than this somebody new hears how many there are, and is asked for a minute for the first three. */
-const MANY_FIRST = 5
-/** What somebody new is asked for, of all that waits. */
-export const firstOf = (ids: string[]): string[] => (ids.length > MANY_FIRST ? ids.slice(0, 3) : ids)
-/** The first words somebody hears who has never spoken with Chief, while it reads: who it is, and that it does. What it found comes after that (restOfFirst). */
-export const helloSaid = (agents: number, tongue: Tongue): string => (tongue === 'vi' ? `[happy] Chào, Chief đây. Đang đọc ${agents} agent. Chờ một phút nhé.` : `[happy] Hi, I'm Chief. I'm reading ${agents === 1 ? 'your agent' : `your ${agents} agents`}. Give me a minute.`)
-/** And then what needs them, without its name. [isReading]: it still reads, and does not have them wait any longer. */
-export function restOfFirst(topics: string[], { agents, isReading, tongue }: { agents: number; isReading: boolean; tongue: Tongue }): string {
-  const n = topics.length, isMuch = n > MANY_FIRST, topic = n ? inWords(topics[0], tongue) : ''
-  if (tongue === 'vi') {
-    const read = isReading ? 'Vẫn đang đọc.' : `Đọc xong ${agents > 1 ? `cả ${agents} ` : ''}rồi.`, there = isReading ? 'Mới có' : 'Có'
-    return `[cheerful] ${read}${!n ? isReading ? ' Chưa có gì cần quyết, có là báo ngay.' : ' Hiện không có gì cần quyết, có là báo ngay.' : `${n === 1 ? ` ${there} một việc cần quyết: ${topic}.` : ` ${there} ${count(n, tongue)} việc cần quyết${isMuch ? '' : `, ${topic} trước`}.`}${isMuch ? ' Rảnh một phút cho ba việc đầu không?' : ' Rảnh một phút không?'}`}`
-  }
-  const read = isReading ? "I'm still reading" : `I've read ${agents === 1 ? 'it' : agents === 2 ? 'both' : `all ${agents}`}`, far = isReading ? ' so far' : ''
-  if (!n) return `[cheerful] ${read}. Nothing needs you ${isReading ? 'so far' : 'right now'}. I speak up when something does.`
-  if (isMuch) return `[cheerful] ${read}, and ${count(n, tongue)} things need you${far}. Got a minute for the first three?`
-  return `[cheerful] ${read}. ${n === 1 ? `One thing needs you${far}: ${topic}.` : `${upper(count(n, tongue))} things need you${far}, ${topic} first.`} Got a minute?`
+/** A first count gives away no project name and asks for no decision. */
+export function restOfFirst(n: number, isReading: boolean, tongue: Tongue): string {
+  if (tongue === 'vi') return n ? `${isReading ? 'Mới có' : 'Có'} ${count(n, tongue)} việc cần quyết.` : isReading ? 'Chưa thấy việc nào cần quyết.' : 'Hiện không có gì cần quyết.'
+  if (!n) return isReading ? 'Nothing needs you so far.' : 'Nothing needs you right now.'
+  return `${n === 1 ? 'One thing needs' : `${upper(count(n, tongue))} things need`} you${isReading ? ' so far' : ''}.`
 }
-/** The first words somebody hears who has never spoken with Chief: who it is, that it has read their agents, and what needs them. [asks]: Chief
- *  begins with it; else what waits comes right behind it, or they had begun. */
-export function introSaid(topics: string[], { agents, isReading, asks, tongue }: { agents: number; isReading: boolean; asks?: boolean; tongue: Tongue }): string {
-  const n = topics.length, isMuch = n > MANY_FIRST, topic = n ? inWords(topics[0], tongue) : ''
-  if (agents && isReading && !n) return helloSaid(agents, tongue)
-  if (tongue === 'vi') {
-    const read = !agents ? ' Chưa thấy agent nào.' : isReading ? ` Đang đọc ${agents} agent.` : ` Đọc xong ${agents} agent rồi.`, there = isReading ? 'Mới có' : 'Có'
-    const waits = !n ? isReading || !agents ? ' Cái nào cần quyết là báo ngay.' : ' Hiện không có gì cần quyết, có là báo ngay.' : n === 1 ? ` ${there} một việc cần quyết${asks ? `: ${topic}` : ''}.` : ` ${there} ${count(n, tongue)} việc cần quyết${isMuch ? '' : `, ${topic} trước`}.`
-    return `[happy] Chào, Chief đây.${read}${waits}${asks && n ? isMuch ? ' Rảnh một phút cho ba việc đầu không?' : ' Rảnh một phút không?' : ''}`
-  }
-  const yours = agents === 1 ? 'your agent' : `your ${agents} agents`, far = isReading ? ' so far' : ''
-  const read = !agents ? " I haven't seen any of your agents yet." : isReading ? ` I'm still reading ${yours}.` : ` I've read ${yours}${n ? isMuch ? `, and ${count(n, tongue)} things need you.` : '.' : ', and nothing needs you right now.'}`
-  const waits = !n ? isReading || !agents ? ' I speak up when one needs you.' : ' I speak up when something does.' : n === 1 ? ` One thing needs you${far}${asks ? `: ${topic}` : ''}.` : isMuch ? isReading || !agents ? ` ${upper(count(n, tongue))} things need you${far}.` : '' : ` ${upper(count(n, tongue))} things need you${far}, ${topic} first.`
-  return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? isMuch ? ' Got a minute for the first three?' : ' Got a minute?' : ''}`
+
+export function introSaid(n: number, { agents, isReading, tongue, readsOutside }: { agents: number; isReading: boolean; tongue: Tongue; readsOutside?: boolean }): string {
+  const hello = tongue === 'vi'
+    ? `Chào, Chief đây. Chief đọc các cuộc trò chuyện với agent trong Harness${readsOutside ? ' và trong các ứng dụng khác' : ''}.`
+    : `Hi, I'm Chief. I read your conversations with agents in Harness${readsOutside ? ' and in other apps' : ''}.`
+  if (!agents && !n) return `[happy] ${hello} ${tongue === 'vi' ? 'Chưa thấy agent nào.' : "I haven't seen any of your agents yet."}`
+  if (isReading && !n) return `[happy] ${hello} ${tongue === 'vi' ? 'Vẫn đang đọc.' : "I'm still reading."}`
+  return `[happy] ${hello} ${restOfFirst(n, isReading, tongue)}`
 }
 
 /** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.

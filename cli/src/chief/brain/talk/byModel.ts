@@ -6,7 +6,7 @@ import { alike, isIdea } from '../check.js'
 import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
-import { asksPast, dated, followsPast, namesPast } from '../back.js'
+import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
@@ -275,6 +275,13 @@ export function openByModel(talk: Talking): ByModel {
     }
     // What is not for Chief, or has its answer from code, has none here.
     if (early && !await early.isTheirs) return
+    // An empty look back cannot support an answer about those days, even if today has news.
+    const missing = pastQuestion && !acting && !maybe && !did() && !turn.spoken && !turn.hasFound && !turn.past?.length && !written.length
+      ? missingTime(heard, talk.tongue) : undefined
+    if (missing) {
+      code.push('there is no record of the time they asked about')
+      return talk.finish(turn, missing, { heardBySession: true, asks: asked?.id })
+    }
     if (turn.isPlain) {
       turn.isPlain = false
       // "Sent. Site opens it now." to "is it really ready?": there was no tool to send with, so nothing of that is so. It is asked once more, and what is so stays.

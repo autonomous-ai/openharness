@@ -7,7 +7,7 @@
 import type { Turn } from '../deliver.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf } from '../heard.js'
 import { namedIn } from '../names.js'
-import { BACK_MS, firstOf, helloSaid, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
+import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
 import { inWords } from '../picking.js'
 import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
@@ -30,7 +30,7 @@ export const FIRST = 'first', HELLO = 'hello', REST = 'rest'
 const SOON_MS = 5_000
 /** More than are read by then. */
 const MANY_UNREAD = 8
-/** What comes after "Give me a minute." belongs to it for so long. */
+/** The count belongs to the introduction for so long. */
 const REST_MS = 10 * 60_000
 /** So many of the agents they wrote to last tell which language they write in. */
 const WRITES_TO = 12
@@ -53,8 +53,8 @@ export interface Self {
   cameBack(since: string): void
   /** Where nobody has spoken with Chief yet it says who it is, once, with the first that it has to say. */
   meets(): void
-  /** The first words of all, [asks] by itself: undefined once they were said, or anything else was. */
-  intro(asks?: boolean): string | undefined
+  /** The first words of all, [begins] by itself: undefined once they were said, or anything else was. */
+  intro(begins?: boolean): string | undefined
   /** Somebody new is here: nothing is begun with them before this, as they hear first who it is, and then what it found once it has read. */
   notYet(): number | undefined
   /** They heard who it is and that it reads, and are to hear what it found. */
@@ -86,7 +86,9 @@ export function openSelf(talk: Talking): Self {
   const owesRest = (): boolean => !talk.isOut() && talk.now() - toldAt(HELLO) < REST_MS && toldAt(REST) < toldAt(HELLO)
   const isNobodys = (): boolean => !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
   const isFirst = (): boolean => met !== undefined && isNobodys() && !talk.isOut()
-  const intro = (asks?: boolean): string | undefined => isFirst() && (asks || talk.now() - toldAt(FIRST) > REST_MS) ? introSaid(talk.waits().map(({ topic }) => topic), { agents: running(), isReading: isBehind(talk.behind()), ...(asks && { asks }), tongue: talk.tongue }) : undefined
+  const firstWords = (n: number, isReading: boolean): string =>
+    introSaid(n, { agents: running(), isReading, tongue: talk.tongue, readsOutside: talk.reader.readsOutside })
+  const intro = (begins?: boolean): string | undefined => isFirst() && (begins || talk.now() - toldAt(FIRST) > REST_MS) ? firstWords(talk.waits().length, isBehind(talk.behind())) : undefined
   let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
@@ -162,13 +164,13 @@ export function openSelf(talk: Talking): Self {
     own() {
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
       const rows = back || version || isFirst() || owesRest() ? talk.waits() : [], ids = rows.map(({ id }) => id)
-      if (owesRest()) return { id: REST, text: restOfFirst(rows.map(({ topic }) => topic), { agents: running(), isReading: isBehind(talk.behind()), tongue: talk.tongue }), stands: ids.length ? { opens: firstOf(ids) } : { tells: true }, ids, isFirst: true }
+      if (owesRest()) return { id: REST, text: restOfFirst(ids.length, isBehind(talk.behind()), talk.tongue), stands: { tells: true }, ids, isFirst: true }
       if (isFirst()) {
         // To somebody new no version is news.
         version?.done()
         version = undefined
-        if (toldAt(FIRST) < 0 && isBehind(talk.behind()) && running()) return { id: HELLO, text: helloSaid(running(), talk.tongue), stands: { tells: true }, ids: [FIRST], isFirst: true }
-        return { id: FIRST, text: intro(true)!, stands: ids.length ? { opens: firstOf(ids) } : { tells: true }, ids, isFirst: true }
+        if (toldAt(FIRST) < 0 && isBehind(talk.behind()) && running()) return { id: HELLO, text: firstWords(0, true), stands: { tells: true }, ids: [FIRST], isFirst: true }
+        return { id: FIRST, text: intro(true)!, stands: { tells: true }, ids, isFirst: true }
       }
       if (back) {
         const agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue

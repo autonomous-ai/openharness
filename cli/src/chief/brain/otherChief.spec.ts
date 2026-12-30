@@ -10,7 +10,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
-import { greetSaid, helloSaid, introSaid, ofItselfSaid, quietSaid, restOfFirst } from './opening.js'
+import { greetSaid, introSaid, ofItselfSaid, quietSaid, restOfFirst } from './opening.js'
 import { leftSaid, stuckSaid } from './picking.js'
 import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
@@ -115,7 +115,7 @@ describe('what another Chief says beside this one', () => {
     ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
     backSaid('Yes, ship it', tongue), ...(tongue === 'vi' ? ['Chưa', 'Không', 'Có'] : ['Not yet', 'No', 'Yes', 'Later']).flatMap((option) => [backSaid(option, tongue), heardSaid(option, tongue)]), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
     nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this', 'near', 'kept', 'new'] as const).map((what) => ofItselfSaid(what, tongue)),
-    helloSaid(21, tongue), introSaid(['the print', 'the label'], { agents: 21, isReading: false, tongue }), ...[[], ['the print'], ['the print', 'the label', 'the date']].map((topics) => restOfFirst(topics, { agents: 21, isReading: false, tongue })),
+    introSaid(0, { agents: 21, isReading: true, tongue }), introSaid(2, { agents: 21, isReading: false, tongue }), ...[0, 1, 3].map((n) => restOfFirst(n, false, tongue)),
     leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
   ]
   it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment, whomever the model takes it for: "%s"', async (words, tongue) => {

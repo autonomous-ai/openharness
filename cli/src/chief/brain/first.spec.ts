@@ -43,44 +43,54 @@ const bare = (text: string): string => text.replace(/\[\w+\] /g, '')
 const last = (): string => devices.clips.at(-1)?.text ?? ''
 const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(100); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
 
+const INTRO = "Hi, I'm Chief. I read your conversations with agents in Harness."
+const INTRO_VI = "Chào, Chief đây. Chief đọc các cuộc trò chuyện với agent trong Harness."
 describe('Chief says who it is, once', () => {
-  it('with how many agents it has read, and what of all that needs them', async () => {
+  it.each(['en', 'vi'])('mentions other apps only when Listen reads them, in %s', async (language) => {
+    reader.readsOutside = true
+    if (language === 'vi') for (const agent of agents.slice(0, 9)) reader.write(agent, 'person', 'cho cái nút to lên một chút nhé')
+    waits('Daisy Bakery')
+    await pass(21_000)
+    expect(last()).toBe(language === 'vi'
+      ? 'Chào, Chief đây. Chief đọc các cuộc trò chuyện với agent trong Harness và trong các ứng dụng khác. Có một việc cần quyết.'
+      : "Hi, I'm Chief. I read your conversations with agents in Harness and in other apps. One thing needs you.")
+  })
+  it.each(['by itself', 'on a tap', 'on a greeting'])('gives only the count %s, with no choice to answer', async (how) => {
+    const one = waits('Daisy Bakery')
+    waits('Print orders', 1)
+    if (how === 'by itself') await pass(21_000)
+    else {
+      talk.line({ touch: 'talk' })
+      if (how === 'on a tap') { talk.line({ nothing: true }); await pass(100) }
+      else await say('hello')
+    }
+    expect(devices.clips.map(({ text }) => text)).toEqual([`${INTRO} Two things need you.`])
+    expect(await say('yes')).toBe('')
+    expect(decisions.get(one.id)?.how).not.toBe('said')
+  })
+  it('keeps the questions for when they ask', async () => {
     waits('Phone prices'); waits('Button edges', 1); waits('Shop colours', 2)
     await pass(21_000)
-    expect(devices.clips.map((clip) => clip.text)).toEqual(["Hi, I'm Chief. I've read your 30 agents. Three things need you, phone prices first. Got a minute?"])
-    expect(await say('yes')).toBe('The phone prices are ready. Take them?')
+    expect(last()).toBe(`${INTRO} Three things need you.`)
+    expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
     expect(await say('yes')).toMatch(/Sent|is there|have your/)
   })
-  it('counts those that run, and none that they had closed', async () => {
-    for (const [n, state] of (['stopped', 'stopped', 'gone', 'working', 'failed'] as const).entries()) reader.add(`Old ${n}`, { state })
+  it('one thing without its name', async () => {
     waits('Phone prices')
     await pass(21_000)
-    expect(last()).toBe("Hi, I'm Chief. I've read your 32 agents. One thing needs you: phone prices. Got a minute?")
+    expect(last()).toBe(`${INTRO} One thing needs you.`)
   })
-  it('one thing by its name', async () => {
-    waits('Phone prices')
-    await pass(21_000)
-    expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents. One thing needs you: phone prices. Got a minute?")
-  })
-  it('of many the first three alone, and the rest an hour later', async () => {
+  it('of many, the count alone, with all the choices still on the list', async () => {
     const all = ['Phone prices', 'Button edges', 'Shop colours', 'Door signs', 'Lamp shades', 'Radio songs', 'Menu photos'].map((topic, n) => waits(topic, n))
     await pass(21_000)
-    expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents, and seven things need you. Got a minute for the first three?")
-    expect(await say('yes')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/(?:Sent|is there|have your).* The button edges are ready\. Take them\?$/)
-    expect(await say('yes')).toMatch(/(?:Sent|is there|have your).* The shop colours are ready\. Take them\?$/)
-    expect(await say('yes')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.) That's the three\. Four more are on your DECISIONS screen, one swipe away\.$/)
-    talk.line({ over: 'silence' })
-    const { length } = devices.clips
-    await pass(30 * 60_000)
-    expect(devices.clips).toHaveLength(length)
-    await pass(31 * 60_000)
-    expect(last()).toMatch(/four things/i)
-    expect(all.filter((d) => decisions.get(d.id)!.how === 'said')).toHaveLength(3)
+    expect(last()).toBe(`${INTRO} Seven things need you.`)
+    expect(decisions.open()).toHaveLength(all.length)
+    expect(await say('yes')).toBe('')
+    expect(devices.sends).toEqual([])
   })
   it('and where nothing does, that as well: by itself, and it asks for nothing', async () => {
     await pass(25_000)
-    expect(devices.clips.map((clip) => clip.text)).toEqual(["Hi, I'm Chief. I've read your 30 agents, and nothing needs you right now. I speak up when something does."])
+    expect(devices.clips.map((clip) => clip.text)).toEqual([`${INTRO} Nothing needs you right now.`])
   })
   it('never again: not in the next talk, and not after a start', async () => {
     waits('Phone prices')
@@ -129,14 +139,14 @@ describe('Chief says who it is, once', () => {
     for (const agent of agents.slice(0, 9)) reader.write(agent, 'person', 'cho cái nút to lên một chút nhé')
     waits('Phone prices')
     await pass(21_000)
-    expect(last()).toBe('Chào, Chief đây. Đọc xong 30 agent rồi. Có một việc cần quyết: Phone prices. Rảnh một phút không?')
+    expect(last()).toBe(`${INTRO_VI} Có một việc cần quyết.`)
   })
 })
 
 // The light was Chief's after some seconds, and then nothing for twenty, or for as long as thirty agents take to read: that silence was the first they had of it
 // (chief-check's first hour, 2026-12-30).
 describe('and at once', () => {
-  const HELLO = "Hi, I'm Chief. I'm reading your 30 agents. Give me a minute."
+  const HELLO = `${INTRO} I'm still reading.`
   const texts = (): string[] => devices.clips.map((clip) => clip.text)
   /** They say nothing for twenty seconds, and that talk is over. */
   const faded = (): void => talk.line({ over: 'silence' })
@@ -148,12 +158,22 @@ describe('and at once', () => {
     await pass(2_100)
     expect(texts()).toEqual([HELLO])
   }
+  it('keeps the names out of the count even when the reading takes a second turn', async () => {
+    await met()
+    waits('Daisy Bakery')
+    reads(0)
+    expect(texts()).toEqual([HELLO])
+    faded()
+    await pass(3_100)
+    expect(texts()).toEqual([HELLO, 'One thing needs you.'])
+    expect(await say('yes')).toBe('')
+  })
   it('two seconds after the Pro is there, where all is read', async () => {
     waits('Phone prices')
     await pass(1_900)
     expect(texts()).toEqual([])
     await pass(200)
-    expect(texts()).toEqual(["Hi, I'm Chief. I've read your 30 agents. One thing needs you: phone prices. Got a minute?"])
+    expect(texts()).toEqual([`${INTRO} One thing needs you.`])
   })
   it('where the voice is not there yet some seconds later, and not a minute', async () => {
     const at: number[] = [], from = Date.now()
@@ -170,11 +190,11 @@ describe('and at once', () => {
     expect(texts()).toEqual([HELLO])
     reads(0)
     await pass(3_100)
-    expect(texts()).toEqual([HELLO, "I've read all 30. Three things need you, phone prices first. Got a minute?"])
-    expect(await say('yes')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have).* The button edges are ready\. Take them\?$/)
+    expect(texts()).toEqual([HELLO, 'Three things need you.'])
+    expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
+    expect(await say('yes')).toMatch(/Sent|Done|They have/)
   })
-  // "I'm reading your 11 agents.", and none was read for twenty seconds, as the looks give way to a talk that is on.
+  // "I'm still reading.", and none was read for twenty seconds, as the looks give way to a talk that is on.
   it('and it does read them, whatever talk is on meanwhile', async () => {
     await met()
     talk.line({ speaking: true })
@@ -185,8 +205,8 @@ describe('and at once', () => {
     reads(0)
     talk.line({ over: 'silence' })
     await pass(3_100)
-    expect(last()).toMatch(/^I've read all 30/)
-    await say('yes')
+    expect(last()).toBe('One thing needs you.')
+    await say('what waits?')
     expect(untilFree()).toBeDefined()
   })
   it('in one sentence, where the few it has are read within five seconds', async () => {
@@ -196,7 +216,7 @@ describe('and at once', () => {
     expect(texts()).toEqual([])
     reads(0)
     await pass(1_100)
-    expect(texts()).toEqual(["Hi, I'm Chief. I've read your 30 agents. One thing needs you: phone prices. Got a minute?"])
+    expect(texts()).toEqual([`${INTRO} One thing needs you.`])
     talk.line({ over: 'silence' })
     await pass(5 * 60_000)
     expect(texts()).toHaveLength(1)
@@ -207,8 +227,8 @@ describe('and at once', () => {
     expect(texts()).toEqual([HELLO])
   })
   it.each([
-    [0, "I've read all 30. Nothing needs you right now. I speak up when something does."], [1, "I've read all 30. One thing needs you: phone prices. Got a minute?"],
-    [7, "I've read all 30, and seven things need you. Got a minute for the first three?"],
+    [0, 'Nothing needs you right now.'], [1, 'One thing needs you.'],
+    [7, 'Seven things need you.'],
   ])('of %s that wait', async (n, said) => {
     await met()
     for (const [i, topic] of ['Phone prices', 'Button edges', 'Shop colours', 'Door signs', 'Lamp shades', 'Radio songs', 'Menu photos'].slice(0, n).entries()) waits(topic, i)
@@ -224,7 +244,7 @@ describe('and at once', () => {
     await pass(2 * 60_000)
     expect(texts()).toEqual([HELLO])
     await pass(60_000)
-    expect(texts()).toEqual([HELLO, "I'm still reading. One thing needs you so far: phone prices. Got a minute?"])
+    expect(texts()).toEqual([HELLO, 'One thing needs you so far.'])
   })
   it('not before that talk is over: never both halves in one breath', async () => {
     await met()
@@ -246,7 +266,7 @@ describe('and at once', () => {
     expect(texts()).toHaveLength(2)
     talk.line({ over: 'silence' })
     await pass(3_000)
-    expect(texts().slice(2)).toEqual(["I've read all 30. One thing needs you: phone prices. Got a minute?"])
+    expect(texts().slice(2)).toEqual(['One thing needs you.'])
     talk.line({ over: 'silence' })
     await pass(5 * 60_000)
     expect(texts()).toHaveLength(3)
@@ -267,17 +287,17 @@ describe('and at once', () => {
     reads(0)
     talk.line({ over: 'silence' })
     await pass(3_100)
-    expect(last()).toMatch(/phone prices/i)
+    expect(last()).toBe(words === 'Cứ từ từ.' || words === 'Được.' ? 'Có một việc cần quyết.' : 'One thing needs you.')
   })
   it.each(['Yes.', 'Okay.', 'Take your time.'])('"%s" once all is read has the rest of it at once', async (words) => {
     await met()
     waits('Phone prices')
     reads(0)
-    expect(await say(words)).toBe("I've read all 30. One thing needs you: phone prices. Got a minute?")
-    expect(await say('yes')).toBe('The phone prices are ready. Take them?')
+    expect(await say(words)).toBe('One thing needs you.')
+    expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
     talk.line({ over: 'silence' })
     await pass(50_000)
-    for (const text of texts().slice(3)) expect(text).not.toMatch(/I've read all/)
+    for (const text of texts().slice(3)) expect(text).not.toMatch(/things? needs? you/)
   })
   it.each(['Not now.', "I'm busy.", 'Later.'])('"%s" to that is for all of it', async (words) => {
     await met()
@@ -290,7 +310,7 @@ describe('and at once', () => {
     expect(texts()).toHaveLength(length)
     await pass(10 * 60_000)
     expect(texts().length).toBeGreaterThan(length)
-    expect(last()).not.toMatch(/I've read all|I'm Chief/)
+    expect(last()).not.toMatch(/One thing needs you\.|I'm Chief/)
   })
   it('"What needs me?" gets all that is known, and once all is read that is the rest of it', async () => {
     await met()
@@ -299,7 +319,7 @@ describe('and at once', () => {
     reads(0)
     talk.line({ over: 'silence' })
     await pass(3_100)
-    expect(last()).toMatch(/^I've read all 30\. Two things need you/)
+    expect(last()).toMatch(/^Two things need you/)
     talk.line({ over: 'silence' })
     const { length } = devices.clips
     await pass(5 * 60_000)
@@ -312,7 +332,7 @@ describe('and at once', () => {
     expect(await say('what needs me?')).toMatch(/phone prices/i)
     talk.line({ over: 'silence' })
     await pass(50_000)
-    for (const text of texts()) expect(text).not.toMatch(/I've read all/)
+    for (const text of texts()) expect(text).not.toMatch(/things? needs? you/)
   })
   it('to who begins with a tap or a hello meanwhile as well: that is the first half', async () => {
     reads(21)
@@ -322,7 +342,7 @@ describe('and at once', () => {
     reads(0)
     talk.line({ over: 'silence' })
     await pass(3_100)
-    expect(texts()).toEqual([HELLO, "I've read all 30. One thing needs you: phone prices. Got a minute?"])
+    expect(texts()).toEqual([HELLO, 'One thing needs you.'])
   })
   it('across a start of Harness in between', async () => {
     await met()
@@ -334,7 +354,7 @@ describe('and at once', () => {
     expect(texts()).toEqual([HELLO])
     reads(0)
     await pass(3_100)
-    expect(last()).toBe("I've read all 30. One thing needs you: phone prices. Got a minute?")
+    expect(last()).toBe('One thing needs you.')
   })
   it('said to an empty room, all of it comes once more as they come back, and no third time', async () => {
     await met()
@@ -349,7 +369,7 @@ describe('and at once', () => {
       await pass(15 * 60_000)
       reader.goes({ ...away, there: true, since: new Date().toISOString(), wentAt: new Date(at).toISOString() } as ReturnType<typeof reader.presence>)
       await pass(5_000)
-      expect(texts().filter((text) => /^Hi, I'm Chief\. I've read your 30 agents/.test(text))).toHaveLength(n)
+      expect(texts().filter((text) => text === `${INTRO} One thing needs you.`)).toHaveLength(n)
       talk.line({ over: 'silence' })
       await pass(2 * 60_000)
     }
@@ -358,27 +378,27 @@ describe('and at once', () => {
     for (const agent of agents.slice(0, 9)) reader.write(agent, 'person', 'cho cái nút to lên một chút nhé')
     reads(21)
     await pass(2_100)
-    expect(texts()).toEqual(['Chào, Chief đây. Đang đọc 30 agent. Chờ một phút nhé.'])
+    expect(texts()).toEqual([`${INTRO_VI} Vẫn đang đọc.`])
     waits('Phone prices'); waits('Button edges', 1)
     reads(0)
     faded()
     await pass(3_100)
-    expect(last()).toBe('Đọc xong cả 30 rồi. Có hai việc cần quyết, Phone prices trước. Rảnh một phút không?')
+    expect(last()).toBe('Có hai việc cần quyết.')
   })
   it('with one agent, and with none', async () => {
     for (const agent of agents.slice(1)) reader.change(agent, { state: 'stopped' })
     reads(1)
     await pass(5_100)
-    expect(last()).toBe("Hi, I'm Chief. I'm reading your agent. Give me a minute.")
+    expect(last()).toBe(HELLO)
     reads(0)
     faded()
     await pass(3_100)
-    expect(last()).toBe("I've read it. Nothing needs you right now. I speak up when something does.")
+    expect(last()).toBe('Nothing needs you right now.')
   })
   it('and with no agent at all it says so', async () => {
     for (const agent of agents) reader.change(agent, { state: 'stopped' })
     await pass(2_100)
-    expect(texts()).toEqual(["Hi, I'm Chief. I haven't seen any of your agents yet. I speak up when one needs you."])
+    expect(texts()).toEqual([`${INTRO} I haven't seen any of your agents yet.`])
   })
 })
 
@@ -387,7 +407,7 @@ describe('of many the first three, each as they want it', () => {
   const begun = async (): Promise<Decision[]> => {
     const all = TOPICS.map((topic, n) => waits(topic, n))
     await pass(2_100)
-    await say('yes')
+    await say('the first three')
     return all
   }
   it('"Later." brings the next, and after the last they hear where the others are', async () => {
@@ -415,29 +435,30 @@ describe('of many the first three, each as they want it', () => {
     for (const agent of agents.slice(0, 9)) reader.write(agent, 'person', 'cho cái nút to lên một chút nhé')
     TOPICS.slice(0, 6).map((topic, n) => waits(topic, n))
     await pass(2_100)
-    await say('ừ'); await say('để sau'); await say('để sau')
+    await say('ba việc đầu'); await say('để sau'); await say('để sau')
     expect(await say('để sau')).toMatch(/Hết ba việc rồi\. Còn ba việc ở màn hình DECISIONS, vuốt sang là thấy\.$/)
   })
 })
 
 describe('and where they come first', () => {
-  it('a tap and no word: who it is, and the first that waits', async () => {
+  it('a tap and no word: the first choice waits for a request', async () => {
     waits('Phone prices'); waits('Button edges', 1)
     talk.line({ touch: 'talk' })
     talk.line({ nothing: true })
     await pass(100)
-    expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents. Two things need you, phone prices first. The phone prices are ready. Take them?")
+    expect(last()).toBe(`${INTRO} Two things need you.`)
+    expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
     expect(await say('yes')).toMatch(/Sent|is there|have your/)
   })
   it('a tap and no word, with nothing that waits: who it is all the same', async () => {
     talk.line({ touch: 'talk' })
     talk.line({ nothing: true })
     await pass(100)
-    expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents, and nothing needs you right now. I speak up when something does.")
+    expect(last()).toBe(`${INTRO} Nothing needs you right now.`)
   })
   it.each(['hello?', 'Hi.', 'hey there', 'Chief?', 'anyone there?', 'Can you hear me?', 'are you there?'])('"%s"', async (words) => {
     talk.line({ touch: 'talk' })
-    expect(await say(words)).toBe("Hi, I'm Chief. I've read your 30 agents, and nothing needs you right now. I speak up when something does.")
+    expect(await say(words)).toBe(`${INTRO} Nothing needs you right now.`)
   })
   it.each([['a tap', undefined], ['hello', 'hello?']])('and after %s it is not said again by itself, nor after a start', async (_, words) => {
     talk.line({ touch: 'talk' })

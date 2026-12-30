@@ -1337,6 +1337,32 @@ describe('it begins to speak with its first sentence', () => {
     expect(plain).toEqual([true, false])
   })
 
+  describe('what Chief did not hear', () => {
+    it('names the missing computer even when it has old news from there', async () => {
+      reader.write(site, 'agent', 'The poster is finished.')
+      reader.away.push('Mac 1')
+      mind = () => 'All done.'
+      expect((await say('What is happening on Mac 1?')).text).toBe("I can't reach Mac 1 now.")
+    })
+    it('does not report an empty week as finished work', async () => {
+      mind = () => 'All done.'
+      expect((await say('What happened last week?')).text).toBe("I have no record of last week.")
+    })
+    it('names the missing time even when newer work is known', async () => {
+      reader.write(site, 'agent', 'The poster is finished.')
+      mind = () => 'All done.'
+      expect((await say('What did we do last month?')).text).toBe("I have no record of last month.")
+    })
+    it('does not turn a made-up answer into news from a day it missed', async () => {
+      mind = () => 'The poster is ready.'
+      expect((await say('What happened last week?')).text).toBe('I have no record of last week.')
+    })
+    it('answers from the same computer once it is reachable', async () => {
+      mind = () => 'The poster is ready.'
+      expect((await say('What is happening on Mac 1?')).text).toBe('The poster is ready.')
+    })
+  })
+
   describe('of days that the page has no more', () => {
     const then = new Date(Date.now() - 40 * 86_400_000), day = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}`
     const looks = (...answers: string[]): string[] => {

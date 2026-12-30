@@ -861,11 +861,7 @@ export function openByCode(talk: Talking): ByCode {
     const isTest = ofItself === 'there' || ofItself === 'test'
     if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => { const { opens } = turn.stands; return talk.finish(turn, [ofItselfSaid(ofItself === 'kept' && talk.isElsewhere ? 'out' : ofItself, talk.tongue), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
-    if (intro) {
-      const open = talk.decisions.open()
-      turn.spoken = true
-      return did('they greet, and have never spoken with Chief: it says who it is, and what waits', () => talk.bring(open, intro, { answers: turn.id, from: turn.step, heard: turn.whole ?? heard, told: talk.toldFirst('who'), ...(open.length && { first: intro }) }))
-    }
+    if (intro) return did('they greet, and have never spoken with Chief: it says who it is and how many things wait', () => talk.finish(turn, intro, { tells: true, told: talk.toldFirst('who') }))
     if (isGreeting(heard) && !(asked && isYesOrNo(heard)) && !turn.stands.opens && (turn.isFresh || talk.owesRest() || /(?:^| )chief(?= |$)/u.test(plain(heard)))) {
       const open = talk.decisions.open(), rows = talk.waits()
       if (asked) return did('they greet: what they were asked is said again', () => talk.finish(turn, `${greetSaid(1, '', talk.greeted++, talk.tongue)} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))
@@ -1137,6 +1133,11 @@ export function openByCode(talk: Talking): ByCode {
     if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {
       const last = talk.decisions.all().filter((d) => (d.how === 'said' || d.how === 'typed') && d.words && d.called).sort((a, b) => (a.called! < b.called! ? -1 : 1)).at(-1)
       if (last) return did('they ask what they decided: their last call, and what it was to', () => talk.finish(turn, decidedSaid(inWords(last.topic ?? `${talk.nameOf(last.agent)}'s question`, talk.tongue), last.words!, talk.tongue), { asks: asked?.id }))
+    }
+    if (isQuestion(heard) && !turn.acting && !turn.maybe) {
+      const said = ` ${plain(heard)} `
+      const away = talk.reader.machines().filter(({ name, reachable }) => !reachable && name && said.includes(` ${plain(name)} `)).map(({ name }) => name)
+      if (away.length) return did('they ask about a computer Listen cannot reach', () => talk.finish(turn, awaySaid(away, talk.tongue), { asks: asked?.id }))
     }
     const stuck = whoWaits(heard)
     if (stuck !== undefined) return did('they ask who is stuck: nobody but those that wait for them', () => talk.finish(turn, stuck, { asks: asked?.id }))

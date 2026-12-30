@@ -38,6 +38,16 @@ export const namesPast = (text: string): boolean => namesLong(text) || (!CURRENT
 /** They want to know of days that the page has no more: it is looked up at once. */
 export const asksPast = (text: string): boolean => namesLong(text) && (isQuestion(text) || wantsAnswer(text) || /^(?:remind me what|tell me about) /u.test(plain(text)))
 
+/** The time they named, as opposed to a question like "When did it go live?". */
+export function missingTime(heard: string, tongue: Tongue): string | undefined {
+  const said = plain(heard)
+  const when = (FAR.exec(said) ?? DATED.exec(said))?.[0].trim()
+  if (!when) return undefined
+  if (tongue === 'vi') return `Không có ghi chép ${when}.`
+  const period = when.replace(/^(?:on|in|during|around|since|by|until|of) /u, '')
+  return `I have no record of ${period}.`
+}
+
 /** "And in November?" has a subject only where the last question had one. */
 export const followsPast = (text: string, before?: string): boolean =>
   !!before && asksPast(before) && new RegExp('^(?:and |what about |còn )(?:in |during |tháng )?(?:' + MONTH + '|\\d{1,2})$', 'u').test(plain(text))
