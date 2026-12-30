@@ -806,6 +806,13 @@ describe('a decision', () => {
       await laptop.share.take('d2-aaa')
       expect(await desk.share.take('d2-aaa', true)).toBe(false)
     })
+    it.each([['alone', false], ['beside another', true]])('goes at the first try on a computer %s, though what was picked a moment ago is read only then', async (_, isBeside) => {
+      const desk = isBeside ? (await two()).desk : new Computer('desk')
+      if (!isBeside) await desk.plug()
+      await mode(desk, 'auto')
+      desk.chief!.write('decisions', { id: 'd1-aaa', t: '', agent: 'a', question: '', spoken: '', why: '', facts: [], options: [], pick: 0 })
+      expect(await desk.share.take('d1-aaa', true)).toBe(true)
+    })
     it('waits for a computer that gives no answer: they may be answering it there', async () => {
       const { desk } = await two()
       cut.add('desklaptop')

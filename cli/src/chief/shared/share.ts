@@ -740,12 +740,13 @@ export class Share {
   async take(id: string, forThem = false): Promise<boolean> {
     const me = this.book()?.me
     if (!me) return true
+    // What they said elsewhere is known then. Before the hold: a line of this decision's own lets go of one, and what was picked for it was written a moment ago.
+    if (forThem) this.book()?.readOn()
     for (const [one, { at }] of this.taken) if (this.now() - at >= TAKEN_MS) this.taken.delete(one)
     const held = this.taken.get(id)
     if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
     const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
     this.taken.set(id, mine)
-    if (forThem) this.book()?.readOn()
     // One that does not answer in time stops nothing of theirs.
     const asks = { me, take: { id, w: mine.w, ...(forThem && { mode: this.mode?.w ?? '' }) } }
     const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: asks }, TAKE_MS).then(({ ok }) => (forThem ? ok === true : ok !== false), () => !forThem)))
