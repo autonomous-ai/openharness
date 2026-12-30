@@ -306,7 +306,7 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
     msg_string(&root, "chief", "v5");
-    msg_string(&root, "lines", "v2");   // a tile of Live is a line to its agent, open from press to press (live-talk.md)
+    msg_string(&root, "lines", "v3");   // a tile of Live is a line to its agent, on which they talk back and forth (live-talk.md)
     msg_string(&root, "clock", "v1");   // a row of DECISIONS says how long ago it opened
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
@@ -1150,7 +1150,9 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
 
 static void handle_voice_error(const cJSON *p)
 {
+#ifndef PRO_CHIEF   // on a line of Live the next recording is open by then: pro_app tells them apart
     if (!upload_matches(str_of(p, "uploadId"))) return;
+#endif
     const char *message = cut_of(p, "message", s_verb, sizeof s_verb);
     pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "", str_of(p, "uploadId"));
 }
@@ -1331,7 +1333,7 @@ static void handle_chief(const char *t, const cJSON *p)
         if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"), to);
         else s_bad++;
     } else if (!strcmp(t, "chief.end")) {
-        pro_app_chief_end(flag(p, "renews"));
+        pro_app_chief_end(to, flag(p, "renews"));
     } else if (!strcmp(t, "chief.heard")) {
         pro_app_chief_heard(flag(p, "over"), flag(p, "hold"));
     } else if (!strcmp(t, "chief.sent")) {
@@ -1600,8 +1602,8 @@ void pro_cable_tick(void *ctx)
             msg_number(&root, "id", id);
             if (root) msg_check(&root, cJSON_AddBoolToObject(root, "ok", ok) != NULL);
             if (!send_json(root)) ESP_LOGW(TAG, "chief.played %lu not sent", (unsigned long)id);
-            if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
         }
+        if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
         tell_supply(now);
     }
 #endif

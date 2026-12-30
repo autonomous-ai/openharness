@@ -158,6 +158,16 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     atomic_store(&g_rec_active, true);
     return true;
 }
+bool pro_rec_next(const char *upload)
+{
+    CHECK(t_depth == 0);
+    if (!atomic_load(&g_recording) || atomic_load(&g_rec_stop)) return false;
+    pthread_mutex_lock(&g_rec_lock);
+    snprintf(g_upload, sizeof g_upload, "%s", upload);
+    pthread_mutex_unlock(&g_rec_lock);
+    return true;
+}
+bool pro_rec_turns(void) { return false; }
 void pro_rec_stop(void) { atomic_fetch_add(&g_replies, 1); atomic_store(&g_rec_stop, true); }
 void pro_rec_abort(bool quiet) { (void)quiet; atomic_store(&g_rec_stop, true); }
 void pro_rec_cancel(const char *upload) { (void)upload; CHECK(t_depth == 0); atomic_store(&g_rec_stop, true); }
@@ -347,6 +357,14 @@ static void somebody_says(bool answer)   // Chief, mostly the agent whose line t
     }
     say(answer, to);
 }
+static void turn_was(void)   // for the agent whose line it was on, or of the light
+{
+    char to[ID_MAX];
+    pthread_mutex_lock(&g_line_lock);
+    snprintf(to, sizeof to, "%s", rnd() % 3 ? g_line : "");
+    pthread_mutex_unlock(&g_line_lock);
+    pro_app_chief_end(to, rnd() % 2);
+}
 static void roster(void)
 {
     static pro_agent_row_t rows[40];
@@ -419,7 +437,7 @@ static void *computer(void *seed)
         case 0: decide(); break;
         case 1: case 2: somebody_says(false); break;
         case 3: case 4: case 5: somebody_says(true); break;
-        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else pro_app_chief_end(rnd() % 2); break;
+        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else turn_was(); break;
         case 7: {
             char took[8];
             snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));

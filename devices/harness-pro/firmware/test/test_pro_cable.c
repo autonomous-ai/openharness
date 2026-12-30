@@ -189,7 +189,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     snprintf(chief_about, sizeof chief_about, "%s", about);
     snprintf(chief_to, sizeof chief_to, "%s", to);
 }
-void pro_app_chief_end(bool renews) { chief("end")->n1 = renews; }
+void pro_app_chief_end(const char *to, bool renews) { ev_t *e = chief("end"); e->n1 = renews; snprintf(e->a, sizeof e->a, "%s", to); }
 void pro_app_chief_heard(bool over, bool hold) { chief(over ? "heard over" : hold ? "heard hold" : "heard"); }
 void pro_app_chief_sent(const char *decision, const char *to)
 {
@@ -3169,7 +3169,7 @@ static void hello_names_chief(void)
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
     CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
     const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a tile of Live is a line to its agent (live-talk.md)
-    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v2") : !lines);
+    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v3") : !lines);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3207,9 +3207,12 @@ static void chief_frames_in(void)
     CHECK(!strcmp(chief_took, "d142-k3f"));
     feed("{\"t\":\"chief.gone\"}");
     CHECK(nev == 6 && is_chief(2, "end") && evs[2].n1 && is_chief(3, "end") && !evs[3].n1 && is_chief(4, "sent") && is_chief(5, "gone"));
+    CHECK(!evs[2].a[0] && !evs[3].a[0]);   // the light's
     feed("{\"t\":\"chief.sent\"}");
     feed("{\"t\":\"chief.over\"}");
     CHECK(nev == 8 && is_chief(6, "sent") && !chief_took[0] && is_chief(7, "over"));
+    feed("{\"t\":\"chief.end\",\"to\":\"a1\",\"renews\":true}");   // of a turn on a line of Live, and whose
+    CHECK(nev == 9 && is_chief(8, "end") && !strcmp(evs[8].a, "a1") && evs[8].n1);
     feed("{\"t\":\"chief.heard\"}");
     CHECK(nev == 9 && is_chief(8, "heard"));
     feed("{\"t\":\"chief.heard\",\"over\":true}");

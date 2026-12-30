@@ -108,6 +108,16 @@ void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upl
     if (started && !atomic_load(&s_open)) pro_rec_abort(!pro_cable_connected());
 }
 
+bool pro_voice_next(const char *upload_id)
+{
+    if (!atomic_load(&s_open) || atomic_load(&s_waiting) || pro_voice_start_pending() || !pro_rec_next(upload_id)) return false;
+    portENTER_CRITICAL(&s_mux);
+    snprintf(s_upload, sizeof s_upload, "%s", upload_id);
+    s_started_ms = ms();
+    portEXIT_CRITICAL(&s_mux);
+    return true;
+}
+
 // Discard the utterance and tell the daemon once (A_VOICE_ABORT): the recorder sends voice.abort, also after the clip
 // was sent, and nothing for a begin that has no upload id yet.
 static void discard(void)

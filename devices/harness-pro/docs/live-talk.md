@@ -19,7 +19,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 7. Every agent has a voice of its own, and keeps it.
 
 - **A press on the tile whose line is open** sends what they have said, at once, and that was it: the line is over. With nothing said it is only over.
-- A press on it while it speaks: it stops, and the microphone is open.
+- A press on it while it speaks: it stops, and the microphone is open. One that comes within 0.7 s of its last word was on its way for that: it shuts nothing, unless they have
+  said something since.
 - A stroke up throws away what they are saying. A swipe to another screen ends the line; what they had said goes.
 - What an agent writes while they are saying something waits until that has gone. What it writes after the line is over is green right then.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
@@ -51,9 +52,9 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
   never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
 - **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works.
 - **A press**: the key is all the way down in the same picture. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
-- **The key they are on** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as somebody talks there, they or the agent. Neither
-  the ring nor its glow reaches the key's edge. As that ends it goes, and figure and name are back; no ring thinks while their words are made out (the owner, 2026-12-30: "Let's just
-  remove the name and give the light the full cell.", and "just press and it stops that animation").
+- **The key whose line is open** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as the line is open. It moves with whoever
+  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (the owner, 2026-12-30: "Let's
+  just remove the name and give the light the full cell.", and "just press and it stops that animation").
 - **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
   it is at rest, and green again where it still has something.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
