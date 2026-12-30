@@ -202,8 +202,9 @@ export interface ObservedDeps {
    *  nested lookups; rejects when unreadable. Absent, the walk reads its own and no maker is read. */
   table?(): Promise<readonly ProcessName[]>
   /** The app each of these processes runs in, where its parents name one (scannedApp.ts), walked over [rows] when given
-   *  (the look's table); absent, nothing is learned. */
-  apps?(pids: readonly number[], rows?: readonly ProcessName[]): Promise<ReadonlyMap<number, string>>
+   *  (the look's table); absent, nothing is learned. [others] is filled with the product of a pid they name no app for
+   *  (ScannedAppDeps.others). */
+  apps?(pids: readonly number[], rows?: readonly ProcessName[], others?: Map<number, DialOtherApp>): Promise<ReadonlyMap<number, string>>
   /** For each of these processes on a terminal a multiplexer with a lookup by process made, that host, its maker and
    *  the process's own tty (scannedApp.ts readMadeBy), over the look's table. Absent, the scan asks no nested lookup. */
   madeBy?(pids: readonly number[], rows: readonly ProcessName[]): Promise<ReadonlyMap<number, Omit<Nested, 'pid' | 'rows'>>>
@@ -431,6 +432,10 @@ interface Entry {
    *  while the walk runs, or when they named no listed app. */
   appPid?: number
   callerApp?: string
+  /** The product of the dial's counts those parents named instead (ObservedDeps.apps), for appPid alone. */
+  callerOther?: DialOtherApp
+  /** Its place's lookups that run (placing). */
+  lookups?: Promise<void>
   /** A walk of appPid's parents runs: one at a time. */
   appWalking?: boolean
   /** The app a tap brings forward, from its last event: none for a session the scan found, until its first. */
@@ -1634,14 +1639,17 @@ export class ObservedSource implements HostSource {
     if (entry.appWalking) return entry.agent.app
     entry.appPid = pid
     entry.callerApp = undefined
+    entry.callerOther = undefined
     entry.appWalking = true
-    this.deps.apps!([pid]).then((apps) => apps.get(pid), (error) => {
+    const others = new Map<number, DialOtherApp>()
+    this.looksUp(entry, this.deps.apps!([pid], undefined, others).then((apps) => apps.get(pid), (error) => {
       // Its kind only: no error text, as a path in it holds the account's name.
       this.deps.log(`[observed] app · not read · ${errorKind(error)}`)
       return undefined
     }).then((app) => {
       entry.appWalking = false
       entry.callerApp = app
+      entry.callerOther = others.get(pid)
       // Its latest hook named its app, or it is seen in the app holding its multiplexer's client (askOuter), which a walk
       // that ends at the multiplexer's server cannot name: that stands. An ended one is on no app's page, and a Codex
       // server's session on its client's (askServed).
@@ -1662,7 +1670,7 @@ export class ObservedSource implements HostSource {
         this.learnTty(entry, pid)
       }
       this.emit()
-    })
+    }))
     return entry.agent.app
   }
 
@@ -1750,7 +1758,7 @@ export class ObservedSource implements HostSource {
     entry.ttyFailedAt = undefined
     entry.tty = entry.outer?.tty
     entry.ttyStart = undefined
-    void answer.then((place) => this.landOuter(entry, ask, place.nest, place))
+    this.looksUp(entry, answer.then((place) => this.landOuter(entry, ask, place.nest, place)))
     return true
   }
 
@@ -1855,14 +1863,14 @@ export class ObservedSource implements HostSource {
     else {
       const ask: ServedState = { pid: e.callerPid, ...(same && last.is ? { is: true } : {}), hook: e }
       entry.served = ask
-      void this.deps.served([{ pid: e.callerPid, cwd: e.cwd ?? entry.agent.cwd }]).then(
+      this.looksUp(entry, this.deps.served([{ pid: e.callerPid, cwd: e.cwd ?? entry.agent.cwd }]).then(
         ([answer]) => { this.landServed(entry, ask, answer) },
         (error: unknown) => {
           // Its kind only: no error text, as a path in it holds the account's name.
           this.deps.log(`[observed] served · not read · ${errorKind(error)}`)
           if (entry.served === ask && ask.is === undefined) ask.is = null
         },
-      )
+      ))
     }
     // Its hints and its tty are the first TUI's, and its multiplexer that TUI's: none is kept, nor what the scan's nested
     // lookup placed.
@@ -2056,11 +2064,29 @@ export class ObservedSource implements HostSource {
     return panes.length > 0 && panes.every(({ pane }) => pane.held)
   }
 
-  /** The product behind the Other page it is on, from its latest hook's hints (otherProduct); none on a host's page. Read
-   *  at each call, as a walk of its parents or its outer place can move it off that page after the hook. */
+  /** The product behind the Other page it is on, from its latest hook's hints (otherProduct), or from its caller's parents
+   *  when they name none; none on a host's page. Read at each call, as a walk of its parents or its outer place can move
+   *  it off that page after the hook. */
   otherApp(agentId: string): DialOtherApp | undefined {
     const e = this.entries.get(agentId)
-    return e?.agent.app === UNKNOWN_APP ? e.otherApp : undefined
+    if (e?.agent.app !== UNKNOWN_APP) return undefined
+    return e.otherApp === 'unknown' && e.appPid === e.caller ? e.callerOther ?? 'unknown' : e.otherApp
+  }
+
+  /** Settles once no lookup of where it runs is left, one that starts as another lands too; none when none runs. Never
+   *  rejects, and has no bound of its own. */
+  placing(agentId: string): Promise<void> | undefined {
+    const entry = this.entries.get(agentId)
+    if (!entry?.lookups) return undefined
+    return (async () => { while (entry.lookups) await entry.lookups })()
+  }
+
+  /** [lookup] is one placing waits for, beside those that run. */
+  private looksUp(entry: Entry, lookup: Promise<void>): void {
+    const running = Promise.allSettled([entry.lookups, lookup]).then(() => {
+      if (entry.lookups === running) entry.lookups = undefined
+    })
+    entry.lookups = running
   }
 
   /** The session each agent a hook told of runs, by the Orca session id its hints named (ORCA_AGENT_SESSION_ID): how

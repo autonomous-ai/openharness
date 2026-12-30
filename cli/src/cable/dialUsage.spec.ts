@@ -45,6 +45,8 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
   // The engines whose skills folder holds Harness's skill file now.
   const installed = new Set<DialSkillEngine>()
   // By account: the dials attached, the one whose input is handled now, the guests' agents, and what was counted for each.
+  // The counts that wait for a place, while a test holds them.
+  const held: { runs?: Array<() => void> } = {}
   const account = { attached: ['pro'], dial: 'pro' as string | undefined, guests: new Set<string>(), shown: new Set<string>(), added: [] as string[] }
   const usage = createDialUsage({
     sink,
@@ -65,6 +67,7 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
     now: Date.now,
     after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) },
     describe: id => agents[id],
+    whenPlaced: (_, run) => { if (held.runs) held.runs.push(run); else run() },
     working: id => working.has(id),
     away: id => away.has(id),
     log: line => logs.push(line),
@@ -72,7 +75,7 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
   })
   const count = (metric: string) => added.filter(m => m === metric).length
   const prefixed = (prefix: string) => added.filter(m => m.startsWith(prefix))
-  return { usage, added, count, prefixed, agents, logs, working, away, installed, account }
+  return { usage, added, count, prefixed, agents, logs, working, away, installed, account, held }
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0) })
@@ -379,6 +382,19 @@ describe('createDialUsage', () => {
     vi.advanceTimersByTime(120_000)
     after.usage.shown('a')
     expect(after.prefixed('dial_first_agent_')).toEqual(['dial_first_agent_first_1m_to_3m_installations'])
+  })
+
+  it('an agent shown while its place is looked up counts at the page it lands on, once, by account too', () => {
+    const { usage, prefixed, agents, held, account } = rig({ a: { ...tmuxClaude, host: 'terminal' } })
+    usage.attached(true)
+    held.runs = []
+    usage.shown('a')
+    usage.shown('a')
+    expect([prefixed('dial_host_'), account.shown.size]).toEqual([[], 0])
+    agents.a = { ...tmuxClaude, host: 'vscode' }
+    for (const run of held.runs) run()
+    expect(prefixed('dial_host_')).toEqual(['dial_host_vscode_installation_days', 'dial_host_vscode_agents'])
+    expect(account.added.filter((line) => line.startsWith('a '))).toEqual(['a claude/vscode'])
   })
 
   it('engine and host of each agent shown, an agent once a day, at most 16', () => {

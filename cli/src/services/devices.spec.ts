@@ -27624,7 +27624,15 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
   })
 
+  /** The names counted from now on, as they are: an agent's place is counted once its lookups end. */
+  const adds = (): (() => string[]) => {
+    const add = vi.spyOn(DialUsageFile.prototype, 'add')
+    onTestFinished(() => { add.mockRestore() })
+    return () => add.mock.calls.map(([name]) => name)
+  }
+
   it('a hooked agent\'s first turn-start of the day counts where it is', async () => {
+    const added = adds()
     // A Harness agent that holds codex's sess-3: its row takes the outside copy's.
     const holds = [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 'sess-3' }] as RegisteredSession[]
     const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => holds) } }), faults: ['fleet'] })
@@ -27639,6 +27647,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     port.observed(hook('turn-start', zed))
     // Shown under the Harness agent that holds its session: placed, on Harness's page.
     port.observed(hook('turn-start', { sessionId: 'sess-3', engine: 'codex' }))
+    await eventually(() => expect(added()).toEqual(expect.arrayContaining(['dial_hooked_claude_other', 'dial_hooked_codex_placed'])))
     expect(await counted(port)).toMatchObject({
       dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1, dial_hooked_claude_other: 1,
       dial_other_app_zed_installation_days: 1, dial_other_app_zed_agents: 1,
@@ -27650,9 +27659,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   it('a hooked agent whose place is still looked up counts once it is known, once', async () => {
     let land!: (apps: Map<number, string>) => void
     readers.apps.mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
-    const add = vi.spyOn(DialUsageFile.prototype, 'add')
-    onTestFinished(() => { add.mockRestore() })
-    const hooked = () => add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app)_/.test(name))
+    const added = adds()
+    const hooked = () => added().filter((name) => /^dial_(?:hooked|other_app)_/.test(name))
     const { port } = start({ faults: ['fleet'] })
     await attach(port)
     readers.apps.mockClear()
@@ -27664,6 +27672,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await eventually(() => expect(hooked()).toEqual(['dial_hooked_claude_installation_days', 'dial_hooked_claude_placed']))
     await port.stop()
     expect(hooked()).toHaveLength(2)
+  })
+
+  // Its host is the unknown terminal's, as its hints name none: the app its parents named is where it is (#6463).
+  it("an agent whose parents named its app counts under that app's host", async () => {
+    readers.apps.mockImplementationOnce(async (pids) => new Map([[pids[0], 'vscode']]))
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('session-start', { hostHints: {} }))
+    await new Promise((resolve) => { setImmediate(resolve) })
+    seen.host.openEnded!(ID, { outcome: 'ok' })
+    expect(await counted(port)).toMatchObject({ dial_open_host_vscode_ok: 1 })
   })
 
   it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {
@@ -27681,6 +27700,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   // herdr strips the outer terminal's variables but its bundle id from its panes: Alacritty's names no page of its own,
   // and the agent is on herdr's page.
   it('a hooked agent in herdr in Alacritty counts as placed on herdr\'s page, not on the Other page', async () => {
+    const added = adds()
     madeBy('herdr')
     const { port } = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin' } })
     const inAlacritty = { hostHints: { HERDR_PANE_ID: 'w1:p2', __CFBundleIdentifier: 'org.alacritty' } }
@@ -27688,6 +27708,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await eventually(() => expect(logs).toContain('[device] herdr client · not read · ttys'))
     await attach(port)
     port.observed(hook('turn-start', inAlacritty))
+    await eventually(() => expect(added()).toContain('dial_hooked_claude_installation_days'))
     const counts = await counted(port)
     expect(counts).toMatchObject({ dial_hooked_claude_installation_days: 1, dial_hooked_claude_placed: 1 })
     expect(Object.keys(counts).filter((name) => name === 'dial_hooked_claude_other' || name.startsWith('dial_other_app_'))).toEqual([])

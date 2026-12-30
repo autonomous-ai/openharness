@@ -35,6 +35,8 @@ export interface DialUsageDeps {
   now(): number // wall-clock ms
   after(ms: number, run: () => void): () => void
   describe(agentId: string): DialAgent | undefined
+  /** Runs [run] once where the agent is is known: at once when no lookup of it runs. */
+  whenPlaced(agentId: string, run: () => void): void
   /** Whether the agent is at work or waits on the person now: words sent to it then wait for its turn's end. */
   working(agentId: string): boolean
   /** Whether the agent's own app is known and another app is known to be in front: read at a ring and at a turn end the
@@ -484,23 +486,25 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       today()
       if (agentId === null) return
       if (measure) endMeasure(bucket(now() - (measure.start ?? now()), FIRST_AGENT_EDGES, DIAL_FIRST_AGENT_BUCKETS))
-      // Each asks before the agent is described: every move of the dial comes here.
-      let agent: DialAgent | undefined
-      account.agent(agentId, () => {
-        if (deps.guest(agentId)) return undefined
-        agent = deps.describe(agentId)
-        return agent && { engine: dialEngine(agent.engine), host: dialHost(agent.host) }
+      deps.whenPlaced(agentId, () => {
+        // Each asks before the agent is described: every move of the dial comes here.
+        let agent: DialAgent | undefined
+        account.agent(agentId, () => {
+          if (deps.guest(agentId)) return undefined
+          agent = deps.describe(agentId)
+          return agent && { engine: dialEngine(agent.engine), host: dialHost(agent.host) }
+        })
+        if (shownToday.has(agentId)) return
+        agent ??= deps.describe(agentId)
+        if (!agent) return
+        const engine = dialEngine(agent.engine)
+        const host = dialHost(agent.host)
+        add(`dial_engine_${engine}_installation_days`)
+        add(`dial_host_${host}_installation_days`)
+        const engineCounted = countAgent(`dial_engine_${engine}_agents`)
+        const hostCounted = countAgent(`dial_host_${host}_agents`)
+        if (engineCounted || hostCounted) shownToday.add(agentId)
       })
-      if (shownToday.has(agentId)) return
-      agent ??= deps.describe(agentId)
-      if (!agent) return
-      const engine = dialEngine(agent.engine)
-      const host = dialHost(agent.host)
-      add(`dial_engine_${engine}_installation_days`)
-      add(`dial_host_${host}_installation_days`)
-      const engineCounted = countAgent(`dial_engine_${engine}_agents`)
-      const hostCounted = countAgent(`dial_host_${host}_agents`)
-      if (engineCounted || hostCounted) shownToday.add(agentId)
     },
 
     used,

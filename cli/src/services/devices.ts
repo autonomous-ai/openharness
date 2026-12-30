@@ -63,7 +63,7 @@ import { FOCUS_FAILS_MAX, startFocusPoll, type FocusPoll } from '../cable/hosts/
 import { createCodexAppAdapter } from '../cable/hosts/codexApp.js'
 import { CodexAppSource, type CodexAppSourceDeps } from '../cable/hosts/codexAppSource.js'
 import { CodexAppThreads } from '../cable/hosts/codexAppThreads.js'
-import { agentPlaceName, APP_BUNDLES, APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
+import { agentPlace, agentPlaceName, APP_BUNDLES, APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import { APP_PACKAGE, codexQueueDeps, createCodexQueue, type CodexQueueDeps } from '../cable/hosts/codexQueue.js'
 import { servedLookup } from '../cable/hosts/codexServed.js'
 import { createHcClient, hcClientDeps, hcSocketPath, type HcClient } from '../cable/hosts/hcClient.js'
@@ -361,6 +361,9 @@ const ORCA_TITLES_MS = 30_000
  *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
  *  photo). The dial eval bounds Orca's reads by it. */
 export const ORCA_CAME_MS = 10_000
+/** How long the count of where an agent is waits for the lookups of where it runs (tens of ms each): past it, it counts where it
+ *  is by then. */
+const PLACE_COUNT_MS = 5_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
 // is there for their rows (rowsDial), the open sessions are scanned
@@ -778,7 +781,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const who = cableHost.describe(agentId)
     if (!who) return undefined
     const row = entries.find((e) => e.agent.id === agentId)?.agent
-    return { engine: who.engine, host: row?.host ?? 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
+    return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
   }
   /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person (a Harness agent's
    *  from its cards), or another machine's turn running. Called only at a voice's end, which a dial's frame brings once
@@ -815,9 +818,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const dialUsage = createDialUsage({ sink: usageFile, account: accountUsage,
     guest: (agentId) => core.agents.byAgent(agentId)?.guest !== undefined, now: wallClock, after: timerIn('dialUsage'), describe: usageAgent,
+    whenPlaced: (agentId, run) => whenPlaced(agentId, run),
     working: usageWorking, away: usageAway, log, skills: () => installedSkills(core.dataDir, skillHomes) })
   /** A count is the devices' own part: one that throws never reaches the dial. */
   const count = (run: (usage: DialUsage) => void): void => part.call('dialUsage', () => run(dialUsage))
+  /** [run], a count of where an agent is, once the lookups of its place ended, or at PLACE_COUNT_MS: counted before, an
+   *  agent was on no known app a moment before its page (#6463). */
+  const whenPlaced = (agentId: string, run: () => void): void => {
+    const placing = observed?.placing(agentId)
+    if (!placing) return run()
+    let ran = false
+    const once = () => { if (!ran) { ran = true; run() } }
+    const stop = timerIn('dialUsage')(PLACE_COUNT_MS, once)
+    void placing.then(() => { stop(); count(once) })
+  }
   /** A turn of this computer's, by account. The devices' list says whose agent it is and who is signed in: read each second
    *  while a dial is attached, and here before the count with none, or for a Harness agent it does not have yet. */
   const turnHere = (agentId: string, harness: boolean): void => part.call('dialUsage', () => {
@@ -5960,12 +5974,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             // Clarify's is no voice's, no draft's and no prompt of the person's.
             if (source !== 'clarify') usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
+            // Listed as its prompt came: a short run may be over once its place is known.
             const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
             const listed = entries.some(({ agent }) => running(agent)
               && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
+            const place = () => usage.hooked(hooked, { ...unknown, ...usageAgent(hooked), listed, otherApp: observed.otherApp(hooked) })
+            whenPlaced(hooked, place)
           })
         }
         // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,
