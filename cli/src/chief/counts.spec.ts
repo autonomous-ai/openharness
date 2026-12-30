@@ -90,7 +90,7 @@ it('counts shared turns once, keeps other computers and tells how many days actu
     ideas: { raised: 1, yes: 1, no: 0 }, calls: { said: 1, typed: 0, later: 1, movedOn: 1 },
     useful: 'unknown', wrong: 'unknown', firstSeconds: 'unknown',
   })
-  expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 2 } })
+  expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 1 } })
   expect(readFileSync(join(folder, 'talk.jsonl'))).toEqual(before)
   expect(readdirSync(folder).sort()).toEqual(['decisions.jsonl', 'steps', 'talk.jsonl'])
 })
@@ -258,6 +258,6 @@ it('counts ideas by themselves, the new ones apart from what had slipped through
     idea(1, 'd1-x', 'cheerful', { how: 'said', call: 0, called: at(5) }), idea(2, 'd2-x', 'cheerful', { how: 'said', call: 1, called: at(6) }), idea(3, 'd3-x', 'curious', { how: 'said', call: 1, called: at(7) }),
     idea(4, 'd4-x', 'concerned'), idea(5, 'd5-x', undefined),
   ])
-  write('talk.jsonl', ['d1-x', 'd2-x', 'd3-x', 'd4-x', 'd5-x'].map((id, i) => line(10 + i, i, { stands: { asks: id } })))
+  write('talk.jsonl', ['d1-x', 'd2-x', 'd3-x', 'd4-x', 'd5-x'].map((id, i) => line(10 + i, i, { stands: { asks: id } })).concat([line(20, 20, { stands: { opens: ['d1-x'] } }), line(21, 21, { stands: { asks: 'd1-x' } })]))
   expect((await run()).ideas).toEqual({ raised: 5, yes: 1, no: 2, new: { raised: 2, yes: 1, no: 1 }, overlooked: { raised: 2, yes: 0, no: 1 } })
 })

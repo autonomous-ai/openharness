@@ -64,10 +64,13 @@ describe('how a decision sounds', () => {
   it.each([
     ['The tents are priced. Here only, or further?', ['Inside the city', 'The whole province', 'The whole country'], 2], ['Giá lều xong rồi. Trong tỉnh, hay xa hơn?', ['Trong thành phố', 'Cả tỉnh', 'Cả nước'], 2],
     ['The trial is built. One week, two weeks, or longer?', ['One week', 'Two weeks', 'A month', 'No end'], 3],
+    ['The tents are priced. For the fair, here or further?', ['City', 'Province', 'Anywhere'], 2], ['The tents are priced. So, here, or further?', ['City', 'Province', 'Anywhere'], 2],
   ])('hides no way: "%s"', (spoken, options, ways) => { expect(stiff(spoken, { options })).toBe(`it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`) })
   it.each([
     ['The tents are priced. City, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['The tents are priced. Where may they go?', ['City', 'Province', 'Anywhere']], ['The label is drawn. Blue or white?', ['Blue', 'White']],
     ['The tents are priced. Deliver to city, province, or anywhere?', ['City', 'Province', 'Anywhere']], ['Giá lều xong rồi. Giao tới đâu: thành phố, tỉnh hay cả nước?', ['Thành phố', 'Tỉnh', 'Cả nước']], ['The page is ready. Put it up tonight?', ['Yes', 'No, on Monday', 'No, never']],
+    ['The app is built. Free, 5, or 10 dollars?', ['Free', '5 dollars', '10 dollars']], ['The tents are priced. City, province and country, or none?', ['City', 'Province', 'Country', 'None']],
+    ['A part is missing. Order it for Monday or sooner?', ['Yes, for Monday', 'No, sooner', 'No, not at all']], ['Bài hát xong rồi. Bài này hay, dùng luôn nhé?', ['Có, dùng luôn', 'Không, để sau', 'Đổi bài khác']],
   ])('and says so of none that names all, or none: "%s"', (spoken, options) => { expect(stiff(spoken, { options })).toBeUndefined() })
 
   it('has a feeling that fits: a loss is never cheerful', () => {

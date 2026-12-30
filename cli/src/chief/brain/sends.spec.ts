@@ -1079,6 +1079,26 @@ describe('asked by two together, and their answer is for one', () => {
   })
 })
 
+describe('a question that asks openly', () => {
+  // "Okay." to "What should happen to them?" blurred the faces, and nobody had said so.
+  const WAYS: Array<[string, string[]]> = [
+    ['Some photos show children, and nobody agreed to that. What should happen to them?', ['Blur the faces', 'Not yet']], ['Some photos show children. What should happen to them?', ['Move them aside', 'No change']],
+    ['The tents are priced. Where may they go?', ['Inside the city', 'No limit']], ['A neighbour complains. How should we handle it?', ['Yes, write back', 'No, leave the letter']], ['The trial is built. Trial length: how long?', ['Two weeks', 'No end']],
+    ['Mấy tấm ảnh có mặt trẻ con. Nên làm gì với mấy tấm đó?', ['Cất riêng ra', 'Không đụng tới']], ['Lều có giá rồi. Giao tới đâu?', ['Trong thành phố', 'Không giới hạn']],
+  ]
+  it.each(WAYS.flatMap(([spoken, options]) => ['Yes.', 'Okay.', 'Go ahead.', 'Sounds good.', 'Sure.', 'No.', 'Ừ.', 'Được.', 'Không.'].map((words) => [spoken, words, options] as const)))('"%s" "%s" sends nothing', async (spoken, words, options) => {
+    decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options, facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 }); await tap(); claims = 'Which of the two?'
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it('and what they do name goes', async () => {
+    const [spoken, options] = WAYS[0]!
+    decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options, facts: [], spoken, pick: 0, why: '' }); await tap()
+    await say('Blur the faces.')
+    expect(devices.sends).toHaveLength(1)
+  })
+})
+
 describe('all that there is to choose from is said when it is asked for', () => {
   const add = (name: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => {
     const agent = reader.agents().find((one) => one.name === name)!

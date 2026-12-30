@@ -209,12 +209,21 @@ export interface Choice {
   not?: true
 }
 
-/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or". */
+/** "What should happen to them?", "Giao tới đâu?": no yes or no answers it, whatever its options are called. "When it is ready, put it up?" has a word of those and
+ *  is a question of yes and no. */
+const OPEN = /(?:^|[,:;–-] ?|^(?:so|and|well|then|now|okay|ok) )(?:(?:for|to|in|on|at|by|with|from|of|until|under) )?(?:(?:which|who|whom|whose)\b|what(?:['’]s\b| (?!about\b|if\b|we\b|it\b|you\b|they\b))|how (?!about\b)|(?:when|where|why)(?:['’]s\b| (?:is|are|was|were|do|does|did|should|shall|can|could|may|might|must|will|would|to|has|have|exactly)\b|\?))/iu
+const OPEN_VI = /(?:^|[^\p{L}])(?:gì|nào|đâu|sao(?! (?:lưu|chép|kê))|ai|bao nhiêu|bao giờ|bao lâu)(?=$|[^\p{L}])|(?:^| )mấy(?: \p{L}+)?\?$/iu, ENDS_VI = /(?:^|[^\p{L}])(?:nhé|nha|chứ|không|chưa|hả|chăng|à|ạ|hông)\s*\?+$/iu
+export const asksOpenly = (spoken: string): boolean => {
+  const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? ''
+  return OPEN.test(asks) || (OPEN_VI.test(asks.replace(/\bAI\b/g, 'it')) && !ENDS_VI.test(asks))
+}
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or", and does not ask openly. */
 function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
-  return { first, one: more.length === 0, ...(second !== undefined && { second }), orNot: more.length === 0 || (second !== undefined && OR_NOT.test(plain(second))) }
+  const one = more.length === 0 && !asksOpenly(spoken)
+  return { first, one, ...(second !== undefined && { second }), orNot: one || (second !== undefined && OR_NOT.test(plain(second))) }
 }
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
 /** The one option that says most of what [clause] says, [but] one that is something else. */

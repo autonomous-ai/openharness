@@ -115,7 +115,7 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
   }
   const sends = { attempts: 0, taken: 0, failed: 0, lost: 0, pending: 0, unknown: 0 }
   const notices: Notice[] = [], openings: Turn[] = []
-  const asked = new Set<string>(), raised = new Set<string>()
+  const asked = new Set<string>(), raised = new Set<string>(), aloud = new Set<string>()
   let invitations = 0, questions = 0, repeats = 0, readbacks = 0, confirmations = 0, retryOffers = 0, reminders = 0
   for (const d of decisions.values()) {
     if (!d.how || !inWindow(window, time(d.called))) continue
@@ -142,7 +142,12 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
     for (const id of ids) {
       const d = decisions.get(id)
       if (!d) continue
-      if (d.kind === 'idea') { idea(d, 'raised'); continue }
+      if (d.kind === 'idea') {
+        // How many ideas, and not how often they were told of.
+        if (!aloud.has(id)) idea(d, 'raised')
+        aloud.add(id)
+        continue
+      }
       if (began && raised.has(id) && d.brought === 'them') reminders++
       if (began) raised.add(id)
       notices.push({ id, agent: d.agent, at: turn.at, ...(began && { opening: turn }) })

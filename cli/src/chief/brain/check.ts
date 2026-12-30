@@ -5,7 +5,7 @@
 import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
-import { content, isSameWay, plain, tongueOf } from './heard.js'
+import { asksOpenly, content, isSameWay, plain, tongueOf } from './heard.js'
 import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
@@ -170,7 +170,7 @@ export function unspeakable(spoken: string): string | undefined {
  *  where they were counted from one, or where the words speak against them: "Drop the label?" is not answered yes by "Keep the label
  *  in". Turned round, every yes to it would be a no; with neither it is asked back. */
 export function yesAndNo(said: { yes?: unknown; no?: unknown }, spoken: string, options: string[]): Pick<Decision, 'yes' | 'no'> {
-  if (namesTwoWays(spoken) || said.yes === said.no || [said.yes, said.no].includes(options.length)) return {}
+  if (namesTwoWays(spoken) || asksOpenly(spoken) || said.yes === said.no || [said.yes, said.no].includes(options.length)) return {}
   const [yes, never] = [said.yes, said.no].map((n) => (Number.isInteger(n) && options[n as number] !== undefined ? n as number : undefined))
   // What it asks to do: the first of its words that an option has.
   const asks = questionOf(spoken) || spoken, own = options.map(content), does = content(asks).find((word) => own.some((words) => words.includes(word)))

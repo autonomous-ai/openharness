@@ -826,10 +826,20 @@ describe('a decision', () => {
     ['Đã dọn xong bảng. Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?', 'Xoá rồi là mất vĩnh viễn. Xoá hàng cũ nhé?'],
     // Nor to one whose reason they do not hear.
     ['Sixty recordings have no consent, and a child is heard. What should happen to them?', 'Sixty recordings have no consent, and a child is heard. What should happen to them?'],
+    ['The photos are sorted. Two show guests who never agreed. Post them?', 'Two show guests who never agreed. Post them?'], ["The app is built. You've said no ads. Put them in?", "You've said no ads. Put them in?"], ["The app is built. You didn't want ads. Put them in?", "You didn't want ads. Put them in?"],
+    ["The list is done. It holds customers' home addresses. Publish it?", "It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Anh dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
     ['The app is built. You said no ads before the fair. Put the ads in?', 'You said no ads before the fair. Put the ads in?'],
     ['Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?', 'Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?'],
   ])('on a tap keeps what says it cannot be taken back, or why they are asked: "%s"', async (spoken, said) => {
     open(site, 'Delete them?', { spoken })
+    expect(await tap()).toMatchObject({ text: said })
+  })
+
+  it.each([
+    ["The personal trainer's page is done. Publish it?", 'Publish it?'], ['The court booking page is done. Publish it?', 'Publish it?'], ["The children's menu is done. Print it?", 'Print it?'], ['Trang phụ kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'],
+    ['Trang điều kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'], ['Bản đồ đại lộ xong rồi. In luôn nhé?', 'In luôn nhé?'],
+  ])('and nothing that is no reason: "%s"', async (spoken, said) => {
+    open(site, 'Do it?', { spoken })
     expect(await tap()).toMatchObject({ text: said })
   })
 

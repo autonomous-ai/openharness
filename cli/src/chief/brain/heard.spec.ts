@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -533,4 +533,13 @@ describe('half an option is said back, and a short whole one is it', () => {
     [of('Put it up tonight', 'Leave it'), 'Put it up', 0], [of('Đưa nó lên tối nay', 'Để đó'), 'Đưa nó lên', 0],
   ] as const)('%o: "%s" is it', (d, words, option) => { expect(understood(d as never, words)).toMatchObject({ option, sure: true }) })
   it('and after it was said back, the half of it is a yes to that', () => { expect(understood(page, 'Put it', { option: 0, how: 'back' })).toMatchObject({ option: 0, sure: true }) })
+})
+
+describe('asksOpenly', () => {
+  it.each(['What should happen to them?', 'Where may the tents go?', 'So, how long should it run?', 'For the fair, which colour?', 'Trial length: how long?', 'To whom should it go?', 'Nên làm gì với mấy tấm đó?', 'Giao tới đâu?', 'Xử lý thế nào?', 'Đặt mấy cái?', "What's next for it?", 'When should it start?'])('"%s" is open', (asks) => {
+    expect(asksOpenly(`The page is ready. ${asks}`)).toBe(true)
+  })
+  it.each(['Put it up tonight?', 'When it is ready, put it up?', 'How about blue?', 'What about tonight?', 'What if we wait?', 'Why not put it up?', 'Put it where the old one was?', 'Có gì cần đổi không?', 'Chưa ai đồng ý, xoá nhé?', 'Đưa lên tối nay nhé?', 'Do it whatever it costs?', 'Tell Shop which one it is?', 'Dùng AI cho mấy tấm này?', 'Sao lưu trước khi xoá?'])('"%s" is a yes or a no', (asks) => {
+    expect(asksOpenly(`The page is ready. ${asks}`)).toBe(false)
+  })
 })
