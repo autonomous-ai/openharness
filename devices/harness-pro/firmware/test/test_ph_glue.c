@@ -440,6 +440,283 @@ static void a_still_live_misses_nothing(void)
     CHECK(!pod_ui_take_changed(&U));
 }
 
+// ---- the agent's own pet while they talk with it (docs/live-talk.md) ------------------------------------------------------
+
+// The run of its key as it is drawn, and the key.
+static int key_run(const char *id, pod_key_t *k)
+{
+    const pod_hit_t *h = hit(POD_A_FOLLOW, id);
+    CHECK(h);
+    for (int i = 0; i < S.count; i++) {
+        const int x = S.runs[i].x + S.runs[i].w / 2, y = S.runs[i].y + S.runs[i].pro_height / 2;
+        if (pod_key_of(&S.runs[i], k) && x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h) return i;
+    }
+    CHECK(!"its key is drawn");
+    return 0;
+}
+static const char *engine_of(const char *id) { return pod_model_find(&U.model, id)->engine; }
+// Its pet plays this scene, which began at `since`: on its key and nowhere else, run by run.
+static bool plays(const char *id, pod_scene_t scene, uint32_t since)
+{
+    static ht_scene_t pet;
+    pod_key_t k;
+    const int run = key_run(id, &k), side = !strcmp(engine_of(id), "claude") ? 176 : 132;
+    const pod_hit_t *h = hit(POD_A_FOLLOW, id);
+    ht_scene_clear(&pet, 0);
+    pod_pet_draw_black(&pet, h->x + (h->w - side) / 2, h->y + 10 + k.in + (scene == POD_SCENE_LISTEN ? 74 : 66) - side / 2, side, engine_of(id), scene, now, since, 8);
+    CHECK(pet.count > 0);
+    for (int i = 0; i < pet.count; i++) {
+        const ht_run_t *a = &pet.runs[i], *b = &S.runs[run + 1 + i];
+        if (a->x != b->x || a->y != b->y || a->w != b->w || a->pro_height != b->pro_height || a->pro_kind != b->pro_kind || a->fg != b->fg || a->bitmap.asset != b->bitmap.asset) return false;
+        CHECK(a->x >= h->x && a->x + a->w <= h->x + h->w && a->y >= h->y);
+    }
+    return true;
+}
+enum { NONE, STILL, WORKS };
+static int figure(const char *id)
+{
+    pod_key_t k;
+    bool works;
+    const int run = key_run(id, &k);
+    return !pod_key_figure_of(&S.runs[run + 1], &works) ? NONE : works ? WORKS : STILL;
+}
+static pod_key_look_t look(const char *id) { pod_key_t k; (void)key_run(id, &k); return k.look; }
+static int printed(const char *t)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_font && !strcmp(S.runs[i].text, t);
+    return n;
+}
+static uint32_t scene_ms(const char *id, pod_scene_t scene) { uint32_t step; const unsigned n = pod_pet_steps(engine_of(id), scene, &step); return n * step; }
+static void later(uint32_t ms) { now += ms; render(); }
+static void lines_live(const char *engine)   // a computer that knows lines; a01 and a02 are agents of this engine
+{
+    live(6, 1);
+    C->ready = C->lines = true;
+    for (int i = 0; i < U.model.agent_count; i++) if (i == 1 || i == 2) snprintf(U.model.agents[i].engine, sizeof U.model.agents[i].engine, "%s", engine);
+    render();
+}
+static void says(const char *id)   // from a press to the next, with a voice in between
+{
+    CHECK(tap_on(POD_A_FOLLOW, id).fx == POD_FX_LINE && C->recording);
+    now += 1500;
+    C->heard_at = now;
+    CHECK(tap_on(POD_A_FOLLOW, id).fx == POD_FX_VOICE_END && !C->recording && C->thinking);
+}
+static void arrives(const char *id) { snprintf(C->told, sizeof C->told, "%s", id); C->told_until = now + 1500; render(); }   // chief.sent, as pro_app.c takes it
+
+static const char *const PETS[] = {"claude", "codex", "muse", "fo"};
+
+static void its_own_pet_listens_and_sends(void)
+{
+    for (int p = 0; p < 4; p++) {
+        lines_live(PETS[p]);
+        CHECK(figure("a01") == STILL);
+        CHECK(tap_on(POD_A_FOLLOW, "a01").fx == POD_FX_LINE && C->recording);
+        for (int i = 0; i < 60; i++, later(33)) {
+            CHECK(plays("a01", POD_SCENE_LISTEN, 0) && look("a01") == POD_KEY_GLASS && printed("a01") == 1 && !printed("Sent"));
+            CHECK(figure("a02") == STILL && look("a02") == POD_KEY_BLACK && pod_ui_wake_ms(&U, now) <= 33);
+        }
+        C->heard_at = now;
+        (void)tap_on(POD_A_FOLLOW, "a01");
+        const uint32_t since = now, whole = scene_ms("a01", POD_SCENE_SEND);
+        CHECK(whole > 1500 && whole < 3500);
+        for (; now - since < whole; later(33)) {
+            CHECK(plays("a01", POD_SCENE_SEND, since) && look("a01") == POD_KEY_BLACK && printed("a01") == 1 && !printed("Sent"));
+            CHECK(pod_ui_wake_ms(&U, now) <= POD_PH_ANIM_MS);
+            pod_key_t k;
+            (void)key_run("a01", &k);
+            CHECK(now - since <= 100 || k.in == 0);   // it comes up at once
+        }
+        for (int i = 0; i < 90; i++, later(100)) CHECK(figure("a01") == STILL && !printed("Sent"));   // it has not arrived: nobody says so, and nothing goes on
+    }
+}
+
+// "Sent" is there the moment its agent has the words, and the scene is not cut by it. The computer says right behind it that no answer is there yet.
+static void sent_is_said_once_it_has_arrived(void)
+{
+    for (int p = 0; p < 4; p++) for (int after = 0; after < 2; after++) {
+        lines_live(PETS[p]);
+        says("a01");
+        const uint32_t since = now, whole = scene_ms("a01", POD_SCENE_SEND);
+        later(after ? whole + 700 : 400);
+        arrives("a01");
+        pod_ui_turn_over(&U, false, now);
+        render();
+        CHECK(!C->talk && printed("Sent") == 1 && !printed("a01") && printed("a02") == 1);
+        CHECK(after ? figure("a01") == WORKS : plays("a01", POD_SCENE_SEND, since));
+        pod_ui_turn(&U, "a01", "started", "", 0, now);
+        later(1400);
+        CHECK(printed("Sent") == 1);
+        C->told_until = 0;   // pro_app.c, after 1.5 s
+        later(100);
+        CHECK(!printed("Sent") && printed("a01") == 1);
+        now = since + whole + 2300;
+        render();
+        CHECK(figure("a01") == WORKS);
+    }
+}
+
+// It did not get them: the scene stops there, and it is as it ever was. It says so with the ring, or is green where they are with another by then.
+static void a_failure_stops_the_scene(void)
+{
+    static const char *const NEWS[] = {"a01"};
+    for (int way = 0; way < 3; way++) {
+        lines_live("claude");
+        says("a01");
+        const uint32_t since = now;
+        later(400);
+        CHECK(plays("a01", POD_SCENE_SEND, since));
+        if (way == 0) {   // "That did not reach me."
+            C->thinking = false;
+            C->speaking = true;
+            render();
+            CHECK(figure("a01") == NONE && look("a01") == POD_KEY_GLASS && !plays("a01", POD_SCENE_LISTEN, 0) && !plays("a01", POD_SCENE_SEND, since));
+            pod_ui_spoke(&U);
+            pod_ui_talk_over(&U, NULL);
+        } else if (way == 1) {
+            (void)tap_on(POD_A_FOLLOW, "a02");
+            CHECK(plays("a01", POD_SCENE_SEND, since));
+            pod_model_news(&U.model, NEWS, 1);
+            render();
+            CHECK(look("a01") == POD_KEY_GREEN);
+            CHECK(figure("a01") == STILL);
+            pod_model_news(&U.model, NEWS, 0);
+        } else pod_ui_turn_over(&U, false, now);   // the recognizer failed, or nothing was made out
+        render();
+        CHECK(now - since < 1000 && figure("a01") == STILL && look("a01") == POD_KEY_BLACK && !printed("Sent"));
+    }
+}
+
+static void nothing_is_left_of_a_talk_that_is_none(void)
+{
+    // Nothing was said between two presses.
+    lines_live("claude");
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    now += 1500;
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(figure("a01") == STILL && look("a01") == POD_KEY_BLACK);
+    // They throw it away.
+    lines_live("claude");
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    C->heard_at = now;
+    CHECK(drag(360, 600, 360, 480).fx == POD_FX_VOICE_ABORT && figure("a01") == STILL && look("a01") == POD_KEY_BLACK);
+    // They press it again while it sends, and throw that away: the scene of before does not come back.
+    lines_live("claude");
+    says("a01");
+    later(800);
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(C->recording && plays("a01", POD_SCENE_LISTEN, 0));
+    CHECK(drag(360, 600, 360, 480).fx == POD_FX_VOICE_ABORT && figure("a01") == STILL);
+    // It has the words of before as they talk on: "Sent" would read as these.
+    lines_live("claude");
+    says("a01");
+    later(800);
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    arrives("a01");
+    CHECK(!printed("Sent") && plays("a01", POD_SCENE_LISTEN, 0));
+    // Another page, and back.
+    lines_live("claude");
+    says("a01");
+    (void)drag(200, 360, 600, 360);
+    CHECK(on("chief"));
+    now += 3000;
+    (void)drag(600, 360, 200, 360);
+    CHECK(on("live") && figure("a01") == STILL);
+    // Its agent leaves, and is there again.
+    lines_live("claude");
+    says("a05");
+    feed(5, 1);
+    render();
+    CHECK(!hit(POD_A_FOLLOW, "a05"));
+    feed(6, 1);
+    render();
+    CHECK(figure("a05") == STILL);
+    // The cable is pulled, as pro_app.c takes it.
+    for (int sent = 0; sent < 2; sent++) {
+        lines_live("claude");
+        if (sent) says("a01"); else (void)tap_on(POD_A_FOLLOW, "a01");
+        *C = (struct pod_chief){0};
+        pod_ui_link(&U, false);
+        render();
+        CHECK(figure("a01") == STILL && look("a01") == POD_KEY_BLACK && !U.frame.works);
+    }
+}
+
+// Another tile: what they had said to the first goes, and it is seen to.
+static void the_next_tile_sends_the_first(void)
+{
+    lines_live("codex");
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    now += 1500;
+    C->heard_at = now;
+    (void)tap_on(POD_A_FOLLOW, "a02");
+    const uint32_t since = now;
+    CHECK(plays("a01", POD_SCENE_SEND, since) && look("a01") == POD_KEY_BLACK && plays("a02", POD_SCENE_LISTEN, 0) && look("a02") == POD_KEY_GLASS);
+    later(500);
+    arrives("a01");
+    CHECK(printed("Sent") == 1 && printed("a02") == 1 && plays("a01", POD_SCENE_SEND, since) && plays("a02", POD_SCENE_LISTEN, 0));
+}
+
+// The one that speaks, or is asked what is new, has Chief's ring.
+static void who_speaks_has_the_ring(void)
+{
+    static const char *const NEWS[] = {"a01"};
+    lines_live("claude");
+    pod_model_news(&U.model, NEWS, 1);
+    render();
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(C->thinking && !C->said_at && figure("a01") == NONE && look("a01") == POD_KEY_GLASS && !plays("a01", POD_SCENE_SEND, now));
+    C->thinking = false;
+    C->speaking = true;
+    later(500);
+    CHECK(figure("a01") == NONE && look("a01") == POD_KEY_GLASS && !plays("a01", POD_SCENE_LISTEN, 0));
+}
+
+// An engine without a pet: its mark nods.
+static void a_mark_nods(void)
+{
+    static const char *const MARKS[] = {"cursor", "nobody-knows-it"};
+    for (int m = 0; m < 2; m++) {
+        lines_live(MARKS[m]);
+        const bool known = !m;   // a figure of one that has no mark cannot be asked whether it nods: its place says so
+        pod_key_t k;
+        int rest = S.runs[key_run("a01", &k) + 1].y, moved = 0;
+        (void)tap_on(POD_A_FOLLOW, "a01");
+        CHECK(look("a01") == POD_KEY_GLASS && (!known || figure("a01") == WORKS));
+        for (int i = 0, was = S.runs[key_run("a01", &k) + 1].y; i < 16; i++) { later(66); const int y = S.runs[key_run("a01", &k) + 1].y; moved += y != was; was = y; }
+        CHECK(moved > 8);
+        C->heard_at = now;
+        (void)tap_on(POD_A_FOLLOW, "a01");
+        const uint32_t since = now;
+        later(1000);
+        CHECK(look("a01") == POD_KEY_BLACK && (!known || figure("a01") == WORKS) && pod_ui_wake_ms(&U, now) <= POD_PH_ANIM_MS);
+        now = since + 2100;
+        render();
+        CHECK((!known || figure("a01") == STILL) && S.runs[key_run("a01", &k) + 1].y == rest);
+        arrives("a01");
+        CHECK(printed("Sent") == 1 && (!known || figure("a01") == WORKS));
+    }
+}
+
+// A computer that knows no lines: a note has the same two scenes. That it is with the agent the Pro does not know there, so nobody says it.
+static void a_note_has_its_pet(void)
+{
+    for (int ok = 0; ok < 2; ok++) {
+        live(6, 1);
+        CHECK(tap_on(POD_A_FOLLOW, "a01").fx == POD_FX_VOICE_BEGIN && plays("a01", POD_SCENE_LISTEN, 0) && look("a01") == POD_KEY_GLASS);
+        CHECK(tap_on(POD_A_FOLLOW, "a01").fx == POD_FX_VOICE_END);
+        const uint32_t since = now;
+        CHECK(plays("a01", POD_SCENE_SEND, since) && look("a01") == POD_KEY_BLACK);
+        later(500);
+        pod_ui_note_over(&U, ok, now);
+        render();
+        if (ok) CHECK(plays("a01", POD_SCENE_SEND, since));
+        else CHECK(figure("a01") == STILL);
+        CHECK(!printed("Sent"));
+    }
+}
+
 // ---- the roster at its cap ----------------------------------------------------------------------------------------------
 static void roster_rows_carry_host_and_caps(void) {
     fresh();
@@ -557,6 +834,14 @@ int main(void)
     a_contact_is_its_pages();
     what_wakes_the_glass();
     a_still_live_misses_nothing();
+    its_own_pet_listens_and_sends();
+    sent_is_said_once_it_has_arrived();
+    a_failure_stops_the_scene();
+    nothing_is_left_of_a_talk_that_is_none();
+    the_next_tile_sends_the_first();
+    who_speaks_has_the_ring();
+    a_mark_nods();
+    a_note_has_its_pet();
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
     full_roster_keeps_the_list_order();
