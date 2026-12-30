@@ -86,7 +86,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
 /** The `source` of a Codex session nobody is at: `codex exec`, and Codex run as another agent's MCP tool. */
-const HEADLESS_SOURCES = new Set(['exec', 'mcp'])
+export const HEADLESS_SOURCES = new Set(['exec', 'mcp'])
 
 /**
  * Whether the Codex rollout at [transcriptPath], a file of [codexHome]'s, is a headless run's: its first line is the
