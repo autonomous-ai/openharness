@@ -190,7 +190,7 @@ export type ChiefLine =
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
    *  whose own hold. [to]: they say it on the line of that agent, and it goes there once it is over (docs/live-talk.md). */
-  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk: whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; to?: string } }
+  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; to?: string } }
   /** Behind what `perhaps` [id] told somebody farther off is heard to say [text], or they do themselves, more softly: is it the same person going on? (`Devices.aside`) */
   | { aside: { id: string; n: number; text: string; to?: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
