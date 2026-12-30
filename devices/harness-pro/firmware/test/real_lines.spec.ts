@@ -136,6 +136,26 @@ flow('a colleague far off talks on behind what they asked: its agent is heard al
   if (world.t - from < 19_000 || world.t - from > 23_000) throw new Broken(`the line was over ${world.t - from} ms after its last word`)
 })
 
+// The Pro takes a hold and an end only behind a word that it was told of: what they said low went after fifteen seconds, and the line was over (2026-12-31).
+for (const [soft, room] of [[1_400, 0], [1_400, 500], [1_000, 400]] as const) flow(`they go on in a low voice (${soft}) ${room ? `beside a colleague far off who never stops (${room})` : 'in a quiet room'}: it goes within five seconds, and the line stays open`, async (world) => {
+  await live(world)
+  await picksUp(world, 'a2')
+  await says(world, 'a2', 4); takes(world, 'a2')
+  await world.run(1_500)
+  world.level = soft
+  const had = heard(world).length, { ms, text } = world.speak(5)
+  await world.run(ms)
+  const from = world.t
+  world.level = room
+  for (let until_ = 0; heard(world).length === had; await world.run(50)) {
+    if (room && world.t >= until_) until_ = world.t + world.speak(4).ms + 200
+    if (world.t - from > 5_000) throw new Broken('it does not go')
+  }
+  // What the colleague says right behind them may be in it (chief.md).
+  if (!went(world)[had]![1]!.startsWith(text)) throw new Broken(`they said "${text}", and it got "${went(world)[had]![1]}"`)
+  same('the line', world.screen.line, 'a2')
+})
+
 flow('a green tile whose agent says nothing after all is at rest again after ten seconds', async (world) => {
   await live(world)
   world.desk.news(['a3']); await world.run(400)

@@ -1018,7 +1018,8 @@ export class ChiefPro {
       if (this.isFarther) this.softly = setTimeout(() => {
         if (this.perhaps?.id !== id || this.isOverBy || !this.isFarther || this.port.talking() !== 'chief') return
         this.isSoft = true
-        void this.port.send({ t: 'chief.heard', hold: true })
+        // A word, and no hold: behind one alone the Pro takes a hold, and the end of it.
+        void this.port.send({ t: 'chief.heard' })
         this.waits()
       }, ASIDE_MS).unref()
     }
