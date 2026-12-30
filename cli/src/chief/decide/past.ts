@@ -51,11 +51,13 @@ export interface Past {
 interface Shelf { id: string; answers: PastAnswer[]; before?: string; more: boolean }
 
 /** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. [told]: of each it kept, and of the end. */
-export function openPast({ book, reader, decisions, access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, soonMs = SOON_MS, slowMs = SLOW_MS }: {
+export function openPast({ book, reader, decisions, access, checks = access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, soonMs = SOON_MS, slowMs = SLOW_MS }: {
   book: Pick<Book, 'folder' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
   decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
   access: LookAccess
+  /** Ours, for the one word that stays ours whatever they chose (read.ts). */
+  checks?: LookAccess
   log: Log
   trace: Trace
   pace?: Trace['pace']
@@ -90,7 +92,7 @@ export function openPast({ book, reader, decisions, access, log, trace, pace, to
 
   const lookAt = async (answer: PastAnswer): Promise<void> => {
     try {
-      const found = await read(answer, access, stop.signal)
+      const found = await read(answer, access, stop.signal, checks)
       if (typeof found === 'string') return void none.set(found, (none.get(found) ?? 0) + 1)
       decisions.bringIn(found)
       told?.()

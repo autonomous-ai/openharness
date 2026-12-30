@@ -9,6 +9,7 @@ import { cannotBeUndone } from './final.js'
 import { lastingIn } from '../brain/lasting.js'
 import { handles } from '../brain/names.js'
 import { isUntold, questionsIn } from '../brain/speech.js'
+import { aboutOf } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Devices, Log, Mode, Reader, Trace } from '../types.js'
 import type { Modes } from './mode.js'
 
@@ -119,6 +120,8 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     if (!waits || why(id) || decisions.busy(id)) return
     const release = decisions.answering(id)
     try {
+      // Its own computer holds them to this very question, and to what was read until now (cable/chiefAnswer.ts).
+      const about = await aboutOf(reader, reader.agent(asked.agent), { ...(asked.saw && { saw: asked.saw }) })
       // Every other computer of theirs has to say that nobody answers it there, or has gone out of Auto.
       if (!await devices.take(id, true)) return
       const no = why(id), d = decisions.get(id)
@@ -129,7 +132,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
       sending = id
       decisions.tries(id)
       // Never held for an agent at work, or behind what the person types there: by the time these came they had answered it themselves.
-      const answer = await devices.send({ agentId: d.agent, text, ...(machine && { machine }), decision: id, rests: true }).catch((error: unknown) => ({ ok: false, reason: errorKind(error), held: undefined }))
+      const answer = await devices.send({ agentId: d.agent, text, ...(machine && { machine }), decision: id, about, rests: true }).catch((error: unknown) => ({ ok: false, reason: errorKind(error), held: undefined }))
       trace({ id: step, title: answer.ok ? `${who} has it, as Chief took it for them` : `${who} did not take it, so it is theirs`, ...(!answer.ok && { code: [`nothing is sent again by itself${answer.reason ? `: ${answer.reason}` : ''}`] }) })
       if (answer.ok) decisions.took(id, d.pick, [{ agent: d.agent, ok: true, ...(answer.held && { held: true }) }])
     } finally { sending = undefined; release() }

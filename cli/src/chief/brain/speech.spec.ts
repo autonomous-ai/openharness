@@ -36,9 +36,10 @@ describe('what an agent took is said by code alone', () => {
 
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
-    expect(outcomeSaid([site], 'en')).toBe('Sent!')
-    expect(outcomeSaid([site, docs], 'en')).toBe('Sent to both!')
-    expect(outcomeSaid([site], 'vi')).toBe('Đã chuyển lời xong!')
+    expect(outcomeSaid([site], 'en')).toBe('Sent to Site!')
+    expect(outcomeSaid([site, docs], 'en')).toBe('Sent to Site and Docs!')
+    expect(outcomeSaid([site], 'vi')).toBe('Gửi cho Site rồi nhé!')
+    expect(outcomeSaid([site, docs], 'vi')).toBe('Gửi cho Site và Docs rồi nhé!')
     expect(outcomeSaid([], 'en')).toBe('')
     for (const tongue of ['en', 'vi'] as const) {
       expect(outcomeSaid([{ ...site, held: true }], tongue)).not.toMatch(/sent|đã gửi/i)
@@ -53,8 +54,8 @@ describe('what an agent took is said by code alone', () => {
   })
 
   it('names who got an order, which may have gone to the wrong one', () => {
-    expect(outcomeSaid([{ who: 'Site', ok: true, name: true }], 'en')).toBe('Sent to Site!')
-    expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true, name: true })), 'en')).toBe('Sent to A, B and 3 others!')
+    expect(outcomeSaid([{ who: 'Site', ok: true }], 'en')).toBe('Sent to Site!')
+    expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true })), 'en')).toBe('Sent to A, B and 3 others!')
   })
 })
 

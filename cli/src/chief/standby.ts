@@ -23,6 +23,8 @@ export const AWAY = {
   /** They had asked something: it is answered once the model is back, by itself. */
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
+  /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
+  theirsDown: { en: "[sorry] Your Talk model isn't responding. Check Chief models in Harness Device.", vi: '[sorry] Model nói chuyện chưa trả lời. Xem Chief models trong Harness Device nhé.' },
   /** An answer or an order that code alone could not carry out. */
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
@@ -53,9 +55,6 @@ export const SHORT = {
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 
-/** Which of these is said next: never the same twice in a row. */
-export const WENT: Record<'en' | 'vi', string[]> = { en: ['Sent!', 'Done, your message is there.', 'They have your message now.'], vi: ['Đã chuyển lời xong!', 'Lời nhắn tới nơi rồi.', 'Bên đó nhận được lời nhắn rồi.'] }
-
 /** Said at once when their word goes to an agent, which takes three seconds to take it: what came of it follows in the same clip. */
 export const GOT: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm passing that on.", "[cheerful] They'll have it in a second.", "[cheerful] I'll get that to them."], vi: ['[cheerful] Để chuyển lời ngay.', '[cheerful] Đang chuyển lời đây.', '[cheerful] Để báo ngay cho.'] }
 
@@ -71,7 +70,7 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Just tap t
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
 }
 /** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */

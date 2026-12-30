@@ -17,7 +17,8 @@ began it: [the model of a person's own decisions](#the-decision-model-is-not-you
 2. `git clone https://github.com/autonomous-ai/openharness && cd openharness && git checkout dee/harness-pro-chief`
 3. `devices/harness-pro/scripts/chief-try.sh --firmware harness_pro.bin`. It says in a line what is missing before it changes anything. Your
    agents keep running. `devices/harness-pro/scripts/chief-leave.sh` puts the released versions back.
-4. Tap the light and ask "What's going on?". Then do nothing: it speaks up when one of your agents needs you.
+4. Tap the light and ask "What's going on?". It answers once you stop, and listens again for twenty seconds. A tap while you talk sends that at
+   once. A tap with nothing said lets it rest. Then do nothing: it speaks up when one of your agents needs you.
 5. `harness chief watch` opens a page that shows what it heard, thought, said and sent, step by step. This is where you find out why it said
    something.
 

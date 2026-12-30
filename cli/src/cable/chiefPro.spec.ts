@@ -238,6 +238,17 @@ describe('a Pro that says hello', () => {
     expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(5), { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
+  // The first Pro of a computer is what starts Chief there: plugged in a second before that, its first words were heard 0.8 s late.
+  it('has the stream of its first recording open as Chief\'s process comes, not only where that was there as it was plugged in', () => {
+    const { desk, heard, plug } = deskOf()
+    heard.open = false
+    const pro = plug()
+    expect(pro.opens).toBe(0)
+    heard.open = true
+    desk.came()
+    expect(pro.opens).toBe(1)
+  })
+
   // Harness ends on purpose (an update, a restart, a quit): each Pro is told at once, and does not open its microphone for nobody for the
   // 15 s it takes to find out by itself (chief-firmware.md, point 4).
   it('Harness ending tells each Pro that Chief is gone, as it closes them', async () => {

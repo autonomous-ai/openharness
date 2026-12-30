@@ -103,6 +103,8 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
   isSure?: boolean
+  /** The line to them broke since Chief said what stands: a bare yes or no is to it only once it was said again. */
+  broke?: true
   /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
   isFar?: true
   /** They name an agent, or what waits. */
@@ -166,7 +168,7 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
@@ -203,6 +205,8 @@ export interface TalkOptions {
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
   isElsewhere?: boolean
+  /** The model that talks with them is their own ("Your own model", model.ts): where it fails, they are told it is theirs. */
+  isTheirs?: boolean
   /** They touched: it is tried now. */
   tryNow?: () => void
   /** A talk is over. */
@@ -236,10 +240,12 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
+  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
+  /** That their own model for talking failed was said: once while Chief runs on it. */
+  toldTheirs: boolean
   /** The last one ended as nobody said anything more. */
   isFaded?: boolean
   /** Since when a Pro is there. */

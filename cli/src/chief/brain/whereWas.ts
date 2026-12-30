@@ -43,7 +43,7 @@ const ASKS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'y
 export const asksWhereWas = (words: string): boolean => ASKS.test(plain(words))
 
 /** Theirs, and not what Chief sent for them: it lands as theirs within a minute of the exchange that sent it. */
-const sentByChief = (past: readonly Exchange[], agent: string, at: number): boolean =>
+export const sentByChief = (past: readonly Exchange[], agent: string, at: number): boolean =>
   past.some((one) => one.sent?.some((sent) => sent.agent === agent) && at >= Date.parse(one.t) - 5_000 && at <= Date.parse(one.t) + SENT_MS)
 
 /** Their own newest words to agents before [now], within BACK_MS, newest first. */

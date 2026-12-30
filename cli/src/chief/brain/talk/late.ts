@@ -71,7 +71,7 @@ export function openLate(talk: Talking) {
     if (now - since < 60_000) return
     for (const d of talk.decisions.all()) {
       const end = Date.parse(d.due ?? '')
-      if (!(end > since && end <= now) || !active(d) || found.has(d.id)) continue
+      if (d.warning?.did || !(end > since && end <= now) || !active(d) || found.has(d.id)) continue
       void read(d).then((outcome) => {
         if (talk.closed || !active(talk.decisions.get(d.id) ?? d)) return
         found.set(d.id, outcome)
@@ -85,8 +85,16 @@ export function openLate(talk: Talking) {
     if (!d || !active(d) || outcome.kind === 'waiting') return []
     return [{ id: key(d), text: words(d, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) }]
   })
-  const questions = () => talk.decisions.open().filter((d) => found.get(d.id)?.kind === 'waiting' && active(d)).map((d) => ({ id: key(d), topic: d.topic ?? '', agent: talk.nameOf(d.agent) }))
+  const breach = (id: string) => talk.decisions.get(id.slice('deadline:'.length))?.warning?.did !== undefined
+  const questions = () => talk.decisions.all().filter((d) => active(d) && (d.warning?.did || (!d.how && found.get(d.id)?.kind === 'waiting'))).map((d) => ({ id: key(d), topic: d.topic ?? '', agent: talk.nameOf(d.agent) }))
   const ask = async (id: string) => {
+    const reported = talk.decisions.get(id.slice('deadline:'.length))
+    if (reported?.warning?.did && active(reported)) {
+      const { against, did } = reported.warning
+      const name = talk.nameOf(reported.agent)
+      const text = talk.tongue === 'vi' ? `${name} báo: “${did}” Trước đó đã dặn: “${against}”` : `${name} says, “${did}” You said, “${against}”`
+      return { d: reported, text }
+    }
     const d = talk.decisions.open().find((one) => key(one) === id)
     if (!d || !active(d) || !await talk.still(d.id, 3_000)) return undefined
     const outcome = await read(d)
@@ -106,7 +114,7 @@ export function openLate(talk: Talking) {
     if (!expired(d)) return undefined
     return words(d, talk.nameOf(d.agent), found.get(d.id) ?? { kind: 'unknown' }, talk.now(), talk.tongue)
   }
-  return { check, notes, questions, ask, unknown, say }
+  return { check, notes, questions, ask, unknown, say, breach }
 }
 
 export type Late = ReturnType<typeof openLate>

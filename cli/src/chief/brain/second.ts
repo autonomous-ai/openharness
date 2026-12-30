@@ -2,12 +2,14 @@
  * What cannot be taken back (lasting.ts) goes at a second, fresh yes: to the whole of it, read back with whom it goes to. A change begins that again.
  */
 import type { Decision } from '../types.js'
-import { afterYes, isNo, isQuestion, isYes, isYesOrNo, plain, saysWhen, stopsShort, type Tongue } from './heard.js'
+import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { bareOption, INSIDE, ORDERS, sentences } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; }
+/** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
+export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:em|mình) (?:có )?(?:nên )?)(?= )\s*/iu
@@ -32,7 +34,7 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
 /** [text] has [words] just as they are, one after the other: "but not the ones from May" is nothing but common words, and was taken for a plain yes. */
 export const hasAll = (text: string, words: string): boolean => ` ${plain(text)} `.includes(` ${plain(words)} `)
 /** Beside a yes these say nothing of what is to be done: "yes, mum", "yes, she is here", "yes, that is right". */
-const CHATTER = /^(?:(?:(?:that|it) (?:would|d|will|ll) (?:really |also |surely )?(?:help(?: (?:me|us))?(?: a lot)?|be (?:great|good|nice|lovely|perfect|wonderful|fine|a (?:great |big )?help)|do|work)|that helps|(?:thanks|thank you|cheers) (?:a lot|so much|very much)|i d (?:like|love|appreciate) (?:that|it)|vậy (?:thì )?tốt quá|thế (?:thì )?tốt quá|right now|right away|at once|for sure|mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she) (?:is|s|was) (?:here|coming|back|home|asleep|calling|ready|in|out|at \S+|on the (?:phone|way))|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
+const CHATTER = /^(?:(?:go for it|go (?:right )?ahead|go on|make it happen|let s (?:do|try|have) (?:it|that)|(?:give )?it a try|try it|why not|sounds (?:good|great|like a plan)|làm|luôn|đi|đó|thử|xem|triển|triển khai|duyệt|chốt|(?:that|it) (?:would|d|will|ll) (?:really |also |surely )?(?:help(?: (?:me|us))?(?: a lot)?|be (?:great|good|nice|lovely|perfect|wonderful|fine|a (?:great |big )?help)|do|work)|that helps|(?:thanks|thank you|cheers) (?:a lot|so much|very much)|i d (?:like|love|appreciate) (?:that|it)|vậy (?:thì )?tốt quá|thế (?:thì )?tốt quá|right now|right away|at once|for sure|mum|mom|mama|dad|papa|honey|darling|dear|love|chief|thanks|thank you|cheers|please|of course|sure|exactly|right|correct|absolutely|definitely|good|great|fine|perfect|do that|do it|do so|that s (?:right|it|fine|good|all)|that is (?:right|it|fine|good|all)|i (?:said|did|do|am|heard|know|mean it)|i m \S+|(?:he|she) (?:is|s|was) (?:here|coming|back|home|asleep|calling|ready|in|out|at \S+|on the (?:phone|way))|mẹ|ba|cha|anh|em|cảm ơn|đúng|đúng rồi|nhé|nha)(?: |$))+$/u
 const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào|miễn|provided|as long as|unless)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
@@ -46,6 +48,22 @@ export function limitOf(heard: string): string | undefined {
   // Behind a yes, whatever is no mere chatter is part of it: what was not understood is read back to them, and never left out.
   if (isYes(head)) return said === '' || CHATTER.test(said) || stopsShort(all) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
+}
+const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*/u
+/** Behind these a whole sentence comes, or one of [SHORTLY]: "if possible". Behind [OF_TIME] a time or a thing may come as well: "after lunch". */
+const OF_SENTENCE = /^(?:when|whenever|if|once|unless|while|as long as|as soon as|provided|chừng nào|khi nào|khi|nếu|miễn là|miễn)(?= |$) ?/u
+const OF_TIME = /^(?:not )?(?:until|till|after|before|except|without|cho đến khi|đến khi|cho đến|tới khi|sau khi|trước khi|sau|trước|trừ khi|trừ)(?= |$) ?/u
+const SHORTLY = /^(?:possible|needed|necessary|ready|done|finished|free|able|asked|quiet|safe|open|closed|approved|tested|so|not|xong|rảnh|được|cần|tiện|kịp|ổn)$/u
+const A_THING = /^(?:(?:the|a|an|my|your|our|their|his|her|its|this|that|these|those|all|cái|con|mấy|những|các) )?\S+$/u
+/** It breaks off: "when shop" of "when Shop is done", which nobody can keep to. It had been read back, and garden did it at once (2026-12-30). [names]: the agents'. */
+export function isHalfLimit(limit: string, names: string[]): boolean {
+  const said = plain(limit).replace(LEADS_IN, ''), isName = (words: string): boolean => names.some((name) => plain(name) === words.replace(/^the /u, ''))
+  if (said === '' || /(?:^| )(?:not|for|with|from|until|till|đừng|không|cho|với|đến)$/u.test(said) || stopsShort(limit.replace(/[\s.!…,;]+$/u, ''), names)) return true
+  const rest = [OF_SENTENCE, OF_TIME].map((one) => (one.test(said) ? said.replace(one, '') : undefined))
+  if (rest[0] !== undefined) return rest[0] === '' || isName(rest[0]) || (A_THING.test(rest[0]) && !SHORTLY.test(rest[0]))
+  // "Except Docs" leaves one out, and is whole.
+  if (rest[1] !== undefined) return rest[1] === '' || (isName(rest[1]) && !/^(?:except|without|trừ) /u.test(said))
+  return /^(?:but|nhưng) /u.test(plain(limit)) && isName(said)
 }
 /** Nothing stands beside the yes in all they said ([heard]) but talk, a question, an order for another, or what they were just asked ([before]). Whoever takes
  *  a part of their words for the yes answers for the rest of them here: "Yes. The ones from Shop." was a yes and something else, and all was deleted (2026-12-30). */
@@ -128,8 +146,43 @@ export function wholeSaid(who: string, { d, option, heard }: Whole, tongue: Tong
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
-/** Their words were no yes, and what would be read back is the same as before: what they want is not in it, and a yes to it would be to something else. */
-export const notInSaid = (tongue: Tongue): string => (tongue === 'vi' ? 'Phần đó chưa có. Nói lại cả câu giúp nhé?' : "That isn't in it yet. Say the whole thing again?")
 /** They say no to it with something else than a limit, and nobody can tell what instead. */
 export const insteadSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Chưa gửi gì cho ${who}. Vậy nói sao?` : `Nothing goes to ${who}. What should I say instead?`)
+// A yes sends only what the question itself said: "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes." had sent it
+// to all of them, and "So the price page waits until the baby's up?" "Yes." had put it up (2026-12-30).
+const FRAME = new Set('yes có ừ please tell ask have to with it that a the and bảo hỏi nói với cho và nhờ'.split(' '))
+/** Word for word, but for what frames it: [goes] stands in [question]. */
+export function stands(goes: string, question: string, names: string[] = []): boolean {
+  const has = new Set(plain(question).split(' ')), frame = new Set(names.flatMap((name) => plain(name).split(' ')))
+  return hasAll(question, goes) || plain(goes).split(' ').every((word) => has.has(word) || FRAME.has(word) || frame.has(word))
+}
+const HOLDS_BACK = /(?:^| )(?:no|nope|nah|not|never|don t|doesn t|didn t|won t|except|only the|just the|just one|unless|until|till|once|when|if|wait|hold|leave|instead|scrap|later|sleep on|second thoughts|enough|before i|không|đừng|thôi|khỏi|chỉ|trừ|miễn|khoan|chờ|để đó|chưa)(?= |$)/u
+const IS_FINE = /(?:^| )(?:why not|not a problem|no problem|no reason|no doubt|if you (?:think|like|want|say)(?: so)?|(?:i|we) (?:won t|don t|can t) (?:cry|mind|care|see why)|(?:i|we) (?:d|would) never have|không sao|không chừa|khỏi phân bì|chứ còn)(?= |$)/u
+/** [last], what they said before that question was put to them, held something back that stands nowhere in it. A yes in it speaks for itself: what stands
+ *  beside that is looked at where it is said. */
+export function leavesOut(last: string, question: string, names: string[] = []): boolean {
+  const parts = last.split(/[,.;!?…]+/).filter((one) => plain(one)), has = new Set(content(`${question} ${names.join(' ')}`))
+  // "Sorry, I really do not understand" holds nothing back: they were told, and their yes comes after that.
+  if (parts.some((one) => LOST.test(plain(one))) || isQuestion(last)) return false
+  if (parts.some((one) => isYes(one) || takesIt(one))) {
+    // "Yes, but let it finish first.": the limit is what has to stand in it.
+    const limit = limitOf(last)
+    if (isWrongOne(last)) return true
+    return limit !== undefined && LEADS_LIMIT.test(plain(limit)) && !hasAll(question, limit) && content(limit).some((word) => !has.has(word) && !MARKS.has(word))
+  }
+  const all = content(last).filter((word) => !MARKS.has(word))
+  if (all.length && all.every((word) => has.has(word))) return false
+  return parts.some((one) => {
+    const its = content(one).filter((word) => !MARKS.has(word))
+    return HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)) && (its.length ? its.some((word) => !has.has(word)) : !HOLDS_BACK.test(plain(question)))
+  })
+}
+/** "Good idea, wrong one though": it is for somebody else, and nobody can tell for whom. */
+export const isWrongOne = (words: string): boolean => /(?:^| )(?:(?:the )?wrong (?:one|agent|person)|not the right (?:one|agent|person)|nhầm người|sai người)(?= |$)/u.test(plain(words))
+/** A limit stands somewhere in [words]. */
+export const holdsLimit = (words: string): boolean => /(?:^| )(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u.test(plain(words))
+const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
+const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
+const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả'))
+export const takesIt = (words: string): boolean => /^(?:(?:yes|yeah|ok|okay|ừ|please|just) )*(?:do it|go ahead|go on|làm đi|ừa)$/u.test(plain(words))
 export const keyOf = (agents: string[], words: string, decision?: string): string => `${decision ?? ''}|${[...agents].sort().join()}|${plain(words)}`

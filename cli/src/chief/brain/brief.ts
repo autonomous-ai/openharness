@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { ReadBack } from './second.js'
 import type { Was } from './whereWas.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
@@ -15,12 +16,12 @@ import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, wantsMore, type Advice, type Put, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
-import { sectionsOf, stamp, type Left } from './page.js'
+import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
 import { aloudOf } from './passing.js'
 
 /** How many exchanges a new session is told. */
@@ -82,6 +83,8 @@ export interface Exchange {
   over?: true
   /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
+  lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
@@ -101,7 +104,7 @@ export interface Stands {
   /** One of them that they may want another way: it goes so with their yes. */
   redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
-  second?: { key: string; agents: string[] }
+  second?: ReadBack
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
@@ -225,7 +228,7 @@ function sinceText({ news, unread }: Since, nameOf: (id: string) => string): str
     ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
   const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
   const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
-  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say so where it matters.` : ''}\n</since>\n\n`
+  return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say that you have not looked at them yet, and never that nothing is wrong.` : ''}\n</since>\n\n`
 }
 
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
@@ -337,8 +340,15 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       ]
 
       let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
-      const projects = sectionsOf(notes.page(), at).map((s) => { const said = aloudOf(s, tongue, at); return { name: s.project, text: [`## ${s.project}`, ...(said.length ? [`As you say it: ${said.join(' ')}`] : []), ...s.lines].join('\n') } })
-      text += told.part('page', within(ROOM.page, projects.map((one) => [one.name, one.text]), (n) => `And ${n} projects that moved longer ago.`), 'Nothing yet.')
+      const show = (s: Section): string => {
+        const said = aloudOf(s, tongue, at)
+        return [`## ${s.project}`, ...(said.length ? [`As you say it: ${said.join(' ')}`] : []), ...s.lines].join('\n')
+      }
+      const full = sectionsOf(notes.page(), at)
+      const short = full.map((s) => ({ ...s, lines: [...s.lines] }))
+      makeRoom(short, at, ROOM.page, (s) => show(s).length)
+      const projects = full.map((s, i) => ({ name: s.project, text: show(s), brief: show(short[i]!) }))
+      text += told.part('page', projects.map(({ name, brief }) => [name, brief]), 'Nothing yet.')
       text += told.part('rules', notes.rules().map((rule, index) => [`rule ${index + 1}`, `${index + 1}. ${rule}`]), 'None yet.')
       text += told.part('waiting', within(ROOM.waiting, waiting.map((d) => [d.id, waits(d)]), (n) => `And ${n} more after these.`), 'Nothing waits for them.')
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
@@ -377,6 +387,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `They want to know more of ${asked.id} before they choose. They have heard: "${turn.before}" Out of what is known about it, say the two things that matter most for that choice, in two short sentences, 25 words in all, and nothing they have heard. ${EVERYDAY} The question comes again after your words by itself: do not ask it. No tool.\n`
       } else if (asksMore(turn.heard) && turn.before) {
         text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
+      }
+      // A question can name a project without asking how it stands. Give its complete part on this turn only.
+      if (!isStatus && !isPast && isQuestion(turn.heard)) {
+        const words = ` ${plain(turn.heard)} `
+        const named = projects.filter(({ name }) => words.includes(` ${plain(name)} `))
+        if (named.length === 1 && named[0]!.brief !== named[0]!.text) text += `Your page on it:\n${named[0]!.text}\n`
       }
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3) : []

@@ -416,7 +416,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
     await tap()
-    expect(await say('not now')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
+    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/)
     expect(firsts()).toEqual(['Docs: Not now'])
     expect(decisions.all()[0].how).toBe('said')
   })
@@ -851,10 +851,10 @@ describe('a yes with a limit behind it', () => {
     await tap(); await say(words)
     expect(firsts()).toEqual([expect.stringContaining(goes)])
   })
-  it('behind an option that is not its yes, that option is said back and no other', async () => {
+  it('behind an option that is not its yes it is asked for, as behind a yes', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
     await tap()
-    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['Use pictures only, yes?', []])
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
   })
   describe("to an idea of Chief's own", () => {
     const has = async (order = 'Sort the old drafts.'): Promise<void> => {
@@ -885,7 +885,7 @@ describe('a yes with a limit behind it', () => {
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
-    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['Open it, yes?', []])
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
   })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {

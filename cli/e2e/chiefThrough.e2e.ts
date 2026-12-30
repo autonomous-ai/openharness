@@ -62,10 +62,10 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
   }
 
   it.each([
-    ['Tell docs to … move the map to the left.', [1.7]],
-    ['Tell docs that the lighthouse … uhm … goes to the north side.', [1.4, 2.6]],
-    ['Tell mill to stop the big wheel and … to oil it before … the evening.', [2.2, 3.1]],
-  ] as const)('one sentence with their thinking in it goes once, and whole: %s', async (all, seconds) => {
+    ['Tell docs to … move the map to the left.', [1.7], /^move the map to the left\.?$/i],
+    ['Tell docs that the lighthouse … uhm … goes to the north side.', [1.4, 2.6], /^the lighthouse uhm goes to the north side\.?$/i],
+    ['Tell mill to stop the big wheel and … to oil it before … the evening.', [2.2, 3.1], /^stop the big wheel and (?:to )?oil it before the evening\.?$/i],
+  ] as const)('one sentence with their thinking in it goes once, and whole: %s', async (all, seconds, is) => {
     failure()
     const agent = /mill/.test(all) ? mill : docs, had = world.allGiven(agent).length, talks = world.relay.of('talk').length
     await begins()
@@ -73,7 +73,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
     console.log(`shut ${ms} ms after the last word: “${whole}”`)
     await until('that agent to have it', () => world.allGiven(agent).length > had || null, 20_000, 20)
     await sleep(2_500)
-    expect(world.allGiven(agent).slice(had).map((text) => text.split('\n')[0])).toEqual([expect.stringContaining(whole.replace(/^Tell \w+ (?:to|that) /, '').slice(0, 12))])
+    expect(world.allGiven(agent).slice(had).map((text) => text.split('\n')[0])).toEqual([expect.stringMatching(is)])
     // Nothing of it was answered before they had said it all.
     expect(world.relay.of('talk').slice(talks).map(said).filter((words) => words !== '' && words !== whole)).toEqual([])
   }, 60_000)
@@ -88,7 +88,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('The end of what they say 
       await ends()
     }
     console.log(`shut after ${took.join(', ')} ms`)
-    expect(Math.max(...took)).toBeLessThan(1_450)
+    // 1.1 s, a little more on a loaded computer; with no reading it would be 2.6.
+    expect(Math.max(...took)).toBeLessThan(1_900)
   }, 90_000)
 
   // "Yes" was sent, and then came "but not Europe".

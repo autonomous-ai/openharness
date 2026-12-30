@@ -448,9 +448,11 @@ export function openByModel(talk: Talking): ByModel {
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met
     // with one they did not bring up: "How many days are in May" got "Add the key tonight, or leave it?".
     // Nor one that they have just said they do not need.
-    if (!asked && !did() && !background && !turn.spoken && !turn.stands.opens && reply.text && !saysNot(heard) && !offersToAsk(questionsIn(reply.text))) {
-      const open = talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : nearTo(open, `${turn.words} ${reply.text}`, 3)
-      const isTheirs = d !== undefined && !isChat && (!(isQuestion(heard) || isForChief(heard)) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
+    // After "Got a minute?" it is what Chief came for.
+    const { opens } = turn.stands
+    if (!asked && !did() && !background && !turn.spoken && reply.text && !saysNot(heard) && !offersToAsk(questionsIn(reply.text))) {
+      const open = opens ? talk.openOf(opens) : talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : opens ? [] : nearTo(open, `${turn.words} ${reply.text}`, 3)
+      const isTheirs = d !== undefined && !isChat && (opens !== undefined || !(isQuestion(heard) || isForChief(heard)) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
@@ -524,15 +526,10 @@ export function openByModel(talk: Talking): ByModel {
     }
     if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
     // It made nothing of them, and only asks what they meant. Where others speak to each other there is always more of that, and each question
-    // opens the microphone anew: one is enough there, and they lead from then on; none once they have shut it with a tap. What was an
-    // order or a question of theirs is asked back as ever, and so is which agent they mean. What it offers to do is no such question:
-    // "The site still has the old price." is an order as many give one, and it was lost with the offer.
+    // opens the microphone anew: one is enough there, and they lead from then on. What was an order or a question of theirs is asked
+    // back as ever, and so is which agent they mean. What it offers to do is no such question: "The site still has the old price." is
+    // an order as many give one, and it was lost with the offer.
     if (!asked && !acting && !maybe && !did() && !turn.clip && !isQuestion(heard) && !isOrder(heard) && asksMeaning(questionsIn(reply.text)) && !mentioned(talk.reader.agents(), questionsIn(reply.text)).length) {
-      if (talk.talking?.isShut && talk.isCrowded()) {
-        code.push('they have shut the microphone, others speak here, and it could only ask what they meant: nothing is said')
-        turn.spoken = true
-        return await talk.listenOn()
-      }
       if (talk.talking?.hasAsked && talk.isCrowded()) {
         code.push('nothing could be made of this either, and others speak here: they lead from now on')
         return await talk.finish(turn, SAID.loud[talk.tongue], { heardBySession: true, ends: true })

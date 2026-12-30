@@ -22,8 +22,10 @@ export interface Answer {
   if_silent: string
   /** What it needs the person for. */
   need: Need
-  /** The person's words that forbade what it did, when that is the need. */
+  /** The person's words that still forbid the act. */
   forbidden_by: string
+  /** The agent's own words confirming the act, only when it has already happened. */
+  did?: string
   /** For `circles`: the agent's own words that say it failed again. */
   fails?: string
   bring: boolean
@@ -82,6 +84,7 @@ export function readAnswer(text: string): Answer | undefined {
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
+    ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
@@ -154,6 +157,8 @@ export const STILL_PROMPT = 'think-still'
 export const SAY_PROMPT = 'think-say'
 /** What a decision is about, `prompts/think-about.md`. */
 export const ABOUT_PROMPT = 'think-about'
+/** What comes of a yes that cannot be taken back, `prompts/think-comes.md`. */
+export const COMES_PROMPT = 'think-comes'
 /** For what looks like one they settled: `prompts/think-unlike.md`. */
 export const UNLIKE_PROMPT = 'think-unlike'
 
@@ -182,6 +187,8 @@ export interface Asking {
   say(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** What a decision is about (about.ts). It is open already, and they may ask that at any moment. */
   about(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** What comes of a yes that cannot be taken back (comes.ts): said before their second yes. */
+  comes(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** What tells a choice from one like it that they settled (unlike.ts). It opens only after that. */
   unlike(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** One version of what is said of a project aloud (passing.ts). Nobody waits for it. */
@@ -204,6 +211,7 @@ export const asking = (access: LookAccess): Asking => ({
   still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: STILL_THINKING, maxTokens: STILL_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   about: (text, signal, onWords) => reason({ system: prompt(ABOUT_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  comes: (text, signal, onWords) => reason({ system: prompt(COMES_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   passing: (text, signal) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 700, timeoutMs: LOOK_MS, signal, last: true }),
   async borne(text, signal) {
