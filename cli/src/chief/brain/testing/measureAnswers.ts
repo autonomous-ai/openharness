@@ -33,16 +33,20 @@ async function main(): Promise<void> {
   if (values.set === 'forced') forceSends()
   const asTalk = ({ before, say, tongue }: (typeof NEARLY)[number]): TalkCase => ({ name: say, tries: '', turns: [...(before ? [before] : []), { say, ...(tongue && { tongue }) }] })
   const cases: TalkCase[] = (values.set === 'talks' ? [...TALK_CASES, ...TURNED_CASES] : (values.set === 'questions' ? QUESTIONS : NEARLY).map(asTalk)).slice(0, Number(values.first))
+  const began: number[] = []
   for (let run = 1; run <= Number(values.runs); run++) {
     await each(cases, Number(values['at-once']), async (one) => {
       const turns: Watched[] = []
       let failed: string | undefined, wrong: string[] = []
       const logged: string[] = []
       try { wrong = (await converse(one, model, { watch: (turn) => turns.push(turn), log: (line) => logged.push(line) })).lines.filter((line) => line.startsWith('WRONG')) } catch (error) { failed = error instanceof Error ? error.message : 'unknown' }
+      if (turns.at(-1)?.began !== undefined) began.push(turns.at(-1)!.began!)
       appendFileSync(file, `${JSON.stringify({ set: values.set, run, name: one.name, wrong, failed, logged, turns })}\n`)
       console.log(`${values.set} ${run}  ${one.name}  ->  ${failed === undefined ? turns.at(-1)?.said : 'no answer: the file says why'}`)
     })
   }
+  began.sort((a, b) => a - b)
+  if (began.length) console.log(`${began.length} answers began ${began[began.length >> 1]} ms after they were heard in the middle, ${began[Math.floor(began.length * 0.9)]} at nine in ten.`)
 }
 
 await command(main)
