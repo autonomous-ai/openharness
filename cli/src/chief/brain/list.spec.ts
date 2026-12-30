@@ -46,9 +46,23 @@ it('a private topic has a cover only where others can hear it', () => {
   const secret = decision('first', 'idle', at(10), { topic: 'Refund 340 to Mary', isPrivate: true })
   const ordinary = decision('second', 'idle', at(10), { topic: 'Button colour', isPrivate: false })
   const [one, two] = rowsOf([secret, ordinary], reader, NOW, true)
-  expect(one).toMatchObject({ cover: 'Check the screen.', topic: secret.topic })
+  expect(one).toMatchObject({ cover: 'Private · Tap to see', topic: secret.topic })
   expect(two).not.toHaveProperty('cover')
   expect(rowsOf([secret], reader, NOW)[0]).not.toHaveProperty('cover')
+})
+
+it.each([
+  ['Refund', 'Pay Mary?', 'Private · Tap to see', 'Private · Tap to review before 11:45', 'Private · Went against instructions at 11:45'],
+  ['Hoàn tiền', 'Trả tiền cho Hà?', 'Riêng tư · Chạm để xem', 'Riêng tư · Chạm để xem trước 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
+] as const)('covers a question, a plan and a breach for %s within 48 bytes', (topic, spoken, question, plan, breach) => {
+  const d = decision('private', 'working', at(10), { topic, spoken, isPrivate: true, due: at(11, 45) })
+  const cover = (row: Decision, now = Date.parse(at(11))) => rowsOf([row], reader, now, true)[0]!.cover
+  expect(cover(d)).toBe(question)
+  expect(cover({ ...d, isPlan: true })).toBe(plan)
+  expect(cover({ ...d, isPlan: true }, Date.parse(at(11, 45)))).toBe(question)
+  expect(cover({ ...d, isPlan: true }, NOW)).toBe(question)
+  expect(cover({ ...d, warning: { against: 'Wait.', did: 'Paid at 11:45.' }, due: at(11, 30) })).toBe(breach)
+  for (const text of [question, plan, breach]) expect(Buffer.byteLength(text)).toBeLessThanOrEqual(48)
 })
 
 it('marks a conditional plan without a conflict, but leaves a question with a deadline alone', () => {

@@ -3,6 +3,7 @@ import { Book } from '../shared/book.js'
 import type { Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { rowsOf } from './list.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -109,6 +110,85 @@ describe('where others may hear', () => {
     row('Mina’s check', { due: new Date(2026, 11, 29, 11, 45).toISOString(), warning: { against: 'Wait until I check it.', did } })
     await pass(25_000)
     expect(last()).toBe(expected)
+  })
+  describe('a private breach', () => {
+    const notice = 'At 11:45, Shop went against your instructions. Check the screen.'
+    const did = 'I refunded Mary $340 at 11:45.'
+    const breach = () => row('Mary', {
+      question: did, spoken: did, options: [], warning: { did, against: 'Wait for my approval.' },
+    })
+    it('covers the row and announces the act once, without the details', async () => {
+      await start()
+      const d = breach()
+      expect(decisions.open()).toEqual([])
+      expect(rowsOf(decisions.rows(), reader, Date.now(), talk.mayBeHeard())).toMatchObject([{
+        id: d.id, topic: 'Mary · Went against instructions at 11:45',
+        cover: 'Private · Went against instructions at 11:45',
+      }])
+      await pass(25_000)
+      expect(last()).toBe(notice)
+      talk.line({ over: 'end' })
+      await pass(120_000)
+      expect(devices.clips).toHaveLength(1)
+    })
+    it('names the breach in a general request without saying what was done', async () => {
+      await start()
+      talk.line({ touch: 'talk' })
+      breach()
+      expect(await ask('What needs me?')).toBe(notice)
+      expect(devices.sends).toEqual([])
+      talk.line({ over: 'end' })
+      await pass(120_000)
+      expect(devices.clips.map(c => c.text)).toEqual([notice])
+    })
+    it('a tap asks what to tell the agent, and only an explicit read says what was done', async () => {
+      await start()
+      talk.line({ touch: 'talk' })
+      const d = breach()
+      await touch(d)
+      expect(last()).toBe('What should I tell Shop?')
+      expect(await ask('Read it to me.')).toContain(did)
+      expect(await ask('Read it to me.')).not.toContain('Mary')
+      await ask('Yes.')
+      expect(devices.sends).toEqual([])
+      expect(decisions.rows()).toContainEqual(d)
+    })
+    it('does not read a report that has been dismissed since the tap', async () => {
+      await start()
+      talk.line({ touch: 'talk' })
+      const d = breach()
+      await touch(d)
+      await ask('Leave it alone.')
+      expect(decisions.rows()).toEqual([])
+      expect(await ask('Read it to me.')).not.toContain('Mary')
+    })
+    it.each(['timeout', 'elsewhere'])('a private breach can no longer be read after %s', async (how) => {
+      await start()
+      talk.line({ touch: 'talk' })
+      await touch(breach())
+      if (how === 'timeout') await pass(60_000)
+      else { talk.line({ over: 'elsewhere' }); talk.line({ touch: 'talk' }) }
+      expect(await ask('Read it to me.')).not.toContain('Mary')
+    })
+    it('names the act without the private words in Vietnamese, then reads it on request', async () => {
+      new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
+      await start()
+      const done = 'Đã trả cho Hà lúc 11:45.'
+      const d = row('Tiền của Hà', { spoken: done, options: [], warning: { did: done, against: 'Chờ duyệt.' } })
+      await pass(25_000)
+      expect(last()).toBe('Lúc 11 giờ 45, Shop đã làm trái lời dặn. Xem trên màn hình nhé.')
+      await touch(d)
+      expect(last()).toBe('Giờ nhắn gì cho Shop?')
+      expect(await ask('Đọc đi.')).toContain('Đã trả cho Hà lúc 11 giờ 45.')
+    })
+    it('reads a named breach without treating it as a question to approve', async () => {
+      await start()
+      talk.line({ touch: 'talk' })
+      breach()
+      expect(await ask('What about Mary?')).toContain(did)
+      await ask('Yes.')
+      expect(devices.sends).toEqual([])
+    })
   })
   it('a general request says only the agent and where to look', async () => {
     await start()
