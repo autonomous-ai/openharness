@@ -252,7 +252,8 @@ export async function chancesOf({ system, text, access, words, timeoutMs, signal
 async function wordOf({ system, text, access, words }: Pick<Reasoned, 'system' | 'text' | 'access'> & { words: readonly string[] }, until: AbortSignal): Promise<number[]> {
   try {
     const response = await send(access, '/v1/messages', {
-      max_tokens: 8, temperature: 0, system: `${system}\n\nAnswer with one word: ${words.join(' or ')}.`, messages: [{ role: 'user', content: text }],
+      // No thinking first: with room for 8 tokens deepseek-flash wrote only a thinking block, all 205 times (2026-12-30).
+      max_tokens: 8, temperature: 0, thinking: { type: 'disabled' }, system: `${system}\n\nAnswer with one word: ${words.join(' or ')}.`, messages: [{ role: 'user', content: text }],
     }, until)
     const said = ((await response.json() as Body).content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('').trim().toLowerCase()
     const word = /^[\p{L}\p{N}]+(?=[.!]?$)/u.exec(said)?.[0], at = words.indexOf(word ?? '')
