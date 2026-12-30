@@ -519,7 +519,7 @@ function observedSource(
     subagentsWroteAt: (path, ids) => newestWrite(claudeHooks.subagentFiles!, path, ids),
     log,
     actions,
-    apps: learnApps,
+    apps: (pids, rows, others) => learnApps(pids, rows, undefined, undefined, undefined, others),
     ptyOwner: ptyOwnerOf,
     // Asked for Claude Code's sessions alone (observed.ts), and read only inside its own records folders.
     record: (owner) => readRecord(owner, { records: places.claude.records() }),

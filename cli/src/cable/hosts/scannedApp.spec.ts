@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import type { ProcessRow } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { RECORDED_HERDR } from '../../testing/recordedHerdr.js'
@@ -167,7 +168,7 @@ describe('scannedApps on macOS', () => {
       '/Applications/Windsurf.app': 'com.exafunction.windsurf', '/Applications/Made Up.app': 'com.example.made-up',
       '/Applications/Ghostty.app': 'com.mitchellh.ghostty',
     })
-    const others = new Map<number, string>()
+    const others = new Map<number, DialOtherApp>()
     expect(await scannedApps([100, 200, 300, 400], { ...d, others })).toEqual(new Map([[300, 'ghostty']]))
     expect(others).toEqual(new Map([[100, 'windsurf']]))
   })

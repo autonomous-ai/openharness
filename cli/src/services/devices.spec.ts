@@ -332,7 +332,7 @@ const readers = vi.hoisted(() => ({
     // Each rollout's failed end is of one turn, as Codex names it on its task_complete.
     return failure === undefined ? null : { failure, turn: 'turn-1' }
   }),
-  apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
+  apps: vi.fn(async (..._args: Parameters<typeof import('../cable/hosts/scannedApp.js')['learnApps']>) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
   processes: vi.fn(async (_exec?: unknown) => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
   // What /bin/ps under psEnv prints (cable/hosts/tabs.ts runPs): nothing, never this machine's processes.
@@ -4594,7 +4594,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(scanLine()[0]).toMatch(/ · 1 nested placed$/)
       expect(readers.processes).toHaveBeenCalledTimes(1)
       const [rows] = readers.processes.mock.results.map(({ value }) => value)
-      expect(readers.apps.mock.calls).toEqual([[[4242, 5242], await rows]])
+      expect(readers.apps.mock.calls.map(([pids, table]) => [pids, table])).toEqual([[[4242, 5242], await rows]])
       expect(readers.tty.mock.calls.map(([pid]) => pid).sort()).toEqual([3900, 4000, 4242])
       // The Ghostty session's tab is read as before.
       expect(tty.mock.calls).toEqual([[5242]])
@@ -27683,6 +27683,20 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await new Promise((resolve) => { setImmediate(resolve) })
     seen.host.openEnded!(ID, { outcome: 'ok' })
     expect(await counted(port)).toMatchObject({ dial_open_host_vscode_ok: 1 })
+  })
+
+  it('a hooked agent whose parents name a product with no page counts as that product', async () => {
+    readers.apps.mockImplementationOnce(async (pids, _rows, _exec, _platform, _windows, others) => {
+      others?.set(pids[0], 'windsurf')
+      return new Map()
+    })
+    const added = adds()
+    const { port } = start({ faults: ['fleet'] })
+    await attach(port)
+    port.observed(hook('turn-start', { hostHints: {} }))
+    await eventually(() => expect(added()).toContain('dial_other_app_windsurf_agents'))
+    expect(added()).not.toContain('dial_other_app_unknown_agents')
+    await port.stop()
   })
 
   it('a hooked agent whose place never comes counts at the limit, as unknown', async () => {

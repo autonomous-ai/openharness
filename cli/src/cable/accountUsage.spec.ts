@@ -265,7 +265,7 @@ describe('AccountUsageFile', () => {
       const dial = createDialUsage({
         sink: { add: (name) => { totals.push(name); return true }, unreached: () => false, firstEver: () => false }, account: out.usage,
         guest: () => guest, now: () => Date.now(), after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) },
-        describe: () => ({ engine: 'claude', host: 'tmux', page: 'tmux', held: false }), working: () => false, away: () => false, log: () => {}, skills: () => [],
+        describe: () => ({ engine: 'claude', host: 'tmux', page: 'tmux', held: false }), whenPlaced: (_, run) => run(), working: () => false, away: () => false, log: () => {}, skills: () => [],
       })
       dial.attached(true)
       return { ...out, dial, totals, signIn: (machineId: string) => { out.who.machineId = machineId; choose(machineId); out.usage.connected() } }
