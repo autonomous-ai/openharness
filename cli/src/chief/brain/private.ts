@@ -1,8 +1,11 @@
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
-import type { Decision, Log } from '../types.js'
-import type { Tongue } from './heard.js'
+import type { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision, Log } from '../types.js'
+import { namesIn } from './could.js'
+import { COMMON, has, plain, type Tongue } from './heard.js'
+import { project } from './names.js'
 import { stamp } from './page.js'
 import type { News } from './report.js'
 
@@ -11,10 +14,12 @@ const MOST = 64
 const DIGEST = /^[0-9a-f]{16}$/
 
 /** First sight on this computer, in Chief's folder. A missing or unreadable time is never proof of a familiar Pro. */
-export function proAges(folder: string, now: () => number, log: Log) {
+export function proAges(folder: string, now: () => number, log: Log, book?: Book) {
   const file = join(folder, 'pro-ages.json')
   const read = readState(file, 'cache', jsonObject)
   const seen = new Map<string, number>()
+  const migrate = read.state === 'missing' && book
+  if (migrate) migrate.readOn()
   if (read.state === 'ok') for (const [id, at] of Object.entries(read.value).slice(0, MOST)) {
     if (DIGEST.test(id) && typeof at === 'number' && Number.isSafeInteger(at) && at > 0) seen.set(id, at)
   }
@@ -25,7 +30,8 @@ export function proAges(folder: string, now: () => number, log: Log) {
     for (const id of pros) {
       if (seen.has(id)) continue
       if (seen.size === MOST) seen.delete(seen.keys().next().value!)
-      seen.set(id, at)
+      const first = migrate ? migrate.firstSight(id) : undefined
+      seen.set(id, first && first < at ? first : at)
       changed = true
     }
     if (changed) try { atomicWriteFile(file, JSON.stringify(Object.fromEntries(seen)), 'cache') }
@@ -38,10 +44,32 @@ export function proAges(folder: string, now: () => number, log: Log) {
 const MONEY = /[\p{Sc}₫]\s*\d|\d[\d.,]*\s*(?:[\p{Sc}₫]|(?:usd|vnd|eur|gbp|đồng|dong|đ|dollars?|euros?|pounds?|cents?|triệu|tỷ|nghìn|ngàn|k)\b)|\b(?:usd|vnd|eur|gbp)\s*\d/iu
 export const hasMoney = (words: string): boolean => MONEY.test(words)
 
-export function privateRow(d: Decision): boolean {
-  if (d.isPrivate !== false) return true
+const SUBJECT = has('pay(?:s|ing|roll|ment|ments|check|slip)?|salar(?:y|ies)|wages?|bonus(?:es)?|'
+  + 'health|medical|doctors?|clinics?|hospitals?|diagnos(?:is|es)|surgery|medicine|medication|prescriptions?|lab results?|passwords?|passcodes?|home address|'
+  + 'lương|thưởng|tiền công|sức khỏe|sức khoẻ|bệnh|bác sĩ|khám|chẩn đoán|phẫu thuật|xét nghiệm|thuốc|mật khẩu|địa chỉ nhà')
+const FILE = /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}_-]+\.)+[a-z\d]{1,8}(?![\p{L}\p{N}])/giu
+// A heading keeps its capital inside the question: "Use Blue cover?".
+const LABEL = new Set(('blue green red white black button menu map poster new old draft photo edit open print save page layout time '
+  + 'tựa bố giao màu nút ảnh trang tiêu bản hình đổi mở in lưu').split(' '))
+
+function namesSomeone(text: string, known: Set<string>): boolean {
+  const words = text.normalize('NFC').replace(FILE, '')
+  const names = namesIn(words)
+  const owner = /^\s*(\p{Lu}\p{L}+)[’']s\b/u.exec(words)?.[1]
+  if (owner) names.push(owner)
+  return names.some(name => {
+    const word = plain(name)
+    return !COMMON.has(word) && !LABEL.has(word) && !known.has(word)
+  })
+}
+
+export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
+  if (d.isPrivate === true) return true
   const w = d.warning
-  return [d.topic, d.question, d.spoken, d.order, w?.action, w?.did, w?.against, w?.plan, ...d.options, ...d.facts].some(s => s && hasMoney(s))
+  const words = [d.topic, d.question, d.spoken, d.order, w?.action, w?.did, w?.against, w?.plan, ...d.options, ...d.facts]
+  if (words.some(s => s && (hasMoney(s) || SUBJECT.test(plain(s))))) return true
+  const known = new Set(agents.flatMap(a => plain(a.name + (a.id === d.agent ? ' ' + project(a) : '')).split(' ')))
+  return words.some(s => s && namesSomeone(s, known))
 }
 
 export const screenWords = (tongue: Tongue): string => tongue === 'vi' ? 'Xem trên màn hình nhé.' : 'Check the screen.'

@@ -479,10 +479,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
   talk.isPlace = room.isOfMany
-  const ages = proAges(book.folder, now, log)
+  const ages = proAges(book.folder, now, log, book)
   let newUntil = Infinity
   talk.mayBeHeard = () => room.isOfMany() || (talk.pro?.pro === true && now() < newUntil)
-  talk.covered = d => talk.mayBeHeard() && privateRow(d)
+  talk.covered = d => talk.mayBeHeard() && privateRow(d, reader.agents())
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
   const notesOther = (heard: string): void => {
     if (heard.trim().split(/\s+/).length < 3 || !isWordForWord(heard, (talk.before?.text ?? '').replace(/\[[^\]]*\]\s*/g, ''))) room.others(heard)

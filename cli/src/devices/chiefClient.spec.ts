@@ -38,6 +38,13 @@ const settled = () => vi.advanceTimersByTimeAsync(0)
 const ROW = { id: 'd1', topic: 'Phone prices', agent: 'button edge' }
 
 describe('the stream', () => {
+  it('keeps the identities of the Pros that are awake, including on the first line', () => {
+    const { client, opens, lines } = byHand()
+    client.openChief(line => lines.push(line))
+    const known = { ...PRO, pros: ['1234567890abcdef', 'abcdef1234567890'] }
+    opens[0]!.say(known, { ...PRO, pros: ['not a digest'] }, GONE)
+    expect(lines).toEqual([known, PRO, GONE])
+  })
   it('hands on each of the devices\' lines, and nothing that is not one', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))

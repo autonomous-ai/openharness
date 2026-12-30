@@ -96,7 +96,7 @@ export const atItsComputer = (text: string, agent: ChiefAgent): string => text.r
   const name = computer(agent)
   return /^\p{Lu}/u.test(said) ? name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : name
 })
-const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
+export const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']
 /** "The other Claude Code one", and not "the other the Claude Code one". */

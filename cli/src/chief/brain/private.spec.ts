@@ -57,6 +57,39 @@ beforeEach(async () => {
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 
 describe('where others may hear', () => {
+  it('uses the older local book after an update with no age file', async () => {
+    row('Blue cover', { isPrivate: undefined })
+    vi.setSystemTime(Date.now() + 8 * DAY)
+    await start()
+    expect(talk.mayBeHeard()).toBe(false)
+    await pass(25_000)
+    expect(last()).toMatch(/blue cover/i)
+  })
+  it('uses the first record of this Pro ahead of the age of the book', async () => {
+    row('Blue cover', { isPrivate: undefined })
+    vi.setSystemTime(Date.now() + 8 * DAY)
+    new Book(dir).write('settings', { pro, volume: 5 })
+    await start()
+    expect(talk.mayBeHeard()).toBe(true)
+  })
+  it('keeps the original age when a Pro has changed volume more than once', async () => {
+    const book = new Book(dir)
+    book.write('settings', { pro, volume: 4 })
+    vi.setSystemTime(Date.now() + 8 * DAY)
+    book.write('settings', { pro, volume: 5 })
+    await start()
+    expect(talk.mayBeHeard()).toBe(false)
+  })
+  it.each([
+    ['Blue cover', false], ['Time at 11:45', false], ['Tăng lương', true], ['Pay $90', true],
+    ['Mira’s draft', true], ['Send to Omar', true], ['Lab results', true], ['Mật khẩu mới', true],
+  ] as const)('uses the same guard for voice and row on an unmarked %s', async (topic, hidden) => {
+    await start()
+    const d = row(topic, { isPrivate: undefined })
+    expect(!!rowsOf([d], reader, Date.now(), talk.mayBeHeard())[0]?.cover).toBe(hidden)
+    await pass(25_000)
+    expect(last()?.includes('màn hình') || last()?.includes('Check the screen')).toBe(hidden)
+  })
   it.each([
     ['Refund $340 to Mary', 'Pay Mary $340?', true],
     ['Ari’s diagnosis', 'Send Ari’s diagnosis?', true],

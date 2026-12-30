@@ -53,7 +53,10 @@ function lineOf(text: string): ChiefLine | null {
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
   const { pro, quiet, seen, opened, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
-  if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
+  if (typeof pro === 'boolean' && typeof quiet === 'boolean') {
+    const { pros } = value
+    return { pro, quiet, ...(pro && Array.isArray(pros) && pros.length <= 64 && pros.every(id => typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)) && { pros }) }
+  }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
