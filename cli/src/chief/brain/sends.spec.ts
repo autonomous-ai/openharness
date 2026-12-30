@@ -851,10 +851,10 @@ describe('a yes with a limit behind it', () => {
     await tap(); await say(words)
     expect(firsts()).toEqual([expect.stringContaining(goes)])
   })
-  it('behind an option that is not its yes, that option is said back and no other', async () => {
+  it('behind an option that is not its yes it is asked for, as behind a yes', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
     await tap()
-    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['Use pictures only, yes?', []])
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
   })
   describe("to an idea of Chief's own", () => {
     const has = async (order = 'Sort the old drafts.'): Promise<void> => {
@@ -885,7 +885,7 @@ describe('a yes with a limit behind it', () => {
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
-    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['Open it, yes?', []])
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
   })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {

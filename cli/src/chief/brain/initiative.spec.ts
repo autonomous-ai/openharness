@@ -481,6 +481,11 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(whom)
     if (then === 'No.') expect([last(), decisions.get(d.id)!.how]).toEqual(['Shall I have Timer end that?', undefined])
   })
+  it.each(['Ừ, làm đi.', 'Được, làm đi.', 'Ừ, làm luôn đi em.', 'Ừ, em làm đi.', 'Ừ thử đi em.', 'Ừ, được đó.', 'Yes, go for it.', 'Yes, make it happen.', 'Yes, why not.', 'Yes, sounds good.'])('a yes said twice adds nothing to it: "%s"', async (words) => {
+    await put(idea()); await say(words)
+    if (!sent().length) expect(last()).not.toMatch(/(?:làm|thử|được|go for|happen|why not|sounds)[^,]*(?:, đúng không)?\?$/i)
+    else expect(sent()[0]).not.toContain('And this from me counts with it')
+  })
   it('"Okay, tomorrow." is asked back with it, and a thank-you with nothing', async () => {
     meddles = undefined; mind = () => '<say></say>'
     for (const [words, back] of [['Okay, tomorrow.', /, tomorrow\?$/], ['Yes, thanks a lot.', /^Do it, yes\?$/]] as const) {
