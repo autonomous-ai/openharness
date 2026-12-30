@@ -1143,7 +1143,7 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
     const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
     const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
     const bool live = live_grid(u);   // it stands still, but for the light on a key, a key that comes up and a figure at work; and the lamps have a clock of their own
-    const bool fast = live ? u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
+    const bool fast = live ? u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS + CHIEF_BACK_MS));
     const bool rests = live ? !fast && !u->frame.works : light && !c->ready && !c->talk && !goes && !shakes;
     const uint32_t step = fast ? TALKS_MS : POD_PH_ANIM_MS;
     uint32_t edge = rests ? 1000 : step - now_ms % step;

@@ -188,7 +188,8 @@ static void decisions_say_since_when(void)
             decisions_set(&M.decisions, &one, 1);
             (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
             render(NOW);
-            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 4 : 3));
+            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 5 : 4));   // the title, two lines of the topic, its agent
+            for (int k = 0; k < S.count; k++) CHECK(S.runs[k].pro_kind != K_TEXT || (!strstr(S.runs[k].text, "...") && !strstr(S.runs[k].text, "\xe2\x80\xa6")));
             for (int k = 0; k < S.count && known == 2; k++) {
                 const ht_run_t *r = &S.runs[k];
                 if (r->pro_kind != K_TEXT || !strcmp(r->text, "Decisions")) continue;
@@ -301,7 +302,7 @@ static void live_keeps_to_its_keys(void)
                     for (int j = 0; j < F.hit_count; j++) {
                         const pod_hit_t *h = &F.hits[j];
                         if (h->y < POD_LIVE_TOP || cx < h->x || cx >= h->x + h->w || r->y < h->y || r->y >= h->y + h->h) continue;
-                        CHECK(w <= 186 && r->x >= h->x + 23 && r->x + w <= h->x + h->w - 23 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
+                        CHECK(w <= 178 && r->x >= h->x + 27 && r->x + w <= h->x + h->w - 27 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
                         named += j != first;
                         first = j;
                     }
@@ -439,13 +440,13 @@ static int name_rows(const char *name, const char *row[2])
     for (int r = 0; r < S.count; r++) {
         const ht_run_t *t = &S.runs[r];
         if (t->pro_kind != K_TEXT || t->y <= POD_LIVE_TOP) continue;
-        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 70 : 44));   // their baselines, whatever its length
+        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 69 : 43));   // their baselines, whatever its length
         row[n++] = t->text;
     }
     return n;
 }
 
-// One row where that is enough, else two. It breaks where the longer one is as short as can be, and rather at a space (jony's rule, 2026-12-30). What two rows do not hold ends with the last
+// One row where that is enough, else two. It breaks where the longer one is as short as can be, and rather at a space (2026-12-30). What two rows do not hold ends with the last
 // whole word, and nothing hangs there; no dots.
 static void a_long_name_has_two_rows(void)
 {
@@ -453,7 +454,8 @@ static void a_long_name_has_two_rows(void)
         {"docs", "docs", ""}, {" x", "x", ""}, {"  ", "", ""}, {"firmware-pro", "firmware-pro", ""},
         {"checkout-flow redesign", "checkout-flow", "redesign"}, {"payments-integration", "payments-", "integration"}, {"Weekly report for finance", "Weekly report", "for finance"},
         {"Investigate the flaky payment", "Investigate the", "flaky payment"}, {"Shop monitor requests", "Shop monitor", "requests"}, {"docs_of_the_whole_api/v2", "docs_of_the_", "whole_api/v2"},
-        {"mobile-release-candidate-build-forty-two", "mobile-release-", "candidate"}, {"Internationalisationsgesetz of all", "Internationalisat", "of all"},
+        {"mobile-release-candidate-build-forty-two", "mobile-", "release"}, {"Internationalisationsgesetz of all", "Internationalis", "of all"},
+        {"CheckoutFlowRedesign", "Checkout", "FlowRedesign"}, {"DiskCleanup", "DiskCleanup", ""}, {"PriceList-CheckoutFlowTests", "PriceList-", "CheckoutFlow"},
         {"Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i trang ch\xe1\xbb\xa7", "Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i", "trang ch\xe1\xbb\xa7"}, {"l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien et plus", "l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien", "et plus"}};
     const char *row[2];
     for (size_t i = 0; i < sizeof NAMES2 / sizeof NAMES2[0]; i++) {
@@ -461,7 +463,7 @@ static void a_long_name_has_two_rows(void)
         if (strcmp(row[0], NAMES2[i].up) || strcmp(row[1], NAMES2[i].low)) fprintf(stderr, "\"%s\": \"%s\" / \"%s\"\n", NAMES2[i].name, row[0], row[1]);
         CHECK(!strcmp(row[0], NAMES2[i].up) && !strcmp(row[1], NAMES2[i].low));
     }
-    CHECK(ht_pro_width(&ph_sb_24, "Internationalisat") <= 186 && ht_pro_width(&ph_sb_24, "Internationalisati") > 186);   // to its last whole letter that fits
+    CHECK(ht_pro_width(&ph_sb_24, "Internationalis") <= 178 && ht_pro_width(&ph_sb_24, "Internationalisa") > 178);   // to its last whole letter that fits
     srand(24);
     for (int round = 0; round < 3000; round++) {   // whatever they are called: whole words in their order, no wider than the glass, and all of it where that is possible
         static const char *const PARTS[] = {"a", "of", "shop", "Weekly", "integration", "checkout", "international", "WWWWWWWWWW", "\xc4\x91\xc6\xb0\xe1\xbb\x9dng", "v2"};
@@ -471,7 +473,7 @@ static void a_long_name_has_two_rows(void)
             snprintf(name + n, sizeof name - n, "%s%c", PARTS[rand() % 10], " -./_  "[rand() % 7]);
         }
         const int n = name_rows(name, row);
-        CHECK(n >= 1 && ht_pro_width(&ph_sb_24, row[0]) <= 186 && ht_pro_width(&ph_sb_24, row[1]) <= 186);
+        CHECK(n >= 1 && ht_pro_width(&ph_sb_24, row[0]) <= 178 && ht_pro_width(&ph_sb_24, row[1]) <= 178);
         const char *at = name + strspn(name, " ");
         CHECK(!strncmp(at, row[0], strlen(row[0])));
         if (n < 2) continue;
