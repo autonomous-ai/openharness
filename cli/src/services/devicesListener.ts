@@ -66,6 +66,7 @@ import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isLevel } from '../cable/chiefVolume.js'
 import type { ChiefClip, ChiefLine, ChiefRow, OnScreen } from '../chief/types.js'
+import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -1229,6 +1230,8 @@ export interface ChiefActs {
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
   take(id: string): Promise<boolean>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
+  /** `harness chief model set|clear`: [mind] to the person's own model, or back to ours with null (chief/shared/ownModel.ts). */
+  own(mind: Mind, chosen: Chosen | null): Promise<void>
 }
 
 const isAgentId = (id: unknown, maxBytes: number): id is string =>
@@ -1253,7 +1256,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefForget', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefList: {
@@ -1314,5 +1317,17 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
     chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
     chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
+    // The key comes here and goes nowhere but the file: this line, like every other, logs no word of what it was given.
+    chiefOwnModel: {
+      maxBytes: 1024,
+      perSecond: 1,
+      handle: ({ mind, url, model, key, gone }) => {
+        const which = MINDS.find((one) => one === mind), address = addressOf(url)
+        if (!which) return REFUSED
+        if (gone === true) return chief.own(which, null).then(() => ({ ok: true }), () => ({ ok: false }))
+        if (!address || address !== url || !isModel(model) || (key !== undefined && !isKey(key))) return REFUSED
+        return chief.own(which, { url: address, model, ...(key !== undefined && { key }) }).then(() => ({ ok: true }), () => ({ ok: false }))
+      },
+    },
   }
 }
