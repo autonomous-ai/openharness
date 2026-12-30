@@ -16,7 +16,7 @@ import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
 import { dueSaid } from './time.js'
 import { thenSaid } from './when.js'
 
@@ -35,7 +35,7 @@ describe('what another Chief says beside this one', () => {
     asks = voices = 0
     odds = 5
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { asks++; return { text: '<say>[calm] I see.</say>', tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => { asks++; return odds } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => { asks++; return odds }, through: readsHalf(new Set(['tell Shelf to'])) })
     talk.line({ touch: 'talk' })
   }
   const closes = async (): Promise<void> => { await talk.close(); decisions.stop() }
@@ -169,6 +169,8 @@ describe('what another Chief says beside this one', () => {
 
   it('is no part of a sentence of theirs that a pause has cut', async () => {
     await puts()
+    talk.line({ perhaps: { id: `v${voices + 1}`, text: 'tell Shelf to' } })
+    await new Promise((done) => setImmediate(done))
     expect(await heard('tell Shelf to')).toBe('')
     expect(await heard('Shall I bring it up again later?')).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])

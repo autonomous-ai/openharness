@@ -23,7 +23,7 @@ import { leadsWithYes } from './opening.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isNo, isOrder, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
-import { findAgent, handles, mentioned } from './names.js'
+import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { figures } from './when.js'
@@ -34,6 +34,7 @@ import { untraced } from './steps.js'
 import { isAskedAnew, onItsScreen } from './still.js'
 import { wantsTime } from './time.js'
 import { unsaidOfIdea } from './unsaid.js'
+import { holdsBack } from './words.js'
 
 export interface Sent {
   agent: string
@@ -151,7 +152,7 @@ export interface Turn {
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
   /** What they and Chief have said in this talk before that, and in their last few exchanges. */
-  talk?: ReadonlyArray<{ heard: string; said: string }>
+  talk?: ReadonlyArray<{ heard: string; said: string; sent?: ReadonlyArray<{ agent: string; ok: boolean }> }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -799,13 +800,22 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and lets none through
       // that nobody said in this talk ("...and delete the old releases"), nor one that turns theirs round. Then the model hears why, and may say it again.
       const message = input.message.trim(), lines = said.turn.talk ?? []
-      // "Tell the site one to wait until Friday." "Planner or painter?" "Not the painter.": with none of its words in what they say now, the order is the one they gave before.
-      const given = isOffered || shares(message, heard) ? undefined : lines.findLast((one) => one.heard && !unsaidIn(message, one.heard).length && isSameWay(message, one.heard))?.heard
-      const aloud = aloudOf(earlier ?? given, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined, ids = to.map((agent) => agent.id)
+      const ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard), saysWhom = mentioned(reader.agents(), heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
+      const isElse = (isQuestion(heard) && !isOrder(heard)) || isNo(heard) || holdsBack(plain(heard)) || (beginsNo(said.turn.whole ?? heard) && !saysWhom.length), isSaidNow = isElse ? !unsaidIn(message, heard).length : !unsaidIn(message, now).length || shares(message, now)
+      // "Tell the site one to wait until Friday." "Planner or painter?" "Not the painter.": with none of its words in what they say now, the order is one they gave before. That has to be
+      // open still, as Chief has only asked back since and it went to nobody; or they name another now, who has not had it ("the same for Docs"). A model that was wrong had sent it
+      // behind "Don't.", and a second time behind "That was quick." (2026-12-30).
+      const gaveAt = isOffered || isElse || shares(message, now) ? -1 : lines.findLastIndex((one) => one.heard !== '' && !unsaidIn(message, one.heard).length && isSameWay(message, one.heard)), since = gaveAt < 0 ? [] : lines.slice(gaveAt)
+      const wentTo = since.flatMap((one) => one.sent?.flatMap(({ agent, ok }) => (ok ? agent : [])) ?? []), isOpenYet = !isOrder(heard) && !wentTo.length && since.every((one) => /\?\s*$/u.test(one.said))
+      const isForAnother = ids.every((id) => !wentTo.includes(id) && saysWhom.includes(id))
+      const given = gaveAt >= 0 && (isOpenYet || isForAnother) ? lines[gaveAt]!.heard : undefined
+      const aloud = aloudOf(earlier ?? given, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       if (!isOffered) {
         const said_ = [...lines.flatMap((one) => [one.heard, one.said]), before, earlier, heard, ...(asked ? [asked.spoken, asked.question, ...asked.options, ...asked.facts] : []), ...to.flatMap((agent) => [agent.name, nameOf(agent)])].filter(Boolean).join(' ')
         const strange = unsaidIn(message, said_)
         if (strange.length) return no(`${strange.slice(0, 6).map((word) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
+        // What Chief itself had just said is theirs once they take it up.
+        if (!isSaidNow && !isAgreed && given === undefined && (isElse || unsaidIn(message, before).length)) return no(`"${message}" is nothing that they say now: "${heard}". Nothing was sent. An order from before goes once they answer what you asked about it. Else answer what they say.`)
         if (!tellsMore(message, [...named, ...to.flatMap((agent) => [agent.name, nameOf(agent)]), input.who ?? ''])) return no(`"${message}" says no more than to whom. Nothing was sent. Write what they want it to do, or ask them that.`)
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         // A yes lets go whoever waits for one, so it is theirs, and to this: "They did a great job." had gone as "Yes, go ahead." (chiefWalk.e2e.ts, seed 2041), and what they

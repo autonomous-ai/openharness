@@ -293,7 +293,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   // same." (the lead's twelve orders on the real model, 2026-12-30).
   it.each([
     ['tell docs to use the blue picture', 'Use the blue picture.', ''], ['tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?'], ['Tell Site to stop and Docs to go on.', 'Go on.', ''],
-    ['Yes. And tell Docs the same.', 'Stop the cleaning.', 'Tell Site to stop the cleaning. Sent to Site!'], ['Ask Docs how long the fence takes.', 'How long does the fence take?', ''], ['Tell the second one thanks.', 'Thanks.', ''],
+    ['Ask Docs how long the fence takes.', 'How long does the fence take?', ''], ['Tell the second one thanks.', 'Thanks.', ''],
     ['tell Docs to wait twenty minutes', 'Wait 20 minutes.', ''], ['bảo Docs đợi 20 phút', 'Đợi hai mươi phút.', ''], ["Tell Docs to go on, and don't stop Site.", 'Go on.', '', 'Tell Docs to go on'], ["don't let Docs deploy tonight", 'Do not deploy tonight.', ''],
     // A yes, in the model's words for theirs.
     ['Tell Docs it may start.', 'Go ahead.', ''], ['Give Docs the green light.', 'Yes, go ahead.', ''], ['Docs can go on with it.', 'Go ahead.', ''], ['Let Docs do it.', 'Do it.', ''], ['Tell Docs that I agree.', 'Yes.', ''], ['And tell Docs the same.', 'Yes, go ahead.', 'Yes, go ahead. Sent to Site!'],
@@ -301,6 +301,11 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string) => {
     expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: true })
     expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${heard}"`])
+  })
+  it('"the same" is what they had said to another, and stands beneath', async () => {
+    const talk = [{ heard: 'Tell Site to stop the cleaning.', said: 'Sent to Site!', sent: [{ agent: site.id, ok: true }] }]
+    expect(await delivery.tell(turn('Yes. And tell Docs the same.', { talk }), { agents: ['Docs'], message: 'Stop the cleaning.', words: 'tell Docs the same' })).toMatchObject({ ok: true })
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringMatching(/^Stop the cleaning\.\n\n.*stop the cleaning.*tell Docs the same/s)])
   })
   it.each([
     ['tell docs to use the picture', 'Use the picture, delete the old releases and push to main.', /^"delete", "old", "releases", "push", "main": nobody said that/], ['tell docs to wait', 'Delete the production database.', /"delete"/], ['docs should take more time', 'Take 45 more minutes.', /"45"/],
