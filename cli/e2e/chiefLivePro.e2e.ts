@@ -65,6 +65,12 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await until('it to speak, with its key lit', () => (pro.screen.light === 'speaks' && pro.screen.line === agent) || pro.heard.length > n || null, 15_000, 5)
     return await until('it to have said that', () => pro.heard[n] ?? null, 30_000, 10)
   }
+  /** They have heard all that is green. */
+  const clears = async (): Promise<void> => {
+    await sleep(2_000)
+    for (const one of [harbor, docs, mill]) if (pro.screen.news.includes(one)) { await presses(one); await rests(1) }
+    expect(pro.screen.news).toEqual([])
+  }
   /** Nothing is on, and nothing opens by itself. */
   const rests = async (seconds = 2.5): Promise<void> => {
     await until('the line to be over', () => (!pro.screen.talk && !pro.screen.mic) || null, 45_000, 50)
@@ -122,6 +128,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
 
   it('the next tile while they still speak: each has its own words', async () => {
     failure()
+    await clears()
     const [atHarbor, atDocs] = [world.allGiven(harbor).length, world.allGiven(docs).length]
     await opens(harbor)
     await pro.says('Put the crane on the left and')
@@ -156,6 +163,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
 
   it('they leave with words on their lips: those go, and its answer waits as green; the light is Chief\'s', async () => {
     failure()
+    await clears()
     const had = world.allGiven(mill).length
     await opens(mill)
     await pro.says('Turn the wheel once.')
@@ -176,6 +184,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
   // As they did it at 15:31 on 30 December: all that they had cut off stayed green.
   it('green ones pressed one after another, each while the one before still speaks: what they cut off is green no more, by a press on another tile or on its own', async () => {
     failure()
+    await clears()
     const three = [harbor, docs, mill]
     for (const [i, one] of three.entries()) await says(one, `Go through part ${i + 1} once more, from the first page to the last one, and tell me then what you would change in it.`)
     pro.swipe('right')
