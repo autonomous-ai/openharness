@@ -107,7 +107,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
    "hỏi em" keeps it. The "không" or "chưa" at the end of a question is no no: "được chưa?" is answered.
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
-   not sure" is asked back. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
+   not sure" is asked back. What they put right as they speak goes at once as they put it: "cut the last part, uh no, the first part",
+   "đoạn cuối à không đoạn đầu" (`brain/slip.ts`). An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
    each has its own. One order goes to an agent once, also where it stood in their answer and the model words it again
    (`brain/sameOrder.ts`); two orders for one agent go both. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
