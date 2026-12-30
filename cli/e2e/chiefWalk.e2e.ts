@@ -186,13 +186,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
       // "What was that?" has it said again.
-      if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => SAYS_SENT.test(text))) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
+      const saysAgain = (what: RegExp): boolean => ['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => what.test(text))
+      if (SAYS_SENT.test(told) && !got.length && !saysAgain(SAYS_SENT) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
       // "Done, it is with shop.", and a moment later "That is not sent yet. Say it once more?" to something else: who says it again sends it twice.
       // So "not sent" is of what nobody got, and right behind a sending it says whose words it means.
       if (SAYS_NOT_SENT.test(told)) {
         if (got.length) amiss(`it said “${told}”, and ${got[0]!.agent} got it`)
-        else if (went && Date.now() - went.at < 20_000 && !told.includes(words.replace(/[.?!]+$/, ''))) amiss(`it said “${told}” right after ${went.agents.join(', ')} got something`)
+        else if (went && Date.now() - went.at < 20_000 && !saysAgain(SAYS_NOT_SENT) && !told.includes(words.replace(/[.?!]+$/, ''))) amiss(`it said “${told}” right after ${went.agents.join(', ')} got something`)
       }
       if (got.length) went = { agents: got.map(({ agent }) => agent), at: Date.now() }
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)

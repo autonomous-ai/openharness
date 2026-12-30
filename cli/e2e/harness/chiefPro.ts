@@ -450,9 +450,9 @@ export class ChiefPro {
   private pausing: unknown = null
   get isPausing(): boolean { return this.mic !== null && this.mic === this.pausing }
   /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open
-   *  through it. [stops]: how long they stop on the way, for each time they do. */
-  async speakOut(...stops: number[]): Promise<string> {
-    const uploadId = this.press()
+   *  through it. [letters]: how many they say, which takes its time (`speak`). [stops]: how long they stop on the way, for each time they do. */
+  async speakOut(letters = 0, ...stops: number[]): Promise<string> {
+    const uploadId = this.press(false, 1, letters)
     let last = Date.now()
     for (const stop of [...stops, PAUSE_MS]) {
       let isTold = false

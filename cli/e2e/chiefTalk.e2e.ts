@@ -166,7 +166,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const since = it.pro.heard.length
     // Longer than Chief waits to begin on it, and shorter than what ends a note.
     it.backend.speech = 'Yes … but not on Friday.'
-    await it.pro.speakOut(800)
+    await it.pro.speakOut(0, 800)
     expect((await it.pro.says(since)).text).toMatch(SAYS_SENT)
     expect(await it.given(site, 'Friday')).toMatch(/^Yes\b.*but not on Friday/)
     await sleep(2_000)
