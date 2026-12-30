@@ -17,7 +17,7 @@ import { isChange } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
-import { hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, withLimit } from './second.js'
+import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, withLimit } from './second.js'
 import { leadsWithYes } from './opening.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
@@ -300,6 +300,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const isPlainly = (turn: Turn): boolean => isBareYes(turn.heard) && (turn.whole === undefined
     || isYesAlone(turn.whole, turn.before ?? '', (rest) => isForAnother(turn, rest))
     || !!(turn.second && turn.isOffered && turn.earlier && hasAll(turn.before ?? '', turn.earlier) && repeatsLimit(turn.whole, turn.earlier)))
+  /** Their yes is to a question with a limit of theirs in it, and [goes] has it not: they are asked again, with their own words for it. */
+  const forgetsLimit = (turn: Turn, goes: string, d?: Decision, to: string[] = []): boolean => {
+    if (turn.last === undefined || !isBareYes(turn.heard) || !forgets(turn.last, turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${[...ours(), ...handles(reader.agents()).values()].join(' ')}`)) return false
+    if (!d) {
+      const words = [goes.trim().replace(/[.!…]+$/u, ''), limitOf(turn.last) ?? afterYes(turn.last)].join(', ')
+      turn.onSecond?.({ key: keyOf(to, words), agents: to, words })
+      return true
+    }
+    const agents = isIdea(d) ? [turn.put?.to ?? d.agent] : sidesOf(turn, d).map(({ agent }) => agent)
+    turn.onSecond?.({ key: keyOf(agents, turn.last, d.id), agents, words: turn.last, decision: d.id })
+    return true
+  }
   /** A yes sends only what the question itself said, whoever wrote it. [isNo_]: it leaves all as it is. */
   const isAsked = (turn: Turn, goes: { agents: string[]; words: string; decision?: string }, d?: Decision, picked: number | null = null): boolean => {
     const question = turn.before ?? ''
@@ -309,6 +321,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
     if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
     if (turn.last !== undefined && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
+    if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
     const asks = questionsIn(question) || question
     if (d && option !== undefined) {
       // Its own question, or one that says no more than that, and does not turn it round. In another language no word of it can be looked for.
@@ -609,6 +622,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (asked && isRetry(words) && d.words !== undefined && d.sent !== undefined) return give(said.turn, d, d.call ?? null, { first: firstOf(d, d.words), heard: d.words, words })
       // "Yes" to a question of Chief's own is that, whatever option the model takes it for: the agent gets both.
       const { question } = said.turn, off = leaving(d)
+      if (asked && !said.turn.isOffered && wanted !== undefined && wanted !== off && forgetsLimit(said.turn, d.options[wanted]!, d)) return no(NOT_ASKED)
       if (asked && wanted !== undefined && !against(d.options[wanted], words)) said.turn.meant = wanted
       if (said.turn.mayBeCall && !said.turn.isOffered) {
         await said.turn.onUnclear?.(d, wanted)
@@ -728,6 +742,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const named = mentioned(reader.agents(), aloudOf(earlier, heard)).map((one) => one.heard)
       // "Do you want Docs to go on with the video?", and yes: the order is what Chief had put to them. A decision's own question is answered by decide.
       const isAgreed = before.includes('?') && isPlainYes(heard) && (said.turn.table === undefined || said.turn.question !== undefined) && takesYes(before) && within(input.message, before) && isSameWay(input.message, questionsIn(before))
+      // "But not before Monday" stood in the question and is not in the order: it is read back with that.
+      if (!isOffered && !input.isSure && forgetsLimit(said.turn, input.message, undefined, to.map((agent) => agent.id))) return no(NOT_ASKED)
       // A yes alone is to that, or to what Chief had asked back about an order of theirs, and to nothing else.
       if (isBare(words) && !isOffered && !isAgreed && !input.isSure && !(earlier && before.includes('?'))) return no(`"${words}" alone is no order. Nothing was sent. To the open question call decide, else ask what they want sent, and to whom.`)
       // They named one that does not run: they are told that, and no other gets it.

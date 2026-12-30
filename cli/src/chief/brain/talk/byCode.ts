@@ -33,6 +33,7 @@ import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
+import { besideYes } from '../room.js'
 import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, saysNoAnswer } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { hasAll, insteadSaid, letGoSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit } from '../second.js'
@@ -615,6 +616,11 @@ export function openByCode(talk: Talking): ByCode {
     }
     const its = stands.offer?.agent ?? turn.second?.agents[0] ?? (asked && isIdea(asked) && isAt(turn, asked) === 'said' ? turn.put?.to ?? asked.agent : undefined)
     if (its !== undefined && isWrongOne(heard) && !isGarbled && !isQuestion(heard) && !givesTo(heard, talk.reader.agents())) return did('it is for somebody else, and they did not say for whom: nothing is sent, and they are asked', () => talk.finish(turn, insteadSaid(talk.nameOf(its), talk.tongue)))
+    // In one breath; behind a full stop the yes stands alone: "Yes. I'm off for lunch."
+    const behind = afterYes(heard).replace(/^[\s,.;!–-]+/u, '')
+    if ((turn.second || stands.offer || stands.crowd) && afterYes(heard) !== heard && !/[.!?…]\s/u.test(heard.slice(0, heard.lastIndexOf(behind))) && !isNo(heard) && !beginsNo(heard) && !isGarbled && !isQuestion(heard) && besideYes(behind, talk.reader.agents(), turn.before)) {
+      return did('a yes, and words for somebody in the room behind it: they are asked the same once more, and nothing goes', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, second: turn.second, ...(asked && { asks: asked.id }) }))
+    }
     const limited = isSaidBack && !turn.second && (turn.saidTwice || (stands.offer && agreesTo(heard, stands.offer.words))) ? undefined : itsLimit, held = limited?.said
     // "Yes, publish the guide.", to just that read back to them, is the yes.
     if (turn.second !== undefined && !isGarbled && !isYes(heard) && !isQuestion(heard) && saysWhole(heard, turn.before, namesSaid(turn.second.agents.map(talk.nameOf), talk.tongue))) {
