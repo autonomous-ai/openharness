@@ -459,18 +459,34 @@ vi.mock('../cable/hosts/folderWatch.js', () => ({
   },
 }))
 
+// A note written in the background (lib/voiceOpen.ts), held for as long as a spec holds it: `begun` is told of a write as it is
+// asked for, with its end.
+const noteWrite = vi.hoisted(() => ({ held: undefined as Promise<void> | undefined,
+  begun: undefined as ((write: { ended: Promise<boolean> }) => void) | undefined }))
+vi.mock('../lib/secureState.js', async (real) => {
+  const state = await real<typeof import('../lib/secureState.js')>()
+  const atomicWriteFileAsync: typeof state.atomicWriteFileAsync = (...args) => {
+    const ended = Promise.resolve(noteWrite.held).then(() => state.atomicWriteFileAsync(...args))
+    noteWrite.begun?.({ ended })
+    return ended
+  }
+  return { ...state, atomicWriteFileAsync }
+})
+
 const { startDevices: startDevicesHere } = await import('./devices.js')
 /** The devices, stopped once the spec that started them ends, as the process stops them, however the spec started them.
  *  Left running on the real clock, their timers fire in later specs: the 30 s look of an agent a hook told of read the
  *  process table in the middle of another spec's count of it (#5938), and a dial left attached keeps its 60 s scan. The
- *  spec's own stop and this one are one stop. */
+ *  spec's own stop and this one are one stop. Stopped by the file's afterEach, before it deletes the folder they write into:
+ *  onTestFinished runs after it (#6367). */
+const running: DevicesPort[] = []
 const startDevices: typeof startDevicesHere = (core, ports, deps) => {
   const requests = startDevicesHere(core, ports, deps)
   const port = ports.devices!
   const stop = port.stop.bind(port)
   let stopping: Promise<void> | undefined
   port.stop = () => (stopping ??= stop())
-  onTestFinished(() => port.stop())
+  running.push(port)
   return requests
 }
 
@@ -896,11 +912,15 @@ beforeEach(() => {
   processGroups.held = false
   processGroups.land = []
 })
-afterEach(() => {
-  rmSync(dataDir, { recursive: true, force: true })
+afterEach(async () => {
   vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  try {
+    for (const port of running.splice(0).reverse()) await port.stop()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
 })
 
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
@@ -1474,6 +1494,66 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     opened({ close: async () => {} })
     await vi.advanceTimersByTimeAsync(1_000)
     expect(calls('start')).toHaveLength(1)
+  })
+
+  // Left running as their folder is deleted, they write into it meanwhile: ENOTEMPTY, in whichever spec it hit (#6367).
+  describe('a spec\'s devices, left running', () => {
+    let left: { folder: string; atStop?: boolean } | undefined
+    it('are started here', () => {
+      const ran: { folder: string; atStop?: boolean } = left = { folder: dataDir }
+      start({ listen: async () => ({ close: async () => { ran.atStop = existsSync(ran.folder) } }) })
+    })
+    it('were stopped before their folder was deleted', () => {
+      expect(left?.atStop).toBe(true)
+      expect(existsSync(left!.folder)).toBe(false)
+    })
+  })
+
+  describe('the note of an open voice message, still being written at the stop (#6367)', () => {
+    const notes = () => readdirSync(dataDir).filter((name) => name.startsWith('voice-open'))
+    const GIVEN_UP = 'cable: the voice message note was not written within 100 ms · stopping without it'
+    /** The devices, that note's write held, and their stop asked for: every step but the note's done. */
+    const stoppingMidWrite = async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { port } = start()
+      await eventually(() => expect(calls('start')).toHaveLength(1))
+      let release!: () => void
+      noteWrite.held = new Promise((resolve) => { release = resolve })
+      const begun = new Promise<{ ended: Promise<boolean> }>((resolve) => { noteWrite.begun = resolve })
+      onTestFinished(() => { noteWrite.held = noteWrite.begun = undefined; release() })
+      ;(seen.dial as unknown as DaemonCableHost).voiceOpen({}, 5_000)
+      const write = await begun
+      let stopped = false
+      const stop = port.stop().then(() => { stopped = true })
+      await eventually(() => expect(calls('stop')).toHaveLength(1))
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
+      return { stop, release, write, stopped: () => stopped }
+    }
+
+    it('is waited for, and nothing is written after the stop', async () => {
+      const { stop, release, stopped } = await stoppingMidWrite()
+      expect(stopped()).toBe(false)
+      release()
+      await stop
+      const left = notes()
+      ;(seen.dial as unknown as DaemonCableHost).voiceOpen({}, 5_000)
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
+      expect([left, notes()]).toEqual([['voice-open.json'], ['voice-open.json']])
+      expect(logs).not.toContain(GIVEN_UP)
+    })
+
+    it('holds the stop no longer than its bound, and a line says so', async () => {
+      const { stop, release, write, stopped } = await stoppingMidWrite()
+      await vi.advanceTimersByTimeAsync(99)
+      expect(stopped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await stop
+      expect(logs.filter((line) => line === GIVEN_UP)).toHaveLength(1)
+      // Ended here, before the folder goes: that one write lands, on the disk's own time.
+      release()
+      await write.ended
+      expect(notes()).toEqual(['voice-open.json'])
+    })
   })
 
   it('a listener that cannot open is one log line, and the devices run on', async () => {
@@ -15579,14 +15659,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
           const drop = () => { for (const run of gone) run() }
           if (before) drop()
-          let stopped = false
-          const stopping = port.stop().then(() => { stopped = true })
+          const stopping = port.stop()
           if (!before) drop()
+          // The turn of the loop it takes. Then the faked clock stands still: a stop waiting SETTLE_WITHIN_MS would not end.
           await vi.advanceTimersByTimeAsync(1)
-          const atOnce = stopped
-          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS + 1)
           await stopping
-          expect(atOnce).toBe(true)
           expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
         })
 

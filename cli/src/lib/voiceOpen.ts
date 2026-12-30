@@ -29,6 +29,9 @@ export const UPDATE_WAIT_MAX_MS = 30 * 60_000
 /** A wait not asked about for this long, or for three of the updater's checks if that is longer, is over: no build was
  *  ready meanwhile (no network, a withdrawn build). */
 const WAIT_LAPSE_MS = 5 * 60_000
+/** How long the devices' stop waits for the note's write under way: it takes a few milliseconds, and the stop has about 300 ms
+ *  to spare of the 1.5 s a service gets (cable/cableSession.ts LAST_WRITE_MS). */
+const CLOSE_WITHIN_MS = 100
 
 /** The writer. A change is noted at once and written behind the caller's back: a slow or a full disk never holds a voice. */
 export class VoiceOpenFile {
@@ -36,6 +39,7 @@ export class VoiceOpenFile {
   private readonly open = new Map<object, number>()
   private changed = false
   private writing: Promise<void> | undefined
+  private closed = false
 
   /** Clears a file an earlier process left behind. */
   constructor(private readonly deps: { file: string; pid: number; clock(): number; log(line: string): void }) {
@@ -49,12 +53,27 @@ export class VoiceOpenFile {
     this.save()
   }
 
+  /** The devices stop: what is told from here on is not written, and what was is waited for, CLOSE_WITHIN_MS at most, so that
+   *  nothing is written after them. */
+  async close(): Promise<void> {
+    this.closed = true
+    if (!this.writing) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<true>((resolve) => { timer = setTimeout(() => resolve(true), CLOSE_WITHIN_MS) })
+    if (await Promise.race([this.writing, late])) {
+      this.changed = false
+      this.deps.log(`cable: the voice message note was not written within ${CLOSE_WITHIN_MS} ms · stopping without it`)
+    }
+    clearTimeout(timer)
+  }
+
   /** Resolves once the last change is on disk, or was given up on. */
   async written(): Promise<void> {
     await this.writing
   }
 
   private save(): void {
+    if (this.closed) return
     this.changed = true
     this.writing ??= this.write()
   }

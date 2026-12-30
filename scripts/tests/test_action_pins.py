@@ -5,8 +5,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-# Harness OS is no longer maintained: its workflows stay as they are.
-FILES = sorted(path for path in (ROOT / ".github").rglob("*.y*ml") if not re.match(r"os[-.]", path.name))
+FILES = sorted((ROOT / ".github").rglob("*.y*ml"))
 RUST = "dtolnay/rust-toolchain"
 # rust-toolchain's one release is v1.
 PIN = re.compile(rf"[\w.-]+/[\w./-]+@[0-9a-f]{{40}} # v\d+\.\d+\.\d+|{RUST}@[0-9a-f]{{40}} # v1")

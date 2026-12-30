@@ -2008,12 +2008,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.select(["scripts/tests/run_tests.py"])[0], {"cross-read-scan", "desktop"})
 
     def test_the_shared_terminal_crate_selects_both_the_pty_host_and_the_tui(self):
-        # term/ is a dependency of the PTY host and of the shipped TUI (`hn`): both suites run (and os-checks, which packages
-        # the TUI).
+        # term/ is a dependency of the PTY host and of the shipped TUI (`hn`): both suites run.
         for path in ("term/src/capture.rs", "term/Cargo.toml"):
             with self.subTest(path=path):
                 self.assertEqual(planner.owners(path), {"pty", "tui"})
-                self.assertEqual(planner.select([path])[0], {"cross-read-scan", "os", "pty", "tui", "windows-e2e"})
+                self.assertEqual(planner.select([path])[0], {"cross-read-scan", "pty", "tui", "windows-e2e"})
 
     def test_a_file_another_suite_reads_selects_that_suite(self):
         # #4033 changed the CLI's engineLaunch.ts, which Desktop's and the phone's first-task tests read; its CI ran the
@@ -2170,7 +2169,7 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("desktop", planner.select(["cli/src/lib/tmuxBackend.ts"])[0])
         # The folders the other suites narrowed for selection stay whole for reuse.
         for suite, path in (("cli", "desktop/test/a.json"), ("daemons", "companions/src/companion/a.ts"), ("firmware", "cli/src/a.ts"),
-                            ("mobile", "desktop/lib/a.dart"), ("os", "cli/src/a.ts"), ("website", "backend/src/a.ts")):
+                            ("mobile", "desktop/lib/a.dart"), ("website", "backend/src/a.ts")):
             with self.subTest(suite=suite, path=path):
                 self.assertTrue(planner.reads(suite, path))
                 self.assertNotIn(suite, planner.select([path])[0])
@@ -3310,16 +3309,6 @@ class ReuseTests(ReuseFixture):
         self.assertEqual(plan["required_jobs"],
                          sorted({"process-checks", "backend-desk", "backend-integration", "cross-read-scan"}))
 
-    def test_the_os_suite_reruns_when_main_changes_the_dial_ids_it_checks(self):
-        # os/tests/test_lock_and_screenshot.py reads cli/src/cable/serial.ts from the repository root.
-        _, main, head = self.scenario(["os/root/usr/lib/udev/rules.d/70-harness-device.rules"], ["cli/src/cable/serial.ts"])
-        plan = self.plan(head, main)
-        self.assertEqual(plan["suites"], ["cross-read-scan", "os"])
-        self.assertEqual(plan["reused"], {})
-        self.assertIn("cli/src/cable/serial.ts", plan["reuse"]["rerun"]["os"])
-        self.assertEqual(plan["required_jobs"],
-                         sorted({"process-checks"} | planner.JOBS["os"] | planner.JOBS["cross-read-scan"]))
-
     def test_a_file_another_component_reads_reruns_the_reader(self):
         # mobile's measurement tests read the backend's product usage types.
         _, main, head = self.scenario(["mobile/lib/app.dart"], ["backend/src/types/productUsage.ts"])
@@ -3905,7 +3894,7 @@ class CrossReadTests(unittest.TestCase):
         self.assertEqual(planner.undeclared_reads(self.root, "mobile"), [("mobile/test/a_test.dart", "backend/src/")])
 
     def test_a_path_named_from_the_repository_root_is_a_read(self):
-        # As os/tests/test_lock_and_screenshot.py reads the dial ids: (ROOT.parents[1] / 'cli/src/cable/serial.ts').read_text()
+        # As a Python test may read it: (ROOT.parents[1] / 'cli/src/cable/serial.ts').read_text()
         self.write("website/src/dial.ts", "DIAL_VENDOR_ID = 0x303a")
         self.write("os/tests/session_vm.py", "pass")
         self.write("tests/fixture.ts", "data")  # a top-level tests/ too: the internal path must not resolve there

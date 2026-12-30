@@ -193,9 +193,9 @@ Every session and subagent follows these. They are linked, not repeated here.
   a spec in `cli/src/architecture.coreSpecs.txt`. Receipts missing or stale on a ready PR: fix the body, then rerun the
   failed jobs of the head's run (`gh run rerun <run-id> --failed`); `process-checks` reads the PR's body as it is then.
 - The rest of [what PR CI does not run](validation-and-release.md#what-pr-ci-does-not-run) (a guest against an
-  owner, the VS Code extension, Harness Device on macOS, browser and OS workflows) are Verification checks the plan
+  owner, the VS Code extension, Harness Device on macOS, browser workflows) are Verification checks the plan
   names when the branch touches their area.
-- Heavy workflows (OS images, VM tests, the full CLI end to end) run by hand, once, when the change needs them, at most
+- Heavy workflows (VM tests, the full CLI end to end) run by hand, once, when the change needs them, at most
   one at a time: the account runs 20 jobs at once, 5 on macOS.
 - Never an extra CI run, and never a push to retrigger one. Rerun only a
   [recorded flaky test](validation-and-release.md#recorded-flaky-tests), or the failed `process-checks` job after the
