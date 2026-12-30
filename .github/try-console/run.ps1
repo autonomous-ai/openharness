@@ -63,17 +63,23 @@ $hookCmd = Join-Path $t 'hook.cmd'
 (Get-Content "$here\hook.cmd" -Raw).Replace('C:\musetest', $t) | Set-Content -LiteralPath $hookCmd -Encoding ascii
 $events = 'SessionStart','UserPromptSubmit','PreToolUse','PostToolUse','PermissionRequest','Notification','Stop','StopFailure','SubagentStop','SessionEnd'
 $hooks = [ordered]@{}
-# A node hook line with spaces in its paths, as given, and once more inside one more pair of quotes.
+# A hook that is only the path of a .cmd file, no quotes and no arguments; a space, '&' and '(' in its folder written
+# with a caret. Each .cmd starts node on h.mjs with quoted paths of its own and a data folder per form.
 $node = (Get-Command node).Source
 $ab = Join-Path $t 'a b'; New-Item -ItemType Directory -Force -Path $ab | Out-Null
 Copy-Item -LiteralPath "$here\h.mjs" -Destination (Join-Path $ab 'h.mjs')
-$plainDir = Join-Path $t 'c d\plain'; $outerDir = Join-Path $t 'c d\outer'
-$plain = '"' + $node + '" "' + (Join-Path $ab 'h.mjs') + '" --port 18473 --data-dir "' + $plainDir + '"'
-$outer = '"' + $plain + '"'
-Say "node hook line: $plain"
+$forms = [ordered]@{ a = 'a b'; b = 'ab'; c = 'a b&c'; d = 'a b(1)' }
+$formCmd = @{}
+foreach ($k in $forms.Keys) {
+  $dir = Join-Path $t $forms[$k]; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $line = '@"' + $node + '" "' + (Join-Path $ab 'h.mjs') + '" --port 18473 --data-dir "' + (Join-Path $t "c d\$k") + '"'
+  [IO.File]::WriteAllText((Join-Path $dir 'h.cmd'), $line + "`r`n", (New-Object Text.ASCIIEncoding))
+  $formCmd[$k] = (Join-Path $dir 'h.cmd').Replace(' ', '^ ').Replace('&', '^&').Replace('(', '^(')
+  Say "form $k hook command: $($formCmd[$k])"
+}
 foreach ($e in $events) {
   $list = @(@{ type = 'command'; command = "$hookCmd $e" })
-  if ($e -eq 'SessionStart' -or $e -eq 'Stop') { $list += @{ type = 'command'; command = $plain; timeout = 5; async = $true }; $list += @{ type = 'command'; command = $outer; timeout = 5; async = $true } }
+  if ($e -eq 'SessionStart' -or $e -eq 'Stop') { foreach ($k in $forms.Keys) { $list += @{ type = 'command'; command = $formCmd[$k]; timeout = 5; async = $true } } }
   $hooks[$e] = @(@{ hooks = $list })
 }
 [IO.File]::WriteAllText("$cfg\muse\settings.json", (@{ schema_version = 1; hooks = $hooks } | ConvertTo-Json -Depth 8), $utf8)
@@ -111,7 +117,7 @@ $w = Start-Process -FilePath powershell -ArgumentList '-NoProfile', '-ExecutionP
 Start-Sleep 2
 
 Say 'gate: a plain turn'
-Keys 'plain' 'hello one' -Enter
+Keys 'plain' 'Xin chào, đây là tiếng Việt có dấu: ệ ữ đ.' -Enter
 Start-Sleep 12
 Say 'gate: a shell command, for a tool and a permission'
 Keys 'bang' '!echo hi' -Enter
@@ -169,12 +175,12 @@ $j = Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction Sil
 if ($j) { Get-Content -LiteralPath $j.FullName -Encoding UTF8 | ForEach-Object { try { $r = $_ | ConvertFrom-Json; ([DateTimeOffset]::FromUnixTimeMilliseconds([long]($r.recorded_at / 1000))).ToLocalTime().ToString('HH:mm:ss.fff') + ' ' + $r.payload_type + ' ' + $r.payload.kind } catch { 'unparsed' } } }
 Say 'any h-no-data-dir'; Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'h-no-data-dir') -ErrorAction SilentlyContinue | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
 Say 'Muse logs: lines about hooks'
-Get-ChildItem -Path (Join-Path $data 'local-tracing') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'h\.mjs|node\.exe|hook.*(fail|error|spawn|exit)' -ErrorAction SilentlyContinue | Select-Object -First 8 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) } }
+Get-ChildItem -Path (Join-Path $data 'local-tracing') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'hook' -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(400, $_.Line.Length)) } }
 Say 'children of muse as started (command lines)'
 Get-Content -LiteralPath (Join-Path $t 'procs.log') -ErrorAction SilentlyContinue
 Say 'session.jsonl lines about hooks with output'
 Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'stderr|h\.mjs|node\.exe' -ErrorAction SilentlyContinue | Select-Object -First 6 | ForEach-Object { $l = $_.Line; $i = [Math]::Max(0, $l.IndexOf('stderr') - 200); $l.Substring($i, [Math]::Min(700, $l.Length - $i)) } }
-foreach ($v in 'plain', 'outer') { $d = Join-Path $t "c d\$v"; Say "node hook ($v quotes): files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw } }
+foreach ($k in 'a', 'b', 'c', 'd') { $d = Join-Path $t "c d\$k"; Say "form ${k}: files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
 Start-Sleep 2
