@@ -85,8 +85,8 @@ describe('what asks for something, and what only tells', () => {
 
 // Nothing waits and nothing was asked: whatever the model says of it, nothing went, and they are asked who is to hear what.
 describe.each([
-  ['en', 'Yes, do that.', 'Who should I tell, and what should I say?', ["Done, I've passed that on.", "Done, I've told them to go ahead.", "Done \u2014 I've told Docs.", "That is a good plan, and I've told Docs."]],
-  ['vi', 'Ừ, làm vậy đi.', 'Nhắn cho ai, và nhắn gì?', ['Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.', 'Kế hoạch hay đó, và em đã nhắn Docs.']],
+  ['en', 'Yes, do that.', 'Who should I tell, and what should I say?', ["Done, I've passed that on.", "Done, I've told them to go ahead.", "Done \u2014 I've told Docs.", 'Yep, they know.', 'Got it, letting Docs know now.', "That is a good plan, and I've told Docs."]],
+  ['vi', 'Ừ, làm vậy đi.', 'Nhắn cho ai, và nhắn gì?', ['Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.', 'Chuyển lời rồi nhé.', 'Vậy để tôi nhắn cho họ làm.', 'Đã nhận, để tôi chuyển lời cho agent đó.', 'Dạ, bên đó biết rồi.', 'Kế hoạch hay đó, và em đã nhắn Docs.']],
 ] as const)('a yes to nothing, and a model that says it passed something on (%s)', (_, yes, asks, claims) => {
   it.each(claims)('"%s"', async (claim) => {
     mind = () => `<say>${claim}</say>`
