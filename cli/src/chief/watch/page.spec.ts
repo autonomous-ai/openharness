@@ -70,12 +70,12 @@ describe.skipIf(!path)('the page', () => {
   it('says at its top how far Chief looked back, and only while it does', async () => {
     const past = (is: object): void => writeFileSync(join(made.folder, 'past.json'), JSON.stringify({ pass: 1, machines: {}, ...is }))
     expect(await text('#now .back')).toBe('')
-    past({ looked: 40, of: 200 })
-    await page.until("document.querySelector('#now .back')?.innerText === 'Looking back: 40 of 200'")
+    past({ looked: 1_040 })
+    await page.until("document.querySelector('#now .back')?.innerText === 'Looking back: 1,040 answers read'")
     // Beside what waits for them, and no alarm.
     expect(await text('#now')).toMatch(/2 decisions wait for you/)
     expect(await page.run("getComputedStyle(document.querySelector('#now .back')).color === getComputedStyle(document.querySelector('#now p')).color")).toBe(true)
-    past({ looked: 200, of: 200, isOver: true })
+    past({ looked: 6_600, isOver: true })
     await page.until("!document.querySelector('#now .back')")
   })
 

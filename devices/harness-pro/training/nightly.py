@@ -105,7 +105,7 @@ def learn(folder, zone, base, run=script):
     questions, _ = read(decisions)
     newest = int(HELD * len(questions))
     train, held = split(questions, newest)
-    did = {"answered": len(questions), "learned": len(train), "held": len(held), "used": before.get("used", RECALLED)}
+    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": before.get("used", RECALLED)}
     if len(held) < 2 * ENOUGH:
         return {"did": f"not enough yet, {len(held)} of {2 * ENOUGH} calls held out", **did}
     did["of"] = hashlib.sha256(json.dumps([base, [(question.id, question.call) for question in questions]]).encode()).hexdigest()[:16]

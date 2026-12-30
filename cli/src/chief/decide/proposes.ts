@@ -1,12 +1,14 @@
 /**
  * Which of the options the agent itself proposes. It is the strongest single fact there is of what the person will choose: who goes by it alone has
- * 513 of 678 calls of one person right, and recalling, which was not told it, 521 (2026-12-30). So it is read by itself, by the model's one word:
- * where the writer of the options had marked it as well, 291 marks of 2,634 were wrong. Under [SURE] one thought says it.
+ * 513 of 678 calls of one person right, and recalling, which was not told it, 521 (2026-12-30). So it is read by itself, by the model's one word. Where that
+ * is not sure, or the writer of the options had marked another (291 of 2,634 such marks were wrong), it is thought about twice, with the options in opposite
+ * orders, and what most of all these say is it.
  */
 import type { Decision } from '../types.js'
 import { quoted } from '../brain/describe.js'
 import { prompt } from '../brain/prompts.js'
 import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
+import { laid, letterOf } from './recall.js'
 
 /** Its standing prompt, `prompts/think-proposes.md`. */
 export const PROPOSES_PROMPT = 'think-proposes'
@@ -18,22 +20,29 @@ const WORD_MS = 10_000
 const THOUGHT_MS = 30_000
 const THINKING = 1_500
 
-const letterOf = (option: number): string => String.fromCharCode(65 + option)
-
-/** The option by its place, -1 for none of them, and undefined where nobody could say. */
-export async function proposes({ said, question, options }: Pick<Decision, 'question' | 'options'> & { said: string }, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+/** The option by its place, -1 for none of them, and undefined where nobody could say. [mark]: what the writer of the options took it for. */
+export async function proposes({ said, question, options, mark }: Pick<Decision, 'question' | 'options'> & { said: string; mark?: number }, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   const end = said.trim().slice(-SAID_CHARS)
   if (!end) return undefined
-  const system = prompt(PROPOSES_PROMPT), text = `The end of what the agent wrote:\n${quoted(end)}\n\nThe question: ${question}\nOptions:\n${options.map((option, i) => `${letterOf(i)}. ${option}`).join('\n')}`
-  const words = [...options.map((_, i) => letterOf(i).toLowerCase()), '0'], place = (at: number): number => (at === options.length ? -1 : at)
-  const chances = await chancesOf({ system, text, access, words, timeoutMs: WORD_MS, signal }).catch(() => undefined), best = chances ? chances.indexOf(Math.max(...chances)) : -1
-  if (chances && chances[best]! >= SURE) return place(best)
-  try {
-    const { text: thought } = await reason({ system, text, access, thinking: THINKING, maxTokens: THINKING + 500, timeoutMs: THOUGHT_MS, signal, last: true })
-    const named = /(?:^|[^\p{L}\p{N}])([A-Z0])[^\p{L}\p{N}]*$/u.exec(thought.trim())?.[1], at = named === undefined ? -1 : named === '0' ? options.length : named.charCodeAt(0) - 65
-    return named === undefined || at > options.length || (at === options.length && named !== '0') ? undefined : place(at)
-  } catch (error) {
-    if (error instanceof LookFailed) return undefined
-    throw error
+  const system = prompt(PROPOSES_PROMPT), order = options.map((_, option) => option)
+  const text = (order: number[]): string => `The end of what the agent wrote:\n${quoted(end)}\n\nThe question: ${question}\nOptions:\n${laid(order.map((option) => options[option]!))}`
+  const chances = await chancesOf({ system, text: text(order), access, words: [...order.map((place) => letterOf(place).toLowerCase()), '0'], timeoutMs: WORD_MS, signal }).catch(() => undefined)
+  const best = chances ? chances.indexOf(Math.max(...chances)) : -1, word = chances && (best === options.length ? -1 : best)
+  if (word !== undefined && chances![best]! >= SURE && (mark === undefined || mark === word)) return word
+
+  const thought = async (order: number[]): Promise<number | undefined> => {
+    try {
+      const { text: written } = await reason({ system, text: text(order), access, thinking: THINKING, maxTokens: THINKING + 500, timeoutMs: THOUGHT_MS, signal, last: true })
+      const named = /(?:^|[^\p{L}\p{N}])([A-Z0])[^\p{L}\p{N}]*$/u.exec(written.trim())?.[1]
+      return named === '0' ? -1 : named === undefined ? undefined : order[named.charCodeAt(0) - 65]
+    } catch (error) {
+      if (error instanceof LookFailed) return undefined
+      throw error
+    }
   }
+  const [one, other] = await Promise.all([thought(order), thought([...order].reverse())])
+  if (one === undefined && other === undefined) return undefined
+  const votes = [word, mark, one, other].filter((vote) => vote !== undefined), count = (of: number): number => votes.filter((vote) => vote === of).length
+  const most = Math.max(...votes.map(count)), first = [...new Set(votes)].filter((vote) => count(vote) === most)
+  return one === other ? one : first.length === 1 ? first[0] : word
 }

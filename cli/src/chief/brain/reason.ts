@@ -41,8 +41,6 @@ export interface Reasoned {
   last?: boolean
   /** The person waits for it: it begins at once, whoever is in the line. */
   theirs?: boolean
-  /** Behind all else that Chief asks of the model: it begins once nothing of that was under way, or waited, for so many ms. */
-  behind?: number
   /** Told all it has thought and written so far, for someone who watches: the answer is asked for in pieces then. */
   onWords?: (soFar: string) => void
 }
@@ -65,11 +63,6 @@ const waiting: Call[] = []
 const running = new Set<Call>()
 let holds = 0
 let whenFree: Array<() => void> = []
-/** Turns of Think's session that are due or under way ([underWay]). */
-let others = 0
-/** Nothing but what is behind was under way, or waited, for as long as that asks for. */
-let isQuiet = false
-let quieting: NodeJS.Timeout | undefined
 
 /** Told of each call whether the model took our key (reach.ts). */
 const asked = new Set<(took: boolean) => void>()
@@ -124,21 +117,7 @@ export function whenHeld(stop: () => void): () => void {
 /** Resolves once nobody holds the looks; undefined when nobody does. For Think's session, which is not in the line. */
 export const untilFree = (): Promise<void> | undefined => (holds === 0 ? undefined : new Promise((go) => { whenFree.push(go) }))
 
-/** Think's session, which is not in the line, is due or asks the model: what is behind does not begin until what this returns is
- *  called. A talk holds the looks from its first word to its last, and what is behind them with them. */
-export function underWay(): () => void {
-  others++
-  begin()
-  let is = true
-  return () => {
-    if (!is) return
-    is = false
-    others--
-    begin()
-  }
-}
-
-const place = (call: Call): number => (call.isBack ? -1 : 0) + (call.first ? 0 : call.behind !== undefined ? 6 : call.last ? 4 : 2)
+const place = (call: Call): number => (call.isBack ? -1 : 0) + (call.first ? 0 : call.last ? 4 : 2)
 /** By its place, and of one place in the order they came. One that gave way comes before those of its own. */
 function line(call: Call): void {
   const at = waiting.findIndex((one) => place(one) > place(call))
@@ -147,18 +126,12 @@ function line(call: Call): void {
 
 function begin(): void {
   for (;;) {
-    // Theirs runs beside the looks, and takes no place of one. Nor does what is behind them.
-    const looks = [...running].filter((call) => !call.theirs && call.behind === undefined).length
-    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE && call.behind === undefined))
-    if (at < 0) break
+    // Theirs runs beside the looks, and takes no place of one.
+    const looks = [...running].filter((call) => !call.theirs).length
+    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE))
+    if (at < 0) return
     void run(waiting.splice(at, 1)[0])
   }
-  if (holds || others || [...waiting, ...running].some((call) => call.behind === undefined)) {
-    clearTimeout(quieting)
-    quieting = undefined
-    isQuiet = false
-  } else if (isQuiet) for (const call of waiting.splice(0)) void run(call)
-  else if (waiting.length) quieting ??= setTimeout(() => { quieting = undefined; isQuiet = true; begin() }, waiting[0]!.behind).unref()
 }
 
 async function run(call: Call): Promise<void> {

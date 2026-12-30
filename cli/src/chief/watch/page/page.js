@@ -333,7 +333,7 @@ function drawNow() {
     h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.'),
     now.talk && now.chief === 'ready' && link !== 'over' && h('p.talked', h('button.link', { onclick: () => void toTalk(now.talk.id) }, `You talked with Chief at ${clock(now.talk.at).slice(0, 5)}: ${count(now.talk.turns, 'turn')}${now.talk.sent ? `, ${number(now.talk.sent)} sent` : ''}.`)),
     now.model && now.chief === 'ready' && link !== 'over' && h('p.model', { role: 'status' }, modelLine(now.model)),
-    now.back && now.chief === 'ready' && link !== 'over' && h('p.back', `Looking back: ${now.back.looked} of ${now.back.of}`)))
+    now.back && now.chief === 'ready' && link !== 'over' && h('p.back', `Looking back: ${count(now.back.looked, 'answer')} read`)))
 }
 
 // --- Live ---

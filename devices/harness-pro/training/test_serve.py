@@ -24,6 +24,7 @@ def calls(count, **other):
     return [{**record, **other} for record in made_up.decisions(count) if "call" in record]
 
 
+LAST = {"at": "2026-12-30T03:20:00Z", "calls": 3, "newest": "2026-12-29T21:00:00+00:00"}
 ASKED = [{"role": "system", "content": "One letter."}, {"role": "user", "content": "Ship the violet kettle tonight?"}]
 
 
@@ -58,7 +59,7 @@ class Serving(unittest.TestCase):
         link = folder / "link"
         link.symlink_to(name)
         link.replace(folder / "adapter")
-        line = {"answered": len(lines.splitlines()), "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91} if used == "trained" else None, "used": used}
+        line = {"at": "2026-12-30T03:20:00Z", "answered": len(lines.splitlines()), "newest": "2026-12-29T21:00:00+00:00", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91} if used == "trained" else None, "used": used}
         with open(folder / "runs.jsonl", "a") as runs:
             runs.write(json.dumps(line) + "\n")
         return f"{folder.name} is done"
@@ -123,7 +124,7 @@ class Serving(unittest.TestCase):
         self.assertEqual(self.ask(self.person("kim", used="recalled"))[0], 409)
         lee = secrets.token_urlsafe(32)
         self.teach(lee, calls(3, words="worse"))
-        self.assertEqual(self.learned(lee), {"ready": False, "learning": False, "calls": 3, "right": 66, "of": 80, "recalled": 60, "alone": None})
+        self.assertEqual(self.learned(lee), {"ready": False, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": None})
         self.assertEqual(self.ask(lee)[0], 409)
 
     def test_who_sends_their_calls_for_the_first_time_is_known_from_then_on(self):
@@ -132,7 +133,7 @@ class Serving(unittest.TestCase):
         self.assertEqual(self.state(lee), {"ready": False, "learning": False})
         self.assertEqual(self.ask(lee)[0], 401)
         self.assertEqual(self.teach(lee), (202, {"ready": False, "learning": True}))
-        self.assertEqual(self.learned(lee), {"ready": True, "learning": False, "calls": 3, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
+        self.assertEqual(self.learned(lee), {"ready": True, "learning": False, **LAST, "right": 66, "of": 80, "recalled": 60, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91}})
         status, said = self.ask(lee)
         self.assertEqual((status, said["alone"]), (200, 0.66))
         [folder] = self.people.iterdir()
@@ -177,6 +178,13 @@ class Serving(unittest.TestCase):
                 break
             time.sleep(0.005)
         self.assertEqual(self.nights, [("kim", "Asia/Tokyo", 4)])
+
+    def test_a_night_that_failed_says_when_and_leaves_what_it_had_learned_from(self):
+        kim = self.person("kim")
+        with open(self.people / "kim" / "runs.jsonl", "a") as runs:
+            for run in ({"at": "2026-12-28T03:00:00Z", "answered": 400, "newest": "n", "held": 160, "right": {"trained": 130, RECALLED: 120}, "used": "trained"}, {"at": "2026-12-29T03:00:00Z", "did": "nothing changed, out of time", "used": "trained"}):
+                runs.write(json.dumps(run) + "\n")
+        self.assertEqual(self.state(kim), {"ready": True, "learning": False, "at": "2026-12-29T03:00:00Z", "calls": 400, "newest": "n", "right": 130, "of": 160, "recalled": 120, "alone": None})
 
     def test_what_is_no_call_teaches_nothing(self):
         lee = secrets.token_urlsafe(32)

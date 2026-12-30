@@ -60,9 +60,9 @@ def adapter_of(folder):
     return adapter.resolve() if runs and runs[-1].get("used") == "trained" and adapter.exists() else None
 
 
-def judged(folder):
-    """The last night that held the two ways against each other: those since then changed nothing."""
-    return next((run for run in reversed(runs_of(folder)) if "right" in run), {})
+def night_of(folder, field):
+    """The last night that has this: `right`, where the two ways were held against each other, or `answered`, where their calls could be read."""
+    return next((run for run in reversed(runs_of(folder)) if field in run), {})
 
 
 def is_learning(folder):
@@ -70,9 +70,11 @@ def is_learning(folder):
 
 
 def state_of(folder):
-    run = judged(folder)
-    numbers = {"calls": run["answered"], "right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
-    return {"ready": adapter_of(folder) is not None, "learning": is_learning(folder), **numbers}
+    """What it last learned from and when, by which Chief knows whether a night is due (cli/src/chief/decide/trainer.ts), and how often it had their call."""
+    runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
+    last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest")} if runs else {}
+    numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
+    return {"ready": adapter_of(folder) is not None, "learning": is_learning(folder), **last, **numbers}
 
 
 def told_in(sent):
@@ -258,7 +260,7 @@ def handler(people, reader, learner):
                 return self.say(503, {"error": "not now"})
             likely = sorted(({"token": letter, "logprob": round(chance, 4)} for letter, chance in zip(ascii_uppercase, letters)), key=lambda one: -one["logprob"])
             # From how sure on Chief may decide one like it alone, by the night that made this model.
-            alone = (judged(person).get("alone") or {}).get("sure")
+            alone = (night_of(person, "right").get("alone") or {}).get("sure")
             self.say(200, {"object": "chat.completion", "model": "own", "alone": alone, "choices": [{"index": 0, "finish_reason": "length",
                 "message": {"role": "assistant", "content": likely[0]["token"]}, "logprobs": {"content": [{**likely[0], "top_logprobs": likely}]}}]})
 

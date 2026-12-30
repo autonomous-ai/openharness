@@ -39,7 +39,7 @@ describe('the past calls beside a question', () => {
     expect(past.every((d) => Date.parse(d.called ?? d.t) < Date.parse(last.t))).toBe(true)
     expect(past.some((d) => d.id === last.id || d.how === 'later' || d.how === 'moved_on' || d.call == null)).toBe(false)
     // One put off or left behind is no answer, whatever else is on it.
-    for (const how of ['later', 'moved_on'] as const) expect(known(last, [{ ...past[0], how }])).toEqual([])
+    for (const how of ['later', 'moved_on', 'auto'] as const) expect(known(last, [{ ...past[0], how }])).toEqual([])
     // Its own answer is no past call, also once it is there.
     expect(known(last, [...all, { ...last, call: 0, how: 'said', called: last.t }])).toEqual(past)
   })

@@ -43,10 +43,12 @@ export interface Better {
 type Asked = Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'>
 
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
-const letterOf = (option: number): string => String.fromCharCode(65 + option)
+export const letterOf = (option: number): string => String.fromCharCode(65 + option)
+/** Options as a model is shown them, each with its letter. */
+export const laid = (options: readonly string[]): string => options.map((option, place) => `${letterOf(place)}. ${option}`).join('\n')
 const answeredAt = (d: Decision): number => Date.parse(d.called ?? d.t)
 
-function clip(text: string | undefined, length: number): string {
+export function clip(text: string | undefined, length: number): string {
   const plain = (text ?? '').split(/\s+/).filter(Boolean).join(' ')
   const letters = Array.from(plain)
   return letters.length <= length ? plain : `${letters.slice(0, length - 1).join('')}…`
@@ -61,7 +63,7 @@ function day(t: string, zone: string): string {
 
 /** What the person had answered with one of its options when [asked] was opened, the oldest first. */
 export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
-  const isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
+  const isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
   return all.filter((d) => isTheirs(d) && answeredAt(d) < Date.parse(asked.t)).sort((a, b) => answeredAt(a) - answeredAt(b) || (a.id < b.id ? -1 : 1))
 }
 

@@ -15,6 +15,7 @@ import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
+import { openTrainer, type Trainer } from '../decide/trainer.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
@@ -70,7 +71,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
-  let think: { think: Think; session: Session; past: Past; ideas: IdeaMind } | undefined
+  let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
     probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
@@ -105,10 +106,11 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.ideas.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer.close(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => took(is) })
+      const past = openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
       think = {
         session: own,
         think: openThink({
@@ -122,7 +124,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
             book.wrote?.()
           },
         }),
-        past: openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace }),
+        past,
+        trainer: openTrainer({ book, decisions, past, own: () => model.own?.(), log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(model), log, trace, tongues: () => talk?.tongues() ?? [],

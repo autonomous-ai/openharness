@@ -109,18 +109,23 @@ export interface NewSince {
   finished: Array<{ agent: ChiefAgent; asked: ChiefMessage; said: ChiefMessage }>
 }
 
-/** What the person themselves answered an agent with, before Chief read it (listen/past.ts). Keys and tokens already taken
- *  out. */
+/** One thing the person typed to an agent, in a session of whatever age, and what stood there before it (decide/collect.ts). Keys and tokens are taken
+ *  out already. */
 export interface PastAnswer {
+  /** The session, by its own id: Harness may never have had it. */
   agent: string
   machine: string
+  /** The folder it ran in, by its name. */
+  project: string
   /** When they wrote it, ISO. */
   at: string
-  /** What stood there before they did: the end of what the agent had last said, and what they had begun that with, or nothing. */
+  /** The end of what the agent had last said, and what they had begun that with, or nothing. */
   said: string
   began: string
-  /** Their answer. */
+  /** Their words. Of a form: what they took of it, or wrote in its place. */
   words: string
+  /** It was a form of the agent's: what it asked, and what it offered. */
+  form?: { question: string; options: Array<{ label: string; description: string }> }
 }
 
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
@@ -140,9 +145,9 @@ export interface Reader {
   /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
    *  the first computer has answered. */
   accounts(): ChiefAccount[]
-  /** What they answered the agents of one computer with in that time, the newest first, where what the agent had said last
-   *  [isWanted]: of every agent there that has been at work since, stopped ones too. Null while it is out of reach. */
-  past?(machine: string, time: { since: string; until: string }, isWanted: (said: string) => boolean): Promise<PastAnswer[] | null>
+  /** What they typed to the agents of one computer, over all the sessions it still has, the newest first: [limit] of it, from before [before], and all of
+   *  the last moment (a form asks several things at once). `more`: there is older. Null while that computer is out of reach. */
+  past?(machine: string, options: { before?: string; limit: number }): Promise<{ answers: PastAnswer[]; more: boolean } | null>
   presence(): Presence
   /** Told as they go and as they come, with `wentAt` where they were away. */
   followPresence(changed: (presence: Presence) => void): () => void

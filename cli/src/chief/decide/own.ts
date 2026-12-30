@@ -19,20 +19,25 @@ const LETTERS = 26
 
 /** `alone`: from how sure on it had nine in ten right, null where there is no such bar (training/serve.py). */
 interface Said { alone?: number | null; choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
-/** What opens it, for whatever is asked of it. */
-export const opening = ({ key, pass }: OwnAccess): Record<string, string> => ({ 'content-type': 'application/json', authorization: `Bearer ${key}`, ...(pass !== undefined && { 'xi-api-key': pass }) })
+/** One request to it (training/serve.py). Rejects where it gives no answer, with the status alone. */
+export async function askOwn({ url, key, pass }: OwnAccess, path: string, body: object | undefined, signal: AbortSignal, method = body ? 'POST' : 'GET'): Promise<unknown> {
+  const response = await fetch(`${url}${path}`, {
+    method, redirect: 'error', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...(pass !== undefined && { 'xi-api-key': pass }) }, ...(body && { body: JSON.stringify(body) }),
+  })
+  if (!response.ok) { await response.body?.cancel(); throw new OwnFailed(`it answered ${response.status}`) }
+  return response.json()
+}
+/** Its message is safe to log. */
+export class OwnFailed extends Error {}
 
 export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length
   if (count < 2 || count > LETTERS) return undefined
   const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), bars: unknown[] = []
   const ask = async (order: number[]): Promise<number[]> => {
-    const response = await fetch(`${own.url}/v1/chat/completions`, {
-      method: 'POST', redirect: 'error', signal: until, headers: opening(own),
-      body: JSON.stringify({ max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: LETTERS, messages: [{ role: 'system', content: prompt(PICK_PROMPT) }, { role: 'user', content: put(d, [], undefined, order) }] }),
-    })
-    if (!response.ok) { await response.body?.cancel(); throw new Error('no answer') }
-    const said = await response.json() as Said, top = said.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
+    const said = await askOwn(own, '/v1/chat/completions', {
+      max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: LETTERS, messages: [{ role: 'system', content: prompt(PICK_PROMPT) }, { role: 'user', content: put(d, [], undefined, order) }],
+    }, until) as Said, top = said.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
     bars.push(said.alone)
     const by = order.map((_, place) => top.find(({ token }) => token === String.fromCharCode(65 + place))?.logprob), known = by.filter((one) => one !== undefined)
     if (!known.length) throw new Error('no letter')
