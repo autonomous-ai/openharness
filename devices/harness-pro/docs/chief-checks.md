@@ -45,7 +45,6 @@
 **Open, the worst first**
 
 1. **Two Pros within earshot, both in a talk: an answer reaches the wrong agent**, about 1 sentence in 40 at 12 dB, 1 in 20 in a loud office. One "Yes." counts in both microphones while both Chiefs have just asked; and in the first half minute nobody's voice is known (`brain/talk.ts`, `doubtsWhose`). See it: `CHIEF_SEED=12 CHIEF_STEPS=14 CHIEF_APART=0.25`, chiefOffice, seeds 12 to 24. I would add the pitch of the voice as a second sign beside loudness. Until then only one of them talks, and the other Pro is held quiet.
-3. **An idea's order may hold a second job that they do not hear.** Code stops what deletes, pays, publishes, stops or writes to people; anything else needs two of three voices (`brain/ideas.ts` `hold()`). Example: they hear "Shall I have Shop mend the page order?", and the order ends "and move the shop to the new address". I would have the whole order shown on the Pro before the yes.
 5. **The talk's model breaks off behind its first sentence:** they hear that one, and nothing says that there was more (`brain/door.ts` steps in only before it is whole). Where their words may be an answer or an order the whole is waited for (`brain/talk/byModel.ts`, `begins`), so there they hear "I can't think right now."
 6. After Harness starts again with the Pro plugged in, the first words come 20 s later (`GATHER_MS`, `brain/opening.ts`). It is meant so, and feels long to who sits there.
 

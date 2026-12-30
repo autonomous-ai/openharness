@@ -346,6 +346,7 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.asking) return await asks()
       if (gone?.ok) return sentThen(turn, whom ? `Chief's own idea, and they give it to ${talk.nameOf(whom.agent)}` : says === 'yes' ? "Chief's own idea, and they want it done" : "they want none of Chief's idea: it is closed, and nobody is told", turn.rest || undefined, did)
       if (gone?.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
+      if (gone && !gone.ok && gone.unsaid && await talk.askUnheard(turn, idea, whom?.agent)) return true
     }
     // "Sure. Just": they broke off behind their answer. It is said back in one go, and nothing goes on the half of it: to a question of an agent's that had been "And
     // just?" after nine seconds, and "yes, but only" was sent as it stands (2026-12-30).

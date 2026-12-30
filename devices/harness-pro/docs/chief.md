@@ -109,7 +109,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.
 18. What Chief thinks up by itself goes to an agent only on their yes, as any order does. It is asked for nothing they did not
    hear: an order that has something deleted, paid for, published or sent to people is brought only where Chief's own sentence
-   says so (`brain/ideas.ts`). On a no nobody hears of it.
+   says so (`brain/ideas.ts`). Whatever else stands in the order alone, a second job, a command, an address, a name or a number, is
+   said back first in its own words, "Install the helper, yes?", and goes at their next yes (`brain/unsaid.ts`). What is too long to be said
+   does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
+   a no nobody hears of it.
 
 ## A talk, and three screens
 

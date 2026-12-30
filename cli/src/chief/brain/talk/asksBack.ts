@@ -6,6 +6,7 @@ import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { toldOf } from '../deliver.js'
 import { ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
@@ -13,6 +14,7 @@ import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
+import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
 /** A fact that is said by itself is no longer than this. */
@@ -34,6 +36,7 @@ export interface AsksBack {
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
   /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. */
   askOptions(turn: Answering, d: Decision): Promise<void>
+  askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
   /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
@@ -121,6 +124,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isJustSaid = put !== undefined || isBack === true || [stands.leaves, stands.later, stands.offer?.decision].includes(d.id) || plain(before).includes(plain(questionsIn(d.spoken) || d.spoken))
     return talk.finish(turn, needlessSaid(isJustSaid ? undefined : d.topic, talk.tongue), { leaves: d.id, asks: d.id, heardBySession: true })
   }
+  /** What the order of an idea holds beside what they heard, in its very words, and whether there is such. [to]: whom they gave the idea to. */
+  const askUnheard = async (turn: Answering, d: Decision, to?: string): Promise<boolean> => {
+    const more = unsaidOfIdea(d, toldOf(d, turn))
+    if (more === undefined) return false
+    turn.code.push('its agent would be asked for more than they heard: that is said back first, and nothing is sent')
+    if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.look[talk.tongue], { asks: d.id, heardBySession: true })
+    else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
+    return true
+  }
   /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
   const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
     const { text, option } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
@@ -176,5 +188,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askUnheard, askNeeded, askWhether, inOwnWords }
 }

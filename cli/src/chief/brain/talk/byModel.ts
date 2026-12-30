@@ -88,6 +88,7 @@ export function openByModel(talk: Talking): ByModel {
         // In their language only the model can ask it: their yes is to the option all the same.
         turn.unclear = option
       }
+      turn.onUnheard = (d, to) => { if (!turn.spoken) void talk.askUnheard(turn, d, to) }
       turn.onOther = (d) => {
         if (turn.spoken) return
         if (talk.isTwice(turn, d.agent, heard)) return false

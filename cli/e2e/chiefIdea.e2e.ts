@@ -62,12 +62,12 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
   it('Chief begins with it, a yes gives the job to its agent, and what came of it is told', async () => {
     failure()
     news = JSON.stringify({ done: 'yes', said: 'the reminders come within two seconds now' })
-    const id = await opens('Reminders', 'Make each reminder come within two seconds.', 'The reminders take up to twenty seconds, and nobody is on it. Shall I have timer end that?')
+    const id = await opens('Reminders', 'Make each reminder come right away.', 'The reminders take up to twenty seconds, and nobody is on it. Shall I have timer end that?')
     expect(await begins()).toMatch(/(?:idea about|came to me about) (?:the )?reminders/i)
     expect(await says('Yes, what is it?')).toContain('Shall I have timer end that?')
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
-    const given = await world.given(timer, 'two seconds')
-    expect(given).toMatch(/^Make each reminder come within two seconds\.\n+That is Chief's idea, and I said yes to it: "The reminders take up to twenty seconds/)
+    const given = await world.given(timer, 'right away')
+    expect(given).toMatch(/^Make each reminder come right away\.\n+That is Chief's idea, and I said yes to it: "The reminders take up to twenty seconds/)
     expect(idea(id)).toMatchObject({ how: 'said', call: 0 })
     world.pro.hangUp()
     const since = world.pro.heard.length

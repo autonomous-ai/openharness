@@ -19,6 +19,7 @@ import { answeredLately, namesOther, theirPart } from './other.js'
 import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { wantsTime } from './time.js'
+import { unsaidOfIdea } from './unsaid.js'
 
 export interface Sent {
   agent: string
@@ -117,6 +118,8 @@ export interface Turn {
   onUnread?: (decision: Decision, goes: number | 'own' | 'over', reading: Reading) => void
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
   onUnclear?: (decision: Decision, option?: number) => void
+  /** Told when an idea's order holds more than they heard, with whom they gave it to. */
+  onUnheard?: (decision: Decision, to?: string) => void
   /** Told when nobody can say whom they mean, with those it could be. */
   onWhich?: (agents: string[]) => void
   /** Told when an answer names something else as well: it is asked whether it is to this one. */
@@ -147,8 +150,11 @@ export const LOOKS = ['read_agent', 'search'] as const
 /** Nothing more is looked up for this answer. */
 export const looksNoMore = (turn: Turn): boolean => turn.isLate === true || (turn.looks?.length ?? 0) >= MOST_LOOKS
 
-/** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. */
-export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; elsewhere?: true }
+/** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. [unsaid]: an idea's order holds more than they heard, and
+ *  that is said back first. */
+export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; elsewhere?: true; unsaid?: true }
+/** What they were told of [d], and said of it: an idea's order is held against this. */
+export const toldOf = (d: Pick<Decision, 'spoken'>, turn: Pick<Turn, 'before' | 'earlier' | 'heard'>): string => [d.spoken, turn.before, turn.earlier, turn.heard].filter(Boolean).join(' ')
 
 export interface Delivery {
   /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
@@ -277,6 +283,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       turn.declined = turn.did = true
       turn.onSent?.(words)
       return { ok: true, sent: [] }
+    }
+    // Their yes is to what they heard, and an order may hold a second job: that is said back, and goes at their next yes.
+    if (!same && unsaidOfIdea(d, toldOf(d, turn)) !== undefined) {
+      turn.onUnheard?.(d, to)
+      return { ok: false, unsaid: true, why: `"${d.order}" says more than they were told. Nothing was sent: that is said back to them first.` }
     }
     const all = to !== undefined && givesTo(said, reader.agents())?.isAll ? '' : said, whom = to ?? turn.put?.to ?? same?.[0]?.agent ?? d.agent
     const sent = await send(turn, whom, same?.find((one) => one.agent === whom)?.text ?? ideaText(d, all), { decision: d.id, name: true })
