@@ -93,7 +93,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, log })
   const ideasDoor = await openMindDoor(model, 'ideas', log), thinkDoor = await openMindDoor(model, 'think', log)
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined

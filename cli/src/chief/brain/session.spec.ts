@@ -281,6 +281,30 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect((await session.ask('count')).text).toBe('1')
   })
 
+  // Part 6: a new conversation has no cache, and its first word is slow: never in the middle of a talk, but as it is over.
+  it('begins anew once a long conversation is out of a talk, and never in the middle of one', async () => {
+    let midway = true
+    open({ holds: 5_000, midway: () => midway })
+    await session.ask('holds 6000')
+    expect((await session.ask('count')).text).toBe('2')
+    expect(fresh).toBe(0)
+    midway = false
+    session.between!()
+    expect(fresh).toBe(1)
+    expect((await session.ask('count')).text).toBe('1')
+    session.between!()
+    expect(fresh).toBe(1)
+  })
+
+  it('begins anew at the next turn out of a talk, where nobody said it was over', async () => {
+    let midway = true
+    open({ holds: 5_000, midway: () => midway })
+    await session.ask('holds 6000')
+    midway = false
+    expect((await session.ask('count')).text).toBe('1')
+    expect(fresh).toBe(1)
+  })
+
   it('keeps a week of its own past, and closes for good', async () => {
     const past = join(dir, 'claude', 'talk', 'projects', 'p')
     mkdirSync(past, { recursive: true, mode: 0o700 })

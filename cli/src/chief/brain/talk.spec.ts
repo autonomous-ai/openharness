@@ -20,6 +20,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes
 let site: ChiefAgent, docs: ChiefAgent, dir: string
 /** What the model was given, turn by turn, and what it makes of it. */
 let asked: string[]
+/** How often a talk was over for the session: it may begin anew then. */
+let betweens = 0
 let mind: (text: string, options: AskOptions) => Promise<string> | string
 let voices = 0
 
@@ -30,6 +32,7 @@ const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
+  between: () => { betweens++ },
   ask: async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
@@ -918,6 +921,19 @@ describe('what the person says', () => {
     expect(asked[0]).toMatch(/Site · Claude Code on Mac 1 · idle since .* · said: "The sign-in page is done\."/)
     expect(asked[0]).toContain('1. nothing goes out on a Friday')
     expect(asked[0]).toContain('Nothing waits for them.')
+  })
+
+  // Part 6: a new conversation is slow to its first word, so it may begin only once a talk is over.
+  it('lets the conversation begin anew once a talk is over, and not in its middle', async () => {
+    const before = betweens
+    mind = () => 'Site is fine.'
+    hear("what's Site doing")
+    await devices.says()
+    hear('and Shop?')
+    await devices.says()
+    expect(betweens).toBe(before)
+    talk.line({ over: 'silence' })
+    expect(betweens).toBe(before + 1)
   })
 
   it.skipIf(process.platform === 'win32')('keeps the exact prefix when the page and decisions change in one talk', async () => {
