@@ -71,7 +71,8 @@ describe('an agent\'s file', () => {
   it('tells the others a message alone', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('x', NOW, { aside: true, program: true, cut: true, from: 'other' })])
-    expect(kept.read('m', 'a')).toEqual([{ n: 1, at: new Date(NOW).toISOString(), from: 'other', text: 'x', cut: true }])
+    // That it answers nothing goes with it: no decision closes on it (types.ts `program`).
+    expect(kept.read('m', 'a')).toEqual([{ n: 1, at: new Date(NOW).toISOString(), from: 'other', text: 'x', cut: true, program: true }])
   })
 
   it('takes the day before the first turn in front, numbered up to it', () => {

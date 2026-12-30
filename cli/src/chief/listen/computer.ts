@@ -106,7 +106,9 @@ export interface ComputerDeps {
   /** What was taken for the person's words to an agent, last at [was], were a program's. */
   tookBack(was: string): void
   /** Of this computer's own agents, what only its files say: another account's, a program's. */
-  roster: { knows(agentId: string): boolean; isGuest(agentId: string): boolean; isProgram(agentId: string): boolean }
+  roster: { knows(agentId: string): boolean; isGuest(agentId: string): boolean; isProgram(agentId: string): boolean; controlled(agentId: string): boolean | null }
+  /** Whether a decision waits on the agent: only then is it asked who typed there (`settleGuests`). */
+  matters(agentId: string): boolean
   /** The agent that started this one, by name, as this computer recorded it. */
   starterOf(machineId: string, agentId: string): string | undefined
   /** Chief's own folder: a session that works there is Chief's. */
@@ -180,6 +182,17 @@ export interface Resumed { agent: ChiefAgent; mark?: Mark; marksBefore?: Mark[];
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 const iso = (at: number): string => new Date(at).toISOString()
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** Words typed so close to a guest taking control or letting it go may be either's: they are nobody's for sure. */
+const HANDS_CHANGE_MS = 2_000
+/** The invitations of one agent whose history is asked: a harness is shared with a few people. With more, nobody can tell. */
+const HISTORIES_MAX = 8
+
+/** The daemon's answer where it has no Share: one from before it knows no such request (backendSocket.ts), and Share is
+ *  off in it when it did not start there or was switched off (core/serviceHost.ts). A Share whose process does not start
+ *  is answered as one that is there and silent, `retryable` (core/serviceLinks.ts): nobody can tell. */
+const isNoShare = (reply: Record<string, unknown>): boolean =>
+  reply.error === 'UNSUPPORTED' || reply.error === 'SERVICE_UNAVAILABLE' && reply.retryable === false
 
 /** A guest's own folder on a computer shared with other accounts (lib/guestAccounts.ts `guestHomeRoot`, `guestUserFor`). */
 const GUEST_FOLDER = /[\\/](?:HarnessGuests|harness-guests)[\\/]|[\\/]hg_[0-9a-f]{12}(?:[\\/]|$)/
@@ -1082,7 +1095,58 @@ export class Computer {
       const words = new Set(replies.filter((row) => isTo(row, id)).map((row) => oneLine(string(row.text))))
       for (const one of said) if (one.from === 'person' && one.prompt !== undefined && words.has(oneLine(one.prompt))) notTheirs(one)
     }
+    await this.settleGuests(f, said, dates)
     return byThemselves
+  }
+
+  /** What the person seemed to type into an agent that a decision waits on, and that a guest may control, is not theirs where
+   *  `notTheirsAt` says so: it is that agent's news, which answers nothing and is learnt from by nobody. */
+  private async settleGuests(f: Followed, said: Said[], dates: ReadonlyMap<number, number>): Promise<void> {
+    const theirs = [...said.entries()].filter(([, one]) => one.from === 'person' && one.prompt !== undefined)
+    if (!theirs.length || !this.deps.matters(f.agent.id)) return
+    const notTheirs = await this.notTheirsAt(f.agent.id, theirs.map(([i]) => dates.get(i)))
+    for (const [k, [, one]] of theirs.entries()) if (notTheirs[k]) { one.from = 'other'; one.program = true }
+  }
+
+  /**
+   * Of words typed into [agentId] at [times], those that are not the person's for sure: a guest invited with Can control held
+   * control then (Share's history of it, sharing/controlHistory.ts), or control changed hands about then, or it cannot be told:
+   * Share does not answer, or the time is unknown. Asked of Share over the agent's own computer's line, which starts Share
+   * there if it is off; here, only for an agent Share's own file gives such an invitation.
+   */
+  private async notTheirsAt(agentId: string, times: ReadonlyArray<number | undefined>): Promise<boolean[]> {
+    const theirs = times.map(() => false)
+    if (!times.length || (this.isHere && this.deps.roster.controlled(agentId) === false)) return theirs
+    const spans = await this.controlSpans(agentId)
+    if (spans?.length === 0) return theirs
+    if (!spans) this.deps.log('[chief] listen: Share did not say who held control, so what was typed there answers nothing')
+    return times.map((at) => !spans || at === undefined || spans.some((span) => at >= span.at - HANDS_CHANGE_MS && at <= (span.until ?? Infinity) + HANDS_CHANGE_MS))
+  }
+
+  /** Every time a guest held control of [agentId], an open one with no end: none where that computer has no Share, so
+   *  nobody was ever given control there. Null: Share is there and did not say, or its history cannot be read. */
+  private async controlSpans(agentId: string): Promise<Array<{ at: number; until: number | null }> | null> {
+    try {
+      const list = await this.ask('harness_share_list', { agentId }, this.deps.pace.answer)
+      if (isNoShare(list)) return []
+      if (!Array.isArray(list.shares)) return null
+      const held = (list.shares as Array<Record<string, unknown>>).filter((share) => share.hasHistory === true)
+      if (held.length > HISTORIES_MAX) return null
+      const spans: Array<{ at: number; until: number | null }> = []
+      for (const share of held) {
+        const reply = await this.ask('harness_share_list', { agentId, history: share.id }, this.deps.pace.answer)
+        const history = reply.history as { spans?: unknown } | null | undefined
+        if (!history || !Array.isArray(history.spans)) return null
+        for (const span of history.spans as Array<Record<string, unknown>>) {
+          if (typeof span.at !== 'number') return null
+          spans.push({ at: span.at, until: typeof span.until === 'number' ? span.until : null })
+        }
+      }
+      return spans
+    } catch {
+      // Whatever kept it from answering (a line that fell, a daemon that knows no Share), nobody can tell who typed.
+      return null
+    }
   }
 
   /** A question may be answered by another agent's keys (`harness keys`): they were pressed after it was asked, which is the

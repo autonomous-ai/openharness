@@ -33,10 +33,10 @@ export class FakeRelay {
 
 export const event = (type: string, data: Record<string, unknown> = {}): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`
 export const startEvent = (usage: Record<string, unknown> = { input_tokens: 1_000, output_tokens: 1 }): string =>
-  event('message_start', { message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'relay-model', content: [], usage } })
+  event('message_start', { message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'qwen/qwen4-35b-a3b', content: [], stop_reason: null, stop_sequence: null, usage } })
 export const wordEvent = (text: string): string => event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
 export const endEvents = (usage: Record<string, unknown> = { output_tokens: 20 }): string =>
-  event('message_delta', { delta: { stop_reason: 'end_turn' }, usage }) + event('message_stop')
+  event('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage }) + event('message_stop')
 
 /** A whole streamed answer of [words]. */
 export function answerWords(res: ServerResponse, words: string[], start?: Record<string, unknown>, end?: Record<string, unknown>): void {

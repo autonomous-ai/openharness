@@ -28,6 +28,11 @@ export class FakeComputer {
   unknown = new Set<string>()
   /** `agent_messages history` rows. */
   messages: Array<Record<string, unknown>> = []
+  /** Share's invitations by agent (`harness_share_list`), each with who held control under it, as sharing/owner.ts answers. */
+  shares = new Map<string, Array<{ id: string; permission: 'read' | 'write'; spans: Array<{ at: number; until: number | null }> }>>()
+  /** Share does not answer: it failed, or was too slow. */
+  /** What the daemon answers for Share in place of its list, as it does when it has none or Share does not answer. */
+  shareRefusal: Record<string, unknown> | null = null
   questions = new Map<string, Record<string, unknown>>()
   screens = new Map<string, Record<string, unknown>>()
   hasWho = true
@@ -155,6 +160,13 @@ export class FakeComputer {
     this.requests.push({ type, payload })
     if (type === 'agents_list') return { agents: structuredClone([...this.agents.values()].map(({ row }) => row).filter((row) => payload.includeStopped === true || row.status !== 'stopped')) }
     if (type === 'accounts_list') return this.accounts
+    if (type === 'harness_share_list') {
+      if (this.shareRefusal) return this.shareRefusal
+      const shares = this.shares.get(String(payload.agentId)) ?? []
+      const shown = shares.find((share) => share.id === payload.history)
+      return { shares: shares.map(({ id, permission, spans }) => ({ id, permission, hasHistory: spans.length > 0 })),
+        ...(payload.history === undefined ? {} : { history: shown ? { id: shown.id, spans: shown.spans.map((span) => ({ ...span, end: span.until === null ? null : 'released' })) } : null }) }
+    }
     if (type === 'session_search') {
       const ended = [...this.agents.values(), ...this.left].flatMap(({ id, sessionId, lines }) => (lines.length ? [{ agentId: id, sessionId, at: Date.parse(JSON.parse(lines.at(-1)!).timestamp) }] : []))
       return { hits: ended.filter(({ at }) => at >= Number(payload.from) && at <= Number(payload.to)).sort((a, b) => b.at - a.at).slice(0, Number(payload.limit)) }

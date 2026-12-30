@@ -57,8 +57,8 @@ export async function takeToday(
 /** Seconds until a day's counts start again, for Retry-After. */
 export const secondsLeftToday = (now = Date.now()): number => Math.ceil((DAY_MS - now % DAY_MS) / 1000)
 
-/** What the requests this process has in hand came to. It also carries people's terminals: past this, one more waits at
- *  its own computer. */
+/** What the requests this process has in hand came to, or go on as where that is more; they take twice that in memory (routes/chief.ts `written`). It also
+ *  carries people's terminals: past this, one more waits at its own computer. */
 const HELD_MAX_BYTES = 256 * 1024 * 1024
 /** Of it one person's: four of the longest requests. Think, Talk and 24 looks at once come to 3 MB. */
 const HELD_A_PERSON_BYTES = 16 * 1024 * 1024
@@ -70,6 +70,8 @@ export interface Room {
   fits(bytes: number): boolean
   /** Takes room for what came of the request, or tells that there is none. */
   take(bytes: number): boolean
+  /** Takes what is missing for all of it to be [bytes], as [take] does. */
+  reach(bytes: number): boolean
   /** Gives back all of it. */
   letGo(): void
 }
@@ -85,13 +87,14 @@ export function openRoom(userId: string): Room {
     if (theirs > 0) heldBy.set(userId, theirs)
     else heldBy.delete(userId)
   }
+  const take = (bytes: number): boolean => {
+    if (!fits(bytes)) return false
+    add(bytes)
+    return true
+  }
   return {
-    fits,
-    take(bytes) {
-      if (!fits(bytes)) return false
-      add(bytes)
-      return true
-    },
+    fits, take,
+    reach: (bytes) => bytes <= mine || take(bytes - mine),
     letGo: () => add(-mine),
   }
 }

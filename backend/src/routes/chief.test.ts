@@ -9,6 +9,8 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { once } from 'node:events'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import type { ServerResponse } from 'node:http'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 const fakes = vi.hoisted(() => {
   const redis = new Map<string, string>()
@@ -54,12 +56,13 @@ vi.mock('../services/UserService.js', () => ({
 import { chiefRoutes } from './chief.js'
 import { env } from '../config/env.js'
 import { CHARACTERS_A_DAY, MODEL_AT_ONCE, TOKENS_A_DAY } from '../lib/chiefLimits.js'
-import { answerWords, endEvents, FakeRelay, startEvent, wordEvent } from '../lib/chiefRelay.test-support.js'
+import { answerWords, endEvents, event, FakeRelay, startEvent, wordEvent } from '../lib/chiefRelay.test-support.js'
 import { harnessAuthCache } from '../lib/harnessAuthCache.js'
 import { revokeHarnessSession, revokeHarnessSessionById } from '../lib/harnessSession.js'
 import { harnessTokenHash, newHarnessToken } from '../lib/harnessTokenFormat.js'
 import { registerJsonBodyParser } from '../lib/jsonBodyParser.js'
 import { metrics } from '../lib/metrics.js'
+import { useSharedRateCounter } from '../lib/rateLimit.js'
 import { authenticateAccessToken } from '../lib/ssoAuth.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
@@ -84,11 +87,14 @@ beforeAll(async () => {
   await app.listen({ port: 0, host: '127.0.0.1' })
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
 })
-afterAll(async () => { await app.close(); await relay.stop() })
+afterAll(async () => { useSharedRateCounter(null); await app.close(); await relay.stop() })
 
 beforeEach(() => {
   fakes.redis.clear(); fakes.ttls.clear(); fakes.sessions.length = 0; fakes.state.down = false
   harnessAuthCache.clear()
+  // Each test has a minute of its own.
+  const asks = new Map<string, number>()
+  useSharedRateCounter(async (entries) => entries.map(({ key }) => { asks.set(key, (asks.get(key) ?? 0) + 1); return asks.get(key)! }))
   relay.asked.length = 0
   relay.answer = (res) => { answerWords(res, [ANSWER]) }
   env.CHIEF_RELAY_URL = relay.url
@@ -189,12 +195,12 @@ describe('POST /api/chief/v1/messages', () => {
   it('gives the relay the conversation, our model and our key, and nothing of who asks', async () => {
     const token = await chiefToken()
     await (await post('/api/chief/v1/messages?beta=true', token, { model: 'claude-any', stream: true, metadata: { user_id: 'device_1_account_u1' }, system: 'S',
-      thinking: { type: 'adaptive' }, messages: [{ role: 'user', content: PROMPT }] }, { 'anthropic-version': '2023-06-01', 'anthropic-beta': 'a-1,b-2', 'x-api-key': token, 'user-agent': 'claude-cli', cookie: 'c=1' })).text()
+      thinking: { type: 'adaptive' }, messages: [{ role: 'user', content: PROMPT }] }, { 'anthropic-version': '2023-06-01', 'anthropic-beta': 'claude-code-20250219, mcp-client-2025-04-04,interleaved-thinking-2025-05-14,effort-2025-11-24,b-2', 'x-api-key': token, 'user-agent': 'claude-cli', cookie: 'c=1' })).text()
     const [asked] = relay.asked
     expect(asked!.method).toBe('POST')
     expect(asked!.url).toBe('/root/qwen/v1/messages')
     expect(JSON.parse(asked!.body)).toEqual({ model: 'qwen/qwen4-35b-a3b', stream: true, system: 'S', thinking: { type: 'adaptive' }, messages: [{ role: 'user', content: PROMPT }] })
-    expect(asked!.headers).toMatchObject({ authorization: `Bearer ${KEY}`, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'a-1,b-2' })
+    expect(asked!.headers).toMatchObject({ authorization: `Bearer ${KEY}`, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24' })
     expect(JSON.stringify(asked)).not.toMatch(new RegExp(`${token}|claude-cli|device_1|c=1|x-api-key`))
   })
 
@@ -219,6 +225,14 @@ describe('POST /api/chief/v1/messages', () => {
     expect(relay.asked).toHaveLength(1)
     // Nor is any of it of their day.
     expect(fakes.pub.eval).toHaveBeenCalledTimes(counted)
+  })
+
+  it('gives the relay no header of the format\'s that says something else', async () => {
+    const token = await chiefToken()
+    for (const headers of [{ 'anthropic-beta': 'web-fetch-2025-09-10', 'anthropic-version': 'http://10.0.0.1/' }, {}] as Array<Record<string, string>>) {
+      expect((await post('/api/chief/v1/messages', token, { stream: true, messages: [] }, headers)).status).toBe(200)
+      expect(Object.keys(relay.asked.at(-1)!.headers).filter((name) => name.startsWith('anthropic-'))).toEqual([])
+    }
   })
 
   it('takes its token in either of the headers Claude Code sends, and no other', async () => {
@@ -264,6 +278,24 @@ describe('POST /api/chief/v1/messages', () => {
     expect(relay.asked).toHaveLength(0)
   })
 
+  it.each([[true, true], [false, false], [undefined, false], [1, false], ['true', false], [{}, false]])('asks for a stream where the caller says true, and else says that it wants none: %j', async (stream, asked) => {
+    if (!asked) relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'text', text: ANSWER }], usage: { input_tokens: 30, output_tokens: 4 } })) }
+    expect((await ask(await chiefToken(), { stream })).status).toBe(200)
+    expect(JSON.parse(relay.asked[0]!.body).stream).toBe(asked)
+  })
+
+  it('lets what was taken stand for an answer of another kind than was asked for: the relay was at work', async () => {
+    const token = await chiefToken()
+    relay.answer = (res) => { answerWords(res, [ANSWER]) }
+    expect((await ask(token, { stream: false })).status).toBe(502)
+    const taken = today('tokens')
+    expect(taken).toBeGreaterThan(0)
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/html' }).end(COMPLAINT) }
+    expect((await ask(token, { stream: false })).status).toBe(502)
+    await vi.waitFor(() => expect(written.filter((line) => line.includes('"outcome":"refused","status":200'))).toHaveLength(2))
+    expect(today('tokens')).toBe(2 * taken)
+  })
+
   it('counts what an answer used in the person\'s day, a tenth for what the relay had read before', async () => {
     relay.answer = (res) => { answerWords(res, [ANSWER], { input_tokens: 400, cache_read_input_tokens: 9_000, output_tokens: 1 }, { output_tokens: 50 }) }
     await (await ask(await chiefToken())).text()
@@ -272,13 +304,34 @@ describe('POST /api/chief/v1/messages', () => {
 
   it('lets what was taken for an answer stand when the relay does not say, and gives it back when it did nothing', async () => {
     const token = await chiefToken()
-    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }).end(wordEvent(ANSWER)) }
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }).end(wordEvent(ANSWER) + event('message_stop')) }
     await (await ask(token)).text()
     const sent = relay.asked[0]!.body.length
-    await vi.waitFor(() => expect(today('tokens')).toBe(Math.ceil(sent / 4)))
+    await vi.waitFor(() => expect(today('tokens')).toBe(Math.ceil(sent / 4) + 100))
     relay.answer = (res) => { res.writeHead(500).end(COMPLAINT) }
     expect((await ask(token)).status).toBe(502)
-    await vi.waitFor(() => expect(today('tokens')).toBe(Math.ceil(sent / 4)))
+    await vi.waitFor(() => expect(today('tokens')).toBe(Math.ceil(sent / 4) + 100))
+  })
+
+  it('takes a question for what it is in any script, and for the longest answer it may have, until the relay says', async () => {
+    const token = await chiefToken(), arrived = gate<ServerResponse>()
+    relay.answer = (res) => { arrived.open(res) }
+    const leaving = new AbortController(), letters = 100_000
+    const left = ask(token, { max_tokens: 2_000, stream: false, messages: [{ role: 'user', content: '漢'.repeat(letters) }] }, leaving.signal).catch(() => 'left')
+    await arrived.opened
+    leaving.abort()
+    expect(await left).toBe('left')
+    // Three bytes each: about a token for a letter and a third.
+    expect(today('tokens')).toBeGreaterThan(letters * 0.75 + 2_000)
+    expect(today('tokens')).toBeLessThan(letters * 0.75 + 2_100)
+    // One that names no longest may be answered with all that the model holds, and none with more.
+    for (const max_tokens of [undefined, 9e15]) {
+      const before = today('tokens')
+      relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }).end(wordEvent(ANSWER) + event('message_stop')) }
+      await (await ask(token, { max_tokens })).text()
+      expect(today('tokens') - before).toBeGreaterThan(262_144)
+      expect(today('tokens') - before).toBeLessThan(262_244)
+    }
   })
 
   it('stops for the day at its limit, in a refusal Claude Code does not try again', async () => {
@@ -379,6 +432,50 @@ describe('POST /api/chief/v1/messages', () => {
     })
   })
 
+  it('holds a request as it is sent on while the relay is at work, and not as it was read too', async () => {
+    setFlagsFromString('--expose_gc')
+    const gc = runInNewContext('gc') as () => void
+    const inUse = () => { gc(); gc(); const { heapUsed, external } = process.memoryUsage(); return (heapUsed + external) / 1024 / 1024 }
+    const token = await chiefToken(), waiting: ServerResponse[] = [], full = gate(), many = 8
+    // Read, each of its empty things takes about ten times what it took to say it.
+    const body = JSON.stringify({ max_tokens: 100, stream: true, messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'n', input: { a: Array.from({ length: 320_000 }, () => ({})) } }] }] })
+    const sent = body.length / 1024 / 1024
+    await (await ask(token)).text()
+    relay.answer = (res) => { waiting.push(res); if (waiting.length === many) full.open() }
+    const before = inUse()
+    const running = Array.from({ length: many }, () => post('/api/chief/v1/messages', token, body))
+    await full.opened
+    relay.asked.length = 0
+    // What it is sent as and once more in the connection's own hands, and as much again for who asks, which is this process too.
+    const held = inUse() - before
+    for (const res of waiting) answerWords(res, [ANSWER])
+    for (const answer of await Promise.all(running)) await answer.text()
+    expect(held).toBeLessThan(5 * many * sent)
+  }, 20_000)
+
+  it('has room for no more than a person\'s, however short what goes on was as it came', async () => {
+    const token = await chiefToken(), waiting: ServerResponse[] = [], full = gate()
+    // 0.5 MB as it comes and 2.2 MB as it goes on: seven of them are a person's 16 MB.
+    const grows = `{"max_tokens":100,"stream":true,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"n","input":{"a":[${'1e20,'.repeat(100_000)}0]}}]}]}`
+    relay.answer = (res) => { waiting.push(res); if (waiting.length === 7) full.open() }
+    const running = Array.from({ length: 7 }, () => post('/api/chief/v1/messages', token, grows))
+    await full.opened
+    const over = await post('/api/chief/v1/messages', token, grows)
+    expect([over.status, over.headers.get('retry-after')]).toEqual([529, '2'])
+    for (const res of waiting) answerWords(res, [ANSWER])
+    for (const answer of await Promise.all(running)) expect(await answer.text()).toContain(ANSWER)
+    relay.answer = (res) => { answerWords(res, [ANSWER]) }
+    await vi.waitFor(async () => { expect((await post('/api/chief/v1/messages', token, grows)).status).toBe(200) })
+  })
+
+  it('refuses one that grew past the longest as it was written again', async () => {
+    const token = await chiefToken(), many = `{"max_tokens":100,"stream":true,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"n","input":{"a":[${'1e20,'.repeat(300_000)}0]}}]}]}`
+    const answer = await post('/api/chief/v1/messages', token, many)
+    expect([answer.status, (await answer.json() as any).error.message]).toEqual([400, 'prompt is too long'])
+    expect(relay.asked).toHaveLength(0)
+    expect(today('tokens')).toBe(0)
+  })
+
   it('stops the relay when its caller leaves, before a byte or in the middle, and counts what the relay had done', async () => {
     const token = await chiefToken()
     const leaving = new AbortController(), arrived = gate(), stopped = gate()
@@ -388,7 +485,7 @@ describe('POST /api/chief/v1/messages', () => {
     leaving.abort()
     expect(await before).toBe('AbortError')
     await stopped.opened
-    const taken = Math.ceil(relay.asked[0]!.body.length / 4)
+    const taken = Math.ceil(relay.asked[0]!.body.length / 4) + 100
     expect(today('tokens')).toBe(taken)
 
     const middle = new AbortController(), cutOff = gate()
@@ -421,6 +518,53 @@ describe('POST /api/chief/v1/messages', () => {
     expect(written.filter((line) => line.includes('chief'))).toHaveLength(1)
   })
 
+  it('says in its own words that an answer failed after it began, and passes on nothing that came after', async () => {
+    const token = await chiefToken(), stopped = gate()
+    relay.answer = (res) => {
+      res.once('close', () => stopped.open())
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(startEvent({ input_tokens: 5_000, output_tokens: 1 }) + wordEvent(ANSWER) + event('error', { error: { type: 'overloaded_error', message: COMPLAINT } }) + wordEvent(COMPLAINT))
+    }
+    const answer = await ask(token)
+    expect(answer.status).toBe(200)
+    expect(await answer.text()).toBe(startEvent({ input_tokens: 5_000, output_tokens: 1 }) + wordEvent(ANSWER) + event('error', { error: { type: 'api_error', message: 'Chief\'s model did not answer.' } }))
+    await stopped.opened
+    await vi.waitFor(() => expect(today('tokens')).toBe(5_000 + 2))
+    expect(written.filter((line) => line.includes('"outcome":"failed"'))).toHaveLength(1)
+  })
+
+  it('breaks off an answer that ends without its end, which its caller then asks for again', async () => {
+    const token = await chiefToken()
+    for (const last of ['', ': words\n\n', `data: {"object":"error","message":"${COMPLAINT}"}\n\n`]) {
+      relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }).end(startEvent() + wordEvent(ANSWER) + last) }
+      const answer = await ask(token)
+      await expect(answer.text()).rejects.toThrow()
+    }
+    await vi.waitFor(() => expect(written.filter((line) => line.includes('"outcome":"cut"'))).toHaveLength(3))
+  })
+
+  it('is whole once it has its end, whatever becomes of the relay then', async () => {
+    const all = startEvent() + wordEvent(ANSWER) + endEvents()
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(all, () => res.destroy()) }
+    expect(await (await ask(await chiefToken())).text()).toBe(all)
+    await vi.waitFor(() => expect(today('tokens')).toBe(1_020))
+    expect(written).toEqual([])
+  })
+
+  it.each<[string, boolean, string, string]>([
+    ['a stream whose first event says so', true, 'text/event-stream', event('error', { error: { message: COMPLAINT } })],
+    ['a stream of no event the format has', true, 'text/event-stream', `data: ${COMPLAINT}\n\n`],
+    ['one answer in the format\'s words', false, 'application/json', JSON.stringify({ type: 'error', error: { message: COMPLAINT } })],
+    ['one answer of no format', false, 'application/json', JSON.stringify({ detail: COMPLAINT })],
+    ['one answer that is no answer', false, 'application/json', `{"${COMPLAINT}`],
+  ])('refuses in place of a 200 that failed: %s', async (_what, stream, type, said) => {
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': type }).end(said) }
+    const answer = await ask(await chiefToken(), { stream })
+    expect([answer.status, await answer.json()]).toEqual([502, { type: 'error', error: { type: 'api_error', message: 'Chief\'s model did not answer.' } }])
+    await vi.waitFor(() => expect(written.filter((line) => /"outcome":"(?:failed|cut)"/.test(line))).toHaveLength(1))
+    expect(today('tokens')).toBeGreaterThan(0)
+  })
+
   it('answers a request that is not a stream, whole', async () => {
     relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'text', text: ANSWER }], usage: { input_tokens: 30, output_tokens: 4 } })) }
     const answer = await ask(await chiefToken(), { stream: false })
@@ -444,7 +588,8 @@ describe('POST /api/chief/v1/messages', () => {
     expect(await answer.json()).toEqual({ type: 'error', error: { type, message } })
     expect(answer.headers.get('x-should-retry')).toBe(again)
     expect(relay.asked).toHaveLength(1)
-    await vi.waitFor(() => expect(today('tokens')).toBe(0))
+    // A 200 may have cost as much as any answer.
+    await vi.waitFor(() => expect(today('tokens') > 0).toBe(status === 200))
     expect(written.filter((line) => line.includes('chief: the relay did not answer'))).toHaveLength(1)
   })
 
@@ -469,6 +614,20 @@ describe('POST /api/chief/v1/messages', () => {
     expect((await ask(token)).status).toBe(200)
   })
 
+  it('refuses one that is nested without end, and says no more of it than of any other', async () => {
+    const token = await chiefToken(), deep = '['.repeat(100_000) + ']'.repeat(100_000)
+    for (const body of [
+      `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"n","input":{"a":${deep}}}]}]}`,
+      `{"messages":[{"role":"user","content":${deep}}]}`, `{"messages":[{"role":"user","content":"hi"}],"system":${deep}}`,
+    ]) for (const path of ['messages', 'chat/completions']) {
+      if (path === 'chat/completions' && body.includes('system')) continue
+      const answer = await post(`/api/chief/v1/${path}`, token, body)
+      expect([answer.status, (await answer.json() as any).error.type]).toEqual([400, 'invalid_request_error'])
+    }
+    expect(relay.asked).toHaveLength(0)
+    expect(written).toEqual([])
+  })
+
   it('has nothing else under its address, which is not a sign-in refused', async () => {
     const token = await chiefToken()
     const answer = await post('/api/chief/v1/messages/count_tokens?beta=true', token, { messages: [] })
@@ -484,11 +643,11 @@ describe('POST /api/chief/v1/chat/completions', () => {
     messages: [{ role: 'system', content: 'S' }, { role: 'user', content: PROMPT }] }
   const askWord = (token: string | undefined, over: Record<string, unknown> = {}) => post('/api/chief/v1/chat/completions', token, { ...QUESTION, ...over }, { 'anthropic-version': '2023-06-01' })
   const word = { choices: [{ message: { role: 'assistant', content: ANSWER }, logprobs: { content: [{ token: ANSWER, logprob: -0.1, top_logprobs: [{ token: ANSWER, logprob: -0.1 }, { token: 'room', logprob: -2.4 }] }] } }],
-    usage: { prompt_tokens: 900, completion_tokens: 1, total_tokens: 901, prompt_tokens_details: { cached_tokens: 800 } } }
-  const says = (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(word)) }
+    usage: { prompt_tokens: 900, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 800 } } }
+  const says = (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...word, id: 'chatcmpl-1', usage: { ...word.usage, total_tokens: 901 } })) }
   beforeEach(() => { relay.answer = says })
 
-  it('gives the relay the question as it was asked, of our model and with our key, and its answer back as it came', async () => {
+  it('gives the relay the question as it was asked, of our model and with our key, and has back what Chief reads of its answer', async () => {
     const token = await chiefToken(), answer = await askWord(token)
     expect([answer.status, await answer.json()]).toEqual([200, word])
     const [asked] = relay.asked
@@ -537,6 +696,12 @@ describe('POST /api/chief/v1/chat/completions', () => {
     expect([over.status, over.headers.get('retry-after')]).toEqual([429, '1'])
     for (const res of waiting) res.writeHead(500).end()
     for (const answer of await Promise.all(running)) expect(answer.status).toBe(502)
+  })
+
+  it('refuses in place of a 200 that failed', async () => {
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: COMPLAINT } })) }
+    const answer = await askWord(await chiefToken())
+    expect([answer.status, await answer.text()]).toEqual([502, expect.not.stringContaining(COMPLAINT)])
   })
 
   it.each([[500, 502], [401, 502], [429, 529], [400, 400]])('says in its own words that the relay answered %i, and by a name of its own in the log', async (status, answered) => {
@@ -638,7 +803,7 @@ describe('what is measured', () => {
   it('is counts and times, for everyone together', async () => {
     const token = await chiefToken()
     await (await ask(token)).text()
-    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end('{}') }
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [] })) }
     await (await post('/api/chief/v1/chat/completions', token, { messages: [{ role: 'user', content: PROMPT }] })).text()
     await vi.waitFor(async () => {
       const text = await metrics.registry.metrics()
