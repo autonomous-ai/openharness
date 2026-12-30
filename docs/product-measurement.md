@@ -147,10 +147,10 @@ its made-up id, model, firmware and its day's counts: connected, used, disconnec
 outcome, length and language, rings and how soon they were answered, button presses, and taps that opened an agent or
 failed to. The voice language is the one set on the dial, not one heard in the words.
 
-A disconnect's cause is worked out on the computer once the dial is back, from what the dial logs as it starts and
-whether the computer slept: it crashed, the computer slept, it lost power, it restarted for another reason, or it kept
-running and only the link was lost. Only the cause is counted, never a line of that log or the time. A disconnect with
-none of these, or of an older CLI, has no known cause.
+A disconnect's cause is worked out on the computer once the dial is back, from why the dial says it started, how long
+it has been running, and whether the computer slept (3 minutes or more): it crashed, the computer slept, it lost power,
+it restarted for another reason, or it kept running and only the link was lost. Only the cause is counted, never a line
+of its log or the time. A disconnect with none of these, or of an older CLI, has no known cause.
 
 A dial's id is made up on the computer, never its serial or MAC address. Whoever has access to the database can read
 them; there is no command of its own for one account. Turning
