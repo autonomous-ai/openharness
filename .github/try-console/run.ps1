@@ -93,8 +93,13 @@ Dump 'trust-question'
 Keys 'trust-1' '1'
 Start-Sleep 3
 Dump 'theme-question'
-Vk 'theme-enter' 'enter'
-Start-Sleep 3
+# Enter until the theme question is gone: Muse may not take keys while it still loads.
+for ($i = 1; $i -le 6; $i++) {
+  Vk "theme-enter-$i" 'enter'; Start-Sleep 3
+  $f = Join-Path $out 'probe.txt'
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do read -Out $f | Out-Null
+  if (-not (Select-String -LiteralPath $f -Pattern 'Colors for' -Quiet)) { Say "theme question gone after Enter $i"; break }
+}
 Dump 'idle-empty'
 Files 'idle, no prompt yet'
 
@@ -134,7 +139,8 @@ Dump 'after-esc'
 Keys 'draft' 'a draft not sent'
 Start-Sleep 1
 Dump 'draft-idle'
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do type -TextFile (Join-Path $out 'keys-draft.in') -Out (Join-Path $out 'back.result') -Form back | Out-Null
+[IO.File]::WriteAllText((Join-Path $out 'eighty.in'), ('x' * 80), $utf8)
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$here\keys.ps1" -TargetPid $script:musePid -Do type -TextFile (Join-Path $out 'eighty.in') -Out (Join-Path $out 'back.result') -Form back | Out-Null
 Start-Sleep 1
 Dump 'before-clear'
 Say 'session.jsonl files before /clear'
