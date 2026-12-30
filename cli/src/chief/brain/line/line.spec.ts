@@ -782,6 +782,14 @@ describe('what a message sounds like', () => {
     ['The head is named, `81fe2c0a`. How far did the run get?', 'How far did the run get?'], ['The oven is fixed in `src/oven.ts`. It heats again. Shall I ship it?', 'It heats again. Shall I ship it?'],
     ['Only small mends from here on. My three days:', 'Only small mends from here on.'], ['Pushed `81fe2c0a`.', 'Pushed.'], ['It is done. All three are there.', 'It is done. All three are there.'],
   ])('by code: %s', (text, said) => expect(byCode(text)).toBe(said))
+  // The talk's model is one of others (brain/outward.ts).
+  it('is made by the model from its words: none of its code goes there', async () => {
+    calls(site, 'Does the counter work?')
+    await writesTo(site, 'The counter works now.\n\n```ts\nexport const total = (all: string[]) => all.length\n```\n\nIt has two parts:\n\n- the number\n- the bar\n\nShall I put it on the front page too?')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatch(/The counter works now\.[^]*- the bar[^]*Shall I put it on the front page too\?/)
+    expect(asked[0]).not.toMatch(/total|left out/)
+  })
   it.each(['Fixed in `src/oven.ts`.', '- one\n- two', '# Done\nIt works.', 'See https://example.com/x', 'Pushed 81fe2c0a.', 'x'.repeat(201), 'Only small mends from here on. My three days:'])('for the model: %s', (text) => expect(isPlain(text)).toBe(false))
 })
 

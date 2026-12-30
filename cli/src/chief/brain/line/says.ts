@@ -5,6 +5,7 @@
 import type { ChiefAgent } from '../../types.js'
 import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
+import { CODE_LEFT_OUT, outward } from '../outward.js'
 import { prompt } from '../prompts.js'
 import { reason, type LookAccess } from '../reason.js'
 import { bareOption, sayable, sentences } from '../speech.js'
@@ -43,7 +44,9 @@ export function byCode(text: string): string {
 export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: string; asked?: string; failure?: string; tongue: Tongue; /** Nobody waits for it yet. */ isSoon?: boolean }, access: LookAccess, signal: AbortSignal): Promise<string> {
   if (failure === undefined && saysNothingYet(text)) return ''
   if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST)
-  const whole = [text.trim(), failure !== undefined && `[Here it stopped on a failure: ${failure || 'nobody knows which'}]`].filter(Boolean).join('\n\n'), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
+  // That model is one of others: no code goes there, and there is none to say.
+  const words = outward(text, { most: Infinity }).replaceAll(CODE_LEFT_OUT, '').trim()
+  const whole = [words, failure !== undefined && `[Here it stopped on a failure: ${failure || 'nobody knows which'}]`].filter(Boolean).join('\n\n'), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
   const written = await reason({
     system: prompt(LINE_PROMPT), text: `${asked ? `They said to it: "${asked.slice(0, 600)}"\n\n` : ''}It wrote:\n${some}\n\nSpeak ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`,
     access, thinking: 0, maxTokens: TOKENS, timeoutMs: SAYS_MS, signal, ...(isSoon ? { first: true } : { theirs: true }),
