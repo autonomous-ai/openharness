@@ -56,6 +56,7 @@ class LoopbackPort implements CablePort {
 }
 
 const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
+const awake = { pro: true, quiet: false, pros: [digestOf(PRO.mac)] }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -65,7 +66,7 @@ const sentence = () => spoken('a sentence with pauses', { rms: 2_400, room: 270 
 /** Chief's desk with everything but the cable faked: what it was told, and what it says with. */
 function deskOf() {
   const lines: ChiefLine[] = []
-  const states: Array<{ pro: boolean; quiet: boolean }> = []
+  const states: Array<{ pro: boolean; quiet: boolean; pros?: string[] }> = []
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
@@ -121,7 +122,7 @@ describe('which boards are told of Chief', () => {
     expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))
   })
 
@@ -161,12 +162,12 @@ describe('which boards are told of Chief', () => {
     const { port, greet, states } = await plugged()
     await greet()
     port.say({ t: 'chief.control', op: 'quiet', id: 0 })
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await greet()
     expect(port.of('chief.ready')).toHaveLength(2)
     await greet({ ...PRO, fw: '0.1.41' })
     expect(port.of('chief.ready')).toHaveLength(3)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
   })
 
   it('a Pro that greets without it, or goes, has no Chief', async () => {
@@ -175,7 +176,7 @@ describe('which boards are told of Chief', () => {
     await greet(without({ ...PRO, fw: '0.1.30' }))
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await greet()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await port.close('unplugged')
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.stop()
@@ -188,7 +189,7 @@ describe('which boards are told of Chief', () => {
     await session.sleep()
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.wake()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     const locked = await plugged({ glassState: () => 'sleep' })
     await locked.greet()
     expect(locked.states.at(-1)).toEqual({ pro: false, quiet: false })
