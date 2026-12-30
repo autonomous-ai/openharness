@@ -408,7 +408,12 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
     // To what one of them asks it is the answer to that, and no order for anybody.
     for (const words of ['yes', 'okay', 'do it']) for (const name of ['Docs', 'Site']) expect(await delivery.tell(turn(words, { table: beta.id, before: 'Open the beta tonight?' }), { agents: [name], message: 'Open the beta tonight.', words }), `${words} to ${name}`).toMatchObject({ ok: false })
-    expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: false })
+    // Kept as Chief asked it, it goes; said aloud alone it is asked once more.
+    const asked: unknown[] = []
+    await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', onAsked: (order) => { asked.push(order) } }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })
+    expect([asked, devices.sends]).toEqual([[{ agents: [docs.id], words: 'Go on with the video.' }], []])
+    expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', isOffered: true, earlier: 'Go on with the video.' }), { agents: [docs.id], isById: true, message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
     expect(devices.sends).toHaveLength(1)
   })
 

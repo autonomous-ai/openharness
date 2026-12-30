@@ -15,6 +15,7 @@ import { isUrgent } from './list.js'
 import { openNotes, type Notes } from './notes.js'
 import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
+import { proAges } from './private.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys, readsHalf, takenIn } from './testing/fakes.js'
@@ -33,13 +34,16 @@ let mics: Set<(isHeld: boolean) => void>
 const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) told(is) }
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
+const pros = ['1234567890abcdef']
 const start = async (book = new Book(dir)): Promise<Talk> => {
+  // These talks take place at a familiar Pro. The first week is covered in private.spec.ts.
+  proAges(book.folder, () => Date.UTC(2025, 0, 1), () => {})(pros)
   notes = await openNotes({ book, log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), through: readsHalf(halves), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
-  talk.line({ pro: true, quiet: false })
+  talk.line({ pro: true, quiet: false, pros })
   talk.line({ locked: false })
   return talk
 }
@@ -325,7 +329,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'Q
     expect(Math.round((Date.parse(devices.clips.at(-1)!.quiet!) - Date.now()) / 60_000)).toBe(minutes)
     expect([asked.length - from, devices.sends.length]).toEqual([0, 0])
     // The devices set the Pro quiet until then, at every computer (cable/chiefPro.ts).
-    talk.line({ pro: true, quiet: true }); talk.line({ over: 'end' })
+    talk.line({ pro: true, quiet: true, pros }); talk.line({ over: 'end' })
     waits('Button edges'); talk.changed(); await pass((minutes - 1) * 60_000)
     expect(devices.clips).toHaveLength(clips + 1)
     expect(decisions.get(d!.id)!.how).toBeUndefined()
@@ -418,7 +422,7 @@ describe('with somebody there, nothing but what became of their word and the qui
   })
   it('a question of money that they tap is on the screen, whatever its name', async () => {
     const d = waits('Salary of Anna', { question: 'Raise it to 4,500?', options: ['Yes', 'No'], spoken: 'Raise the salary of Anna to 4,500?', topic: 'Salary of Anna' })
-    talk.line({ pro: true, quiet: true }); await pass(50)
+    talk.line({ pro: true, quiet: true, pros }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.join(' ')).not.toMatch(/4,500|salary/i)
     expect(devices.felt.at(-1)).toContain('Not out loud now.')
@@ -434,7 +438,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     ['Letter', 'Send them the 4,500?', 'The letter is ready. Send them the 4,500?'], ['Phone prices', 'Put them at forty nine from today?', 'Put them at forty nine from today?'],
   ])('a sum in "%s" that they tap is on the screen alone', async (topic, question, spoken) => {
     const d = waits(topic, { question, options: ['Yes', 'No'], spoken, topic })
-    talk.line({ pro: true, quiet: true }); await pass(50)
+    talk.line({ pro: true, quiet: true, pros }); await pass(50)
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(devices.felt.at(-1)).toContain('Not out loud now.')
     expect(devices.felt.join(' ')).not.toMatch(/4,500|900|forty nine/)
@@ -445,7 +449,7 @@ describe('with somebody there, nothing but what became of their word and the qui
     talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     const from = devices.felt.length
     void say('Yes. I have a client here.'); await pass(20_000)
-    talk.line({ pro: true, quiet: true }); await pass(50); talk.line({ pro: true, quiet: false }); await pass(40_000)
+    talk.line({ pro: true, quiet: true, pros }); await pass(50); talk.line({ pro: true, quiet: false, pros }); await pass(40_000)
     expect(devices.felt.slice(from).join(' ').match(/Quiet for an hour/g)).toHaveLength(1)
   })
   it('"Send it." while their yes is on its way is not called undone', async () => {
@@ -498,13 +502,13 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
   const begins = async (): Promise<number> => {
     // Asked at another computer while this one's Pro slept: the record comes, and the Pro wakes to it.
     if (words === 'at another computer') {
-      talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true })
+      talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true, pros })
       return devices.clips.length
     }
     talk.line({ touch: 'talk' })
     if (tongue === 'vi') await say('Mọi thứ sao rồi?')
     if (words !== 'a hold of the light') { await say(words); talk.line({ over: 'end' }) } else talk.line({ over: 'lost' })
-    talk.line({ pro: true, quiet: true })
+    talk.line({ pro: true, quiet: true, pros })
     return devices.clips.length
   }
   it('an agent that finishes, or asks, is not told of', async () => {
@@ -573,12 +577,12 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
 it('quiet said here, opened again at another computer while no Pro is awake here, is over here too', async () => {
   talk.line({ touch: 'talk' })
   await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true })
+  talk.line({ pro: true, quiet: true, pros })
   const phone = waits('Phone prices')
   talk.line({ pro: false, quiet: true }); await pass(10 * 60_000)
   expect(devices.clips).toHaveLength(1)
   talk.line({ pro: false, quiet: false })
-  talk.line({ pro: true, quiet: false }); talk.changed()
+  talk.line({ pro: true, quiet: false, pros }); talk.changed()
   await pass(2_000)
   expect(last()).toContain(phone.spoken)
 })
@@ -587,10 +591,10 @@ it('what Chief had asked as they wished for quiet is asked again as soon as it i
   talk.changed(); await pass(2 * 60_000)
   expect(last()).toMatch(/phone prices/i)
   await say('Please stay quiet for the next hour. I have a client here.'); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
+  talk.line({ pro: true, quiet: true, pros }); await pass(10 * 60_000)
   const clips = devices.clips.length
   talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false })
-  talk.line({ pro: true, quiet: false }); talk.changed()
+  talk.line({ pro: true, quiet: false, pros }); talk.changed()
   await pass(2_000)
   expect(devices.clips.length).toBeGreaterThan(clips)
   expect(last()).toMatch(/phone prices/i)
@@ -605,9 +609,9 @@ it.each([
   await say(later); talk.line({ over: 'end' })
   await pass(5 * 60_000)
   talk.line({ touch: 'talk' }); await say(wish); talk.line({ over: 'end' })
-  talk.line({ pro: true, quiet: true }); await pass(10 * 60_000)
+  talk.line({ pro: true, quiet: true, pros }); await pass(10 * 60_000)
   const clips = devices.clips.length
-  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }); talk.line({ pro: true, quiet: false }); talk.changed()
+  talk.line({ pro: false, quiet: true }); talk.line({ pro: false, quiet: false }); talk.line({ pro: true, quiet: false, pros }); talk.changed()
   await pass(30 * 60_000)
   expect(devices.clips).toHaveLength(clips)
   const warning = waits('Shop prices', { due: new Date(Date.now() + 15 * 60_000).toISOString(), warning: { against: 'Wait for my word before any price goes up.' } } as never)
@@ -919,8 +923,8 @@ describe('Chief begins', () => {
       await pass((why === 'expired' ? 48 : 37) * 60_000)
       const at = new Date().toISOString()
       if (why === 'quiet') {
-        talk.line({ pro: true, quiet: true })
-        talk.line({ pro: true, quiet: false })
+        talk.line({ pro: true, quiet: true, pros })
+        talk.line({ pro: true, quiet: false, pros })
       } else reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 36 * 60_000).toISOString() })
       await pass(2_100)
       expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
@@ -1182,7 +1186,7 @@ describe('Chief begins', () => {
         decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
         await start()
       } else {
-        talk.line({ pro: true, quiet: false })
+        talk.line({ pro: true, quiet: false, pros })
       }
       await pass(61_000)
       return d
@@ -1332,11 +1336,11 @@ describe('Chief begins', () => {
   })
 
   it('as quiet ends: what still needs them in one sentence that asks the first, and a yes to it is sent there', async () => {
-    talk.line({ pro: true, quiet: true })
+    talk.line({ pro: true, quiet: true, pros })
     const phone = waits('Phone prices'), button = waits('Button edges')
     await pass(20 * 60_000)
     expect(devices.clips).toEqual([])
-    talk.line({ pro: true, quiet: false })
+    talk.line({ pro: true, quiet: false, pros })
     await pass(2_000)
     expect(last()).toBe(`Two things still need your attention. ${phone.spoken}`)
     expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -1538,7 +1542,7 @@ describe('Chief begins', () => {
   })
 
   it('and what is for the room is no answer to it: the office talks, and a button speaks on that desk', async () => {
-    const phone = waits('Phone prices')
+    const phone = waits('Phone prices', { isPrivate: false })
     await pass(20_100)
     const pieces = devices.pieces.length
     // Where code cannot tell, the model does, and no "one moment" is said before it has.
@@ -2332,8 +2336,8 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
   ])('a read-back of "%s" cannot take "%s" after quiet starts (%s)', async (question, yes, interruption) => {
     const { d, id } = await readBack(question, yes)
     talk.line({ said: { id, ok: true } })
-    talk.line({ pro: true, quiet: true })
-    if (interruption === 'back') talk.line({ pro: true, quiet: false })
+    talk.line({ pro: true, quiet: true, pros })
+    if (interruption === 'back') talk.line({ pro: true, quiet: false, pros })
     await pass(50)
     await say(yes)
     expect(devices.sends).toEqual([])
@@ -4103,7 +4107,7 @@ describe('an answer that comes while Chief still says the one before it', () => 
     const book = new Book(dir), said = '<say>[calm] Four came in this morning. Two are for tomorrow.</say>'
     const session: Session = { ask: async (_, { onText } = { timeoutMs: 1 }) => { onText?.('<say>[calm] Four came in this morning. Tw', false); await new Promise((go) => { setTimeout(go, 40) }); return { text: said, tokens: 1, run: { out: said, ms: 1 } } }, close: async () => {} }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, trace })
-    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+    talk.line({ pro: true, quiet: false, pros }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
     devices.takes = (clip) => clip.answers === undefined
     await say('How many orders came in?'); await pass(1_000)
     expect(devices.clips.map(({ text }) => text)).toEqual(['Four came in this morning. Two are for tomorrow.'])

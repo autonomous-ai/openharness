@@ -38,7 +38,7 @@ beforeEach(async () => {
   await start()
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
-const waits = (topic: string, n = 0): Decision => decisions.add({ kind: 'design', agent: agents[n]!.id, message: reader.write(agents[n]!, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, take them', 'No, leave them'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic })
+const waits = (topic: string, n = 0): Decision => decisions.add({ isPrivate: false, kind: 'design', agent: agents[n]!.id, message: reader.write(agents[n]!, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, take them', 'No, leave them'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic })
 const bare = (text: string): string => text.replace(/\[\w+\] /g, '')
 const last = (): string => devices.clips.at(-1)?.text ?? ''
 const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(100); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
@@ -84,7 +84,7 @@ describe('Chief says who it is, once', () => {
     const did = 'I published the new prices.'
     const due = new Date(Date.now() + 47 * 60_000)
     const message = reader.write(shop, 'agent', how === 'done' ? did : 'I will publish the new prices.', { state: 'working' })
-    const d = decisions.add({
+    const d = decisions.add({ isPrivate: false,
       agent: shop.id, message: message.n, kind: 'ship', topic: 'New prices',
       question: 'Publish the prices?', spoken: 'Publish the prices?', options: ['Yes', 'No'], facts: [], pick: 1, why: 'Wait for approval.',
       warning: { against, ...(how === 'done' && { did }) }, ...(how === 'clock' && { due: due.toISOString() }),
@@ -105,7 +105,7 @@ describe('Chief says who it is, once', () => {
     const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
     const plan = 'I will switch the gift cards on at 11:45.'
     const did = 'I switched the gift cards on.'
-    const d = decisions.add({
+    const d = decisions.add({ isPrivate: false,
       agent: shop.id, message: reader.write(shop, 'agent', kind === 'done' ? did : plan, { state: 'working' }).n,
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
       facts: [], pick: 1, why: 'Wait for review.', warning: { against, ...(kind === 'done' ? { did } : { plan }) },
@@ -134,7 +134,7 @@ describe('Chief says who it is, once', () => {
     const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
     const plan = 'I will switch gift cards on at 11:45.'
     const due = new Date(2026, 11, 30, 11, 45)
-    decisions.add({
+    decisions.add({ isPrivate: false,
       agent: shop.id, message: reader.write(shop, 'agent', plan, { state: 'working' }).n,
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
       facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan }, due: due.toISOString(),
@@ -147,7 +147,7 @@ describe('Chief says who it is, once', () => {
     expect(devices.clips.filter(({ text }) => text.includes(INTRO))).toHaveLength(1)
     if (devices.clips.length > 1) talk.line({ over: 'silence' })
     const did = 'I switched them on at 11:45.'
-    decisions.add({
+    decisions.add({ isPrivate: false,
       agent: shop.id, message: reader.write(shop, 'agent', did, { state: 'idle' }).n,
       kind: 'ship', topic: 'Gift cards live', question: did, spoken: did, options: [],
       facts: [], pick: 0, why: 'It went ahead.', warning: { against, did },
@@ -162,7 +162,7 @@ describe('Chief says who it is, once', () => {
     talk.line({ over: 'silence' })
     await pass(11 * 60_000)
     const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
-    const d = decisions.add({
+    const d = decisions.add({ isPrivate: false,
       agent: shop.id, message: reader.write(shop, 'agent', 'I will switch gift cards on at 11:45.', { state: 'working' }).n,
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
       facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan: 'I will switch gift cards on at 11:45.' }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
@@ -640,7 +640,7 @@ describe('the first words of somebody new', () => {
     expect([asked, devices.sends]).toEqual([[], []])
   })
   it('and none of that is taken from words that are for an agent, or for an answer', async () => {
-    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', 'Live, or testing?').n, question: 'Is the beta live, or testing?', options: ['Live', 'Testing'], facts: [], spoken: 'The beta is up. Call it live, or testing?', pick: 0, why: 'x', topic: 'Beta' })
+    const d = decisions.add({ isPrivate: false, kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', 'Live, or testing?').n, question: 'Is the beta live, or testing?', options: ['Live', 'Testing'], facts: [], spoken: 'The beta is up. Call it live, or testing?', pick: 0, why: 'x', topic: 'Beta' })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     expect(await say('What is this?')).not.toMatch(/I'm Chief/)
     await say('Testing.')
@@ -677,7 +677,7 @@ describe('who hears them, and what is kept', () => {
     expect(asked).toEqual([])
   })
   const puts = async (question: string, options: string[], more: Partial<Decision> = {}): Promise<Decision> => {
-    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster', ...more })
+    const d = decisions.add({ isPrivate: false, kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster', ...more })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     return d
   }
@@ -739,7 +739,7 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
     ...rows(OF_NEW, NEW), ...rows(['Pro này có gì mới?', 'Có gì mới trên con Pro của anh không?'], NEW_VI),
   ]
   const puts = async (question: string): Promise<Decision> => {
-    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster' })
+    const d = decisions.add({ isPrivate: false, kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster' })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     return d
   }
