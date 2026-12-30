@@ -169,7 +169,7 @@ export class NeedsFile {
   /** This computer's agents are known: an entry whose row has not come back BACK_MS later goes. Once, from the first: a
    *  later one would keep a time no row came back for. Not from the start: before it no row could have come back. */
   known(): void {
-    if (this.agentsKnown) return
+    if (this.agentsKnown || this.stopped) return
     this.agentsKnown = true
     this.expiry = this.deps.after(BACK_MS, () => {
       this.expiry = undefined
