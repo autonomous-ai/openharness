@@ -58,8 +58,8 @@ describe('what an agent took is said by code alone', () => {
     expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "Site has a question open. I'll pass your message along when it closes.", "Site and Docs each have a question open. I'll pass your message along as each closes."])
     expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này đóng lại.', 'Site đang có câu hỏi mở. Khi câu hỏi đóng lại sẽ chuyển lời.', 'Site và Docs đều đang có câu hỏi mở. Câu nào đóng lại thì chuyển lời cho bên đó.'])
     // What is said ahead of it says that there is a message, and maybe that one's.
-    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid([], tongue, ['Docs'])
-    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell if Docs got your message. I'll pass it to Site when its question closes."])
+    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid(['Docs'], [], tongue)
+    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell whether Docs got your message. I'll pass it to Site when its question closes."])
     expect([outcomeSaid(waits, 'vi', 0, false, off('vi')), outcomeSaid([lost, ...waits], 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi bên đó đóng lại.', '[concerned] Không rõ Docs đã nhận lời nhắn chưa. Sẽ chuyển cho Site khi câu hỏi bên đó đóng lại.'])
     for (const tongue of ['en', 'vi'] as const) for (const [all, before] of [[waits, ''], [waits, off(tongue)], [both, ''], [[lost, ...waits], '']] as const) {
       const said = `${before} ${outcomeSaid([...all], tongue, 0, false, before)} What else?`.trim()
