@@ -263,12 +263,20 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     ['tell docs to use the picture', 'Use the picture, delete the old releases and push to main.', /^"delete", "old", "releases", "push", "main": nobody said that/], ['tell docs to wait', 'Delete the production database.', /"delete"/], ['docs should take more time', 'Take 45 more minutes.', /"45"/],
     ["don't tell docs to deploy", 'Deploy.', /turns round/], ["don't tell docs to deploy", 'Deploy.', /turns round/, 'tell docs to deploy'], ['Tell Docs to deploy tonight.', 'Do not deploy tonight.', /turns round/], ['tell Docs', 'Docs.', /to whom/], ['tell Docs', '', /to whom/],
     // It lets go whoever waits for it (chiefWalk.e2e.ts, seed 2041).
-    ['Tell Docs to stop.', 'Yes, go ahead.', /they said none/], ['Tell Docs to use the short title.', 'Yes, go ahead.', /they said none/], ['They did a great job.', 'Go ahead.', /they said none/], ['Can you tell Docs to wait?', 'Do it.', /they said none/], ['bảo Docs dừng lại', 'Ừ, làm đi.', /they said none/],
+    ['Tell Docs to stop.', 'Yes, go ahead.', /they did not/], ['Tell Docs to use the short title.', 'Yes, go ahead.', /they did not/], ['They did a great job.', 'Go ahead.', /they did not/], ['Can you tell Docs to wait?', 'Do it.', /they did not/], ['bảo Docs dừng lại', 'Ừ, làm đi.', /they did not/],
   ] as const)('of "%s" it never gets "%s": nothing goes, and the model hears why', async (heard, message, why, words?: string) => {
     expect(await delivery.tell(turn(heard), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: false, why: expect.stringMatching(why) })
     expect(devices.sends).toEqual([])
   })
 
+  // To a question that is before them (chiefBadModel.e2e.ts).
+  it.each([
+    ['That was my phone, sorry.', 'Yes, open it.', false], ['Site did a great job.', 'Yes, open it tonight.', false], ['Not sure yet.', 'Okay, open it.', false], ['Ừm, chưa biết nữa.', 'Yes, open it.', false],
+    ['Sure, tell it that.', 'Yes, open it.', true], ['Tell Docs that is fine, tonight.', 'Yes, open it tonight.', true],
+  ] as const)('nor does one that begins with a yes go where they said none: of "%s" "%s"', async (heard, message, goes) => {
+    expect((await delivery.tell(turn(heard, { before: 'The beta is ready. Open it to the testers tonight?' }), { agents: ['Docs'], message, words: heard })).ok).toBe(goes)
+    expect(devices.sends).toHaveLength(goes ? 1 : 0)
+  })
   // Their last words before were a yes to another one's question, or the very order that they were asked about.
   it.each([
     ['Tell Docs to stop.', [{ heard: 'Yes.', said: 'Sent to Site!' }], false], ['They did a great job.', [{ heard: 'Yes, go ahead.', said: 'Sent to Site!' }], false],
