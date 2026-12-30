@@ -408,15 +408,39 @@ describe('Chief begins a talk', () => {
       await pass(31_000)
       expect(said).toEqual([{ ids: ['a', 'b'] }])
     })
-    it('a minute with nothing is no pause where they are not here: it waits for their coming back', async () => {
+    // They sit at other work, for all that is known: without an end to it they were never told.
+    it('two minutes at most after the first that waits, where nothing was seen of them for ten: later ones do not move that', async () => {
       around = { ...around, isHere: false, didAt: Date.now() - 20 * MINUTE }
       opens('a')
-      await pass(30 * MINUTE)
+      await pass(MINUTE)
+      expect(held).toContain('a: nothing was seen of them for ten minutes: it waits for a sign of them, two minutes at most')
+      opens('b')
+      await pass(50_000)
+      opens('c')
+      await pass(9_000)
       expect(said).toEqual([])
+      await pass(1_100)
+      expect(said).toEqual([{ ids: ['a', 'b', 'c'] }])
+    })
+    it('at once as they do something in those two minutes, or come back', async () => {
+      around = { ...around, isHere: false, didAt: Date.now() - 20 * MINUTE }
+      opens('a')
+      await pass(MINUTE)
       around = { ...around, isHere: true, didAt: Date.now() }
       opening.back(0)
       await pass(2_100)
       expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
+    })
+    it('two minutes at most after it is due again, too', async () => {
+      opens('a')
+      await pass(20_100)
+      expect(said).toHaveLength(1)
+      const due = begun.raised.get('a')!.due
+      around = { ...around, isHere: false }
+      await pass(due + 2 * MINUTE - 1_000 - Date.now())
+      expect(said).toHaveLength(1)
+      await pass(1_100)
+      expect(said).toHaveLength(2)
     })
     it('what is urgent as before', async () => {
       does()

@@ -586,7 +586,7 @@ describe('Chief begins', () => {
     // They work on something else at their desk.
     reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
     await pass(2 * 60 * 60_000 + 60_000)
-    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do (part 13a).
+    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do, two minutes at most (part 13a).
     expect(devices.clips).toHaveLength(2)
     const now = new Date().toISOString()
     reader.goes({ there: true, since: now, lastWord: now })
@@ -1590,7 +1590,8 @@ describe('the talk', () => {
     it.each(['sure. Just', 'yes, but', 'okay, and', 'yes, but only', 'yeah, maybe', 'no, because', 'yes, I', 'okay, so', 'ừ, mà', 'được, chỉ'])('"%s": with nothing behind it that is not lost, and is said back after some seconds', async (words) => {
       await begins(words)
       expect(await later(2_500)).toBe('')
-      expect(await later(1_500)).toMatch(/, (?:yes|đúng không)\?$/)
+      // Where a limit was to come they are asked for it, as a yes to the whole would leave it out.
+      expect(await later(1_500)).toMatch(/(?:but|chỉ)(?: only)?$/u.test(words) ? /^(?:But what|Chỉ sao)\? / : /, (?:yes|đúng không)\?$/)
       expect(devices.sends).toEqual([])
     })
     it('what they add meanwhile belongs to it, and nothing is said back over that', async () => {
@@ -1605,7 +1606,7 @@ describe('the talk', () => {
     it('the microphone is open meanwhile, and where they go on just then the Pro refuses it: the rest belongs to it all the same', async () => {
       await begins('yes, but')
       talk.line({ speaking: true })
-      expect(await later(4_000)).toMatch(/, yes\?$/)
+      expect(await later(4_000)).toMatch(/^But what\? /)
       await begins('yes, but')
       talk.line({ speaking: true })
       devices.takes = () => false
@@ -1616,7 +1617,7 @@ describe('the talk', () => {
     })
     it('and what they add once they have heard it belongs to it as well', async () => {
       await begins('yes, but')
-      expect(await later(4_000)).toMatch(/, yes\?$/)
+      expect(await later(4_000)).toMatch(/^But what\? /)
       expect(await say('not in Europe')).toMatch(/yes, but not in Europe\?$/i)
       expect(devices.sends).toEqual([])
     })

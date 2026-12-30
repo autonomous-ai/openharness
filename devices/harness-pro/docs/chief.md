@@ -175,9 +175,11 @@ biggest feature"). `brain/opening.ts`:
   they never heard of, counts as opened.
 - At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
   or after a minute in which they did nothing Chief sees, which counts only while they are here (unlocked, a sign of them in the
-  last ten minutes); otherwise it waits for their coming back. That they type is not known: a minute with no prompt is taken
-  for a pause. What is urgent, leave to run a command, a time they said and the first words go as before, and take the rest with
-  them. What came up meanwhile is in the same opening.
+  last ten minutes). Two minutes at most after the first that waits, and what comes up later does not move that: who gave no
+  sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
+  for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
+  run a command, a time they said and the first words go as before, and take the rest with them. What came up
+  meanwhile is in the same opening.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
@@ -342,6 +344,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"sent":{"id":"…","agentId":"…","ok":true}}`, `{"sent":{"id":"…","agentId":"…","ok":false,"reason":"…"}}` | What came of words that the agent did not have yet as `chiefSend` answered (`held`, or nobody knew), by the `id` in that answer: it took them, or it never will, as its turn was ended, it was closed, or Harness started again while they waited. Told once, and kept until Chief is there to hear it. Nothing is sent again by itself. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
+| `{"plugged":true}` | Whether a Pro is plugged in at any of the person's computers, asleep or awake. Sent as the stream opens and on each change: with none, Ideas makes no round. |
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 | `{"talks":true}` | Whether a talk is on at another computer: for as long, looks give way here too. Sent as the stream opens and on each change. |
@@ -360,6 +363,7 @@ Chief to devices:
 | `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it are about to go, and it leaves the light of their other Pros. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
+| `{"type":"chiefOwnModel","mind":"talk","url":"https://…","model":"…","key":"…"}`, or `{"type":"chiefOwnModel","mind":"talk","gone":true}` | From `harness chief model set\|clear`, not from Chief: a mind to the person's own model, or back to ours ([Your own model](#your-own-model)). `{"ok":true}` once it is written here and Chief starts again on it; the other computers are given it at once. No word of it is logged. |
 | `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on each of their computers. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |
 | `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","about":{…}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived, and `"over"` (`changed`, `closed`, `answered`) when the question it is to is not open any more ([A yes is for one question](#a-yes-is-for-one-question)). On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered by words that are `about` it, and takes no others: the choice they made is `about`'s `option`, picked where it stands there, as is `text` that is just one of its choices; any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). `text` always says what it answers, for one that is to read it as words. Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
@@ -506,7 +510,8 @@ Chief to devices:
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same
-  work). It does so every two hours while they are about, in a Claude Code that is there for that round alone. It is given the notes: what
+  work). It does so every two hours while they are about and a Pro is plugged in at any of their computers, asleep or awake (each round is paid for,
+  and without one there is nobody to tell it to), in a Claude Code that is there for that round alone. It is given the notes: what
   the person wrote themselves in two days, the page, their rules, one line for each agent, what waits, what they decided, and what it
   proposed before with what they said: about 10,000 tokens. It is asked in two steps. First it writes down ten, freely, with no tool; then
   it makes sure of the best, with `search` and `read_agent` and 14 looks at most, and writes down up to four. The tools hold it to that:
@@ -883,6 +888,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `pace.json`: how long each of the model's last calls took, 200 of a kind, and whether it is slow; no word of any | once a minute at most, and as it begins or ends | under 150 KB | replaced; calls after a day |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
+| `own-model.json`: the person's own model of each mind, its address, name and key, and which computer set it last ([Your own model](#your-own-model)) | as they set it, at any computer of theirs | under 2 KB | until they set it again; it stays through forget |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the three minds' own files | by Claude Code | 100 MB | 7 days |
 
@@ -1065,7 +1071,8 @@ so, and never before.
 
 1. **Chief ends.** The devices process stops it, and waits until it lets its folder go: it holds `run.lock` for as long as it
    runs, sessions and all. So nothing of before is in a memory that could write it again.
-2. **The folder goes, whole,** whatever part of Chief wrote in it. `book.json` alone is left, with new letters and with what is
+2. **The folder goes, whole,** whatever part of Chief wrote in it, but for the person's own model, a setting and none of their
+   words (`own-model.json`, [Your own model](#your-own-model)). `book.json` is left, with new letters and with what is
    forgotten: how many lines of each computer were there, which is exact where a clock is not, and the time, for lines that had
    not come here. None of it is ever taken from another computer again.
 3. **Chief starts over,** from the agents' last day.
@@ -1191,6 +1198,30 @@ question is made of (16 of 1 MB: 31 MB, local, 2026-12-30): what it was read as 
    failure of the relay. A broken answer is asked for again by Claude Code; a conversation too long begins a new one.
 10. Platforms: macOS, Linux and Windows the same. The helper is quoted for Windows' `cmd`, which no test has run yet.
 
+## Your own model
+
+Each of Talk, Ideas and Think runs on Harness's own model unless the person sets their own: an address that speaks Anthropic's
+format, the model's name there, and its key (`shared/ownModel.ts`).
+
+- **Kept** in `own-model.json` in Chief's folder of the account, 0600, written whole and renamed into place. On Windows, where
+  mode bits mean nothing, it is the person's profile whose ACL lets only them, SYSTEM and administrators read it, as for every
+  private state file. No keychain, on any system: its dialogs are a nuisance. The key is in no line of the book, no log, no
+  trace and no argument. Claude Code gets it from `harness __chief-key <mind>`, Chief's own process from memory.
+- **Set once for every computer of theirs.** It goes in Chief's exchange (One Chief, every computer), end-to-end encrypted to
+  each of the account's computers alone, in a field of its own beside the book's lines. Each mind has a version: a count, and
+  the computer that set it. The higher one stands everywhere, and between equal counts the higher computer id. Set back to ours,
+  it is kept as such, so that it goes back everywhere. A computer that is off gets it when it is back. A computer taken out of
+  the account is asked nothing more. A Chief older than the field neither gives nor takes it, and what is here stays as it is.
+  Where it changes, Chief starts again on it.
+- **A new address asks for the key again.** A key is kept with its address, and never goes to another.
+- **Its address** is https, or plain http only to this computer itself. No request of any mind follows a redirect, so a key
+  never goes on to another host.
+- **Where it fails,** that mind stops and nothing goes to ours in its place. Talk says it is their own model that does not
+  answer. Only a model of Harness's own falls back to Harness's other one.
+- **What stays on ours whatever is chosen:** whether words were for Chief, whether a yes is a yes, and which option their words
+  propose. Each is given the question, its options and what was just said, nothing else, and needs the model's odds. Hearing and
+  the voice too: they go through the Harness server on the sign-in, or a tester's key file, and read nothing of this setting.
+
 ## Heard right
 
 A person says mostly the names of their agents and the words of what waits, and the recognizer knew none of them: what it
@@ -1231,6 +1262,10 @@ has it until a release.
   voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
   finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
   hardly over the room: under a third of the loudest, or three times the room, is no speech here.
+- **Too many letters for the loud speech count as silence.** Chief allows ten letters plus fifty per second of speech
+  (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when no frame clears the bar. In one
+  trial 32 letters in 320 ms exceeded the limit of 26, and 48 in 220 ms exceeded 21. Chief checks both the words
+  known at a pause and the final transcript, including a second recognizer's answer. A very quiet voice can be missed.
 - **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or
   this computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was
   told, their next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken
@@ -1243,8 +1278,9 @@ has it until a release.
 - **Nor does a yes with a limit go as a yes alone** ("but", "only", "except", "unless", "until", "nhưng", "chỉ", "trừ"): "Yes, but not today." was
   made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
-  stop, which the recognizer writes for a pause, or where nothing whole stands behind the limit's word. "If", "when", "after" and "without" right behind the yes are limits too. The very same garble
-  again is no yes to it. What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  stop, which the recognizer writes for a pause, and "if", "when", "after" and "without" right behind the yes are limits too.
+  Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Say the
+  whole thing again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
   The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,

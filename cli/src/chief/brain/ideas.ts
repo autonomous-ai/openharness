@@ -128,6 +128,8 @@ export interface IdeasOptions {
   ask: Pick<Asking, 'idea'>
   /** The languages they speak with Chief. */
   tongues?: () => Tongue[]
+  /** A Pro is plugged in at one of their computers. */
+  isPlugged: () => boolean
   trace: Trace
   log: Log
   now?: () => number
@@ -144,7 +146,7 @@ export interface IdeaMind extends Required<Ideas> {
   close(): Promise<void>
 }
 
-export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], trace, log, now = Date.now, wished: before, timed = true }: IdeasOptions): IdeaMind {
+export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], isPlugged, trace, log, now = Date.now, wished: before, timed = true }: IdeasOptions): IdeaMind {
   const file = join(folder, FILE), found = readState(file, 'cache', (all) => JSON.parse(all) as Kept), stop = new AbortController(), { signal } = stop
   const kept: Kept = found.state === 'ok' && Array.isArray(found.value.ready) && Array.isArray(found.value.dropped) ? found.value : { at: '', ready: [], dropped: [] }
   let running: Promise<void> | undefined
@@ -333,6 +335,8 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   const turn = async (): Promise<void> => {
     const waiting = waits()
     if (waiting) return stands(waiting)
+    // Each round is paid for, and without a Pro there is nobody to tell it to.
+    if (!isPlugged()) return
     const asked = isAsked(), isUnjudged = kept.ready.some(({ is }) => is === undefined)
     if (!asked && !isAwake()) return
     // What was paid for comes before another round: the one that is ready, and those that only have to be held against what was written.

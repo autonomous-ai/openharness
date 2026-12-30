@@ -59,6 +59,8 @@ const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto:
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
+// A constant gate signal has no frames above its own floor. Use speech for a sentence.
+const sentence = () => spoken('a sentence with pauses', { rms: 2_400, room: 270 })
 
 /** Chief's desk with everything but the cable faked: what it was told, and what it says with. */
 function deskOf() {
@@ -201,14 +203,15 @@ describe('what the person says to Chief', () => {
     // The greeting asks for the list and the window's agent, as any does.
     vi.mocked(host.listAgents).mockClear()
     vi.mocked(host.appFocus!).mockClear()
-    note()
+    const sound = sentence()
+    note(sound)
     await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
     await settle()
     // As it began, for the words that may go out seconds later.
     expect(soon).toHaveBeenCalledOnce()
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     // The same speech to text as any note's.
-    expect(transcribe.mock.calls.map(([pcm, rate, lang]) => [pcm.length, rate, lang])).toEqual([[12_800, 16_000, 'en']])
+    expect(transcribe.mock.calls.map(([pcm, rate, lang]) => [pcm.length, rate, lang])).toEqual([[sound.length, 16_000, 'en']])
     for (const never of ['sendTurn', 'route', 'routeInWindow', 'appFocus', 'spoke', 'voiceRefusal', 'listAgents', 'focus'] as const) {
       expect(host[never], never).not.toHaveBeenCalled()
     }
@@ -245,7 +248,7 @@ describe('what the person says to Chief', () => {
     onTestFinished(() => { vi.useRealTimers() })
     port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
     await vi.advanceTimersByTimeAsync(1_500)
-    port.pcm(Buffer.concat(heardClip()))
+    port.pcm(sentence())
     await vi.advanceTimersByTimeAsync(1_900)
     expect(transcribe).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
@@ -408,7 +411,7 @@ describe('the words a note is likely to hold', () => {
       ({ transcript: 'Trouble label on clock.', fallback: false, unsure: ['Trouble', 'clock'] }))
     const { greet, host, lines, logged, note, notes } = await plugged({ voiceTerms, transcribe } as Partial<CableHost>)
     await greet()
-    note()
+    note(spoken('two syllables', { rms: 2_400, room: 270 }))
     await vi.waitFor(() => expect(notes()).toHaveLength(1))
     expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble label on clock.', ms: expect.any(Number), loud: expect.any(Number), unsure: ['Trouble', 'clock'] } })
     note(undefined, { agentId: 'a1' })
@@ -496,6 +499,20 @@ describe('a note to Chief with far more speech in it than words', () => {
     await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
     return { ...all, transcribe, heard: noted(all.lines)[0]! }
   }
+
+  it('does not take a long order as final at the pause or at the end of a short sound', async () => {
+    const all = await streamed(), words = 'Send the whole batch to the people who asked for it before the meeting.'
+    await all.sound(yes)
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    all.say({ type: 'partial', text: words, final: true, start: 0, end: yes.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.over()
+    await settle()
+    expect(noted(all.lines)).toEqual([])
+    all.say({ type: 'done', text: words })
+    await vi.waitFor(() => expect(all.notes()).toEqual(['']))
+    expect(all.logged.join('\n')).not.toContain('batch')
+  })
 
   it('is asked of the second transcriber, whose words are the ones that count', async () => {
     const { heard, logged, transcribe } = await said('Yes, but not today.')
@@ -723,16 +740,26 @@ describe('a note to Chief that is only the room', () => {
   // Loud enough for the computer's gate, or heard by the Pro's own ear: it says so at the end, and one from before that tells a
   // pause only after a voice.
   it.each<[string, Buffer, { pauses?: true; heard?: boolean }, string]>([
-    ['loud', Buffer.concat(heardClip()), {}, WORDS], ['low, before a pause', unspoken(1_500, 110), { pauses: true }, WORDS],
-    ['low, as the Pro says', unspoken(1_500, 110), { heard: true }, WORDS], ['and not where the Pro says nobody was', unspoken(1_500, 110), { pauses: true, heard: false }, ''],
+    ['loud', Buffer.concat(heardClip()), {}, 'Yes.'], ['low, before a pause', unspoken(1_500, 110), { pauses: true }, 'Yes.'],
+    ['low, as the Pro says', unspoken(1_500, 110), { heard: true }, 'Yes.'], ['and not where the Pro says nobody was', unspoken(1_500, 110), { pauses: true, heard: false }, ''],
   ])('is asked of the second transcriber where somebody was heard: %s', async (_name, clip, { pauses, heard }, made) => {
-    const { port, sound, say, notes, transcribe } = await streamed()
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions) => says('Yes.'))
+    const { port, sound, say, notes } = await streamed({ transcribe })
     await sound(clip)
     if (pauses) port.say({ t: 'chief.control', op: 'pause' })
     port.say({ t: 'voice.end', uploadId: 'u1', ...(heard !== undefined && { heard }) })
     say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(notes()).toEqual([made]))
     expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual(made ? [{ fallback: true }] : [])
+  })
+
+  it('does not take a long order from the second recognizer with no loud speech', async () => {
+    const all = await streamed({ transcribe: async () => says('Send all those old files to the customers who asked for them.') })
+    await all.sound(unspoken(1_500, 110))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    all.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(all.notes()).toEqual(['']))
+    expect(all.logged.join('\n')).not.toContain('customers')
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {
@@ -968,7 +995,7 @@ describe('a note to Chief whose words are still looked for', () => {
     await vi.waitFor(() => expect(notes()).toEqual(['Hello?']))
     // It may be the office that the Pro hears: what answers them waits until that is known.
     expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(true)
-    port.pcm(Buffer.concat(heardClip()))
+    port.pcm(spoken('one syllable', { rms: 2_400, room: 270 }))
     port.say({ t: 'voice.end', uploadId: 'u2', heard: true })
     streams[1]!.send(JSON.stringify({ type: 'done', text: 'Are you there?' }))
     await vi.waitFor(() => expect(notes()).toEqual(['Hello?', 'Are you there?']))

@@ -1447,6 +1447,18 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(last()!.text).toMatch(/\. I can't find that among your agents\. Which one do you mean\?$/)
   })
 
+  // "Your own model" (part 9): where theirs fails, Chief says it is theirs, and nothing of it went to ours.
+  it('says once that it is their own model that does not answer, where they chose one for talking', async () => {
+    talk = openTalk({ book: new Book(dir), reader, decisions, notes, delivery, devices, session, now: () => Date.now(), log: () => {}, trace, isTheirs: true })
+    mind = () => { throw new SessionFailed('refused', true) }
+    hear('what is Chief for')
+    await pass(100)
+    expect(last()!.text).toMatch(/\. Your Talk model isn't responding\. Check Chief models in Harness Device\.$/)
+    hear('what is Chief for')
+    await pass(100)
+    expect(last()!.text).toMatch(/\. I can't think right now\./)
+  })
+
   it('says that it cannot think only at the very end, or when it failed twice', async () => {
     mind = never()
     hear('what is Chief for')

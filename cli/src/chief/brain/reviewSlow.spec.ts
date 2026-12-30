@@ -168,7 +168,7 @@ it('T9 a yes in the first four seconds of a slow delivery is not sent twice, and
   await answered(); await wait(200)
   expect(devices.sends).toHaveLength(1)
   expect(decisions.get(d.id)!.how).toBe('said')
-  expect(devices.clips.map((one) => one.text).filter((text) => /Sent!|have it/.test(text)).length).toBeLessThanOrEqual(1)
+  expect(devices.clips.map((one) => one.text).filter((text) => /Sent to|have it|has it|it is with/i.test(text)).length).toBeLessThanOrEqual(1)
 })
 it('T10 an agent that takes longer than the whole clock: told once, and the decision is closed', async () => {
   const d = open(site, 'Open it tonight?')
