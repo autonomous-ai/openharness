@@ -771,6 +771,7 @@ class Day:
             self.at(R.choice((30, 90, 200, 400)), self.catch)
 
     def catch(self):   # it stands still under the finger, which means none of the keys
+        self.cmd()   # up to now: it may have come to rest
         s = self.screen()
         if self.held or s["dark"] or s["page"] != "live" or s["shade"] < 255 or s["talk"] or s["note"]:
             return

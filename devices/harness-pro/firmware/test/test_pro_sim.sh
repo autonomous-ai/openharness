@@ -2533,6 +2533,31 @@ def murmur(t, until, level=750):   # somebody at the next desk, a quarter as lou
     for at in range(t, until, 1000):
         sound(at, min(until, at + 850), level)
         if at + 850 < until: sound(at + 850, min(until, at + 1000), 40)
+# Others farther off talk without end, and their words are made out. The agent's answer is said all the same, and what was heard until then goes to the computer, which knows whose it was.
+def babble(t, until):
+    for at in range(t, until, 300):
+        sound(at, min(at + 180, until), 900)
+        if at + 180 < until: sound(at + 180, min(at + 300, until), 40)
+        word(at + 299)
+lines_on("an answer over others")
+dial(1500, "w1")
+turn(1800, 2900)
+said(3600, "w1")
+babble(3600, 8700)
+check(mic() and on_line() == "w1", "the line is open")
+before, ended = len(sim.sent), count("voice.end")
+check(tells(8710, 1, "w1", ms=1500), "its answer is taken")
+babble(8730, 9330)
+check(light() == "speaks" and count("voice.end") == ended + 1 and not count("voice.abort"), f"and said at once: {wire(before)}")
+said(9400, "w1", renews=False)
+sim.cmd({"at": 10600})
+check(played() == [(1, True)] and mic() and on_line() == "w1" and not overs(), "then they are heard again")
+babble(10700, 29700)
+check(mic() and on_line() == "w1", "for twenty seconds from its last word")
+babble(29700, 32700)
+check(not mic() and overs() == ["silence"], f"and no longer: {overs()}")
+ends("an answer over others")
+
 lines_on("an open office")
 dial(1500, "w1")
 turn(1800, 2900)
@@ -2666,6 +2691,34 @@ def thinks_on(t, until, hold=True, level=40):
     for at in range(t, until, 250):
         sound(at, at + 250, level)
         sim.rx(at + 240, [dict(t="ping")] + ([dict(t="chief.heard", hold=True)] if hold else []))
+# Behind a long talk in a loud room, with others whose words are made out all the time, a plain question ends as it does anywhere.
+def others_on(t, until, words=True):
+    for at in range(t, until, 300):
+        sound(at, min(at + 180, until), 1400)   # not half as loud as they are, and with the breaths of a voice
+        if at + 180 < until: sound(at + 180, min(at + 300, until), 40)
+        sim.rx(at + 299, [dict(t="ping")] + ([dict(t="chief.heard")] if words else []))
+def they_say(t, until):
+    for at in range(t, until, 1000):
+        sound(at, at + 800, 3000); word(at + 800)
+        if at + 1000 < until: others_on(at + 800, at + 1000)
+for where in ("line", "light"):
+    talks_at(where, f"after a long talk, {where}")
+    others_on(1700, 2000)
+    they_say(2000, 40000)
+    others_on(40000, 45000)
+    check(count("voice.end") >= 1, f"{where}: the long one is over")
+    if where == "line": said(45100, "w1")
+    else:
+        heard(45050)
+        sim.rx(45100, [dict(t="chief.end", renews=True)])
+    others_on(45400, 47000)
+    ended = count("voice.end")
+    they_say(47000, 49000)
+    was = len(hushes())
+    t = 48800
+    while t < 56000 and count("voice.end") == ended: others_on(t, t + 300); t += 300
+    check(t - 48800 <= 3300 and "resume" not in hushes()[was:], f"{where}: a question behind it is over {t - 48800} ms after its last word: {hushes()[was:]}")
+    ends(f"after a long talk, {where}")
 for where in ("line", "light"):
     talks_at(where, f"the end in a pause, {where}")
     wait(1700, 14000)

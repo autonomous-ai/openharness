@@ -366,11 +366,14 @@ static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.c
 
 // They are saying something to Chief: he does not speak over it. An open microphone that has heard nobody gives way.
 static bool talking(void) { return to_chief() && s_pod.model.chief.heard_at; }
-// They are saying something to the agent of a line, where the microphone stays open while they wait for it, in an office as well: a word was made out, or a voice as near as theirs may become one.
+// They are saying something to the agent of a line, where the microphone stays open while they wait for it, in an office as well: a word of a voice as near as theirs was made out,
+// or such a voice may become one. The words of others keep no agent from speaking. While it is not known how loud they are, any word may be theirs.
 static bool their_turn(void)
 {
     const struct pod_chief *c = &s_pod.model.chief;
-    return to_chief() && (c->word_at || (c->theirs ? c->near_at && ms() - c->near_at < NEAR_WORD_MS : c->heard_at && !c->room && ms() - c->heard_at < LINE_ROOM_MS));
+    if (!to_chief()) return false;
+    if (c->theirs) return c->near_at && (c->word_at || ms() - c->near_at < NEAR_WORD_MS);
+    return c->word_at || (c->heard_at && !c->room && ms() - c->heard_at < LINE_ROOM_MS);
 }
 // Somebody farther off speaks, or music does: a voice as near as theirs was in this recording, and is over for a while.
 static bool others(void)
@@ -660,7 +663,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
             return 0;
         }
         if (!s_clip.cut && !first(s_clip.to)) {
-            pod_ui_shut(&s_pod);   // it comes before their words, and its end opens the microphone again
+            pod_ui_gives_way(&s_pod, ms());   // it comes before their words, and its end opens the microphone again
             settle();
             const bool note = to_agent() || (pro_voice_open() && strcmp(s_voice_agent, CHIEF));   // it goes first
             if (note || pro_rec_recording() || begin_pending()) {
@@ -1759,7 +1762,7 @@ void pro_app_tick(void)
     // How loud they are is known by the words of a recording that began at a touch of theirs, or that the computer told to be theirs. Half as loud is near enough.
     if (open && to_chief()) {
         chief->level = pro_rec_level();
-        if (chief->pressed && chief->level) chief->theirs = chief->level;
+        if (chief->pressed && chief->level * 2 >= chief->theirs) chief->theirs = chief->level;   // the first words after a press may still be the room's
         pro_rec_person(chief->theirs);
         if (pro_rec_near() < 100) {
             if (!chief->near_at || gone(chief, now)) chief->near_from = now ? now : 1;
