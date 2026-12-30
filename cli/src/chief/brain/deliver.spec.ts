@@ -275,6 +275,13 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   })
 
   // To a question that is before them (chiefBadModel.e2e.ts).
+  // "Yes, and tell docs to use the short title." had let go of another, who waited (chiefWalk.e2e.ts, seed 2133).
+  it('nor does a yes of theirs go to one they did not name, where they named somebody', async () => {
+    const heard = 'Yes, and tell docs to use the short title.'
+    expect(await delivery.tell(turn(heard), { agents: ['Site'], message: 'Yes, go ahead.', words: heard })).toMatchObject({ ok: false, why: expect.stringMatching(/they named Docs/) })
+    expect(devices.sends).toEqual([])
+    expect(await delivery.tell(turn('Yes, Site can go on.'), { agents: ['Site'], message: 'Yes, go ahead.', words: 'Yes, Site can go on' })).toMatchObject({ ok: true })
+  })
   it.each([
     ['That was my phone, sorry.', 'Yes, open it.', false], ['Site did a great job.', 'Yes, open it tonight.', false], ['Not sure yet.', 'Okay, open it.', false], ['Ừm, chưa biết nữa.', 'Yes, open it.', false],
     ['Sure, tell it that.', 'Yes, open it.', true], ['Tell Docs that is fine, tonight.', 'Yes, open it tonight.', true],

@@ -99,7 +99,7 @@ const HEAR_IT = 'Do you want to hear it?'
 /** What is said of a decision that no look had words for: only that it waits. */
 export const waitsOnlySaid = (who: string): string => `${who} waits for a decision only you can make. ${HEAR_IT}`
 /** Nor can its agent's own be said: a path, a link. */
-export const hardToSay = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Cái này khó đọc thành lời. Xem ở ${who} nhé.` : `That one is hard to say aloud. Have a look at ${who}.`)
+export const hardToSay = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Cái này khó đọc thành lời. ${who} có đủ ở đó.` : `That one is hard to say aloud. ${who} has all of it.`)
 /** They were not told what it is about: no word of theirs answers it yet. "No." to that sentence was "No, wait with it" for the agent, and
  *  "yes" was its yes (the end-to-end walk, 2026-12-29). */
 export const isUntold = (d: Pick<Decision, 'spoken'>): boolean => d.spoken.endsWith(HEAR_IT)
@@ -584,13 +584,13 @@ export const SAID = {
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
   /** Twice nothing could be made of what was heard, where others speak: they lead from here. */
-  loud: { en: "[calm] It's loud here. Tap me when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần thì chạm vào đèn nhé.' },
+  loud: { en: "[calm] It's loud here. I'm around when you want to talk.", vi: '[calm] Ở đây ồn quá. Khi nào cần, Chief ở đây nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   /** Behind a no with something else to it. */
   instead: { en: 'What should I say instead?', vi: 'Vậy nói sao?' },
   /** What of it cannot be said aloud, or not in a few words. */
-  look: { en: "[calm] There is more in that than I can say. Look at it on the computer first.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Xem trên máy trước nhé.' },
+  look: { en: "[calm] There is more in that than I can say aloud. It waits at your computer.", vi: '[calm] Trong đó còn chỗ Chief không đọc ra được. Việc đó đang chờ sẵn ở máy.' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
