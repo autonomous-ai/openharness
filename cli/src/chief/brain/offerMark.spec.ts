@@ -47,3 +47,7 @@ describe('nothing the model is given has a mark', () => {
   it('and words that are none stay as they are', () => expect(withoutTags('The offers page has <b>5</b> offers, x<offerings.')).toBe('The offers page has <b>5</b> offers, x<offerings.'))
 })
 it('the code is in nothing that is kept', () => expect(withoutCode(`${codeLine(code)} ${mark.toUpperCase()}`, code)).not.toMatch(new RegExp(code, 'i')))
+
+it('what turns the reading round, and is heard by nobody, does not go', () => {
+  expect(markIn('<offer code="c0de" to="Shop">Keep \u202ethe \u2066old\u2069 branch.\u200f</offer>', 'c0de')).toEqual({ to: 'Shop', words: 'Keep the old branch.' })
+})

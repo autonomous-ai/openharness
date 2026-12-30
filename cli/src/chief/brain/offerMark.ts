@@ -29,6 +29,8 @@ export const codeLine = (code: string): string => `The code of an offer in this 
 /** What is kept or shown of a run: no code, wherever it stands. */
 export const withoutCode = (text: string, code: string): string => text.replaceAll(new RegExp(code, 'giu'), '…')
 
+/** Marks that turn the reading round: they are read otherwise than they are said. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu
 /** So long an offer is heard whole. */
 const LONGEST = 160
 export type Marked = { to: string; words: string } | 'broken'
@@ -38,7 +40,7 @@ export function markIn(wrote: string, code: string): Marked | undefined {
   if (!opens.some((one) => one.includes(code))) return undefined
   const whole = opens.length === 1 ? wrote.match(WHOLE)?.map((one) => STRICT.exec(one.trim()))[0] : undefined
   if (!whole || (whole[1] ?? whole[4]) !== code) return 'broken'
-  const to = (whole[2] ?? whole[3])!.trim(), words = whole[5]!.replace(/\s+/gu, ' ').trim()
+  const to = (whole[2] ?? whole[3])!.trim(), words = whole[5]!.replace(TURNS, '').replace(/\s+/gu, ' ').trim()
   // A line that begins with such a mark is a command to a terminal, and no words for an agent.
   return to && words.length <= LONGEST && !words.includes(code) && /\p{L}.*\p{L}/u.test(words) && !/^[/!#\\`$@]/u.test(words) ? { to, words } : 'broken'
 }
