@@ -211,7 +211,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
   /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
   show = () => {
-    const mode = modes.get(), open = decisions.open(), all = rowsOf(open, reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
     // The look's pick is Chief's after a while, with nobody writing anything.
     const soon = Math.min(...open.map((d) => pickedIn(d, Date.now())).filter((ms) => ms > 0))
     clearTimeout(picking)

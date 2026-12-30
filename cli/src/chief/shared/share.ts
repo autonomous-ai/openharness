@@ -14,6 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
 import { Book, empty, holding, KINDS, none, pageIn, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
+import { dropSteps, keepSteps } from '../watch/store.js'
 import { newerOwn, ownIn, readOwn, setOwn, takeOwn, type Chosen, type Mind, type OwnModels } from './ownModel.js'
 
 /** After a line, for those that come with it. */
@@ -385,6 +386,7 @@ export class Share {
     if (!folder) return this.open = null
     if (this.open?.folder !== folder) {
       this.volumes.clear()
+      this.steps = undefined
       this.said.clear()
       this.quietLine = undefined
       this.open = new Book(folder, this.now, (kind, line) => {
@@ -422,13 +424,30 @@ export class Share {
   private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
   /** And on the mode (decide/mode.ts), which is one for the person. */
   private mode: { w: string; on: string; is: string } | undefined
+  /** The newest word on the log of Chief's steps (watch/store.ts), and that it is about to be done here. */
+  private steps: { w: string; on: string; is: boolean; isToDo?: boolean } | undefined
   private setTo(line: Line): void {
+    if (typeof line.steps === 'boolean') return this.setSteps(line, line.steps)
     const { on, w, pro, volume: level, mode } = line as Line & { pro: string; volume: number; mode?: string }, had = this.volumes.get(pro)
     if (mode !== undefined && !(this.mode && (this.mode.w > w || (this.mode.w === w && this.mode.on > on)))) this.mode = { w, on, is: mode }
     // The mode is a setting too, and none of a Pro's.
     if (level === undefined || (had && (had.w > w || (had.w === w && had.on > on)))) return
     this.volumes.set(pro, { w, on, level })
     if (had?.level !== level) this.deps.volume?.(pro, level)
+  }
+  private setSteps({ on, w }: Line, is: boolean): void {
+    const had = this.steps
+    if (had && (had.w > w || (had.w === w && had.on > on))) return
+    this.steps = { w, on, is, isToDo: true }
+    if (had?.isToDo) return
+    // Once all that is in the file is read: a word that was taken back since deletes nothing.
+    const folder = this.open?.folder
+    queueMicrotask(() => {
+      const { steps } = this
+      if (!steps || !folder || folder !== this.deps.folder()) return
+      steps.isToDo = false
+      try { (steps.is ? keepSteps : dropSteps)(folder) } catch (error) { this.deps.log(`[chief] share: the log of the steps · ${errorKind(error)}`) }
+    })
   }
   volumeOf(pro: string): number | undefined { return this.volumes.get(pro)?.level }
 

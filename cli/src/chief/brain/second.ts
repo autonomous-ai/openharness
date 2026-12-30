@@ -4,6 +4,7 @@
 import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
+import { otherThing } from './otherThing.js'
 import { bareOption, INSIDE, ORDERS, sentences, SAID, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
@@ -140,12 +141,21 @@ export function repeatsLimit(heard: string, words: string): boolean {
   return action !== rest && action !== '' && !isLess && (original === action || original.startsWith(action + ' '))
 }
 
+/** "The front page looks too dark.", "Trang đầu tối quá.": a thing that is so. Nobody can be asked "to" that: it is told. An order that is taken for one is
+ *  told too, which says the same. */
+const IS_SO = /^(?:the|an?|it|he|she|we|they|there|that|this|those|these|my|our|your|his|her|their|its|some|every|all) |^(?!(?:see|check|find|ask|tell|show|say|know) )(?:(?!(?:what|which|who|whether|if|that|where|how|when) )\p{L}+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|needs?|looks?|seems?|feels?|should|would|could|will|must) |^(?:\p{L}+ )+(?:quá|lắm)$|^(?:\p{L}+ ){1,5}(?:bị|vẫn|đang|cần|nên|hơi|chưa) /iu
+const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/[.!?…]+$/u, '')) || words.toLowerCase().startsWith(`${who.toLowerCase()} `)
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)
   if (d && option === undefined && instruction(heard)) {
     const order = inside(heard)
     return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
+  }
+  if (!d && isSo(heard, who)) {
+    // Its name keeps its capital at the beginning.
+    const so = heard.startsWith(`${who} `) ? `${who}${inside(heard).slice(who.length)}` : inside(heard)
+    return tongue === 'vi' ? `Nói ${who}: ${so}, đúng không?` : `Should I tell ${who}: ${so}?`
   }
   const said = option === undefined || !d ? '' : inside(bareOption(d.options[option]!)), act = d && actOf(d)
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
@@ -214,6 +224,14 @@ export function forgets(last: string, question: string, goes: string, known: str
   if (limitOf(last) === undefined && !holdsLimit(last) && !last.split(/[,.;!?…]+/).some((one) => HOLDS_BACK.test(plain(one)) && !IS_FINE.test(plain(one)))) return false
   const asked = new Set(content(question)), has = new Set(content(`${goes} ${known}`))
   return content(last).some((word) => asked.has(word) && !has.has(word) && !MARKS.has(word))
+}
+const AGREES = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|ừ|ừa|dạ|vâng|được|có)[\s,.!–-]+)*(?:(?:(?:(?:that['’]?s|that is) )?(?:right|correct|exactly|perfect|good|great|fine)|đúng(?: rồi| vậy)?|phải rồi|chuẩn(?: rồi)?|chính xác)\s*[,.!;–-]+\s*)+(?=\S)/iu
+/** "Right, send it to thirteen.", "Đúng rồi, gửi cho mười ba khách", to what was read back: the yes said as a yes, for it stood in the order (2026-12-30).
+ *  Undefined where nothing of an order comes behind it: "Right, thanks.", or it only points there: "right, just those two". */
+export function yesFirst(heard: string, was: string, tongue: Tongue): string | undefined {
+  const rest = heard.replace(AGREES, ''), words = `${tongue === 'vi' ? 'Ừ' : 'Yes'}, ${rest}`, said = plain(rest).replace(/^(?:(?:and|but|please|just|only|và|nhưng|chỉ) )+/u, ''), first = said.split(' ')[0]!
+  const isOfIt = first === plain(was).split(' ')[0] || ORDERS.test(said) || ACTS_VI.test(said) || saysWhen(rest) || otherThing(was, rest, tongue) !== undefined || /^(?:\d+|to|for|at|on|by|in|before|after|until|except|without|not|cho|lúc|vào|trừ|đừng|để|đổi)(?= )/u.test(said)
+  return rest === heard || isQuestion(heard) || !isOfIt || isNo(rest) || /^let s /u.test(said) || limitOf(words) === undefined ? undefined : words
 }
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */

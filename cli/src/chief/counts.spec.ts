@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runChiefCommand } from './command.js'
-import { keptSends } from './sends.js'
+import { keptSends, sendsSaid } from './sends.js'
 
 let folder: string
 const now = Date.parse('2026-12-30T18:00:00.000Z')
@@ -217,6 +217,29 @@ describe('what only the person can judge', () => {
     expect(await sends()).toEqual({ code: 0, out: ['No send to look at.'] })
     expect((await sends('all')).out.filter((one) => /^aaaaaaaa:/.test(one))).toHaveLength(2)
     expect(await sends('right', 'nothing:1:0')).toEqual({ code: 1, out: ['No send this week is called that.'] })
+  })
+
+  it('marks a send whose words are what Chief had said, where they said no yes to it, or more than a yes', () => {
+    const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
+    const to = (n: number, heard: string, said: string) => [
+      row(n, { heard: 'what does Docs say', said }),
+      row(n + 1, { heard, said: 'Sent.', sent: [{ agent: 'shop', ok: true, text: 'Delete the old branch.' }] }),
+    ]
+    const kept = keptSends([
+      ...to(1, 'What did it say?', 'It last said: Shall I tell Shop to delete the old branch?'),
+      ...to(3, 'Yes, and today', 'Should I ask Shop to delete the old branch?'),
+      ...to(5, 'Yes.', 'Should I ask Shop to delete the old branch?'),
+    ], new Map(), new Map())
+    expect(kept.map((one) => one.doubts)).toEqual([['from what Chief said'], ['from what Chief said'], []])
+  })
+
+  it('prints nothing that a terminal obeys, in their words or in an agent\'s name', () => {
+    const lines = sendsSaid([{ id: 'aaaaaaaa:1:0', at: at(1), agent: 'shop\u001b[2J', heard: 'go\u009b2J', before: 'ok\u202e', text: 'it\u007f\u2066', came: 'taken', doubts: [] }]).join('\n')
+    expect(lines).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
+    expect(lines).toContain('\\u009b2J')
+    expect(lines).toContain('\\u202e')
+    expect(lines).toContain('\\u007f\\u2066')
+    expect(lines).toContain('shop\\u001b[2J')
   })
 
   it('marks a send to look at: words it was not told, a question not before them, others in the room, a taking back, an end not known', () => {

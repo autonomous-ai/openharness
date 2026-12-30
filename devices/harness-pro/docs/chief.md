@@ -229,7 +229,9 @@ biggest feature"). `brain/opening.ts`:
   Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
-  recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
+  recent messages to that agent, their rules and their decisions for it, including any later permission. A row
+  from a plan names the subject as planned, with its time if known. The clock alone never changes it to done.
+  Ordinary plans
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
   time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
   talk is on, Chief waits until it can speak and checks that there is still time.
@@ -243,6 +245,8 @@ biggest feature"). `brain/opening.ts`:
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
+  The report replaces that plan on the screen. Tapping its row asks what to tell the agent. It stays until
+  an order reaches the agent, the person leaves it alone or that agent confirms it undid the act.
   A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
@@ -306,7 +310,13 @@ terminal to see.
 - A hold of the light sets Chief quiet, and a hold of any of their Pros ends that, on every Pro of theirs and at every computer
   (`quiet.jsonl`, [One Chief, every computer](#one-chief-every-computer)). Nothing is said of it. What any Pro says is cut at
   once, in the middle of a word (`chief.over`), and a talk that is on ends. Quiet wins over every timer: deadlines, reminders,
-  greetings and ideas wait. Whoever taps is answered as ever. "Be quiet" is the same for ten minutes ("Noted.", then quiet), and
+  greetings and ideas wait. Who taps and says nothing hears nothing; who picks one or asks something is answered that
+  alone, with nothing of Chief's own behind it, and what is private is not said: "Not out loud now. Open Mail to read it." (`quiet.ts`,
+  by its words, money above all: it takes too much for private rather than too little). "Be quiet" is the same for ten minutes
+  ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
+  "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
+  yet." where Chief would have had to ask first, and that. It holds from their word on, also where they speak on at once or the model fails. What
+  code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. Quiet
   never shortens a quiet that stands: one held, or one said for longer. A computer that started or woke begins nothing until it
   has heard the others, ten seconds at most, or they touch a Pro there. As quiet ends, once, what still needs them, in one
   sentence: "Two things still need your attention." and leave to run a command by its own sentence, then the first question
@@ -404,7 +414,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 
 | Line | Meaning |
 |---|---|
-| `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not; `quiet`: Chief is to be quiet, at every computer of the person's (`quiet.jsonl`), whatever a Pro shows. While an image goes over to it, it is not: from its greeting until it is known that none comes (5 s at most) or that it failed, or until it greets again on that image. Sent as the stream opens and on each change. |
+| `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not; `quiet`: Chief is to be quiet, at every computer of the person's (`quiet.jsonl`), whatever a Pro shows, and with no Pro awake here too: ended meanwhile, what their wish for quiet put off comes as it ends; a time they named themselves stands, and before it only a warning comes. While an image goes over to it, it is not: from its greeting until it is known that none comes (5 s at most) or that it failed, or until it greets again on that image. Sent as the stream opens and on each change. |
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
@@ -711,9 +721,13 @@ Chief to devices:
   gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
   other one" another order. "Yes, the May ones only." and "Ừ, không phải ảnh xanh, chỉ ảnh đỏ thôi." stand in what is
   asked back. Another act in place of the one read back ("Yes, actually only archive them.", to deleting) sends neither: what to say
-  instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, the order says
-  which one stands, and what is asked back is what goes (`brain/withChange.ts`): "Send the invoice to Mina, not Maya" where they name both,
-  and else "Send the invitation to four customers; instead of that: send it to forty" ("thay vào đó"). A limit stands beside it as before. One of
+  instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, only the order
+  they have now is asked back and goes (`brain/withChange.ts`): "Send the invitation to forty customers", "Send the invoice to Mina, not Maya".
+  The old one never stands beside it, and where their words alone give no clear order the whole is asked for. Their yes stands in no order,
+  whichever word it is ("Đúng rồi, gửi cho mười ba khách nhé.", `yesFirst`). Another thing with their
+  yes, to what cannot be taken back ("Yes, the videos.", to "delete the photos"), has the two named: "The photos, or the videos?", "Ảnh hay
+  video?". Only the answer goes, read back whole, and a yes to the two is none to either (`brain/otherThing.ts`). "The whole lot" and "cả lũ"
+  are no other thing. A limit stands beside it as before. One of
   the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
@@ -917,7 +931,7 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `read_agent`, `search` | yes | yes | yes |
 | `look_back` ([what left the page](#what-left-the-page)) | | yes | yes |
 | `write_page`, `open_decision`, `close_decision`, `set_outcome` | yes | | |
-| `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes | |
+| `decide` (records the call and sends it), `tell`, `later`, `quiet`, `remember` | | yes | |
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
 neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 30,000; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
@@ -947,9 +961,10 @@ order it happened, and each decision from the message it came from to what came 
 thought, what it wrote, and what code did with that are four different things on it, and nothing is summed up by a model.
 The person marks a step right or wrong; Chief is tested and trained on the marks.
 
-Chief keeps this log only for who looks at it. The first `harness chief watch` turns it on, from then on, at each computer of theirs that
-is on: `steps/` being there is what says so (`store.ts`), and without it no step is written. `harness chief watch off` ends that and
-deletes the log at each of them, and `harness chief forget` does too.
+Chief keeps this log only for who looks at it: where there is no `steps/`, no step is written (`store.ts`). The first `harness chief watch`
+turns it on, from then on, and `harness chief watch off` ends that and deletes the log, both at every computer of theirs: it is a line of
+`settings.jsonl`, so one that is off does the same once it is back ([One Chief, every computer](#one-chief-every-computer)). The steps they
+marked stay, with what was said in them (`marks.jsonl`). `harness chief forget` deletes all of it.
 
 - **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
@@ -1012,9 +1027,10 @@ and fixed words only, which they may pass on. Three of them need the person:
 
 - **Every send to an agent**, beside what was heard and what Chief had said before it (`sends.ts`), read from `talk.jsonl`,
   where all of it is already: nothing is kept twice. Code marks one to look at where it may be wrong: a word of theirs may have
-  been misheard, it answers a question that was not before them, it has words they did not say or hear, others spoke in the
-  room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
-  week's, with their words and the agent's, on this computer alone; `right <id>` or `wrong <id>` keeps their word on it as a
+  been misheard, it answers a question that was not before them, it has words they did not say or hear, it has words of what
+  Chief had said (an agent's, perhaps, that Chief only quoted) and they said other or more than a yes, others spoke in the room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
+  week's, with their words and the agent's, on this computer alone, escaped so that nothing in them moves the cursor or turns the
+  order of letters; `right <id>` or `wrong <id>` keeps their word on it as a
   line of `marks.jsonl`. "Words sent to the wrong agent, or that they didn't say" is a number only once every send to look at
   is judged.
 - **They didn't have to check**: an agent they opened in a Harness window for two seconds or more, typed nothing in and answered
@@ -1039,7 +1055,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `journal.jsonl`: each line that left the page, as it stood there, with its project and the time of its fact ([What left the page](#what-left-the-page)) | as Think writes the page | about 300 bytes each; how many a week is not measured yet | a year, and the oldest first past 64 MB; of each computer's last line its number stays |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
-| `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
+| `settings.jsonl`: each Pro's loudness, by a digest of its mac, and whether the log of the steps is kept | as they ask for another, or watch | 120 bytes each | kept |
 | `quiet.jsonl`: whether Chief is to be quiet, a line each time they hold a light or say so | as they do | 100 bytes each | 30 days; the last line of each computer is kept |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 1,000 at most, `imported` | about 3.5 KB each, 1.5 KB from before | kept: Chief learns from it. `harness chief forget` |
 | `past.json`: how far back Chief looked on each computer, and at how many answers | as it goes, once ([how](decision-model.md#how-it-builds-itself)) | 1 KB | kept: it says that it is done |
@@ -1081,7 +1097,7 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
 | `talk.jsonl` | Every line, by its time. The newest says what the talk stands on, or that it is over, and there whether others spoke in it (`many`), never what. A line may tell only what came of words that were held (`landed`). One where they asked for an idea and there was none says so (`wished`): the Chief that thinks comes with one. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
-| `settings.jsonl`: how loud each Pro speaks, a line each time the person asks for another | Every line. The newest stands, for the Pro it is about, wherever that is plugged in. |
+| `settings.jsonl`: how loud each Pro speaks, and whether the log of the steps is kept ([Watching it](#watching-it)), a line each time the person says so | Every line. The newest stands: for the Pro it is about, wherever that is plugged in, and for the log at every computer. |
 | `quiet.jsonl`: quiet or not, held or said, until when | Every line, sent at once. The newest by its count `q` stands, never by a clock: each is one more than the highest its computer held, ties by `on`. Only `until` is a time. |
 | `page.json` | Project by project, also at a Chief that thinks (`shared/pages.ts`): the form that was written with the other in sight. Two that were written apart stand there both, the newest line first, until Think writes that project as one, which it is asked for at once. A project taken off is off, unless it was written meanwhile. Of each agent the further of the two marks: the lines that were made of it came along. |
 

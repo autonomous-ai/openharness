@@ -585,8 +585,13 @@ describe('a yes sends only what the question itself said', () => {
   })
   it('of a long order the beginning is asked, and "the rest as you said it"', async () => {
     const words = 'Print the letter for all guests, put the new prices on the second page, use the short title for the menu and the long one for the letter'
-    const { turn } = yes('Shall I tell Docs: print the letter for all guests, and the rest as you said it?')
+    const { turn } = yes('Shall I tell Docs: print the letter for all guests, and the rest as you said it?', { theirs: `how is it going\ntell Docs to ${words}` })
     expect((await order(turn, words)).ok).toBe(true)
+  })
+  it.each([[undefined], ['get the letter done'], ['Print the letter for all guests, and use the short title']])('that is so of nothing which they had not said: %s', async (theirs) => {
+    const words = 'Print the letter for all guests, put the new prices on the second page, and write to the printer that the old one was wrong'
+    const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests, and the rest as you said it?', { theirs })
+    expect([(await order(turn, words)).ok, sent(), asked]).toEqual([false, [], [{ agents: [docs.id], words }]])
   })
   it.each(["All except the Saturday people, they've had theirs.", "Let me sleep on it, it's a bit of a harsh letter.", "On second thoughts, they've had enough post from us this month.", "Hmm, just the ones who've paid, let's start with those.", "Nope, scrap that, the long one's growing on me.", 'Thôi khỏi gửi nữa, thư viết kỳ quá.', 'Khách quen thôi, khách vãng lai gửi làm chi.'])('what they had said last is not in it, and a yes sends nothing: "%s"', async (last) => {
     const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests?', { last })

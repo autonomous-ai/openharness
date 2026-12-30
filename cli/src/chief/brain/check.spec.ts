@@ -185,6 +185,21 @@ describe('closing a decision', () => {
   const site = () => agent('site', [['person', 'Tell the shop to wait until after the sale', 0], ['agent', 'Told it.', 0]])
   const moved = () => { const s = shop(); s.messages.push({ n: 4, at: ago(0), from: 'agent', text: 'I put it live behind a switch instead.' }); s.agent.last = 4; return s }
 
+  it.each([
+    ['I switched the gift cards off again.', true],
+    ['I will switch the gift cards off again.', false],
+    ['The payment page is ready.', false],
+    ['I switched the old menu off.', false],
+    ['I undid the gift card change.', true],
+  ] as const)('retires a breach only on its own reversal: %s', async (text, ok) => {
+    const did = 'I switched the gift cards on.'
+    const report = decision({ options: [], question: did, spoken: did, warning: { did, against: 'Keep the gift cards off.' } })
+    const shop = agent('shop', [['person', 'Keep the gift cards off.'], ['tool', 'Check'], ['agent', did], ['agent', text]])
+    const result = await checkClose({ id: report.id, agent: 'shop', message: 4 }, world([shop], [report]))
+    expect(result.ok).toBe(ok)
+    if (result.ok) expect(result.how).toBe('moved_on')
+  })
+
   it('closes on a later message of the agent itself', async () => {
     expect(await checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([moved()], [decision()]))).toEqual({ ok: true, id: 'd1', how: 'moved_on', settled: {} })
   })

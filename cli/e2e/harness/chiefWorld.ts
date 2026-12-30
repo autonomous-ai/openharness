@@ -358,15 +358,17 @@ export class ChiefWorld {
     await this.lock(false)
   }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
-   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
+   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. Once Chief begins they listen: a touch would end
+   *  its talk. */
   async back(ms: number): Promise<void> {
     const readies = (): number => this.pro.dial.messages.filter(({ t }) => t === 'chief.ready').length, before = readies()
     this.later(ms)
     await until('its cable to be open again', () => readies() > before || null, 16_000, 100).catch(() => {})
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
+      if (this.pro.talk) return
       this.pro.passes(60_000)
       this.pro.swipe(screen)
-      await new Promise((done) => setTimeout(done, 3_000))
+      await until('Chief to begin', () => this.pro.talk, 3_000, 20).catch(() => {})
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
