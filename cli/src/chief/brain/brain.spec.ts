@@ -222,6 +222,38 @@ describe('in Auto', () => {
   })
 })
 
+// A timer does not count the time that a Mac sleeps: what they had put off came as late as it had slept, unless something else woke Chief (chiefReaches, 2026-12-30).
+describe('though this Mac slept in between', () => {
+  const asks = (): string[] => devices.clips.map(({ text }) => text).filter((text) => /(?:minute|time)\?|Blue/.test(text)), t = new Date(START).toISOString()
+  const over = (): void => { const clip = devices.clips.at(-1); if (clip) brain.line({ said: { id: clip.id, ok: true } }); brain.line({ over: 'silence' }) }
+  /** Chief has said who it is, and one of another computer's is there. */
+  const waits = async (more: Record<string, unknown> = {}): Promise<void> => {
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'light' })
+    await pass(5 * 60_000); over(); await pass(5 * 60_000); over()
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
+  }
+  it('what they put off comes in time', async () => {
+    await waits({ how: 'later', called: t, until: new Date(START + 2 * 60 * 60_000).toISOString() })
+    await pass(2 * 60_000)
+    expect(asks()).toEqual([])
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000)
+    await pass(90_000)
+    expect(asks()).toHaveLength(1)
+  })
+  it('and so does what they had said "not now" to', async () => {
+    await waits()
+    await pass(2 * 60_000)
+    expect(asks()).toHaveLength(1)
+    brain.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); brain.line({ heard: { id: 'n1', text: 'Not now.' } })
+    await pass(1_000); over()
+    await pass(5 * 60_000)
+    expect(asks()).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000)
+    await pass(90_000)
+    expect(asks()).toHaveLength(2)
+  })
+})
+
 describe('LIVE, where they talk with an agent themselves', () => {
   it('the line has it, in a voice of its own, and Chief begins nothing meanwhile', async () => {
     brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'live' })

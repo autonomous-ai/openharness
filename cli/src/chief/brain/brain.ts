@@ -200,7 +200,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)?.text ?? '', model, new AbortController().signal),
   })
   const unfollow = decisions.follow(() => { show(); talk!.changed() }), unfollowMode = modes.follow(() => { show(); auto!.look() })
-  const looking = setInterval(() => { show(); auto!.look() }, LIST_MS)
+  // What was put off waits on a timer, and none counts the time that this Mac slept.
+  const looking = setInterval(() => { show(); auto!.look(); talk!.changed() }, LIST_MS)
   show()
   if (isUnsaid) void reach.tryNow()
 
