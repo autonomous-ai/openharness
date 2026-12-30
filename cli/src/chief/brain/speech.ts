@@ -259,6 +259,12 @@ WILL.push(claim(`let me (?:just |now |quickly |go ahead and )*${TELLS}\\b(?! (?:
 const OF_OTHERS = /(?:^|[^\p{L}])(?:says?|said|wrote|writes|reports?|reported|asks?|asked|tells? \p{L}+|reads?|thinks?|báo|nói|viết|hỏi|nhắn|ghi|kêu)(?: that| là| rằng)?\s*[,:–—-]?\s*["“'‘]?\s*$/iu
 const standsIn = (one: string, ways: RegExp[]): boolean => ways.some((way) => [...one.matchAll(way)].some(({ index }) => !OF_OTHERS.test(one.slice(0, index)) && (one.slice(0, index).match(/["“”]/gu)?.length ?? 0) % 2 === 0))
 /** [one] says that something was sent or passed on, wherever in it that stands. */
+/** "I'll remind you at nine", "chín giờ em sẽ nhắc anh": only code can, of a question that waits. */
+const REMINDER_SAID = /(?:^|[^\p{L}])(?:(?:i|we)(?:['’]ll| will|['’]m going to| can|['’]ve| have) (?:\p{L}+ )?(?:remind|wake|reminded|set (?:a|an|the|your|that) (?:reminder|timer|alarm))|(?:reminder|timer|alarm)(?:['’]s| is)? set|(?:em|mình|chief|tôi) (?:sẽ |đã đặt )?nhắc (?:anh|chị|bạn|hẹn|nhé|nha|lại))(?![\p{L}])/iu
+const SPEAKS_OF_REMINDING = /(?:^|[^\p{L}])(?:remind(?:er|ing)?|wake|alarm|timer|forget|nhắc|quên|báo thức|hẹn giờ)(?![\p{L}])/iu, DENIES = /(?:can(?:no|['’])t|not|no|chưa|không)(?![\p{L}])/iu
+/** [heard]: what they said, of which nobody is named. "Mười phút nữa nhắc nha." to a wish to be reminded promises it as well. */
+export const promisesReminder = (said: string, heard = ''): boolean => sentences(said).some((one) => !one.endsWith('?')
+  && (REMINDER_SAID.test(one) || (SPEAKS_OF_REMINDING.test(heard) && SPEAKS_OF_REMINDING.test(one) && !DENIES.test(one))))
 const saysDid = (one: string, isBehind = false, isWord = false): boolean => {
   const bared = bareOf(one)
   if (bared === '') return /(?:^|[^\p{L}])(?:done|xong)(?![\p{L}])/iu.test(one)
@@ -757,6 +763,8 @@ export const SAID = {
   /** To "Take your time.", while it reads the agents of somebody new. */
   reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
+  /** There is no clock but for a question that waits. */
+  noReminders: { en: "[sorry] I can't set reminders yet.", vi: '[sorry] Hiện chưa đặt được lời nhắc.' },
   cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
