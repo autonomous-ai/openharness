@@ -15,7 +15,7 @@
 // before the tap lands, so the glue resolves the id, not the index.
 typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[ID_MAX]; } pod_hit_t;
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
-                 int filters_max;    // horizontal travel of the team names, in pixels
+                 int apps_max;       // how far the line of the apps runs on past the glass, in pixels
                  int speech_level;   // 0..100 from the current speaker block
                  int mic_level;   // 0..100, how loud they speak over the room (pro_rec_loudness)
                  // Live's keys: the one under the finger, "" none; those that are held in, and those let go, which come up from `at` on, while

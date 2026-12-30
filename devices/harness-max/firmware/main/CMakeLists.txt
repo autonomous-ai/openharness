@@ -101,6 +101,8 @@ idf_component_register(
 
 # The compositor at the Max's glass. The Pro's build sets none of these, so its own sizes stay 720 x 720 and 24 lines.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 PRO_STRIP_LINES=12)
+# The roster is the one ring that is shown (pod_model.h); the Pro holds the agents of every app.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE POD_AGENTS_MAX=100)
 # needs.c and the card view agree on the letter (needs.h)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=336 HT_NEEDS_WINDOW_LINE=288)
 # The Pro's hello says it is a Max and offers updates (ota "v1"; max_app.c takes an offer behind the voice gate). The

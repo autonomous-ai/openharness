@@ -32,7 +32,7 @@ hello = next((m for m in sim.sent if m.get("t") == "hello"), {})
 check(hello.get("board") == "pro", f"the hello names board pro: {hello}")
 check(hello.get("chief") == "v5" and "played" not in hello, f"the hello says chief v5: {hello}")
 caps = {"swarms": "members-v1", "recap": "long-v1", "activity": "steps-v1", "stats": "turn-v1", "player": "library-v1",
-        "ota": "v1", "appFilter": "v1", "questionTier": "v1", "appCards": "v1", "needs": "v1"}
+        "ota": "v1", "appFilter": "all", "questionTier": "v1", "appCards": "v1", "needs": "v1"}
 check(all(hello.get(k) == v for k, v in caps.items()), f"the hello names its capabilities: {hello}")
 check(type(answers[1]["next"]) is int and answers[1]["next"] > 0, f"next is a time after 0: {answers[1]['next']}")
 
@@ -2225,7 +2225,7 @@ sim.rx(860, [dict(t="wake")])
 slide(900, True)
 order = keys()
 check(page() == "live" and len(order) == 9 and order[:3] == ["w9", "w4", "w8"], "the agents talked to last come first, also after a sleep")
-check(all(h["action"] == "follow" for h in sim.screen()["hits"]), "Live is its agents, with no button to page or go back")
+check({(h["action"], h["y"] == 0) for h in sim.screen()["hits"]} == {("follow", False), ("pick_app", True)}, "Live is its agents and the line over them, with no button to page or go back")
 check(all(button(k)["figure"] and button(k)["look"] == "black" and button(k)["works"] == (k != ids[-1]) for k in order), "each key has its engine's figure, which moves as its agent works")
 check({w for w in texts(sim.screen())} <= {w for a in agents for w in (a["name"], *a["name"].rsplit(" ", 1), *a["name"].split(" ", 1))} | {"All"}, f"and its name, and no other word: {texts(sim.screen())}")
 capture("20-live")
@@ -2797,11 +2797,11 @@ sim.cmd({"at": 5700})
 check(page() == "live" and overs() == ["tap"], "and Live is back after it")
 ends("a talk after a note")
 
-# The grid follows the finger, settles on whole rows, and keeps its place; the names above it slide on their own.
-many = [dict(agents[i % 2], id=f"a{i}", name=f"Worker {i:02d}") for i in range(24)]
-TEAMS = ["Payments", "Search", "Accounts", "Infrastructure", "Mobile", "Devices", "Catalog", "Billing"]
-teams = [dict(FIXTURE[1]["items"][0], id=f"desk-{k + 1}", name=name, agents=3, agentIds=[a["id"] for a in many[k * 3:k * 3 + 3]], panes=3)
-         for k, name in enumerate(TEAMS)]
+# The grid follows the finger, settles on whole rows, and keeps its place; the apps above it slide on their own.
+many = [dict(agents[i % 2], id=f"a{i}", name=f"Worker {i:02d}", host=f"app-{i // 3 + 1}") for i in range(24)]
+APPS = ["Payments", "Search", "Accounts", "Infrastructure", "Mobile", "Devices", "Catalog", "Billing"]
+line = dict(t="apps", shown="", apps=[dict(id=f"app-{k + 1}", name=name, count=3, waiting=0, working=0) for k, name in enumerate(APPS)])
+def line_of(): return [h["id"] for h in sim.screen()["hits"] if h["action"] == "pick_app"]   # what of the line is on the glass, "" All
 roster = [dict(t="agents.begin"), *many, dict(t="agents.end", total=len(many), tab="desk-1")]
 boot("grid", *roster, dict(t="chief.keys", ids=[a["id"] for a in many[:9]]))
 slide(900, True)
@@ -2818,47 +2818,47 @@ scroll(2200, 560, 100)
 scroll(2600, 560, 100)
 check(len(keys()) == 9 and not set(first) & set(keys()), "past the first nine")
 place = keys()
-sim.rx(2930, [dict(FIXTURE[1], items=teams)])
+check(line_of() == [""] and "All" in texts(sim.screen()), f"with no apps told the line is All alone: {line_of()}")
+sim.rx(2930, [line])
 sim.cmd({"at": 3000})
 grid = tiles()
-sim.rx(3100, [dict(FIXTURE[1], selected="", items=[])])
+check(line_of()[:4] == ["", "app-1", "app-2", "app-3"] and "app-8" not in line_of() and keys() == place, f"then it has all of them, and the grid stays: {line_of()}")
+sim.rx(3100, [dict(FIXTURE[1], items=[dict(FIXTURE[1]["items"][0], id="desk-9", name="Deskwork", agents=3, agentIds=["a1", "a2", "a3"], panes=3)])])
 sim.cmd({"at": 3150})
-check(sim.hit("open_tab", "desk-1") and keys() == place, "a window that hands over does not take the teams away")
-sim.rx(3160, [dict(FIXTURE[1], items=teams)])
-sim.cmd({"at": 3190})
-check(sim.hit("open_tab", "desk-1") and not sim.hit("open_tab", "desk-8"), "the names start at the first team")
+check("Deskwork" not in texts(sim.screen()) and line_of()[:2] == ["", "app-1"] and keys() == place, "a tab of the window is nowhere on Live")
 sim.cmd({"at": 3360, "touch": [[1, 630, 45, 3200], [1, 365, 45, 3280], [1, 120, 45, 3340], [0, 120, 45, 3360]]})
 sim.cmd({"at": 3440})
-capture("24-teams")
-names = [h for h in sim.screen()["hits"] if h["action"] == "open_tab"]
+capture("24-apps")
+names = [h for h in sim.screen()["hits"] if h["action"] == "pick_app"]
 check(names[0]["x"] == 0 and names[-1]["x"] + names[-1]["w"] == 720, "they slide from one edge of the glass to the other")
-check(not sim.hit("open_tab", "desk-1") and sim.hit("open_tab", "desk-5") and keys() == place, "later teams come, the grid stays")
-sim.tap(3650, sim.hit("open_tab", "desk-5"))
+check(not sim.hit("pick_app", "app-1") and sim.hit("pick_app", "app-5") and keys() == place, "later apps come, the grid stays")
+sim.tap(3650, sim.hit("pick_app", "app-5"))
 sim.cmd({"at": 3820})
-check(set(keys()) == {"a12", "a13", "a14"} and tiles() == grid[:3], "a tap shows that team, at the same size")
+check(set(keys()) == {"a12", "a13", "a14"} and tiles() == grid[:3], "a tap shows that app, at the same size")
 sim.cmd({"at": 4000, "touch": [[1, 100, 45, 3850], [1, 390, 45, 3910], [1, 660, 45, 3970], [0, 660, 45, 4000]]})
 press(4060, 50, 40)
 sim.cmd({"at": 4200})
 check(keys() == place, "All is back where it was")
-sim.tap(4300, sim.hit("open_tab", "desk-1"))
+sim.tap(4300, sim.hit("pick_app", "app-1"))
 sim.cmd({"at": 4510})
 slide(4700, False)
-home("a swipe right from a team is the light too")
+home("a swipe right from an app is the light too")
 slide(5100, True)
-check(keys() == ["a0", "a1", "a2"] and sim.hit("open_tab", "desk-1"), "the team is still chosen at the next visit")
+check(keys() == ["a0", "a1", "a2"] and sim.hit("pick_app", "app-1"), "the app is still chosen at the next visit")
 sim.rx(5300, [dict(t="chief.keys", ids=[a["id"] for a in reversed(many)])])
 sim.cmd({"at": 5400})
-check(keys() == ["a2", "a1", "a0"], "a team has the same order as All")
+check(keys() == ["a2", "a1", "a0"], "an app has the same order as All")
 sim.rx(5500, [dict(t="needs", total=1, items=[need("pay", "a0", "Ship checkout?")])])
 sim.cmd({"at": 5600})
-check(sim.hit("follow", "a0")["x"] == 18, "a question comes first inside a team")
+check(sim.hit("follow", "a0")["x"] == 18, "a question comes first inside an app")
 sim.rx(5700, [dict(t="needs", total=0, items=[])])
 sim.cmd({"at": 5800})
 check(keys() == ["a2", "a1", "a0"], "and gives its place back")
+check(not count("app.pick") and not count("agent.open") and not count("tab.open"), "and the computer hears of none of it")
 ends("the grid")
 
 # A key goes in under a finger at once, and comes up in a tenth of a second. Whoever strokes or swipes from it has not pressed it. A note waits for its second press, however long.
-boot("a press", *roster, dict(FIXTURE[1], items=teams), dict(t="chief.keys", ids=[a["id"] for a in many[:9]]))
+boot("a press", *roster, line, dict(t="chief.keys", ids=[a["id"] for a in many[:9]]))
 slide(900, True)
 x, y = [sim.hit("follow", "a4")[k] + 100 for k in "xy"]
 def depth(t, *touch): sim.cmd({"at": t, "touch": list(touch)}); return button("a4")["in"]
@@ -2885,30 +2885,71 @@ sim.tap(27900, sim.hit("follow", "a4"))
 check(count("voice.end") == 1, "until its second tap")
 ends("a press")
 
-# The other apps are filters beside the teams; the computer sends the list of the one that is chosen.
-apps = dict(FIXTURE[2], apps=[dict(FIXTURE[2]["apps"][0], name="ChatGPT"), FIXTURE[2]["apps"][1]])
-boot("apps", apps, *FIXTURE[RING_AT:])
-slide(900, True)
-check(sim.hit("pick_app", "codex") and len(keys()) == 2, "ChatGPT is beside the app in front")
-sim.tap(1300, sim.hit("pick_app", "codex"))
-sim.cmd({"at": 1450})
-check([m["app"] for m in sent("app.pick")] == ["codex"], "choosing it asks for its agents, once")
-check(sim.hit("pick_app", "codex") and not keys(), "and shows none of the others' meanwhile")
-sim.rx(1520, [dict(apps, shown="codex")])
-sim.rx(1690, [dict(t="agents.begin"), dict(RING[0], id="thread", name="Launch notes", host="codex", engine="codex"),
-              dict(t="agents.end", total=1, tab="", view="machine")])
-sim.cmd({"at": 1900})
-check(keys() == ["thread"] and not sim.screen()["look"] and tiles() == [(18, 70, 228, 210)], "they are keys like any other")
-press(2050, 50, 41)
-sim.cmd({"at": 2200})
-check(keys() == ["thread"] and sim.hit("pick_app", "codex"), "All clears the filter")
-sim.tap(2330, sim.hit("pick_app", "codex"))
-sim.cmd({"at": 2480})
-check(keys() == ["thread"] and count("app.pick") == 1, "choosing what is there asks for nothing")
-sim.rx(2580, [apps, *FIXTURE[RING_AT:]])
-sim.cmd({"at": 2780})
-check(len(keys()) == 2, "when the computer shows another app, the filter goes")
-slide(2910, False)
+# The line over Live: All, then the apps that have agents, our own first (the owner, 2026-12-30). Everybody of every app is in the library, so a tap filters at once and asks for nothing.
+WITH_LIBRARY = dict(FIXTURE[0], features=FIXTURE[0]["features"] + ["player", "player.library"])
+def apps_of(who): return dict(t="apps", shown="", apps=[dict(id=k, name=name, count=n, waiting=0, working=0) for k, name in (("harness", "Harness"), ("codex", "Codex"), ("orca", "Orca"))
+                                                        if (n := sum(1 for one in who if one[1] == ("" if k == "harness" else k)))])
+def sweeps(t, who):   # the Pro has asked for the library, and gets it, twelve to a page, as often as it asks
+    told = None
+    while (ask := sent("player.library.get")[-1])["request"] != told:
+        told = ask["request"]
+        page = who[ask["offset"]:ask["offset"] + 12]
+        t += 20
+        sim.rx(t, [dict(t="player.library", request=ask["request"], offset=ask["offset"], total=len(who), machines=1,
+                        rows=[dict(id=k, machineId="sim-mac-1", name=name, engine="codex", status="idle", ageSeconds=9, **(dict(app=app, caps="sv") if app else {})) for k, app, name in page])])
+        sim.cmd({"at": t + 70})
+        t += 70
+    return t
+everybody = [(f"t{i}", "", f"Checkout {i}") for i in range(14)] + [("c1", "codex", "Launch notes"), ("c2", "codex", "Prices"), ("o1", "orca", "Release")]
+sim = Sim("apps")
+sim.cmd({"at": 0, "host": True})
+sim.cmd({"at": 0})
+sim.rx(300, [WITH_LIBRARY, *READY, *LINES, apps_of(everybody), dict(t="chief.keys", ids=["c2", "t3"])])
+sim.cmd({"at": 1000})
+check(hello_of(sim).get("appFilter") == "all", "the Pro says that it holds the agents of every app")
+sweeps(1000, everybody)
+slide(1500, True)
+check(line_of() == ["", "harness", "codex", "orca"] and {"All", "Tim", "Codex", "Orca"} <= set(texts(sim.screen())) and "Harness" not in texts(sim.screen()), f"All, then the apps, our own first and by its name: {line_of()}")
+check(keys()[:2] == ["c2", "t3"] and len(keys()) == 9, f"all of them together, in their one order: {keys()}")
+def pick(t, app):
+    sim.tap(t, sim.hit("pick_app", app))
+    sim.cmd({"at": t + 100})
+before = len(sim.sent)
+pick(2000, "codex")
+check(keys() == ["c2", "c1"], f"an app shows its own at once: {keys()}")
+pick(2400, "orca")
+check(keys() == ["o1"], f"and the next one its: {keys()}")
+pick(2800, "harness")
+check(keys()[0] == "t3" and len(keys()) == 9 and all(k[0] == "t" for k in keys()), f"and Tim everybody of every tab: {keys()}")
+pick(3200, "codex")
+check([m["t"] for m in sim.sent[before:] if m["t"] not in ("pong", "chief.control")] == [] and {m["op"] for m in sim.sent[before:] if m["t"] == "chief.control"} <= {"seen", "screen"}, f"and the computer is asked for nothing: {sim.sent[before:]}")
+dial(3600, "c1")
+sim.cmd({"at": 3800})
+check(told_him()[-1] == ("talk", "c1") and mic() and talks_on("c1"), "a press there is a line to that agent, as anywhere")
+stroke_up(3900, start=694)
+# One of them goes as another comes: the counts are the same, and the list says only that something is new.
+asks = count("player.library.get")
+everybody = [one for one in everybody if one[0] != "c2"] + [("c3", "codex", "Refunds")]
+sim.rx(4500, [apps_of(everybody)])
+sim.cmd({"at": 4600})
+check(count("player.library.get") == asks + 1 and keys() == ["c2", "c1"], "the Pro asks at once who they are")
+at = sweeps(4600, everybody)
+sim.cmd({"at": at + 40})
+check(set(keys()) == {"c1", "c3"}, f"and has them: {keys()}")
+sim.rx(5000, [apps_of(everybody)])   # a list that is only on its way changes nothing
+sim.cmd({"at": 5050})
+check(set(keys()) == {"c1", "c3"} and line_of() == ["", "harness", "codex", "orca"], "the chosen one stays chosen")
+sweeps(5100, everybody)
+everybody = [one for one in everybody if one[1] != "codex"]
+sim.rx(5500, [apps_of(everybody)])
+sim.cmd({"at": 5600})
+check(line_of() == ["", "harness", "orca"] and len(keys()) == 9, f"its last agent has gone, and so has the app: All again: {line_of()}")
+sweeps(5600, everybody)
+everybody = [one for one in everybody if not one[1]]
+sim.rx(6000, [dict(t="apps", shown="", apps=[])])
+sim.cmd({"at": 6100})
+check(line_of() == [""], f"with one app there is nothing to choose: {line_of()}")
+slide(6300, False)
 home("and a swipe right is the light")
 ends("the apps")
 
@@ -2932,13 +2973,12 @@ slide(7000, False)
 check(page() == "live" and "w9" in keys(), "a swipe goes back to the grid")
 ends("the look")
 
-# The library spans the person's computers. A full roster of 100 is all there to scroll through.
-for total, working in ((172, 25), (100, 100), (165, 165)):
+# The library spans the person's computers. All of them are there to scroll through, up to the 250 that the Pro has room for.
+for total, working in ((172, 25), (100, 100), (290, 60)):
     sim = Sim(f"library-{total}")
     sim.cmd({"at": 0, "host": True})
     sim.cmd({"at": 0})
-    welcome = dict(FIXTURE[0], features=FIXTURE[0]["features"] + ["player", "player.library"])
-    sim.rx(300, [welcome, *READY, FIXTURE[1]])
+    sim.rx(300, [WITH_LIBRARY, *READY, FIXTURE[1]])
     sim.cmd({"at": 1000})
     active = {i * (total - 1) // (working - 1) for i in range(working)}
     library = [dict(id=f"w{i}", name=f"Task {i}", engine="codex", machineId=f"m{i % 4}",
@@ -2955,7 +2995,7 @@ for total, working in ((172, 25), (100, 100), (165, 165)):
     sim.cmd({"at": t})
     slide(t, True)
     seen = set()
-    for step in range(35):
+    for step in range(90):
         t += 400
         now = set(keys())
         check(0 < len(now) <= 9, "a grid of nine")
@@ -2963,7 +3003,7 @@ for total, working in ((172, 25), (100, 100), (165, 165)):
             break
         seen |= now
         scroll(t, 500, 180)
-    check(len(seen) == min(total, 100) and len(seen & {library[i]["id"] for i in active}) == min(working, 100),
+    check(len(seen) == min(total, 250) and len(seen & {library[i]["id"] for i in active}) == working,
           f"{total} agents, {working} at work: every one the roster holds is there")
     ends("the library")
 

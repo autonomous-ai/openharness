@@ -248,8 +248,7 @@ __attribute__((noinline)) static bool perform(const pod_out_t *o)
     case POD_FX_VOICE_BEGIN: voice_begin_step(); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: voice_abort(); break;
-    case POD_FX_APP_PICK: return pro_cable_send_app_pick(o->agent);
-    case POD_FX_CLARIFY: case POD_FX_NEEDS_IGNORE: case POD_FX_NEEDS_PICK:   // the Max's card
+    case POD_FX_APP_PICK: case POD_FX_CLARIFY: case POD_FX_NEEDS_IGNORE: case POD_FX_NEEDS_PICK:   // the Max's
     case POD_FX_NONE: break;
     }
     return true;
@@ -487,7 +486,7 @@ void pro_app_chief_keys(const char *const ids[], int n)
     // Follow new prompts at the top, without moving a target under a finger or a voice note.
     const struct pod_chief *c = &s_pod.model.chief;
     if (changed && s_pod.nav.screen == POD_LIVE && (!c->lines || settles()) && !s_pod.down && !to_agent() && !on_line() && !c->sent_until &&
-        !(s_pod.nav.team_id[0] ? s_pod.nav.members_y : s_pod.nav.live_y)) {
+        !(s_pod.nav.app[0] ? s_pod.nav.app_y : s_pod.nav.live_y)) {
         pod_live_arrange(&s_pod.model);
         change();
     }
@@ -857,7 +856,6 @@ void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool 
         if (r->machine_id && strnlen(r->machine_id, ID_MAX) < ID_MAX) copy_cut(s_info[m].machine_id, ID_MAX, r->machine_id);
         m++;
     }
-    // The view before the roster's nav sync: whether the names above the grid are tabs or apps is settled on this frame, not the next.
     pod_model_view(&s_pod.model, machine_view, tab_open);
     pod_ui_roster(&s_pod, s_rows, m);
     settle();
@@ -898,7 +896,9 @@ _Static_assert(sizeof(pro_library_row_t) == sizeof(pod_library_row_t) &&
                offsetof(pro_library_row_t, engine) == offsetof(pod_library_row_t, engine) &&
                offsetof(pro_library_row_t, machine) == offsetof(pod_library_row_t, machine) &&
                offsetof(pro_library_row_t, status) == offsetof(pod_library_row_t, status) &&
-               offsetof(pro_library_row_t, age_s) == offsetof(pod_library_row_t, age_s),
+               offsetof(pro_library_row_t, age_s) == offsetof(pod_library_row_t, age_s) &&
+               offsetof(pro_library_row_t, app) == offsetof(pod_library_row_t, app) &&
+               offsetof(pro_library_row_t, caps_off) == offsetof(pod_library_row_t, caps_off),
                "pro_library_row_t must be pod_library_row_t");
 
 // Queue a player.library.get for after the lock. The id is taken and `pending` set BEFORE it is sent, so a fast
@@ -1728,7 +1728,7 @@ void pro_app_tick(void)
     if (chief->sent_until && (int32_t)(now - chief->sent_until) >= 0) {
         chief->sent_until = 0;
         if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() &&
-            !(s_pod.nav.team_id[0] ? s_pod.nav.members_y : s_pod.nav.live_y))
+            !(s_pod.nav.app[0] ? s_pod.nav.app_y : s_pod.nav.live_y))
             pod_live_arrange(&s_pod.model);
         change();
     }

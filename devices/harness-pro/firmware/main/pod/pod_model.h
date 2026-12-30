@@ -15,10 +15,14 @@ typedef cable_app_t pod_app_t;                      // { char id[16]; char name[
 // F open it, A answer its questions. An agent the daemon says nothing about can do all four, as on the round dial.
 enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL = 15 };
 
-#define POD_FAMILIAR_MAX POD_AGENTS_MAX
-#define POD_NEWS_MAX POD_AGENTS_MAX
-#define POD_AGENTS_MAX 100   // agent records live in PSRAM. Pane and ring positions use signed bytes.
-_Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
+#define POD_FAMILIAR_MAX 100   // ids in Live's order: as many as one frame of the cable holds for sure
+#define POD_NEWS_MAX POD_FAMILIAR_MAX
+// Agent records live in PSRAM. The Pro holds everybody's, of every app, so that a tap on an app of Live waits for nothing. The Max holds the one ring that it shows, and its
+// build says so.
+#ifndef POD_AGENTS_MAX
+#define POD_AGENTS_MAX 250
+#endif
+_Static_assert(POD_AGENTS_MAX <= UINT8_MAX, "counts and places in the roster are bytes");
 #define POD_TABS_MAX   24
 #define POD_PANES_MAX  24
 #define POD_LIB_AGE_MAX_S 1728000   // 20 days: older library ages all read as this
@@ -79,9 +83,9 @@ typedef struct {
     // This turn plays the pet's second working scene (POD_SCENE_WORK_ALT, Claude's builder) instead of its first (the
     // chef): drawn once as the turn starts (pod_model_random), kept until it ends, so every screen shows the same one.
     bool work_alt;
-    char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" when not said
-    // POD_CAP_* granted (pod_model_agent_app, from the agent's `agent` row); POD_CAPS_ALL when the daemon sent no caps,
-    // and for every agent that came from the library or a tab's members (no `agent` row).
+    char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" or "harness" one of our own
+    // POD_CAP_* granted (pod_model_agent_app, from its `agent` row, or its library row where that names an app); POD_CAPS_ALL when the
+    // daemon sent no caps, and for every other agent that came from the library or a tab's members.
     bool live_question;
     uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
 } pod_agent_t;
@@ -91,7 +95,7 @@ typedef struct { int16_t x1, y1, x2, y2; } pod_rect_t;   // 0..1000
 typedef struct {
     char id[SWARM_ID_MAX], name[CABLE_NAME_MAX];
     uint8_t panes, count;                // count: members listed (or the daemon's agent count when unknown)
-    int8_t agent[POD_PANES_MAX];         // indices into agents[]; -1 = not in the roster (or not a driveable tile)
+    int16_t agent[POD_PANES_MAX];        // indices into agents[]; -1 = not in the roster (or not a driveable tile)
     pod_rect_t rect[POD_PANES_MAX];      // selected tab only: rect[k] is tile k
     bool has_rects, members_known;
     uint32_t member_hash[POD_PANES_MAX]; // FNV-1a of each member id (0 = unused): who is in some tab, for the cap
@@ -249,13 +253,19 @@ void pod_model_swarms_meta(pod_model_t *, const cable_swarm_t *items, const char
 // player.library is the second roster source: every session on every machine, so tabs other than the window's
 // show their agents. A sweep is library_begin, one library_row per row of every page, library_end (which drops the
 // LIBRARY source from agents the sweep did not see). A row adds the agent if absent, fills empty name / engine /
-// machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown).
+// machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown). `app`: the app it lives in, "" one of
+// our own; agents.* knows better for what it lists. pod_model_library_row is the row of a computer that says no app, which leaves that and the caps.
 // The roster holds POD_AGENTS_MAX agents. When it is full, a library-only agent is kept over another by: member of
-// some tab, then working or asking, then most recent. A row that ranks below every library-only agent is not
+// some tab or of another app, then working or asking, then most recent. A row that ranks below every library-only agent is not
 // added; agents.* agents always make room, also over a window agent the ring in progress has not re-sent.
 void pod_model_library_begin(pod_model_t *);
-void pod_model_library_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
-                           const char *status, int32_t age_s, uint32_t now_ms);
+void pod_model_library_app_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
+                               const char *status, int32_t age_s, const char *app, uint8_t caps, uint32_t now_ms);
+static inline void pod_model_library_row(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine,
+                                         const char *status, int32_t age_s, uint32_t now_ms)
+{
+    pod_model_library_app_row(m, id, name, engine, machine, status, age_s, NULL, 0, now_ms);
+}
 void pod_model_library_end(pod_model_t *);
 void pod_model_library_status(pod_model_t *, const char *id, const char *status, uint32_t now_ms);
 // kind: started, activity (text = the progress sentence, the `action`), verb (text = the footer's spinner word),
@@ -279,8 +289,7 @@ void pod_model_apps(pod_model_t *, const pod_app_t *apps, int n, const char *sho
 void pod_model_apps_switch(pod_model_t *, bool on);
 // From agents.end: view:"machine", and whether its tab was non-empty.
 void pod_model_view(pod_model_t *, bool machine_view, bool tab_open);
-// An agent's app and caps, from its `agent` row. pod_ui_roster calls this for every row before pod_model_agents_end, so
-// the nav sync after it sees each app's ring. Unknown id: ignored; NULL host: ""; caps & POD_CAPS_ALL.
+// An agent's app and caps, from its `agent` row. Unknown id: ignored; NULL host: ""; caps & POD_CAPS_ALL.
 void pod_model_agent_app(pod_model_t *, const char *id, const char *host, uint8_t caps);
 const char *pod_host_name(const char *host);     // "ChatGPT" for codex; unknown, "" or NULL: "Terminal"
 const char *pod_host_see_it(const char *host);   // "See it in ChatGPT": a literal, valid forever

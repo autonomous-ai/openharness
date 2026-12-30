@@ -63,10 +63,11 @@ void pro_app_apps_switch(bool on);
 
 // ---- library ----
 // Same layout as pod_library_row_t (pod_glue.h). `machine` is the machine NAME ("" when the machine list does not
-// hold the id), `status` one of idle working question finished failed paused offline.
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pro_library_row_t;
+// hold the id), `status` one of idle working question finished failed paused offline. `app` as an agent row's `host`, "" for one of our
+// own, and `caps_off` as there.
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pro_library_row_t;
 // One page of the player library, only for the latest request pro_cable_request_library made (an older reply is
-// dropped). A page the parser rejects is not delivered. count is 0..6.
+// dropped). A page the parser rejects is not delivered. count is 0..12.
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total);
 
 // player.context. Parsed and delivered; pro_app ignores it for now (owner decision 4). Strings are "" when absent.

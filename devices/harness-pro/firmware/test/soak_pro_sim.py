@@ -33,7 +33,8 @@ SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 R = random.Random(SEED)
 MODES = "advice", "auto", "ask"
 LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "decisions", "live", "agent", "ota"}
-IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 31)]
+IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 37)]
+APP_OF = dict(zip(IDS[30:], ("codex", "codex", "orca", "ghostty", "codex", "orca")))   # these live in other apps
 
 
 class Broken(Exception):
@@ -49,6 +50,7 @@ class Day:
         self.talk = False     # a talk is on, as the computer has it from what it heard and said
         self.came = self.shown = 0         # when Chief last came
         self.lines, self.line, self.fresh = SEED % 4 != 0, None, []   # the computer knows lines; whom the talk is with, None Chief; the green tiles
+        self.agents, self.others = [], {}              # everybody; and of those the ones of other apps, each with its app
         self.list, self.green = [], set()              # the decisions that wait, and those an agent took
         self.rows_seen = set()
         # What Chief does with them, as the computer has it and as it last said ("?" not yet), and where a tap went that it has not said too.
@@ -159,7 +161,7 @@ class Day:
             self.look_at_keys(s)
         self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
         since = self.t - self.mode_tap[1] if self.mode_tap else 9999
-        if s["page"] == "decisions" and self.chief and self.mode_said != "?" and not 2900 < since < 3200:
+        if s["page"] == "decisions" and self.chief and self.mode_said != "?" and not 2900 < since < 4200:   # where nothing moves the Pro looks once a second
             want, shown = self.mode_tap[0] if since < 3000 else self.mode_said, self.mode_word(s)
             self.rule(shown == want, f"the mode is {want}, and the glass shows {shown}: said {self.mode_said}, tapped {self.mode_tap}")
         self.rule(self.mode_word(s) != "ask" or not [r for r in s["runs"] if r.get("text", "").startswith("Option")], "a pick in Ask")
@@ -181,6 +183,10 @@ class Day:
             self.rule(b["in"] < 11 or self.finger or self.shown - self.touched < 150, f"the key of {k} is held, and by no finger")
         if keys:
             self.rule(len([r for r in s["runs"] if r["w"] == r["h"] == 184]) == len(on & {*keys}), f"on is {on}, and the light is on another key, or on none")
+        if s["app"]:
+            self.rule(s["app"] in [a["id"] for a in s["apps"]] and len(s["apps"]) > 1, f"{s['app']} is chosen, and not in the line")
+            self.rule(all(APP_OF.get(k, "harness") == s["app"] for k in keys), f"{s['app']} is chosen, and {[k for k in keys if APP_OF.get(k, 'harness') != s['app']]} are there")
+            self.count("looks at one app")
         green, lit = {k for k, b in keys.items() if b["look"] == "green"}, {s["line"]} & {*keys} if s["awaits"] == "its voice" else set()
         self.rule(all(keys[k]["lamp"] == 15 for k in lit), "the one they wait for is not lit")
         self.rule(len({b["lamp"] for k, b in keys.items() if k in green - lit and b["in"] == 0}) < 2, "they do not blink together")
@@ -248,12 +254,19 @@ class Day:
         self.upload = self.clip = self.think = None
         self.late = {}
 
-    def roster(self):
+    def roster(self):   # the window's agents, and those of other apps, whom the library alone knows. One computer in three knows none of them
         ids = IDS[R.randint(0, 5):R.randint(6, 30)]
-        self.agents = ids
+        self.others = {} if SEED % 3 == 0 else {k: APP_OF[k] for k in R.sample(IDS[30:], R.randint(0, 5))}
+        self.agents = ids + [*self.others]
         self.rx({"t": "agents.begin"}, *[{"t": "agent", "id": k, "name": f"Agent {i}", "engine": R.choice(("claude", "codex", "terminal")), "machineId": "m1",
                                           "machine": "Mac", "host": "harness", "caps": "svfa"} for i, k in enumerate(ids)], {"t": "agents.end", "total": len(ids), "tab": "d1"},
-                {"t": "swarms", "selected": f"d{R.randint(1, 3)}", "tiles": [], "items": [{"id": f"d{n}", "name": f"Team {n}", "agents": len(ids[n::3]), "panes": len(ids[n::3]), "agentIds": ids[n::3]} for n in range(1, 4)]})
+                {"t": "swarms", "selected": f"d{R.randint(1, 3)}", "tiles": [], "items": [{"id": f"d{n}", "name": f"Team {n}", "agents": len(ids[n::3]), "panes": len(ids[n::3]), "agentIds": ids[n::3]} for n in range(1, 4)]},
+                *self.line_of_apps())
+
+    def line_of_apps(self):   # an app that has agents, our own first; and with one alone none
+        held = ["harness"] + sorted({*self.others.values()})
+        return [] if SEED % 3 == 0 else [{"t": "apps", "shown": "", "apps": [{"id": k, "name": k.title(), "count": len([v for v in self.others.values() if v == k]) or len(self.agents) - len(self.others), "waiting": 0, "working": 0}
+                                                                          for k in held] if len(held) > 1 else []}]
 
     def chief_ready(self):
         if self.session and not self.chief:
@@ -556,7 +569,7 @@ class Day:
             self.rule(not self.talk or self.line or self.clip and self.clip.get("begun_talk"), "a talk begins in a talk")   # one of his that never sounded, or a line they left
             self.talk, self.line, self.think = True, None, None
         elif op == "nothing":
-            self.rule(self.talk is not False and to == self.line, f"nothing for {to}, and they are with {self.line}, talk {self.talk}")
+            self.rule(self.talk is None or self.talk and to == self.line, f"nothing for {to}, and they are with {self.line}, talk {self.talk}")   # None: the cable was out for a moment
             if R.random() < .7:
                 self.at(R.randint(50, 1500), self.speak, None)
         elif op == "over" and m["by"] == "end" and self.ended:
@@ -579,7 +592,9 @@ class Day:
                 self.at(R.choice((5, 20, 40, 300)), self.explains, self.clip)
 
     def on_player_library_get(self, m):
-        self.rx({"t": "player.library", "request": m.get("request"), "offset": m.get("offset", 0), "total": 0, "sessions": []})
+        at, page = m.get("offset", 0), self.agents[m.get("offset", 0):][:12]
+        self.rx({"t": "player.library", "request": m.get("request"), "offset": at, "total": len(self.agents), "machines": 1,
+                 "rows": [{"id": k, "machineId": "m1", "name": f"Agent {k[-2:]}", "engine": "codex", "status": "idle", "ageSeconds": 60, **({"app": self.others[k], "caps": "sv"} if k in self.others else {})} for k in page]})
 
     def ping(self):
         if self.session:

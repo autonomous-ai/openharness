@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_key.h"
 #include "pod/pod_pet.h"
@@ -118,34 +119,30 @@ static void print(ht_scene_t *s, const char *name, int cx, int y, unsigned ink, 
 
 // ---- above and around the keys -------------------------------------------------------------------------------
 
-enum { STRIP = POD_LIVE_TOP - 8 };   // the names have it to themselves: keys that are scrolled go under it
+enum { STRIP = POD_LIVE_TOP - 8 };   // the line has it to itself: keys that are scrolled go under it
 
-static void filter(pod_out_frame_t *f, const char *name, int x, int w, bool chosen, pod_action_t action, const char *id)
+// All, and the apps that have agents. It runs on to the edge of the glass, which cuts it: that there are more needs no dots.
+static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
 {
-    enum { ROOM = 19 };
-    const int left = x - ROOM, right = x + w + ROOM;
-    if (right <= 0 || left >= POD_W) return;
-    ph_text(f->scene, x, 40, w + 2, &ph_sb_26, chosen ? INK : GREY, name);   // it runs on to the edge of the glass, which cuts it: that there are more needs no dots
-    const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
-    pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, action, hidden, id);
-}
-
-static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
-{
-    enum { LEFT = 34, APART = 38 };
-    int rows[POD_TABS_MAX + POD_APPS_MAX], wide[POD_TABS_MAX + POD_APPS_MAX];
-    const int n = pod_teams(m, rows), all = ht_pro_width(&ph_sb_26, "All");
-    int total = LEFT + all + APART;
-    for (int i = 0; i < n; i++) total += APART + (wide[i] = ht_pro_width(&ph_sb_26, rows[i] < POD_TEAM_APP ? m->tabs[rows[i]].name : m->apps[rows[i] - POD_TEAM_APP].name));
-    if (!n) return;
-    f->filters_max = total > POD_W ? total - POD_W : 0;
-    int x = LEFT - (nav->filters_x > f->filters_max ? f->filters_max : nav->filters_x);
-    filter(f, "All", x, all, !nav->team_id[0], POD_A_OPEN_TAB, "");
-    x += all + APART;
-    for (int i = 0; i < n; x += wide[i++] + APART) {
-        const bool app = rows[i] >= POD_TEAM_APP;
-        const char *id = app ? m->apps[rows[i] - POD_TEAM_APP].id : m->tabs[rows[i]].id, *name = app ? m->apps[rows[i] - POD_TEAM_APP].name : m->tabs[rows[i]].name;
-        filter(f, name, x, wide[i], app == nav->team_app && !strcmp(id, nav->team_id), app ? POD_A_PICK_APP : POD_A_OPEN_TAB, id);
+    enum { LEFT = 34, APART = 38, ROOM = APART / 2 };
+    uint8_t rows[POD_APPS_MAX];
+    const int n = pod_line(m, rows);
+    const char *id[POD_APPS_MAX + 1] = {""}, *name[POD_APPS_MAX + 1] = {"All"};
+    int wide[POD_APPS_MAX + 1], total = LEFT;
+    for (int i = 1; i <= n; i++) {
+        const pod_app_t *a = &m->apps[rows[i - 1]];
+        id[i] = a->id;
+        name[i] = strcmp(a->id, POD_APP_HARNESS) ? a->name : pod_host_name(a->id);   // whatever an older Harness calls itself
+    }
+    for (int i = 0; i <= n; i++) total += APART + (wide[i] = ht_pro_width(&ph_sb_26, name[i]));
+    f->apps_max = total > POD_W ? total - POD_W : 0;
+    int x = LEFT - (nav->apps_x > f->apps_max ? f->apps_max : nav->apps_x);
+    for (int i = 0; i <= n; x += wide[i++] + APART) {
+        const int left = x - ROOM, right = x + wide[i] + ROOM;
+        if (right <= 0 || left >= POD_W) continue;
+        ph_text(f->scene, x, 40, wide[i] + 2, &ph_sb_26, !strcmp(id[i], nav->app) ? INK : GREY, name[i]);
+        const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
+        pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, POD_A_PICK_APP, hidden, id[i]);
     }
 }
 
@@ -165,7 +162,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     enum { LEFT = 18, ACROSS = 228 };   // a key's place, all of which is the finger's: no gap between two
     ht_scene_t *s = f->scene;
     const pod_agent_t *list[POD_AGENTS_MAX];
-    const int n = pod_members(nav, m, list), offset = nav->team_id[0] ? nav->members_y : nav->live_y, limit = pod_live_max(n);
+    const int n = pod_members(nav, m, list), offset = nav->app[0] ? nav->app_y : nav->live_y, limit = pod_live_max(n);
     const int scroll = offset > limit ? limit : offset, partial = scroll % POD_LIVE_STEP, first = scroll / POD_LIVE_STEP * POD_LIVE_COLS;
     const int end = first + POD_LIVE_COLS * (POD_LIVE_COLS + (partial ? 1 : 0));
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) f->keys[k].seen = false;
@@ -190,6 +187,6 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     }
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) if (!f->keys[k].seen) f->keys[k].id[0] = 0;
     pod_board(s, 0, STRIP);
-    filters(f, nav, m);
+    if (pod_home_keys(m)) line(f, nav, m);
     further(s, m, list, n, first, end);
 }

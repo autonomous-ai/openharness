@@ -5,22 +5,9 @@
 #include "pod/pod_apps.h"
 
 static bool other_app(const pod_app_t *a) { return a->count > 0 && strcmp(a->id, POD_APP_HARNESS); }
-int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *out[], int max)
-{
-    if (!app_id || !app_id[0] || strcmp(app_id, m->app_shown)) return 0;
-    const pod_agent_t *ring[POD_AGENTS_MAX];   // insertion-sorted by ring_at (unique on one list)
-    int n = 0;
-    for (int i = 0; i < m->agent_count; i++) {
-        const pod_agent_t *a = &m->agents[i];
-        if (!a->seen || strcmp(a->host, app_id)) continue;
-        int k = n++;
-        for (; k > 0 && ring[k - 1]->ring_at > a->ring_at; k--) ring[k] = ring[k - 1];
-        ring[k] = a;
-    }
-    int got = 0;
-    for (; got < n && got < max; got++) if (out) out[got] = ring[got];
-    return got;
-}
+
+bool pod_in_app(const pod_agent_t *a, const char *app_id) { return !strcmp(a->host[0] ? a->host : POD_APP_HARNESS, app_id); }
+
 int pod_apps_cards(const pod_model_t *m, uint8_t *out, int cap)
 {
     int n = 0;
