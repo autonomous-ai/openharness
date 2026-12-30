@@ -3,22 +3,29 @@
  * Monday, and Docs keeps the short title." No talk is begun for that. They may ask for them, and have one of them another way.
  */
 import { choiceOf } from '../brain/choice.js'
-import { content, isNo, isQuestion, isYesOrNo, plain, tongueOf, understood, type Tongue } from '../brain/heard.js'
-import { COUNTS, inSentence, startsDoing } from '../brain/speech.js'
+import { chosenOf, content, isNo, isQuestion, isYesOrNo, offers, plain, tongueOf, understood, type Tongue } from '../brain/heard.js'
+import { bareOption, COUNTS, inSentence, startsDoing } from '../brain/speech.js'
 import type { Decision } from '../types.js'
-import { inWords, ONLY_SAYS } from './advice.js'
+import { count, MOST_WORDS, ONLY_SAYS, takes, THEIR_VOICE } from './advice.js'
 
 /** By name at once; more are a number. */
 export const BY_NAME = 3
 
 const third = (verb: string): string => (verb === 'be' ? 'is' : verb === 'have' ? 'has' : /(?:s|x|z|ch|sh|o)$/u.test(verb) ? `${verb}es` : /[^aeiou]y$/u.test(verb) ? `${verb.slice(0, -1)}ies` : `${verb}s`)
-/** "Site opens it on Monday", "Docs goes with topics". Undefined where nobody could follow it. */
+/** Of a question that they never heard: "keep it" says nothing then, and the question has the words for it. */
+const VAGUE = /(?:^| )(?:it|them|that|this|one|nó|cái đó|vậy)(?= |$)/u
+/** "Site opens it on Monday", "Docs keeps the short title", "Mail goes with topics". Undefined where nobody could follow it. */
 export function tookOne(d: Decision, who: string, tongue: Tongue): string | undefined {
-  const what = typeof d.call === 'number' ? inWords(d, d.call) : undefined
-  if (what === undefined || tongueOf(d.spoken) !== tongue) return undefined
-  const said = inSentence(what), says = ONLY_SAYS.test(plain(what))
-  if (tongue === 'vi') return says ? `${who} thì là ${said}` : startsDoing(what, tongue) ? `${who} ${said}` : `${who} chọn ${said}`
-  if (says) return /^(?:yes|no)$/u.test(plain(what)) ? `it's a ${said} for ${who}` : `it's ${said} for ${who}`
+  if (typeof d.call !== 'number' || d.options[d.call] === undefined || tongueOf(d.spoken) !== tongue) return undefined
+  const own = bareOption(d.options[d.call]!).replace(THEIR_VOICE, '').replace(/[.!?…]+$/, ''), asked = offers(d.spoken), says = plain(own)
+  const isAsked = asked.second === undefined && startsDoing(asked.first, tongue), when = /^(?:not (yet|now|today|tonight)|(later))$/u.exec(says)
+  const small = (text: string): string | undefined => (count(text) > MOST_WORDS || tongueOf(text, tongue) !== tongue ? undefined : inSentence(text))
+  const question = isAsked ? small(asked.first) : undefined
+  // "Try it with the new cable?" "No."
+  if (question !== undefined && (when || /^(?:no|không|chưa|để sau)$/u.test(says))) return tongue === 'vi' ? `${who} chưa ${question}` : `${who} won't ${question}${when ? ` ${when[1] ?? 'for now'}` : ''}`
+  const what = isAsked && takes(d) === d.call && (VAGUE.test(says) || ONLY_SAYS.test(says) || count(own) < 2) ? asked.first : ONLY_SAYS.test(says) ? undefined : own, said = what === undefined ? undefined : small(what)
+  if (what === undefined || said === undefined) return undefined
+  if (tongue === 'vi') return startsDoing(what, tongue) ? `${who} ${said}` : `${who} chọn ${said}`
   if (!startsDoing(what, tongue)) return `${who} goes with ${said}`
   const [verb = '', ...rest] = what.split(' ')
   return [who, third(verb.toLowerCase()), ...rest].join(' ')
@@ -50,15 +57,17 @@ const LED = /^(?:(?:no|nope|nah|wait|oh|hey|sorry|hmm?|well|actually|rather|i me
 const UNDO = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|không|khoan|thôi) )*(?:undo (?:that|it)|change (?:that|it)(?: back)?|not that(?: one)?|the other(?: one| way)?|that s (?:wrong|not right|not what i want)|i (?:don t|do not) want that|đổi lại(?: đi)?|cái kia|ngược lại|sai rồi)(?: (?:please|then|instead|đi|nhé))*$/u
 /** Which of those that they were just told of they want another way, and how. Not [sure]: it is said back first. No [option]: only that they do. [asked]: what is
  *  before them since, which their words are to, unless they name one of these. */
-export function changesTook(heard: string, told: Decision[], asked: Decision | undefined, isNamed: (d: Decision, words: string) => boolean): { d: Decision; option?: number; sure: boolean } | 'which' | undefined {
+export function changesTook(heard: string, told: Decision[], asked: Decision | undefined, isNamed: (d: Decision, words: string) => boolean, nameOf: (d: Decision) => string): { d: Decision; option?: number; sure: boolean } | 'which' | undefined {
   if (!told.length || isQuestion(heard)) return undefined
-  const named = told.filter((d) => isNamed(d, heard)), among = named.length ? named : told, bare = plain(heard).replace(LED, '')
+  const named = told.filter((d) => isNamed(d, heard)), among = named.length ? named : told, bare = plain(heard).replace(LED, '').replace(/(?: (?:instead|rather|please|then|now please|đi|nhé|thay vào đó))+$/u, '')
   const its = asked && !named.length ? new Set(content(`${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)) : undefined
   // A yes, a no, or anything that what was asked since has in it, is to that.
   if (its && (isYesOrNo(heard) || UNDO.test(plain(heard)) || content(bare).some((word) => its.has(word)))) return undefined
   const picks = among.flatMap((d) => {
     const one = [heard, bare].map((words) => (isYesOrNo(words) || words === '' ? undefined : understood({ ...d, spoken: '' }, words) ?? choiceOf(d, words))).find((choice) => typeof choice === 'object')
-    return typeof one === 'object' && one.option !== d.call ? [{ d, option: one.option, sure: one.sure }] : []
+    // "Site should go by dates": its name, and a word that only that option has.
+    const option = typeof one === 'object' ? one.option : named.length ? chosenOf(d, heard, nameOf(d)) : undefined
+    return option !== undefined && option !== d.call ? [{ d, option, sure: typeof one !== 'object' || one.sure }] : []
   })
   if (picks.length === 1) return picks[0]
   if (picks.length > 1) return 'which'
