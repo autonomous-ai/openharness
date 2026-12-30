@@ -448,8 +448,10 @@ export function introSaid(n: number, { agents, isReading, tongue, readsOutside }
 export type OfItself = 'hearsMe' | 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice' | 'voices'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const TO_IT = '(?:hello|hi|hey|sorry|excuse me|um|uh|chief|alo|a lô|ê|này)'
-const HEARS_ME = `(?:${TO_IT} )*(?:can|could|do|did) you (?:still |even |actually |really )?hear (?:me|us)(?: (?:now|okay|ok|all right|alright|well|clearly|at all|from here|yet|there|from there))*(?: ${TO_IT})*`
-  + `|(?:${TO_IT} )*(?:em |bạn )?(?:có |còn |vẫn )*nghe (?:(?:được|rõ|thấy|anh|chị|tôi|mình|em|gì|nói) )*(?:không|hông|hả)(?: (?:vậy|thế|em|ạ|nhỉ|chief|alo|a lô))*`
+const HEARS_IT = `(?:${TO_IT} )*(?:can|could|do|did) you (?:still |even |actually |really )?hear (?:me|us)(?: (?:now|okay|ok|all right|alright|well|clearly|at all|from here|yet|there|from there|or not))*(?: ${TO_IT})*`
+  + `|(?:${TO_IT} )*(?:em |bạn )?(?:có |còn |vẫn )*nghe (?:(?:được|rõ|thấy|anh|chị|tôi|mình|em|gì|nói) )*(?:không|hông|hả)(?: (?:vậy|thế|đó|đấy|em|ạ|nhỉ|chief|alo|a lô))*`
+/** Said over, as who gets no answer says it. */
+const HEARS_ME = `(?:${HEARS_IT})(?: (?:${HEARS_IT}))*`
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?chưa'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
 const ANYBODY = '(?:any(?:one|body)|some(?:one|body)|other people|others|the others|people|(?:my|our|the) (?:boss|manager|colleagues?|team|coworkers?|neighbou?rs?|family|wife|husband|partner|kids?|office|others|people(?: (?:here|next door))?))(?: else)?'

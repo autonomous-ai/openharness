@@ -2,7 +2,7 @@
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
 import type { Decision } from '../../types.js'
-import { isIdea } from '../check.js'
+import { isIdea, isOpen } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
@@ -22,7 +22,7 @@ import { hasAll, isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, t
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, MOST_WHOLE, needlessSaid, notSentTo, offersToAsk, optionsSaid, passesOn, questionsIn, sayable, sentences, tapSaid, tellAsked, tellSaid, SAID } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
-import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, inSay, standsOf, TAP_MS, type Talking, type Answering } from './talking.js'
 
 /** More than this nobody follows by ear: it is looked at on the computer. */
 
@@ -54,6 +54,7 @@ export interface AsksBack {
   askSecond(turn: Answering, second: Second): Promise<void>
   /** In a place with people: that question once more, to be tapped for. */
   askTapAgain(turn: Answering, andYes: boolean): Promise<void>
+  askForTapAgain(turn: Answering, first: string): Promise<boolean>
   /** The question that a read-back answers, as it stands: one that changed since is no longer what they tapped for. */
   asItStood(d: Decision): string
   /** A bare yes in words to what waits for their tap: nothing is said, unless they had tapped. */
@@ -231,6 +232,14 @@ export function openAsksBack(talk: Talking): AsksBack {
     const text = questionsIn(turn.before)
     return forTap(turn, text, turn.stands, toTap(text, andYes), { agents: [...new Set((turn.stands.again ?? []).map(({ agent }) => agent))], andYes })
   }
+  /** What was read back last is read back once more, behind [first], where it still waits for their tap. */
+  const askForTapAgain = async (turn: Answering, first: string): Promise<boolean> => {
+    const tap = talk.tap, d = tap?.table === undefined ? undefined : talk.decisions.get(tap.table), last = talk.recent()
+    if (!tap || !last || last.text !== tap.before.text || (tap.from !== undefined && talk.now() - tap.from > TAP_MS) || (tap.was !== undefined && !(d && isOpen(d) && asItStood(d) === tap.was))) return false
+    const { text } = tap.before
+    await forTap(turn, text, standsOf(tap.before), `${first} ${toTap(text, tap.andYes)}`, { agents: tap.agents, ...(tap.was !== undefined && { d }), andYes: tap.andYes })
+    return true
+  }
   /** A bare yes to what Chief had asked last, with nothing else waiting: that was heard seconds ago, and is not said once more. */
   const isJustAsked = (turn: Answering, d: Decision, option: number | undefined): boolean => {
     const asked = sentences(questionsIn(d.spoken)).at(-1)
@@ -370,5 +379,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askTapAgain, asItStood, stillWaits, askNeeded, askWhether, askOwed, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askTapAgain, askForTapAgain, asItStood, stillWaits, askNeeded, askWhether, askOwed, inOwnWords }
 }

@@ -473,3 +473,27 @@ describe('what is no such place', () => {
     expect(devices.clips.some(({ text }) => /Tap me|tap once/.test(text))).toBe(false)
   })
 })
+
+describe('"Can you hear me?" from the next desk, while what was read back waits for their tap', () => {
+  it('is answered, and it is read back again: one tap sends it', async () => {
+    await people()
+    tap()
+    expect(await say('Tell Docs to use the short title.')).toBe(PLAIN)
+    odds = undefined
+    expect([await say('Can you hear me?', -21), sent()]).toEqual([`I can hear you. ${PLAIN}`, []])
+    await tapped()
+    expect(sent()).toEqual(['Use the short title.'])
+  })
+  it('and what cannot be taken back wants the tap and the yes as before', async () => {
+    await people()
+    tap()
+    expect(await say('Tell Docs to publish the guide.')).toMatch(/Tap me and say yes\.$/)
+    odds = undefined
+    expect(await say('Can you hear me?', -21)).toMatch(/^I can hear you\. .*Tap me and say yes\.$/)
+    ends(1_500); tap()
+    expect(sent()).toEqual([])
+    odds = 4
+    await say('Yes.')
+    expect(sent()).toEqual(['Publish the guide.'])
+  })
+})

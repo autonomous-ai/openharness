@@ -58,7 +58,7 @@ describe('people beside the Pro', () => {
   }
 
   describe('"Can you hear me?" is always answered, whatever the judge says and whether it is there', () => {
-    it.each([['Can you hear me?', undefined], ['Can you hear me?', -5], ['Hello, can you hear me?', undefined], ['Do you hear me?', undefined], ['Nghe không?', undefined], ['Nghe rõ không?', -5], ['Can you still hear me?', undefined], ['Can you hear me okay?', undefined], ['Sorry, can you hear me?', undefined], ['Can you hear me? Hello?', undefined], ['Nghe được không?', undefined], ['Em nghe anh không?', undefined], ['Nghe không vậy?', undefined]] as const)('"%s", the judge: %s', async (words, is) => {
+    it.each([['Can you hear me?', undefined], ['Can you hear me?', -5], ['Hello, can you hear me?', undefined], ['Do you hear me?', undefined], ['Nghe không?', undefined], ['Nghe rõ không?', -5], ['Can you still hear me?', undefined], ['Can you hear me okay?', undefined], ['Sorry, can you hear me?', undefined], ['Can you hear me? Hello?', undefined], ['Nghe được không?', undefined], ['Em nghe anh không?', undefined], ['Nghe không vậy?', undefined], ['Can you hear me? Can you hear me?', undefined], ['Can you hear me or not?', undefined], ['Nghe không đó?', undefined]] as const)('"%s", the judge: %s', async (words, is) => {
       await others(...CHAT)
       overheard = []; odds = is
       expect(await say(words, -40)).toMatch(/^(?:I can hear you|Nghe rõ)\.$/)

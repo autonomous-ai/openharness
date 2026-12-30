@@ -1622,8 +1622,11 @@ export function openByCode(talk: Talking): ByCode {
   /** As with "Louder.", what stood before them stands: another at the next desk may have asked it, in the middle of their order. */
   const hearsThem = async (turn: Answering): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    const last = talk.recent(), hears = ofItselfSaid('hearsMe', talk.tongue)
+    // What was read back waits for their tap, and that question had dropped it: it is read back with the answer, and a tap sends it.
+    if (last && await talk.askForTapAgain(turn, hears)) return void (talk.hearsAt = talk.now())
     turn.spoken = true
-    const last = talk.recent(), text = sayable([ofItselfSaid('hearsMe', talk.tongue), questionsIn(last?.text ?? '')].filter(Boolean).join(' '))
+    const text = sayable([hears, questionsIn(last?.text ?? '')].filter(Boolean).join(' '))
     talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
     if (await talk.speak({ text, answers: turn.id, ...(last && { keeps: last }), from: [turn.step], decision: turn.asked?.id }) !== undefined) talk.hearsAt = talk.now()
   }
