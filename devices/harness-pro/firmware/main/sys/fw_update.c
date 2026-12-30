@@ -29,6 +29,10 @@ static const char *TAG = "fw";
 // Silence on a live transfer before asking for a resend, and the least gap between two asks for the same offset.
 #define SILENCE_MS 1500u
 #define GAP_ASK_MS 500u
+// The update's screen goes out before the first slice may come. Its picture takes the whole glass and its log line the USB block, and the
+// computer sends 16 KB at once on the accept: all three in one millisecond, the block gave no answer, and that reset the Pro (usj.reset, #4851,
+// 2026-12-30: 15 ms after the accept).
+#define DRAWN_MS 300u
 
 static const esp_partition_t *s_target;
 static esp_ota_handle_t       s_handle;
@@ -281,6 +285,7 @@ bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool
     s_written = 0;
     s_last_pct = -1;
     s_active = true;
+    vTaskDelay(pdMS_TO_TICKS(DRAWN_MS));
     s_last_slice_ms = s_resend_ms = now_ms();
     fw_update_send_accept();
     return true;
