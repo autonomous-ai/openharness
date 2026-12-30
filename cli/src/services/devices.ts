@@ -1951,7 +1951,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
       chief.talked(agentId)
-      chief.sent(decision)
+      chief.sent(decision, agentId)
     }),
     log,
   })
@@ -5504,6 +5504,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
+      news: (ids) => part.call('chief', () => chief.news(ids)),
       volume: (level) => {
         let now: number | undefined
         part.call('chief', () => { now = chief.volume(level) })

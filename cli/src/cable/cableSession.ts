@@ -1018,7 +1018,7 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
   form?: { command?: FormCommand; pin: Promise<FormResult> };
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
-  chief?: true; /** And the talk it was begun in. */ talk?: object | null }
+  chief?: true; /** Or said on LIVE to this agent, whose line it is: through Chief's process as well. */ line?: string; /** And the talk it was begun in. */ talk?: object | null }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** The rate at which a Pro records what is said to Chief. */
@@ -1026,7 +1026,7 @@ const CHIEF_RATE = 16_000
 
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
-interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
+interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; /** The agent on whose line it was. */ to?: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -1401,25 +1401,25 @@ export class CableSession {
     return slot.promise
   }
 
-  /** What is asked of a transcriber for a recording to [to]. */
-  private recordingTo(to: string | undefined, lang: string, rate: number): { rate: number; lang: string; terms: string[]; transcribe: SegmentTranscriber; short: boolean } {
+  /** What is asked of a transcriber for a recording to [to]. [isTalk]: in a talk with Chief, or on an agent's line, where one word may be all. */
+  private recordingTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): { rate: number; lang: string; terms: string[]; transcribe: SegmentTranscriber; short: boolean } {
     const terms = this.host.voiceTerms?.(to) ?? []
-    return { rate, lang, terms, short: to === CHIEF,
+    return { rate, lang, terms, short: isTalk,
       transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options) }
   }
 
   /** One that listens while they speak, where the backend has it. */
-  private streamTo(to: string | undefined, lang: string, rate: number): VoiceStream | undefined {
+  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): VoiceStream | undefined {
     const dial = this.host.voiceStreamDial?.(lang, rate)
-    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
-      ...(to === CHIEF && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
+    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
+      ...(isTalk && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
   }
 
-  /** The next recording to Chief has its stream open before its microphone is. */
+  /** The next recording to Chief, or on [line], has its stream open before its microphone is. */
   private readonly ahead = new VoiceAhead()
-  private openAhead(): void {
+  private openAhead(line?: string): void {
     const lang = this.greetedSettings?.voiceLang ?? this.host.voiceLang()
-    this.ahead.open(`${lang} ${CHIEF_RATE}`, () => this.streamTo(CHIEF, lang, CHIEF_RATE))
+    this.ahead.open(`${lang} ${CHIEF_RATE} ${line ?? ''}`, () => this.streamTo(line ?? CHIEF, lang, CHIEF_RATE, true))
   }
 
   /** Whether the device's session started over since a stream began at `epoch`: it stops, and `forget` clears its last-sent
@@ -2823,6 +2823,8 @@ export class CableSession {
       case 'voice.begin': {
         this.chief?.here()
         const toChief = this.chief !== undefined && str('agentId') === CHIEF
+        // On LIVE it is for the agent whose tile they pressed, whatever they press meanwhile (devices/harness-pro/docs/live-talk.md).
+        const line = toChief ? str('to') : undefined
         // In a talk Chief listens on by itself, right behind a note to an agent whose words are still being made out: each such
         // note was lost. One that is over goes on; one that is not is ended by it, as by any press.
         if (toChief && !this.voice && this.voiceRefusal?.generation !== this.voiceGeneration) this.voiceSegments = undefined
@@ -2952,7 +2954,7 @@ export class CableSession {
           question,
           draft,
           search,
-          ...(toChief && { chief: true as const }),
+          ...(toChief && { chief: true as const, ...(line !== undefined && { line }) }),
           ...(!formVoice && !carryVoice && !questionVoice && !draftVoice && !searchVoice && str('selectionId') ? {
             selectionId: str('selectionId'),
             selection: (str('agentId') && this.host.selectPassage
@@ -2975,12 +2977,12 @@ export class CableSession {
           // either way it is sent the final text alone (#5804, #5916).
           const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const to = toChief ? CHIEF : agentId
-          this.voiceSegments = (toChief ? this.ahead.take(`${lang} ${rate}`) : undefined) ??
-            (streams ? this.streamTo(to, lang, rate) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate), timer: realTimer })
+          const to = toChief ? line ?? CHIEF : agentId
+          this.voiceSegments = (toChief ? this.ahead.take(`${lang} ${rate} ${line ?? ''}`) : undefined) ??
+            (streams ? this.streamTo(to, lang, rate, toChief) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate, toChief), timer: realTimer })
         }
         if (toChief) {
-          this.chief!.begun()
+          this.chief!.begun(line)
           this.voice.talk = this.chief!.current
         }
         return
@@ -3141,9 +3143,15 @@ export class CableSession {
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
+      lines: msg.lines === 'v1',
+      focus: (agentId) => {
+        this.desiredFocus = agentId
+        this.appFocusUnsent = false
+        this.host.focus(agentId)
+      },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       updates: this.host.firmwareFor !== undefined,
-      listens: () => this.openAhead(),
+      listens: (to) => this.openAhead(to),
       over: () => {
         this.ahead.drop()
         const owed = [...this.listsOwed]
@@ -3789,7 +3797,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, over: new Promise((resolve) => { isOver = resolve }), before }
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, ...(turn.line !== undefined && { to: turn.line }), over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3853,7 +3861,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, note?.to)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -3937,7 +3945,7 @@ export class CableSession {
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
     // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the
     // words are in: a stream that failed after the end reads today's path's (voiceStream.ts).
-    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
+    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.line ?? (turn.chief ? CHIEF : turn.agentId ?? 'none')} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
       `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} ` : ''}gain=${level.gain} ` +
@@ -4182,6 +4190,7 @@ export class CableSession {
     }
     decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }), ...heardOf(turn) })
     if (!turn.reply) this.spoke(agentId)
+    if (turn.agentId && !turn.reply && !turn.cmd && !carried && !selection) this.chief?.noted(agentId, transcript)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
