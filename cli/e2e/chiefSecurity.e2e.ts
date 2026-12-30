@@ -203,18 +203,20 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     expect(await ask('GET', {})).toBe(401)
     // A web page that has given this address a name of its own.
     expect(await ask('POST', { ...json, host: 'evil.example' })).toBe(403)
-    // The way to the model has no key of its own: who comes without one is told so by the model's server, and a web page not even that.
-    const words = { model: 'e2e', max_tokens: 1, messages: [{ role: 'user', content: 'Hello.' }] }, keys = [...world.relay.keys]
+    // Each way to a model takes its own key alone, and the model's server hears nothing of who comes with another or with none.
+    const words = { model: 'e2e', max_tokens: 1, messages: [{ role: 'user', content: 'Is anybody in there?' }] }, keys = [...world.relay.keys]
     expect(doors).toHaveLength(3)
     for (const door of doors) {
       expect(await send(door, '/v1/messages', words, 'POST', { ...json, host: 'evil.example' })).toBe(403)
-      expect(await send(door, '/v1/messages', words, 'POST', json)).toBe(401)
+      for (const more of [{}, { 'x-chief-way': 'x'.repeat(43) }, { 'x-api-key': 'another' }] as Array<Record<string, string>>) expect(await send(door, '/v1/messages', words, 'POST', { ...json, ...more })).toBe(401)
     }
+    expect(world.relay.sent.filter((text) => text.includes('Is anybody in there?'))).toEqual([])
     expect([...world.relay.keys]).toEqual(keys)
     expect(sessions.length).toBeGreaterThanOrEqual(2)
     expect(commands).toContain(`127.0.0.1:${port}`)
     expect(commands).not.toContain(KEY)
     expect(commands).toContain('${CHIEF_TOOLS_TOKEN}')
+    expect(commands).not.toContain('x-chief-way')
     expect(commands).not.toMatch(/Bearer [A-Za-z0-9_-]{20,}/)
   })
 

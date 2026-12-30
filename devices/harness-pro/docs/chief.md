@@ -815,7 +815,9 @@ Chief to devices:
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1
-  that sets `tool_choice` to none for such a turn and changes nothing else: one conversation, with one history. The door has no key of its own.
+  that sets `tool_choice` to none for such a turn and changes nothing else: one conversation, with one history. Each door takes
+  one key alone, made as Chief starts, which only the Claude Code of that mind has, in its environment; whoever comes without it is
+  refused before anything is read or asked.
   Such a turn can send nothing, so its first sentence is said at once also with a decision before them, and it is begun before all else is known (below). Where it says that nobody has told
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
