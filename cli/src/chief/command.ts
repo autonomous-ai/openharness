@@ -60,6 +60,7 @@ export async function runChiefCommand(args: string[], given: Partial<ChiefComman
   const deps = { ...real(), ...given }, { out } = deps
   if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : USAGE); return 0 }
   if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out })
+  if (args[0] === 'counts') return (await import('./counts.js')).runCounts(args.slice(1), deps)
   if (args[0] === 'forget' && args.length === 1) return forget(deps)
   out(USAGE)
   return args.length ? 2 : 0
