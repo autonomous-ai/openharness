@@ -668,6 +668,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksRest = async (turn: Answering): Promise<void> => {
     turn.code.push('it stops in the middle, and nothing more came: they are asked for the rest, and what they say next belongs to it')
     const { short } = talk
+    // Once: who trails off a second time is thinking, or it is a room that hums.
+    if (asksHalf(turn.before)) { turn.spoken = true; return await talk.listenOn(true) }
     await talk.finish(turn, restSaid(turn.heard, talk.tongue), { ...(turn.asked && { asks: turn.asked.id }) })
     if (short && !turn.signal.aborted) talk.short = { ...short, at: talk.now(), to: saidTo() }
   }

@@ -171,7 +171,7 @@ describe('what another Chief says beside this one', () => {
     await puts()
     talk.line({ perhaps: { id: `v${voices + 1}`, text: 'tell Shelf to' } })
     await new Promise((done) => setImmediate(done))
-    expect(await heard('tell Shelf to')).toBe('')
+    expect(await heard('tell Shelf to')).toBe('Tell Shelf to… what?')
     expect(await heard('Shall I bring it up again later?')).toBe('')
     expect([devices.sends, asks]).toEqual([[], 0])
     // Theirs goes on where they had stopped.

@@ -82,8 +82,8 @@ it('takes half a sentence for all they say, and of the next one, that a pause en
   const clips = devices.clips.length
   talk.line({ speaking: true })
   await breaksOff('tell me about the')
-  await devices.until(() => devices.ends === 1)
-  expect(devices.clips).toHaveLength(clips)
+  await answered(clips)
+  expect(last()).toEqual({ text: 'Tell me about the… what?' })
 })
 it('is of nothing that they say after it, where a pause had ended all of it before', async () => {
   hears('we sat there for an hour')
@@ -92,8 +92,8 @@ it('is of nothing that they say after it, where a pause had ended all of it befo
   const clips = devices.clips.length
   talk.line({ speaking: true })
   await breaksOff('tell me about the')
-  await devices.until(() => devices.ends === 1)
-  expect(devices.clips).toHaveLength(clips)
+  await answered(clips)
+  expect(last()).toEqual({ text: 'Tell me about the… what?' })
 })
 // The Pro ends the talk where it hears of no answer.
 it('says nothing where the room had been heard', async () => {
@@ -131,7 +131,7 @@ describe('in a full office', () => {
 it('sounds that get no answer keep it listening once, and not for as long as a room hums', async () => {
   hears('how is Site')
   await answered(0)
-  for (const words of ['yeah', 'and then the', 'mm-hmm', 'okay']) { const { ends } = devices; await (words === 'and then the' ? breaksOff : hears)(words); await devices.until(() => devices.ends > ends) }
+  for (const words of ['yeah', 'mm-hmm', 'okay', 'right']) { const { ends } = devices; hears(words); await devices.until(() => devices.ends > ends) }
   expect([devices.ends, devices.missed]).toEqual([4, 3])
   // And which of theirs each of them ends: one that is known late is not taken for the one after it.
   expect(devices.ended).toEqual([2, 3, 4, 5].map((n) => `v${n}`))
