@@ -4,7 +4,7 @@ import type { Exchange, Stands } from '../brief.js'
 import { toldTo, type Again, type Turn } from '../deliver.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
-import { lostSaid } from '../speech.js'
+import { arrivedSaid, lostSaid } from '../speech.js'
 import type { Talking } from './talking.js'
 
 export interface Lost {
@@ -39,11 +39,17 @@ export function openLost(talk: Talking): Lost {
     for (const one of sent) if (one.ok && one.text) taken.push({ agent: one.agent, order: order(one.text), at })
     taken.splice(0, taken.length - TAKEN)
   }
-  const loses = (id: string, one: Again, at: number): void => { talk.lost.set(id, one); since.set(id, at) }
+  const loses = (id: string, one: Again, at: number): void => {
+    // The same order said again, and refused again: one yes sends it once.
+    if (!one.decision) for (const [was, { agent, text, decision }] of [...talk.lost]) if (!decision && agent === one.agent && order(text) === order(one.text)) talk.lost.delete(was)
+    talk.lost.set(id, one); since.set(id, at)
+  }
   /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
-  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id) ?? Infinity)) || talk.past.some(({ t, heard, sent }, i) => {
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at >= (since.get(id) ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
     if (Date.parse(t) <= (since.get(id) ?? Infinity)) return false
+    // They asked whether it got there, and were told.
+    if ((['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
     // At another computer: the same order, read out of their words as it is where it is sent (deliver.ts).
     const all = talk.reader.agents(), its = all.find((one) => one.id === agent)
     if (its && sent?.length === 1 && sent[0]!.agent === agent && sent[0]!.ok && order(toldTo(its, heard, all) ?? '') === order(text)) return true

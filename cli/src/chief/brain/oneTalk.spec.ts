@@ -525,6 +525,29 @@ describe('with somebody there, nothing but what became of their word and the qui
     expect(devices.clips.map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
     expect(devices.sends).toHaveLength(1)
   })
+  it.each(['given twice, and refused twice', 'told of already', 'refused while they talk again'] as const)('an order refused after its talk is over, %s', async (how) => {
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: false, why: 'its input is taken' } }
+    const asks = (): number => devices.clips.filter(({ text }) => lostSaid(['Docs'], false, 'en').endsWith(text)).length
+    const order = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(50); void say('Tell Docs to stop the tests.'); await pass(5_000); talk.line({ over: 'end' }); await pass(1_000) }
+    await order()
+    if (how === 'given twice, and refused twice') {
+      await order(); await pass(3 * 60_000)
+      expect(asks()).toBe(1)
+      devices.taking = async () => ({ ok: true }); const sent = devices.sends.length
+      talk.line({ touch: 'talk' }); await pass(50); await say('Yes.')
+      expect(devices.sends).toHaveLength(sent + 1)
+    } else if (how === 'told of already') {
+      await pass(36_000)
+      talk.line({ touch: 'talk' }); await pass(50)
+      const said = await say('Did Docs get my message?')
+      expect(said).toContain('did not'); talk.line({ over: 'end' })
+      const before = asks(); await pass(10 * 60_000)
+      expect(asks()).toBe(before)
+    } else {
+      talk.line({ touch: 'talk' }); await pass(50); void say('How is Shop?'); await pass(60_000); talk.line({ over: 'end' }); await pass(5 * 60_000)
+      expect(asks()).toBe(1)
+    }
+  })
   it('an order on a Pro that was quiet before is answered aloud, as they speak with it', async () => {
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
     talk.line({ pro: true, quiet: true, pros }); talk.line({ touch: 'talk' }); await pass(50)
