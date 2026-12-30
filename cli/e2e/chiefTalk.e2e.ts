@@ -653,6 +653,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.setQuiet(true)
     await it.says(site, PHONE.words)
     await it.says(shop, BUTTON.words)
+    // With Shop, its question would wait for the pause after this talk (part 5): they go on to something else first.
+    await it.elsewhere()
     await it.pro.light(2)
     it.pro.setQuiet(false)
     await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
