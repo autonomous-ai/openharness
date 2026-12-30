@@ -332,6 +332,14 @@ uint32_t pod_pet_next_beat_ms(const char *engine, pod_scene_t scene, uint32_t cl
     return next_step_ms(engine, scene, clock_ms, started_ms, true);
 }
 
+unsigned pod_pet_steps(const char *engine, pod_scene_t scene, uint32_t *step_ms)
+{
+    const ht_pet_t *pet = pod_pet_for(engine);
+    const ht_pet_scene_t *e = pet ? scene_of(pet, scene, false) : NULL;
+    *step_ms = e ? beat_step_ms(e->step_ms, true) : POD_PH_ANIM_MS;
+    return e ? e->steps : 0;
+}
+
 // ---- the player -----------------------------------------------------------------------------------------
 
 // Logos are pre-rendered in native order at the exact sizes Pod draws (scripts/pod_gen_logos.py): a lookup and a blit.

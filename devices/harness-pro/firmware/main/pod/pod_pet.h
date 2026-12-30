@@ -45,6 +45,8 @@ void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine
 // edges carry), the pet itself otherwise. The same runs in the same places as pod_pet_draw; the listening waves fade toward black (#4941).
 void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                         uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
+// The steps of a scene, 0 for one that it lacks, and how long each is shown on Pets' beat.
+unsigned pod_pet_steps(const char *engine, pod_scene_t scene, uint32_t *step_ms);
 uint32_t pod_pet_next_beat_ms(const char *engine, pod_scene_t scene, uint32_t clock_ms, uint32_t started_ms);
 // The same on a ground of ground_rgb (0xRRGGBB): the listening waves fade toward it instead of white.
 void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
