@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,7 @@ describe.skipIf(!path)('the page', () => {
   /** The three columns of an event, and until they read so. */
   const columns = (id: string): Promise<string[]> => page.run(`[...document.querySelectorAll('${is(id)} > .row > .cell')].map((one) => one.innerText)`)
   const reads = (id: string, shape: RegExp, column?: number): Promise<void> => page.until(`${shape}.test(${column === undefined ? `document.querySelector('${is(id)}')?.innerText` : `document.querySelectorAll('${is(id)} > .row > .cell')[${column}]?.innerText`})`)
+  const marked = (): string => { const file = join(made.folder, 'marks.jsonl'); return existsSync(file) ? readFileSync(file, 'utf8') : '' }
   const top = (): Promise<void> => page.run("void (document.querySelector('#stream').scrollTop = 0)")
   const all = async (): Promise<void> => { await page.run("window.getSelection().removeAllRanges()"); await page.click('#which button', 'Everything'); await page.until("document.querySelectorAll('.event').length > 20 && document.querySelector('.event.quiet') && !document.querySelector('.about')"); await top() }
   const last = (kind: string, has: (step: Made['steps'][number]) => boolean = () => true): Made['steps'][number] => made.steps.findLast((step) => step.kind === kind && has(step))!
@@ -228,7 +229,7 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('docs links wrote that they go live on Thursday')
     await page.key('Enter')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('docs links wrote')
+    await expect.poll(() => marked(), { timeout: 8_000 }).toContain('docs links wrote')
     // News of it comes while they press the button: their click stands.
     const late = "[...document.querySelectorAll('.causes button')].find((one) => one.textContent === 'Too late')"
     await page.until(`${late} && document.querySelector('${is(id)} .judge [role=status]').textContent === 'Kept'`)
@@ -237,7 +238,7 @@ describe.skipIf(!path)('the page', () => {
     await mouse('mousePressed')
     await page.run('(async () => { told([{ ...events.get(opened).event }]); await fill(opened) })()')
     await mouse('mouseReleased')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1), { timeout: 8_000 }).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
+    await expect.poll(() => marked().trim().split('\n').at(-1), { timeout: 8_000 }).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
     await page.click(`${is(id)} .button.right`)
     await page.until("document.querySelector('.button.right[aria-pressed=true]') && !document.querySelector('.causes button')")
     await page.run('document.activeElement.blur()')
@@ -253,7 +254,7 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('it was settled elsewhere')
     await page.key('Enter')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('it was settled elsewhere')
+    await expect.poll(() => marked(), { timeout: 8_000 }).toContain('it was settled elsewhere')
     await page.click('#marks')
     await page.until("/it was settled elsewhere/.test(document.querySelector('#stream').innerText)")
     expect(await text('#stream')).toMatch(/You marked 2 steps\.[\s\S]*it was settled elsewhere[\s\S]*Right/)
@@ -521,10 +522,14 @@ describe.skipIf(!path)('the page', () => {
     await page.click(`${is('fails')} .judged .button`, 'Too late')
     await page.run('void load()')
     await page.until(`document.querySelector('${is('fails')} .button.wrong[aria-pressed=true]') && /^Not kept/.test(document.querySelector('${is('fails')} .judged [role=status]').textContent)`)
-    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).not.toContain('it was printed')
+    expect(marked()).not.toContain('it was printed')
+    // Nor does a newer Harness, which loads the whole page anew, before it is kept.
+    await page.run("(() => { late = 'page'; goLate() })()")
+    expect(await page.run('typeof realFetch')).toBe('function')
     await page.run('(() => { window.fetch = realFetch; void load() })()')
+    await page.until("typeof realFetch === 'undefined' && document.querySelectorAll('.event').length > 20")
     await page.until(`document.querySelector('${is('fails')} .judged [role=status]')?.textContent === 'Kept'`)
-    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1)).toMatchObject({ step: 'fails-d', right: false, note: 'it was printed', cause: { what: 'late' } })
+    expect(marked().trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1)).toMatchObject({ step: 'fails-d', right: false, note: 'it was printed', cause: { what: 'late' } })
     expect(await note('fails')).toBe('it was printed')
     await page.key('Escape')
   })
@@ -537,18 +542,35 @@ describe.skipIf(!path)('the page', () => {
     await page.type('it was closed')
     await page.key('Escape')
     await page.until("!document.querySelector('.whole')")
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('it was closed')
+    await expect.poll(() => marked(), { timeout: 8_000 }).toContain('it was closed')
     expect(await note('esc')).toBe('it was closed')
     await loud('anew')
     await page.click(`${is('anew')} .button.wrong`)
     await page.type('the first half ')
     // As after the connection was away.
-    await page.run("document.querySelector('.event').dataset.old = 'yes'; load()")
+    await page.run("document.querySelector('.event.quiet').dataset.old = 'yes'; load()")
     await page.type('and the second')
     expect(await note('anew')).toBe('the first half and the second')
     await page.key('Enter')
     await page.until("!document.querySelector('.event[data-old]')")
     await page.until(`document.querySelector('${is('anew')} .judged input').value === 'the first half and the second'`)
+    // A field they only stand in keeps nothing back.
+    await page.click(`${is('anew')} .judged input`)
+    await page.run("document.querySelector('.event.quiet').dataset.old = 'yes'; load()")
+    await page.until("!document.querySelector('.event[data-old]')")
+  })
+
+  it('shows no cause that was taken back with the mark it was of', async () => {
+    await loud('cause')
+    const pressed = `[...document.querySelectorAll('${is('cause')} .judged [aria-pressed=true]')].map((one) => one.textContent).join()`, row = is('cause'), kept = (what: string): Promise<void> => page.until(`${pressed} === '${what}' && document.querySelector('${row} [role=status]').textContent === 'Kept'`)
+    await page.click(`${is('cause')} .button.wrong`)
+    await page.click(`${is('cause')} .judged .button`, 'Too late')
+    await kept('Wrong,Too late')
+    await page.click(`${is('cause')} .button.right`)
+    await kept('Right')
+    await page.click(`${is('cause')} .button.wrong`)
+    await kept('Wrong')
+    await page.key('Enter')
   })
 
   it('leaves what is under the mouse where it is between press and release, and the keys on the button they were on', async () => {
@@ -556,7 +578,7 @@ describe.skipIf(!path)('the page', () => {
     await reads('tp1', /Okay\./, 2)
     await top()
     const where = `(() => { const { left, top } = document.querySelector('${is('tp1')} .button.right').getBoundingClientRect(); return [Math.round(left), Math.round(top)] })()`, was = await page.run(where)
-    await page.run(`(() => { const one = document.querySelector('${is('tp1')}'); window.moves = 0; new MutationObserver((all) => { moves += all.filter((it) => [...it.removedNodes].includes(one)).length }).observe(one.parentElement, { childList: true }); one.querySelector('.button.right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) })()`)
+    await page.run(`(() => { const one = document.querySelector('${is('tp1')}'); window.moves = 0; new MutationObserver((all) => { moves += all.filter((it) => [...it.removedNodes].includes(one)).length }).observe(one.parentElement, { childList: true }); one.querySelector('.button.right').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })) })()`)
     append(news('tp-other', 'agent-7', 'The icon is right.'), { id: 'tp2', at: at(-500), kind: 'heard', title: '', in: 'and the menu', ms: 1, talk: 'tp' }, { id: 'tp2-t', at: at(-500), kind: 'talk', title: 'Answering', from: ['tp2'], in: 'x', talk: 'tp' })
     await reads('tp2', /Thinking/, 1)
     expect([await page.run('moves'), await page.run(where)]).toEqual([0, was])
@@ -588,7 +610,7 @@ describe.skipIf(!path)('the page', () => {
     await page.until(`document.querySelector('${is('noted3')}')`)
     await page.type('already')
     await page.key('Enter')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('the menu was printed already')
+    await expect.poll(() => marked(), { timeout: 8_000 }).toContain('the menu was printed already')
     // And once they have left it, the news is drawn, with their mark.
     await reads('noted', /It no longer waits for you: Print the menu\?/, 2)
     await page.until(`document.querySelector('${is('noted')} .button.wrong[aria-pressed=true]') && document.querySelector('${is('noted')} .judge input').value === 'the menu was printed already'`)
@@ -606,7 +628,7 @@ describe.skipIf(!path)('the page', () => {
     expect(await page.run(`document.querySelector('${is('tn2')}').nextElementSibling.dataset.id`)).toBe('tn1')
     await page.type('card')
     await page.key('Enter')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('I said the card')
+    await expect.poll(() => marked(), { timeout: 8_000 }).toContain('I said the card')
     // It is the talk's place again once they have left it.
     await page.until("[...document.querySelectorAll('.event')].slice(0, 2).map((one) => one.dataset.id).join() === 'tn2,tn1'")
     append({ id: 'tn2-t', title: 'Answered', ms: 9, runs: [{ out: '<say>Yes.</say>', ms: 9 }] }, { id: 'tn', ended: 'goodbye', ms: 9 })

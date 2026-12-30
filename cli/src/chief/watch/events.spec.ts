@@ -63,11 +63,21 @@ describe('an agent stopped', () => {
     const lost = { out: '', ms: 900, failed: 'timeout' }
     expect(joined([split[0]!, { ...split[1]!, runs: [run(true, 'It stopped.'), lost, lost] }, again('l1', run(true, 'Yours.'), run(false, 'No.')), opened('l2')])[0]!.thoughts[0]).toMatchObject({ bring: [2, 3], votes: [{ yes: true }, { yes: true }, { yes: false }] })
     // A second look at what was left is one of its own, and it is the one that brought it.
-    const second = joined([split[0]!, look('l1', 'a1', 'm', run(false, 'a'), run(false, 'b')), again('l1', run(true, 'It waits still.'), run(true, 'x'), run(true, 'y')), opened('l2')])[0]!
+    const second = joined([split[0]!, look('l1', 'a1', 'm', run(false, 'a'), run(false, 'b')), again('m', run(true, 'It waits still.'), run(true, 'x'), run(true, 'y')), opened('l2')])[0]!
     expect(second.thoughts.map(({ bring, led }) => [bring, led])).toEqual([[[0, 2], undefined], [[3, 3], true]])
     // Think opened it itself, where the looks had left it.
     const think = joined([split[0]!, look('l1', 'a1', 'm', run(false, 'a'), run(false, 'b')), { id: 't', kind: 'think', title: 'Thought about site', from: ['l1'], ms: 5, runs: [{ out: 'Site: only the person can say which goes first.', ms: 5 }] }, opened('t')])[0]!
     expect(think.thoughts.map(({ led }) => led)).toEqual([undefined, true])
+  })
+  it('counts the votes as Chief did: one that did not count is no yes, one that was stopped is none, and a restart takes none anew', () => {
+    const opened = (from: string) => ({ id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: [from] })
+    const m = message('m', 'a1', 'Should I open it tonight?'), yes = run(true, 'It stopped.'), votes = (steps: Array<Partial<Step> & { id: string }>) => joined(steps).at(-1)!.thoughts.map((one) => [one.bring, one.votes?.map((vote) => vote.yes)])
+    // Two said yes, and the second had no words of the person for it: so a third was asked.
+    const doubted = { ...look('l1', 'a1', 'm', yes, run(true, 'They forbade it.')), code: ['Look 2 says it did what they forbade, but they never said "no".', 'The two differ, so a third is asked.'] }
+    expect(votes([m, doubted, { ...look('l2', 'a1', 'm', yes), from: ['m', 'l1'] }, opened('l2')])).toEqual([[[2, 3], [true, false, true]]])
+    expect(votes([m, { ...look('l1', 'a1', 'm', yes, yes), runs: [yes, yes, { out: '', ms: 3, failed: 'cancelled' }] }, opened('l1')])).toEqual([[[2, 2], [true, true]]])
+    // The agent's words were told anew: the look that holds is of another event.
+    expect(votes([m, look('l1', 'a1', 'm', yes, yes), message('n', 'a1', 'Should I open it tonight?'), { id: 'l2', kind: 'look', title: 'Looked at site: 2 of 2 would bring it, before the restart', agent: 'a1', from: ['n', 'l1'] }, opened('l2')])).toEqual([[[2, 2], [true, true]]])
   })
   it('says that one was taken back, and never that it still waits', () => {
     const brought = [message('m', 'a1', 'Should I open it tonight?'), look('l', 'a1', 'm', run(true, 'a'), run(true, 'b')), { id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
