@@ -18,7 +18,7 @@ import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, 
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
 import { alike, isOpen } from './check.js'
-import type { Decisions } from './decisions.js'
+import type { Decisions, NewDecision } from './decisions.js'
 import { describe, flat, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { openHolds, type Holds, type Over } from './holds.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, UNLIKE_PROMPT, type Answer, type Asking, type Run } from './look.js'
@@ -32,7 +32,7 @@ import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
-import { asks, writtenSince } from './still.js'
+import { asks, deadline, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
 import { LEAVE } from '../listen/computer.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
@@ -305,7 +305,16 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   })
   const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, gaps: {}, lying: {}, told: {}, of: {} }
   const stop = new AbortController()
-  const desk = { reader, decisions, now }
+  // Keep the agent's exact time even when the looks give it in words, or leave it out.
+  const opening = {
+    ...decisions,
+    add(d: NewDecision) {
+      const message = looks.get(keyOf(d.agent, d.message))?.about
+      const at = message && deadline(message)
+      return decisions.add(at !== undefined && at > now() ? { ...d, due: new Date(at).toISOString() } : d)
+    },
+  }
+  const desk = { reader, now, decisions: opening }
   /** What is said of each project aloud. The replay has no use for it. */
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
@@ -386,6 +395,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (looks.has(keyOf(agent.id, m.n)) || (agent.startedBy && agent.person === 0)) return
     // The words right before a question on its screen are that question, and the look at it reads them.
     if (agent.state === 'asking' && m.n === agent.last - 1) return
+    const at = deadline(m)
+    if (at !== undefined) {
+      hold(agent.id).due = true
+      if (at <= now()) return
+    }
     const step = trace({
       kind: 'message', title: `${nameOf(agent)} asks${agent.state === 'working' ? ' while it works on' : ''}: ${gist(m.text)}`, agent: agent.id, in: wrote([m]),
       code: ['It may ask the person something, so this message is looked at on its own, three times side by side.'],
@@ -806,6 +820,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         }
         it.unlike = { settled: like.d, ...(told?.is && !told.is.same && { words: told.is }), ...(like.isAlike && { first: firstSaid(would(l)[0]!.spoken, it.name, it.again === true && mayBeSame(like)) }) }
       }
+      const at = l.about && deadline(l.about)
+      if (at !== undefined && at <= now()) return void write(`Time passed for ${it.name} before its choice could open`, undefined)
       const { decision: d, code: rules } = await bring(it, desk)
       if (!d) {
         log('[chief] think: one no longer waits, or waits already')
@@ -1066,6 +1082,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const first = messages[0]?.n ?? agent.last + 1, told = gone ? [] : await toldBefore(agent, first)
       const text = [
         describe(agent, names.get(agent.id) ?? agent.name, { news: messages, told, asked: gone ? [] : await askedFor(agent, told, first), circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now(), included, oldestFirst: !!gap }),
+        ...messages.flatMap((m) => {
+          if (!included.has(m.n)) return []
+          const at = deadline(m)
+          return at !== undefined && at <= now() ? [`The agent settled #${m.n} at ${stamp(at)}. Tell it as done, with no choice left open.`] : []
+        }),
         ...taken_.flatMap((l) => {
           const [yes] = would(l)
           if (l.note) return [`It has a choice for the person, which was not opened. ${l.note}`]

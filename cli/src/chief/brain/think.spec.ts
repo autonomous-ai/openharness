@@ -1534,6 +1534,74 @@ describe('by itself', () => {
     expect(logged).toContain('[chief] think: no answer (timeout), told again later')
   })
 
+  it('sees a timed choice while the agent works and counts from its words, even if the look lands later', async () => {
+    const choice = 'In ten minutes I take A unless you say no'
+    const answer: Answer = {
+      ...yes, kind: 'other', asks: 'which', question: 'Take A?', spoken: 'I will take A in ten minutes. Take A?',
+      options: ['Take A', 'Stop'], pick: 0, pick_why: 'A is ready', why: 'A will be taken', facts: [], due: 'in ten minutes',
+    }
+    const { go, turn, asked, looked, made } = open(kept({ film: [
+      [0, 'agent', choice], [3, 'tool', 'Checking the list'], [4, 'tool', 'Reading the plan'],
+    ] }), { looks: () => [answer, answer, answer] })
+    go(0)
+    await turn(3)
+    expect(looked).toEqual([expect.stringContaining(choice)])
+    expect(asked).toEqual([expect.stringContaining(choice)])
+    expect(made).toHaveLength(1)
+    expect(made[0]).toMatchObject({ message: 1, due: new Date(START + 10 * MINUTE).toISOString() })
+    await turn(4)
+    expect(made).toHaveLength(1)
+  })
+
+  it('does not open a choice whose window closed before it was read', async () => {
+    const { turn, made } = open(kept({ film: [[0, 'agent', 'In 2 minutes I take A unless you say no']] }), { looks: () => three(3) })
+    await turn(3)
+    expect(made).toEqual([])
+  })
+
+  it('tells the page of an expired choice it first heard while the agent still worked', async () => {
+    const choice = "I'll go with A at 5 pm unless I hear from you."
+    const { turn, asked, made } = open(kept({ film: [
+      [210, 'agent', choice], [211, 'tool', 'Reading the plan'],
+    ] }), { looks: () => three(3) })
+    await turn(210)
+    expect(made).toEqual([])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain(choice)
+    expect(asked[0]).toContain('The agent settled #1')
+    await turn(211)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('does not open a choice that expired while its looks ran', async () => {
+    const { go, turn, looked, made } = open(kept({ film: [
+      [0, 'agent', 'In ten minutes I take A unless you say no'], [1, 'tool', 'Reading the plan'],
+    ] }), { looks: () => three(3) })
+    go(0)
+    await turn(10)
+    expect(looked).toHaveLength(1)
+    expect(made).toEqual([])
+  })
+
+  it('uses the time of a conditional choice even if the look leaves it out', async () => {
+    const { turn, made, asked } = open(kept({ shop: [
+      [0, 'agent', "I'll put it live in half an hour unless you tell me not to."], [1, 'tool', 'Checking the list'],
+    ] }), { looks: () => three(3) })
+    await turn(0)
+    expect(asked).toHaveLength(1)
+    expect(made).toHaveLength(1)
+    expect(made[0].due).toBe(new Date(START + 30 * MINUTE).toISOString())
+  })
+
+  it('does not give an untimed choice the time suggested by a look', async () => {
+    const { turn, made } = open(kept({ shop: [[0, 'agent', 'I will put it live unless you say no'], [1, 'tool', 'Checking the list']] }), {
+      looks: () => three(3).map((answer) => ({ ...answer, due: 'in ten minutes' })),
+    })
+    await turn(0)
+    expect(made).toHaveLength(1)
+    expect(made[0].due).toBeUndefined()
+  })
+
   it('is told of one that works on for long ten minutes after it wrote something, with no look, and the look at its end reads all of it', async () => {
     const it_ = open(kept({ lead: [
       [-30, 'person', 'Get the new version ready'], [-14, 'agent', 'The first half is done. Unplug it whenever you like.'], [-13, 'tool', 'Bash: npm test'], [-3, 'tool', 'Bash: ls'],

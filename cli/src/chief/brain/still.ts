@@ -8,6 +8,7 @@ import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
+import { asDigits, dueToday } from './sound.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -21,10 +22,56 @@ export const writtenSince = (reader: Pick<Reader, 'agent' | 'read'>, agent: stri
   reader.read(agent, { after: n, ...(!isFresh && { before: (reader.agent(agent)?.last ?? n) + 1 }), limit: SINCE })
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
+const words = (text: string) => text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')
+const CONDITION = /\b(?:unless (?:you (?:say no|say otherwise|object|stop me|tell me not to)|I hear from you)|if (?:you don['’]t object|I don['’]t hear back))\b/i
+const ACTION = /\bI(?:['’]ll| will| (?:plan to|take|choose|pick|go with|merge|use|put|send|ship))\b/i
+const VI_CHOICE = /tôi (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .+ nếu (?:anh|chị|bạn|em) không (?:nói gì|phản đối|trả lời|lên tiếng)/iu
+const STOP = /^you have (.+?) to stop me\b/i
+
+/** A choice and its condition belong together. Only a direct invitation to stop it can follow in a separate sentence. */
+function choice(text: string): string | undefined {
+  if (!CONDITION.test(text) && !/to stop me|nếu/i.test(text)) return undefined
+  let action = false
+  for (const line of text.normalize('NFC').split('\n')) {
+    if (/^\s*>/.test(line)) continue
+    const clean = line.replace(/"[^"]*"|“[^”]*”/g, ' ').replace(/[*_]/g, '').replace(/^\s*[-•]\s+/, '')
+    for (const sentence of clean.split(/(?<=[.!?;])\s+/)) {
+      const said = sentence.trim()
+      if (VI_CHOICE.test(said) || (ACTION.test(said) && CONDITION.test(said))) return said
+      const stop = STOP.exec(said)
+      if (action && stop) return `in ${stop[1]}`
+      action = ACTION.test(said)
+    }
+  }
+  return undefined
+}
+
+const VI_COUNTS = 'một hai ba bốn năm sáu bảy tám chín mười'.split(' ')
+const NAMED_TIME = /\bin (half an|\d+|[a-z]+) (minutes?|hours?)\b|(?:sau )?(\d+|[\p{L}]+) (phút|giờ)(?: nữa)?|\bat (?:1[0-2]|[1-9])(?::[0-5]\d)? ?[ap]m\b/gu
+
+/** An agent's own time for a choice it will make unless stopped. Count from its words, even on a later look. */
+export function deadline(message: ChiefMessage): number | undefined {
+  if (message.from !== 'agent') return undefined
+  const said = choice(words(message.text))?.toLowerCase()
+  if (!said) return undefined
+  const times = [...said.matchAll(NAMED_TIME)]
+  if (times.length !== 1) return undefined
+  const [time, count, unit, vi, viUnit] = times[0]!
+  const start = Date.parse(message.at)
+  if (!count && !vi) {
+    const local = dueToday(time!, message.at, start)
+    return local ? Date.parse(local) : undefined
+  }
+  const n = vi ? Number(vi) || VI_COUNTS.indexOf(vi) + 1
+    : count === 'half an' ? 0.5 : /^an?$/.test(count!) ? 1 : Number(asDigits(count!))
+  const at = start + n * (unit?.startsWith('hour') || viUnit === 'giờ' ? 3_600_000 : 60_000)
+  return n > 0 && Number.isFinite(new Date(at).getTime()) ? at : undefined
+}
+
 /** Whether an agent's message may ask the person for something. Code's guess, and a wide one: a look says whether it does. */
 export function asks(text: string): boolean {
-  const said = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')
-  return /\?(?=[\s"'”’)*_]|$)/.test(said) || REQUEST.test(said)
+  const said = words(text)
+  return /\?(?=[\s"'”’)*_]|$)/.test(said) || REQUEST.test(said) || !!choice(said)
 }
 
 /** Whether all that a message asks is [question] once more, in much the same words. */

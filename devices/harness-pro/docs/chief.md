@@ -387,6 +387,10 @@ Chief to devices:
   bring it any more it is taken back, so that what was mended in the prompt does not go on asking. Not what a second look, one at
   circles or Think itself had brought, as no look at its message saw that before either; not what they put off, hear just now or
   have on the agent's screen. A second look may bring again what was taken back.
+- **A choice with a deadline.** “In ten minutes I take A unless you say no” gets a look and goes on the page as it arrives,
+  even while the agent works. The ten minutes run from the agent’s message. “At 5 pm” means five on that day in the computer’s
+  local time. If the time has passed, the page tells what the agent settled and Chief leaves the choice closed. The person
+  can still be asked when the time is unclear. A time for something else, such as how long a build takes, gives it no deadline.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
