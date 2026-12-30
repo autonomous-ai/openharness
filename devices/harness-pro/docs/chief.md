@@ -525,7 +525,7 @@ Chief to devices:
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
   it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
   heard is never said twice: what is behind it the model finds), who waits for them when they ask who is stuck, what they decided
-  last, "did you send it", "louder", a goodbye. The rest goes to a second Claude Code session, which does not reason,
+  last, "did you send it", "louder" (not "it'll speak up": that is somebody else), a goodbye. The rest goes to a second Claude Code session, which does not reason,
   as the person waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they
   decided and what came of it, who is stuck, and one line per agent, about 5,000 tokens at most. It answers in one or two
   sentences, in the language they just spoke, and only what it marks to be heard is spoken. With an answer or an order that no

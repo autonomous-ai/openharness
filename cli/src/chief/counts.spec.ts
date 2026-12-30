@@ -1,0 +1,193 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { runChiefCommand } from './command.js'
+
+let folder: string
+const now = Date.parse('2026-12-30T18:00:00.000Z')
+const at = (minute: number) => new Date(Date.parse('2026-12-30T10:00:00.000Z') + minute * 60_000).toISOString()
+const write = (file: string, rows: object[], tail = '') => {
+  writeFileSync(join(folder, file), rows.map((row) => JSON.stringify(row) + '\n').join('') + tail)
+}
+const line = (n: number, minute: number, more: object, on = 'aaaaaaaa') =>
+  ({ on, n, w: at(minute), t: at(minute), heard: '', said: 'Private bakery', ...more })
+const decision = (n: number, id: string, agent: string, more: object = {}) =>
+  line(n, 0, { id, agent, kind: 'design', question: 'Private bakery', ...more })
+const run = async (period = 'day', ...rest: string[]) => {
+  const out: string[] = []
+  const code = await runChiefCommand(['counts', period, ...rest], { folder: () => folder, out: (value) => out.push(value) })
+  expect(code).toBe(0)
+  const report = JSON.parse(out.join('\n'))
+  expect(out.join('')).not.toMatch(/Private|bakery|aaaaaaaa|bbbbbbbb|agent-one|agent-two|d1-x|d2-x|d3-x|step-a|step-b|\/tmp/i)
+  const values = (part: unknown): void => {
+    if (part && typeof part === 'object') Object.values(part).forEach(values)
+    else expect(part === 'unknown' || typeof part === 'number' && Number.isFinite(part)).toBe(true)
+  }
+  values(report)
+  return report
+}
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'chief-counts-'))
+  mkdirSync(join(folder, 'steps'))
+  vi.stubEnv('TZ', 'UTC')
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+})
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+it('uses local midnight even when one UTC file holds both sides of it', async () => {
+  vi.stubEnv('TZ', 'Asia/Ho_Chi_Minh')
+  write('talk.jsonl', [line(1, 419, { began: ['d1-x'] }), line(2, 420, { began: ['d2-x'] })])
+  write('steps/2026-12-30.jsonl', [
+    { id: 'step-a', at: at(419), kind: 'conversation', began: 'chief' },
+    { id: 'step-b', at: at(420), kind: 'conversation', began: 'chief' },
+  ])
+  expect(await run()).toMatchObject({ days: 1, stepDays: 1, openings: 1, chiefTalks: 1 })
+  expect(await run('week')).toMatchObject({ days: 2, stepDays: 2, openings: 2, chiefTalks: 2 })
+})
+
+it('reads an absent or half-cleared book without creating or repairing anything', async () => {
+  folder = join(folder, 'absent')
+  expect(await run()).toMatchObject({ days: 0, openings: 'unknown', questions: 'unknown', useful: 'unknown', wrong: 'unknown' })
+  expect(existsSync(folder)).toBe(false)
+  mkdirSync(folder)
+  const book = JSON.stringify({ me: 'aaaaaaaa', isHalf: true, forgot: { w: at(8), have: { talk: { aaaaaaaa: 1 } } } })
+  writeFileSync(join(folder, 'book.json'), book)
+  write('talk.jsonl', [line(1, 1, { began: ['d1-x'] })])
+  expect(await run()).toMatchObject({ days: 0, openings: 'unknown' })
+  expect(readFileSync(join(folder, 'book.json'), 'utf8')).toBe(book)
+  expect(readdirSync(folder).sort()).toEqual(['book.json', 'talk.jsonl'])
+})
+
+it('counts shared turns once, keeps other computers and tells how many days actually have records', async () => {
+  const opening = line(1, 1, { began: ['d1-x', 'd2-x'], stands: { opens: ['d1-x', 'd2-x'] } })
+  write('talk.jsonl', [
+    line(4, -1440, { began: ['d3-x'], stands: { asks: 'd3-x' } }),
+    opening, opening, line(1, 1, { began: ['d3-x'], stands: { asks: 'd3-x' } }, 'bbbbbbbb'),
+    line(2, 2, { heard: 'Private', stands: { asks: 'd1-x' } }),
+    line(3, 3, { heard: 'Private', stands: { asks: 'd1-x', isBack: true } }),
+    line(5, 4, { heard: 'Private', stands: { asks: 'd1-x', second: { key: 'Private', agents: ['agent-one'] } } }),
+    line(6, 5, { heard: 'Private', stands: { asks: 'd1-x' } }),
+    line(7, 6, { began: ['d1-x'], stands: { opens: ['d1-x'] } }),
+    line(8, 7, { over: true, said: '', table: 'd1-x' }),
+    line(9, -7 * 1440, { began: ['d3-x'] }),
+  ], JSON.stringify(line(10, 9, { began: ['d2-x'] })))
+  write('decisions.jsonl', [
+    decision(1, 'd1-x', 'agent-one'),
+    decision(2, 'd1-x', 'agent-one', { how: 'said', called: at(9), call: 0 }),
+    decision(3, 'd1-x', 'agent-one', { how: 'typed', called: at(10) }),
+    decision(4, 'd2-x', 'agent-two', { how: 'later', called: at(4) }),
+    decision(5, 'd3-x', 'agent-two', { kind: 'idea', how: 'said', call: 0, yes: 0, no: 1, called: at(2) }),
+    decision(6, 'd4-x', 'agent-two', { imported: true, how: 'said', called: at(4) }),
+    decision(7, 'd5-x', 'agent-two', { how: 'moved_on', called: at(4) }),
+  ])
+  const before = readFileSync(join(folder, 'talk.jsonl'))
+  expect(await run()).toMatchObject({
+    days: 1, openings: 3, invitations: 2, questions: 3, repeats: 1, readbacks: 1, confirmations: 1,
+    ideas: { raised: 1, yes: 1, no: 0 }, calls: { said: 1, typed: 0, later: 1, movedOn: 1 },
+    useful: 'unknown', wrong: 'unknown', firstSeconds: 'unknown',
+  })
+  expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 2 } })
+  expect(readFileSync(join(folder, 'talk.jsonl'))).toEqual(before)
+  expect(readdirSync(folder).sort()).toEqual(['decisions.jsonl', 'steps', 'talk.jsonl'])
+})
+
+it('counts recipients and retries, even when a receipt comes later on another computer', async () => {
+  write('talk.jsonl', [
+    line(1, 0, { sent: [
+      { agent: 'agent-one', ok: true }, { agent: 'agent-two', ok: false },
+      { agent: 'agent-one', ok: true, held: true, id: 'a' }, { agent: 'agent-two', ok: true, held: true, id: 'b' },
+      { agent: 'agent-two', ok: true, held: true, id: 'c' }, { agent: 'agent-one', ok: false, unknown: true },
+    ] }),
+    line(2, 1, { landed: { id: 'a', ok: false }, said: '' }),
+    line(3, 2, { landed: { id: 'b', ok: true }, said: '' }, 'bbbbbbbb'),
+    line(4, 3, { stands: { again: [{ agent: 'agent-one', text: 'Private' }] } }),
+    line(5, 4, { sent: [{ agent: 'agent-one', ok: true }] }),
+  ])
+  expect(await run()).toMatchObject({
+    sends: { attempts: 7, taken: 3, failed: 2, lost: 1, pending: 1, unknown: 1 },
+    retryOffers: 1, lostTalks: 'unknown',
+  })
+})
+
+it('merges step patches across parts, takes the first audible clip per turn and the latest mark per step', async () => {
+  const step = (id: string, kind: string, ms: number, more: object = {}) =>
+    ({ id, kind, at: new Date(Date.parse(at(0)) + ms).toISOString(), title: 'Private bakery', ...more })
+  const voice = [{ what: 'Its voice made', ms: 300 }, { what: 'Sent to the Pro', ms: 100 }]
+  write('steps/2026-12-30.jsonl', [
+    step('step-a', 'heard', 0, { in: 'Private', ms: 1200, spent: [{ what: 'They spoke', ms: 1000 }, { what: 'Their words made out', ms: 200 }] }),
+    step('step-b', 'talk', 1200, { from: ['step-a'], runs: [{ ms: 2000, first: 600, out: 'Private' }] }),
+    step('step-c', 'said', 1600, { from: ['step-b'] }),
+    step('step-d', 'said', 3200, { from: ['step-a'], spent: voice }),
+    step('step-e', 'said', 5000, { from: ['step-a'] }),
+    step('step-f', 'conversation', 6000, { began: 'chief' }),
+    step('step-g', 'conversation', 7000, { began: 'person' }),
+    step('step-h', 'sent', 7100, { agent: 'agent-one' }),
+  ])
+  write('steps/2026-12-30.1.jsonl', [{ id: 'step-c', spent: voice }, { id: 'step-f', ended: 'lost' }])
+  write('marks.jsonl', [
+    { step: 'step-c', t: at(1), right: true },
+    { step: 'step-c', t: at(2), right: false, cause: { what: 'late', text: 'Private' } },
+    { step: 'step-h', t: at(3), right: true },
+  ])
+  expect(await run()).toMatchObject({
+    days: 1, stepDays: 1, playbackStarts: 2, chiefTalks: 1, lostTalks: 1,
+    firstSeconds: 1, timedReplies: 1, modelFirstSeconds: 0.6,
+    right: 1, wrong: 1, causes: { late: 1 }, wrongSends: 'unknown',
+  })
+})
+
+it('compares independent needs to the right agent, with one opening for two agents and an explicit missed need', async () => {
+  write('decisions.jsonl', [
+    decision(1, 'd1-x', 'agent-one'), decision(2, 'd2-x', 'agent-two'),
+    decision(3, 'd3-x', 'agent-one'), decision(4, 'd4-x', 'agent-two', { kind: 'idea' }),
+  ])
+  write('talk.jsonl', [
+    line(1, 3, { began: ['d1-x', 'd2-x'], stands: { opens: ['d1-x', 'd2-x'] } }),
+    line(2, 4, { heard: 'Private', stands: { asks: 'd1-x' } }),
+    line(3, 6, { began: ['d1-x'], stands: { opens: ['d1-x'] } }),
+    line(4, 12, { began: ['d3-x'], stands: { asks: 'd3-x' } }),
+    line(5, 14, { began: ['d4-x'], stands: { opens: ['d4-x'] } }),
+  ])
+  const tally = join(folder, 'tally.jsonl')
+  write('tally.jsonl', [
+    { at: at(0), agent: 'agent-one', needed: true, told: at(3), due: at(5) },
+    { at: at(0), agent: 'agent-two', needed: false, told: at(3) },
+    { at: at(9), agent: 'agent-one', needed: true, told: at(12), due: at(11) },
+    { at: at(16), agent: 'agent-two', needed: true, told: null },
+  ])
+  expect(await run('day', tally)).toMatchObject({
+    openings: 4, useful: 2, forNothing: 'unknown',
+    tally: { needed: 3, missed: 1, twice: 1, late: 1, forNothing: 1, matched: 3 },
+  })
+  expect(await run()).toMatchObject({ useful: 'unknown', tally: { missed: 'unknown', late: 'unknown', twice: 'unknown' } })
+})
+
+it('keeps independent occasions for the same agent separate and does not claim a score for a different day', async () => {
+  write('decisions.jsonl', [decision(1, 'd1-x', 'agent-one', { due: at(5) })])
+  write('talk.jsonl', [line(1, 4, { began: ['d1-x'], stands: { opens: ['d1-x'] } })])
+  write('tally.jsonl', [
+    { at: at(0), agent: 'agent-one', needed: true, told: null },
+    { at: at(2), agent: 'agent-one', needed: true, told: at(4) },
+  ])
+  const file = join(folder, 'tally.jsonl')
+  expect(await run('day', file)).toMatchObject({ useful: 1, forNothing: 0, tally: { missed: 1, twice: 0, late: 0, missedPercent: 50 } })
+  write('tally.jsonl', [{ at: at(-1440), agent: 'agent-one', needed: true, told: null }])
+  expect(await run('day', file)).toMatchObject({ useful: 'unknown', tally: { needed: 'unknown', matched: 'unknown', missed: 'unknown' } })
+})
+
+it('leaves an unmatched report and an unbounded deadline unknown and never echoes invalid inputs', async () => {
+  write('talk.jsonl', [line(1, 3, { began: ['d1-x'], stands: { opens: ['d1-x'] } })])
+  write('decisions.jsonl', [decision(1, 'd1-x', 'agent-one')])
+  write('tally.jsonl', [{ at: at(0), agent: 'agent-one', needed: true, told: at(3) }])
+  const file = join(folder, 'tally.jsonl')
+  expect(await run('day', file)).toMatchObject({ tally: { missed: 0, late: 'unknown', twice: 0 } })
+  write('tally.jsonl', [{ at: at(0), agent: 'agent-two', needed: true, told: at(3) }])
+  expect(await run('day', file)).toMatchObject({ tally: { missed: 'unknown', late: 'unknown', twice: 'unknown' } })
+  write('tally.jsonl', [{ at: at(0), agent: 'agent-one', needed: true, told: at(3), words: 'Private' }])
+  const output: string[] = []
+  expect(await runChiefCommand(['counts', 'day', file], { folder: () => folder, out: (value) => output.push(value) })).toBe(2)
+  expect(output).toEqual(['unknown'])
+})
