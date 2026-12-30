@@ -441,47 +441,49 @@ describe('quiet', () => {
   const at = (ms: number): string => new Date(Date.now() + ms).toISOString()
   const lines = (computer: Computer): number => computer.file('quiet').split('\n').filter(Boolean).length
 
-  it('is the newest word of any computer, by its count and never by a clock, sent at once, and outlives a restart', async () => {
+  it('is the longest that was said at any computer, by its count and never by a clock, sent at once, and outlives a restart', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug(); await laptop.plug()
-    await desk.share.held(true)
+    await desk.share.told(at(10 * MINUTE))
     // No wait for more to come with it: it cuts what the others say.
     await quiet()
     expect([desk.share.isQuiet, laptop.share.isQuiet, laptop.quiets.at(-1)]).toEqual([true, true, true])
     // Its clock is ten minutes behind: what was said later is later all the same.
     laptop.skew = -10 * MINUTE
-    await laptop.share.held(false)
-    await quiet()
-    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([false, false])
-    await desk.share.held(true)
+    await laptop.share.told(at(60 * MINUTE))
     await quiet()
     desk.share.stop()
     desk.share = desk.start()
     await desk.plug()
+    await pass(30 * MINUTE)
     expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([true, true])
+    laptop.skew = 0
+    await pass(31 * MINUTE)
+    expect([desk.share.isQuiet, laptop.share.isQuiet]).toEqual([false, false])
   })
 
-  it('held after one said with an end, stays with none', async () => {
+  it('said for less than what was said before shortens nothing', async () => {
     const desk = await new Computer('desk').plug()
-    await desk.share.told(at(10 * MINUTE))
-    await desk.share.held(true)
-    await pass(60 * MINUTE)
-    expect(desk.share.isQuiet).toBe(true)
-  })
-
-  it('said while a hold stands, or for less than what was said before, shortens nothing', async () => {
-    const desk = await new Computer('desk').plug()
-    await desk.share.held(true)
-    await desk.share.told(at(10 * MINUTE))
-    expect(lines(desk)).toBe(1)
-    await pass(11 * MINUTE)
-    expect(desk.share.isQuiet).toBe(true)
-    await desk.share.held(false)
     await desk.share.told(at(60 * MINUTE))
     await desk.share.told(at(10 * MINUTE))
-    expect(lines(desk)).toBe(3)
+    expect(lines(desk)).toBe(1)
     await pass(59 * MINUTE)
     expect(desk.share.isQuiet).toBe(true)
+  })
+
+  // Until 2026-12-31 a hold of the light wrote one with no end, which only the next hold took back: Chief would be quiet for good.
+  it('that a hold of the light left is none any more, here or from a computer with an older Harness', async () => {
+    const [desk, laptop] = [await new Computer('desk').plug(), await new Computer('laptop').plug()]
+    desk.chief!.write('quiet', { q: 1, is: true, by: 'hold' })
+    laptop.chief!.write('quiet', { q: 7, is: true, by: 'hold' })
+    laptop.share.wrote()
+    await quiet()
+    await desk.restart()
+    expect([lines(desk), desk.share.isQuiet]).toEqual([2, false])
+    await desk.share.told(at(10 * MINUTE))
+    expect(desk.share.isQuiet).toBe(true)
+    await pass(11 * MINUTE)
+    expect(desk.share.isQuiet).toBe(false)
   })
 
   it('said at one holds at a computer that comes later too, before it begins anything', async () => {

@@ -39,7 +39,6 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   setVolume(pro: string, level: number): void
   volumeOf(pro: string): number | undefined
   isQuiet(): boolean
-  held(is: boolean): void
   told(until: string): void
   mayBegin(): boolean
   forget(): Promise<Forgotten>
@@ -105,7 +104,6 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     volumeOf: (pro) => share?.volumeOf(pro),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
     isQuiet: () => share?.isQuiet ?? false,
-    held: (is) => run((share) => { share.held(is).catch(failed) }),
     told: (until) => run((share) => { share.told(until).catch(failed) }),
     acted: () => there((share) => share.acted()),
     talks: (on) => {

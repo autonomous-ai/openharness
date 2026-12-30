@@ -1955,7 +1955,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     look: () => voiceWatch.look(),
     soon: () => chiefLine.warm(),
     volumes: { of: (pro) => chiefSharing.volumeOf(pro) ?? LEVEL_MAX, set: (pro, level) => chiefSharing.setVolume(pro, level) },
-    quiet: { isQuiet: () => chiefSharing.isQuiet(), held: (is) => chiefSharing.held(is), told: (until) => chiefSharing.told(until) },
+    quiet: { isQuiet: () => chiefSharing.isQuiet(), told: (until) => chiefSharing.told(until) },
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({

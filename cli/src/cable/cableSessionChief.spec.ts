@@ -75,7 +75,7 @@ function deskOf() {
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
     voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
-    quiet: { isQuiet: () => false, held: vi.fn(), told: vi.fn() },
+    quiet: { isQuiet: () => false, told: vi.fn() },
   })
   return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
