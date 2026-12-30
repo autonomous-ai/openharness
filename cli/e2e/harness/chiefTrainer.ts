@@ -29,9 +29,16 @@ export class ChiefTrainer {
   /** Each night that began, with what was sent for it. */
   readonly nights: Array<{ at: number; zone: string; calls: Call[] }> = []
   readonly asked: Asked[] = []
+  /** With which keys it was asked: whose model it is goes by that alone. */
+  readonly keys = new Set<string>()
   private readonly people = new Map<string, Person>()
-  /** [isReady]: whoever comes has a model already, as if it had learned from them for weeks. [now]: its clock. */
-  constructor(private readonly isReady = false, private readonly now: () => number = Date.now) {}
+  /** [hasLearned]: whoever comes has a model already, as if it had learned from them for weeks. [now]: its clock. */
+  constructor(private readonly hasLearned = false, private readonly now: () => number = Date.now) {}
+
+  /** Whoever has [key] was here before: when it last learned from their calls, from how many, and how new these were. */
+  knows(key: string, last: { at: string; calls: number; newest: string }): void { this.people.set(key, { isLearning: false, isReady: false, last }) }
+  /** A model of theirs is in use. */
+  isReady(key: string): boolean { return this.people.get(key)?.isReady === true }
 
   close(): void { for (const { night } of this.people.values()) clearTimeout(night) }
 
@@ -41,7 +48,8 @@ export class ChiefTrainer {
     if (this.status) return say(this.status, { error: 'not now' })
     const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1]
     let person = key ? this.people.get(key) : undefined
-    if (!person && key && this.isReady) this.people.set(key, person = { isLearning: false, isReady: true })
+    if (key) this.keys.add(key)
+    if (!person && key && this.hasLearned) this.people.set(key, person = { isLearning: false, isReady: true })
     if (req.method === 'GET' && path === '/v1/state') return say(200, person ? this.stateOf(person) : { ready: false, learning: false })
     if (req.method === 'PUT' && path === '/v1/calls') {
       if (!key) return say(401, { error: 'no such key' })
