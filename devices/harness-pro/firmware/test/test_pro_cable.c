@@ -93,11 +93,14 @@ void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members
     if (members) memcpy(&rec_members, members, sizeof rec_members);
     memcpy(rec_tiles, tiles, (size_t)tile_n * sizeof *tiles);
 }
+static char lib_app[12][16];
+static uint8_t lib_off[12];
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total)
 {
     ev_t *e = add(EV_LIBRARY, NULL);
     e->n1 = count; e->n2 = offset; e->n3 = total;
     if (count > 0) { put(e->a, rows[0].name); put(e->b, rows[0].machine); put(e->c, rows[0].status); e->n4 = rows[0].age_s; }
+    for (int i = 0; i < count && i < 12; i++) { snprintf(lib_app[i], sizeof lib_app[i], "%s", rows[i].app); lib_off[i] = rows[i].caps_off; }
 }
 void pro_app_context(const char *id, const char *machine, const char *project, const char *branch, const char *engine)
 {
@@ -831,10 +834,25 @@ static void test_session_machines_library_voice(void)
     feedf(page, 7);
     CHECK(nev == 1 && evs[0].kind == EV_LIBRARY && evs[0].n1 == 2 && evs[0].n3 == 2);
     CHECK(!strcmp(evs[0].a, "Alpha") && !strcmp(evs[0].b, "Box") && !strcmp(evs[0].c, "working") && evs[0].n4 == 5);
-    reset();   // a count that does not match min(6, total - offset) rejects the whole page
-    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":3,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0}]}");
+    CHECK(!lib_app[0][0] && !lib_app[1][0] && !lib_off[0] && !lib_off[1]);   // of our own, and nothing withheld
+    reset();   // one bad row rejects the whole page, and so does a page with nobody on it, or with more than there are
     feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":1,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"sleeping\",\"ageSeconds\":0}]}");
+    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":0,\"total\":3,\"machines\":1,\"rows\":[]}");
+    feed("{\"t\":\"player.library\",\"request\":7,\"offset\":3,\"total\":3,\"machines\":1,\"rows\":[{\"id\":\"a\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0}]}");
     CHECK(nev == 0);
+    for (int n = 11; n <= 13; n++) {   // up to twelve on a page, each with its app; an app that does not fit whole is none, and names none of ours
+        static char many[4096];
+        int at = snprintf(many, sizeof many, "{\"t\":\"player.library\",\"request\":7,\"offset\":4,\"total\":40,\"machines\":1,\"rows\":[");
+        for (int i = 0; i < n; i++)
+            at += snprintf(many + at, sizeof many - (size_t)at, "%s{\"id\":\"a%d\",\"machineId\":\"m\",\"name\":\"A\",\"engine\":\"e\",\"status\":\"idle\",\"ageSeconds\":0%s}", i ? "," : "", i,
+                           i == 1 ? ",\"app\":\"codex\",\"caps\":\"sv\"" : i == 2 ? ",\"caps\":\"s\"" : i == 3 ? ",\"app\":\"ghostty\"" : i == 4 ? ",\"app\":\"a-name-of-sixteen\"" : "");
+        snprintf(many + at, sizeof many - (size_t)at, "]}");
+        reset();
+        feed(many);
+        CHECK(nev == (n <= 12) && (n > 12 || (evs[0].n1 == n && evs[0].n2 == 4)));
+        if (n <= 12) CHECK(!strcmp(lib_app[1], "codex") && lib_off[1] == (POD_CAPS_ALL & ~(POD_CAP_S | POD_CAP_V)) && !lib_app[2][0] && lib_off[2] == (POD_CAPS_ALL & ~POD_CAP_S) &&
+                           !strcmp(lib_app[3], "ghostty") && !lib_off[3] && !lib_app[4][0]);
+    }
 
     // questions
     reset();

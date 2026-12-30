@@ -335,6 +335,26 @@ for (const what of ['it listens', 'it thinks', 'it speaks']) for (const gone of 
   same('after it', went(world).slice(had).map(([to]) => to), ['a3'])
 })
 
+flow('the apps over LIVE: a tap shows the agents of that app alone, at once, and the computer hears nothing of it; who comes is there within a second, and an app nobody is in is gone', async (world) => {
+  const line = (): string[] => world.of('pick_app').map(({ id }) => id), keys = (): string[] => world.of('follow').map(({ id }) => id).sort()
+  const pick = async (app: string): Promise<void> => { const { x, y } = world.of('pick_app').find(({ id }) => id === app)!; world.tap(x, y); await world.run(200) }
+  await live(world)
+  same('with Tim alone', [line(), keys()], [[''], ['a1', 'a2', 'a3']])
+  const c1 = { id: 'c1', app: 'codex' }, c2 = { id: 'c2', app: 'codex' }, c3 = { id: 'c3', app: 'codex' }, o1 = { id: 'o1', app: 'orca' }
+  world.has(c1, c2, o1); await world.run(1_000)
+  same('the line, and everybody', [line(), keys()], [['', 'harness', 'codex', 'orca'], ['a1', 'a2', 'a3', 'c1', 'c2', 'o1']])
+  const told = world.lines.length, brought = world.focused.length
+  for (const [app, who] of [['codex', ['c1', 'c2']], ['orca', ['o1']], ['harness', ['a1', 'a2', 'a3']], ['', ['a1', 'a2', 'a3', 'c1', 'c2', 'o1']], ['codex', ['c1', 'c2']]] as const) {
+    await pick(app); same(app || 'All', keys(), who)
+  }
+  same('what the computer heard of it', [world.lines.slice(told), world.focused.length], [[], brought])
+  world.has(c1, c3, o1); await world.run(1_000)   // one goes as another comes
+  same('after that', keys(), ['c1', 'c3'])
+  await picksUp(world, 'c3'); await takes(world, 'c3', await says(world, 'c3'))
+  world.has(o1); await world.run(1_000)
+  same('with nobody left in it', [line(), keys()], [['', 'harness', 'orca'], ['a1', 'a2', 'a3', 'o1']])
+})
+
 flow('which screen they are on is told at each greeting and each time they go elsewhere', async (world) => {
   const screens = (): string => all(world, (line) => 'screen' in line ? line.screen : undefined).join()
   same('at the greeting', screens(), 'light')

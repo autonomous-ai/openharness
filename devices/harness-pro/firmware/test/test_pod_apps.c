@@ -1,4 +1,4 @@
-// Host test for the app helpers (main/pod/pod_apps.c) on a model alone: the Max's Apps page reads them without pod_view.
+// Host test for the app helpers (main/pod/pod_apps.c) on a model alone: the Max's Apps page reads them without pod_view, and the Pro's Live.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -99,8 +99,11 @@ static void test_moved_helpers_link_here(void) {
     pod_model_agent_app(&M, "a3", "codex", POD_CAPS_ALL);
     pod_model_agent_app(&M, "a4", "vscode", POD_CAPS_ALL);
     pod_model_apps(&M, k_apps, 3, "codex");
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    CHECK(pod_app_agents(&M, "codex", l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a2") && !strcmp(l[1]->id, "a3"));
+    const pod_agent_t *a1 = pod_model_find(&M, "a1"), *a2 = pod_model_find(&M, "a2");
+    CHECK(pod_in_app(a2, "codex") && !pod_in_app(a2, "vscode") && !pod_in_app(a2, POD_APP_HARNESS) && !pod_in_app(a2, ""));
+    CHECK(pod_in_app(a1, POD_APP_HARNESS) && !pod_in_app(a1, "codex") && !pod_in_app(a1, ""));   // one that says no app is our own
+    pod_model_agent_app(&M, "a1", POD_APP_HARNESS, POD_CAPS_ALL);
+    CHECK(pod_in_app(a1, POD_APP_HARNESS));                                                        // and so is one that says it is
 }
 
 int main(void) {

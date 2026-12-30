@@ -1,4 +1,4 @@
-// Live under a finger, through pod_glue.c alone: the grid, the strip of names, a key that goes in, a closer look, and what
+// Live under a finger, through pod_glue.c alone: the grid, the line of apps, a key that goes in, a closer look, and what
 // holds still meanwhile. And the roster at its cap, as the glue feeds it. No app, no cable and no clock but `now`: the talk
 // with Chief, DECISIONS and everything that is sent are test_pro_sim.sh's.
 #include <stdio.h>
@@ -59,31 +59,30 @@ static pod_out_t tap_on(pod_action_t a, const char *id)
 }
 static const char *first_tile(void) { const pod_hit_t *h = hit(POD_A_FOLLOW, NULL); return h ? h->id : ""; }
 
-// Live, with agents a00, a01, ... dealt out over tabs t0, t1, ... All of them on the glass, nothing working.
+// Live, with agents a00, a01, ... dealt out over our own app and others, k1, k2, ... All of them on the glass, nothing working.
 static char IDS[POD_AGENTS_MAX][8];
-static void feed(int agents, int tabs)
+static void feed(int agents, int apps)
 {
     pod_roster_row_t rows[POD_AGENTS_MAX];
+    static char k[POD_APPS_MAX][8];
+    pod_app_t line[POD_APPS_MAX] = {{POD_APP_HARNESS, "Harness", 0, 0, 0}};
+    for (int i = 1; i < apps; i++) {
+        snprintf(k[i], sizeof k[i], "k%d", i);
+        snprintf(line[i].id, sizeof line[i].id, "%s", k[i]);
+        snprintf(line[i].name, sizeof line[i].name, "Project %d", i);
+    }
     for (int i = 0; i < agents; i++) {
         snprintf(IDS[i], sizeof IDS[i], "a%02d", i);
-        rows[i] = (pod_roster_row_t){IDS[i], IDS[i], i % 2 ? "codex" : "claude", "mac", NULL, 0};
+        rows[i] = (pod_roster_row_t){IDS[i], IDS[i], i % 2 ? "codex" : "claude", "mac", i % apps ? k[i % apps] : NULL, 0};
+        line[i % apps].count++;
     }
     pod_ui_roster(&U, rows, agents);
-    static cable_swarm_t sw[SWARMS_MAX];
-    static cable_swarm_members_t m;
-    memset(sw, 0, sizeof sw); memset(&m, 0, sizeof m);
-    for (int t = 0; t < tabs; t++) {
-        snprintf(sw[t].id, sizeof sw[t].id, "t%d", t);
-        snprintf(sw[t].name, sizeof sw[t].name, "Project %d", t);
-        for (int i = t; i < agents && m.count[t] < POD_MEMBERS_MAX; i += tabs) snprintf(m.id[t][m.count[t]++], ID_MAX, "%s", IDS[i]);
-        sw[t].agents = sw[t].panes = m.count[t];
-    }
-    pod_ui_swarms(&U, sw, tabs, &m, tabs ? "t0" : NULL, NULL, 0);
+    pod_ui_apps(&U, line, apps, "", now);
 }
-static void live(int agents, int tabs)
+static void live(int agents, int apps)
 {
     fresh();
-    feed(agents, tabs);
+    feed(agents, apps);
     pod_ui_link(&U, true);
     render();
     CHECK(on("off"));
@@ -116,49 +115,78 @@ static void the_grid_stops_on_a_row(void)
     CHECK(U.nav.live_y == 0 && !C->recording);
 }
 
-// A name on the strip shows its own agents, All brings everyone back, each where it was left.
-static void a_name_filters_the_grid(void)
+// An app shows its own agents, All brings everyone back, each where it was left. The computer is asked for nothing: they are all here.
+static void an_app_filters_the_grid(void)
 {
     live(40, 2);
     (void)drag(360, 600, 360, 300);
     const int all = U.nav.live_y;
     CHECK(all > 0);
-    CHECK(tap_on(POD_A_OPEN_TAB, "t1").fx == POD_FX_NONE && !strcmp(U.nav.team_id, "t1") && !U.nav.members_y);
+    CHECK(tap_on(POD_A_PICK_APP, "k1").fx == POD_FX_NONE && !strcmp(U.nav.app, "k1") && !U.nav.app_y);
     CHECK(pod_members(&U.nav, &U.model, NULL) == 20 && !strcmp(first_tile(), "a01"));
     (void)drag(360, 600, 360, 390);
-    CHECK(U.nav.members_y == POD_LIVE_STEP && U.nav.live_y == all);
-    (void)tap_on(POD_A_OPEN_TAB, "");   // All
-    CHECK(!U.nav.team_id[0] && U.nav.live_y == all && pod_members(&U.nav, &U.model, NULL) == 40);
-    // Its tab is closed on the computer: everyone again.
-    (void)tap_on(POD_A_OPEN_TAB, "t1");
+    CHECK(U.nav.app_y == POD_LIVE_STEP && U.nav.live_y == all);
+    CHECK(tap_on(POD_A_PICK_APP, "").fx == POD_FX_NONE);   // All
+    CHECK(!U.nav.app[0] && U.nav.live_y == all && pod_members(&U.nav, &U.model, NULL) == 40);
+    CHECK(tap_on(POD_A_PICK_APP, POD_APP_HARNESS).fx == POD_FX_NONE && pod_members(&U.nav, &U.model, NULL) == 20 && !strcmp(first_tile(), "a00"));   // our own, who say no app
+    // Its last agent is gone, and with one app left there is nothing to choose: everyone again.
+    (void)tap_on(POD_A_PICK_APP, "k1");
     feed(40, 1);
     render();
-    CHECK(!U.nav.team_id[0] && on("live"));
+    CHECK(!U.nav.app[0] && on("live") && count(POD_A_PICK_APP) == 1);
 }
 
-// More names than the strip holds slide under the finger, and only they do: the page stays, the grid too.
-static void the_names_slide(void)
+// The line comes before the agents of a new app, and after those of one that goes. What is chosen stays chosen as long as it is in the line, and nothing is chosen that is not.
+static void a_chosen_app_waits_for_its_agents(void)
+{
+    live(6, 1);
+    CHECK(count(POD_A_PICK_APP) == 1 && hit(POD_A_PICK_APP, ""));   // one app: All alone
+    U.sweep.restart = false;
+    const pod_app_t two[] = {{"harness", "Harness", 6, 0, 0}, {"codex", "Codex", 2, 0, 0}};
+    pod_ui_apps(&U, two, 2, "", now);
+    render();
+    CHECK(U.sweep.restart && count(POD_A_PICK_APP) == 3);   // who they are is asked for at once
+    CHECK(tap_on(POD_A_PICK_APP, "codex").fx == POD_FX_NONE && !strcmp(U.nav.app, "codex") && !count(POD_A_FOLLOW));   // none of them is there yet
+    U.sweep.restart = false;
+    pod_ui_apps(&U, two, 2, "", now);       // the same again: one of them went as another came
+    CHECK(U.sweep.restart && !strcmp(U.nav.app, "codex"));
+    pod_ui_sweep_begin(&U, now);
+    const pod_library_row_t rows[] = {{"n1", "One", "codex", "mac", "idle", 5, "codex", 0}, {"n2", "Two", "codex", "mac", "working", 1, "codex", POD_CAP_V}, {"n3", "Three", "claude", "mac", "idle", 9, "", 0}};
+    CHECK(pod_ui_library_page(&U, rows, 3, 0, 3, now) == -1);
+    render();
+    CHECK(count(POD_A_FOLLOW) == 2 && hit(POD_A_FOLLOW, "n1") && hit(POD_A_FOLLOW, "n2") && !(pod_model_find(&U.model, "n2")->caps & POD_CAP_V));
+    const pod_hit_t under = *hit(POD_A_PICK_APP, "codex");
+    pod_ui_apps(&U, two, 1, "", now);       // the last one left
+    CHECK(!U.nav.app[0]);
+    render();
+    CHECK(count(POD_A_PICK_APP) == 1 && count(POD_A_FOLLOW) == 9);
+    (void)touch(true, under.x + 10, 40);    // where it was there is nobody any more
+    CHECK(touch(false, under.x + 10, 40).fx == POD_FX_NONE && !U.nav.app[0]);
+}
+
+// More apps than the line holds slide under the finger, and only they do: the page stays, the grid too.
+static void the_apps_slide(void)
 {
     live(24, 12);
-    CHECK(U.frame.filters_max > 200);
-    const int end = U.frame.filters_max;
+    CHECK(U.frame.apps_max > 200);
+    const int end = U.frame.apps_max;
     (void)drag(600, 40, 400, 40);
-    CHECK(U.nav.filters_x == 200 && on("live"));
+    CHECK(U.nav.apps_x == 200 && on("live"));
     (void)drag(700, 40, 0, 40); (void)drag(700, 40, 0, 40); (void)drag(700, 40, 0, 40);
-    CHECK(U.nav.filters_x == end);
-    (void)tap_on(POD_A_OPEN_TAB, "t11");
-    CHECK(!strcmp(U.nav.team_id, "t11"));
+    CHECK(U.nav.apps_x == end);
+    (void)tap_on(POD_A_PICK_APP, "k11");
+    CHECK(!strcmp(U.nav.app, "k11"));
     // One that is cut at the edge comes into sight as it is chosen.
     for (int i = 0; i < 4; i++) (void)drag(100, 40, 719, 40);
     const pod_hit_t *cut = NULL;
-    for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_OPEN_TAB && U.frame.hits[i].arg > 0) cut = &U.frame.hits[i];
+    for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_PICK_APP && U.frame.hits[i].arg > 0) cut = &U.frame.hits[i];
     if (cut) {
         const int hidden = cut->arg;
         (void)tap(cut->x + 8, 40);
-        CHECK(U.nav.filters_x == hidden);
+        CHECK(U.nav.apps_x == hidden);
     }
     for (int i = 0; i < 4; i++) (void)drag(100, 40, 719, 40);
-    CHECK(U.nav.filters_x == 0 && on("live") && !U.nav.live_y);
+    CHECK(U.nav.apps_x == 0 && on("live") && !U.nav.live_y);
     (void)drag(100, 400, 600, 400);   // on the grid it is the way back to the light
     CHECK(on("off"));
 }
@@ -228,7 +256,7 @@ static void a_key_goes_in_under_the_finger(void)
             CHECK(on("live") && depth("a04") == 0);
         }
     }
-    live(20, 1);   // on a name above them no key is pressed
+    live(20, 1);   // on the line above them no key is pressed
     CHECK(!moves(true, 100, 30));
     for (int i = 0; i < 9; i++) CHECK(depth(IDS[i]) == 0);
 }
@@ -339,25 +367,17 @@ static void a_tap_is_for_the_tile_they_saw(void)
 }
 
 // An open note is always where the person sees it. Its agent leaves, or its computer goes: it ends. Only its tile goes, as the
-// agent is in another tab now: it goes on in the closer look.
+// agent is in another app now: it goes on in the closer look.
 static void a_note_stays_in_sight(void)
 {
-    static const pod_roster_row_t rows[] = {{"a01", "a01", "codex", "mac", NULL, 0}, {"a05", "a05", "codex", "mac", NULL, 0}};
+    static const pod_roster_row_t rows[] = {{"a01", "a01", "codex", "mac", "k1", 0}, {"a05", "a05", "codex", "mac", NULL, 0}};
     for (int way = 0; way < 3; way++) {
         live(6, 2);
-        if (way == 2) (void)tap_on(POD_A_OPEN_TAB, "t1");
+        if (way == 2) (void)tap_on(POD_A_PICK_APP, "k1");
         CHECK(tap_on(POD_A_FOLLOW, "a05").fx == POD_FX_VOICE_BEGIN);
         if (way == 0) feed(5, 2);
         if (way == 1) { ((pod_agent_t *)pod_model_find(&U.model, "a05"))->state = POD_OFFLINE; pod_ui_question_close(&U, "a01"); }
-        if (way == 2) {   // t1 has a01 alone
-            cable_swarm_t sw[2] = {{.agents = 1, .panes = 1}, {.agents = 1, .panes = 1}};
-            static cable_swarm_members_t m;
-            snprintf(sw[0].id, sizeof sw[0].id, "t0"); snprintf(sw[1].id, sizeof sw[1].id, "t1");
-            memset(&m, 0, sizeof m);
-            m.count[0] = m.count[1] = 1; snprintf(m.id[0][0], ID_MAX, "a05"); snprintf(m.id[1][0], ID_MAX, "a01");
-            pod_ui_roster(&U, rows, 2);
-            pod_ui_swarms(&U, sw, 2, &m, "t0", NULL, 0);
-        }
+        if (way == 2) pod_ui_roster(&U, rows, 2);   // k1 has a01 alone
         const pod_out_t o = asked();
         if (way == 2) CHECK(o.fx == POD_FX_NONE && C->recording && on("agent") && !strcmp(U.nav.agent, "a05"));
         else CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a05") && !C->recording);
@@ -499,37 +519,6 @@ static void full_roster_keeps_what_the_list_names(void) {
     CHECK(U.model.agent_count == POD_AGENTS_MAX);
 }
 
-// On a full roster an app's agents keep the list's order: a split's new agent between held ones stays where the ring puts
-// it (it used to land last, as the agents the roster held were sent before it).
-static void full_roster_keeps_the_list_order(void) {
-    static char ids[POD_AGENTS_MAX + 1][8];
-    pod_roster_row_t rows[POD_AGENTS_MAX];
-    static const pod_app_t apps[] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}};
-    fresh();
-    pod_ui_apps(&U, apps, 2, "codex", 0);
-    snprintf(ids[POD_AGENTS_MAX], 8, "n0");
-    for (int i = 0; i < POD_AGENTS_MAX; i++) {
-        snprintf(ids[i], 8, "r%d", i);
-        rows[i] = (pod_roster_row_t){ids[i], ids[i], "codex", "mac", "codex", 0};
-    }
-    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
-    CHECK(U.model.agent_count == POD_AGENTS_MAX);
-    // A new agent between retained ones replaces the final agent in the list.
-    const char *next[POD_AGENTS_MAX] = {ids[1], ids[POD_AGENTS_MAX], ids[0]};
-    for (int i = 3; i < POD_AGENTS_MAX; i++) next[i] = ids[i - 1];
-    char want[POD_AGENTS_MAX * 8] = "";
-    for (int i = 0; i < POD_AGENTS_MAX; i++) {
-        rows[i] = (pod_roster_row_t){next[i], next[i], "codex", "mac", "codex", 0};
-        snprintf(want + strlen(want), sizeof want - strlen(want), "%s%s", i ? " " : "", next[i]);
-    }
-    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    const int n = pod_app_agents(&U.model, "codex", l, POD_AGENTS_MAX);
-    char got[POD_AGENTS_MAX * 8] = "";
-    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i ? " " : "", l[i]->id);
-    CHECK(!strcmp(got, want));
-}
-
 // A list names its agents only while it is fed: on a full roster the next list's new agents still take the places of
 // the ones the last list named and this one does not.
 static void full_roster_names_only_the_list_in_progress(void) {
@@ -550,8 +539,9 @@ int main(void)
 {
     while (pod_key_work()) {}
     the_grid_stops_on_a_row();
-    a_name_filters_the_grid();
-    the_names_slide();
+    an_app_filters_the_grid();
+    a_chosen_app_waits_for_its_agents();
+    the_apps_slide();
     a_key_goes_in_under_the_finger();
     tiles_hold_still_under_a_finger();
     a_closer_look_and_out();
@@ -564,7 +554,6 @@ int main(void)
     a_still_live_misses_nothing();
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
-    full_roster_keeps_the_list_order();
     full_roster_names_only_the_list_in_progress();
     printf("test_ph_glue: %d checks passed\n", checks);
     return 0;

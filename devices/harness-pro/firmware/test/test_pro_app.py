@@ -203,15 +203,14 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 static struct {   // what the last contact (or call) made the app send
-    int opens, begins, end_send, end_abort, lib_fail_next, picks;
+    int opens, begins, end_send, end_abort, lib_fail_next;
     bool abort_was_pending, open_swipe;
-    char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
+    char open_id[ID_MAX];
 } R;
 static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], to[ID_MAX], upload[24]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return !UNSENT; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return !UNSENT; }
 bool pro_cable_request_library(int offset, uint32_t request) {
     CHECK(LOCK_DEPTH == 0);
     if (LIB.n < 64) { LIB.offset[LIB.n] = offset; LIB.request[LIB.n] = request; LIB.n++; }
@@ -420,8 +419,8 @@ static void feed_roster_of_tab(int tab) {   // agents.* is the window's tab
     if (tab == 0) pod_ui_roster(&U, r0, 2); else pod_ui_roster(&U, r1, 1);
 }
 static void library_of(int n) {   // the first n of the three, whatever tab the window shows
-    pod_library_row_t rows[] = {{"a1", "Alpha", "claude", "mac", "working", 5}, {"a2", "Bravo", "codex", "mac", "finished", 50},
-                                {"a3", "Charlie", "claude", "mac", "idle", 70}};
+    pod_library_row_t rows[] = {{"a1", "Alpha", "claude", "mac", "working", 5, NULL, 0}, {"a2", "Bravo", "codex", "mac", "finished", 50, NULL, 0},
+                                {"a3", "Charlie", "claude", "mac", "idle", 70, NULL, 0}};
     pod_ui_sweep_begin(&U, now);
     pod_ui_library_page(&U, rows, n, 0, n, now);
 }
@@ -531,7 +530,7 @@ static void sweep_schedule(void) {
     pod_ui_link(&U, true);
     CHECK(pod_ui_sweep_due(&U, 100));
     pod_ui_sweep_begin(&U, 100);
-    pod_library_row_t r[] = {{"a1", "A", "claude", "", "idle", 1}};
+    pod_library_row_t r[] = {{"a1", "A", "claude", "", "idle", 1, NULL, 0}};
     CHECK(pod_ui_library_page(&U, r, 1, 0, 1, 150) == -1);
     CHECK(!pod_ui_sweep_due(&U, 20000));                   // quiet until 30 s after the start
     CHECK(pod_ui_sweep_due(&U, 100 + POD_SWEEP_MS));
@@ -591,10 +590,10 @@ static const pod_agent_t *agent(const char *id) { return pod_model_find(&U.model
 static pro_library_row_t LP0[6], LP1[2];
 static void library_pages(void) {
     static const pro_library_row_t p0[6] = {
-        {"a1", "Alpha", "claude", "Mac", "working", 4}, {"a2", "Bravo", "codex", "Mac", "idle", 90},
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600}};
-    static const pro_library_row_t p1[2] = {{"c3", "Other3", "claude", "Box", "idle", 700}, {"c4", "Other4", "claude", "Box", "idle", 800}};
+        {"a1", "Alpha", "claude", "Mac", "working", 4, NULL, 0}, {"a2", "Bravo", "codex", "Mac", "idle", 90, NULL, 0},
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0}};
+    static const pro_library_row_t p1[2] = {{"c3", "Other3", "claude", "Box", "idle", 700, NULL, 0}, {"c4", "Other4", "claude", "Box", "idle", 800, NULL, 0}};
     memcpy(LP0, p0, sizeof LP0);
     memcpy(LP1, p1, sizeof LP1);
 }
@@ -779,7 +778,7 @@ static void pro_app_test_relink_ends_lost_turn(void) {
     pro_app_turn("a2", "activity", "Reading", 754);
     pro_app_relink();
     pro_app_tick();
-    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5}};
+    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5, NULL, 0}};
     pro_app_library(page, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_DONE);
     pro_app_turn("a2", "verb", "Late...", -1);
@@ -797,12 +796,12 @@ static void pro_app_test_library_rows_and_the_turn(void) {
     pro_app_turn("a2", "started", "Thinking", 0);
     now = 9000;
     pro_app_turn("a2", "activity", "Reading", 7);
-    static const pro_library_row_t working[1] = {{"a2", "Bravo", "codex", "mac", "working", 1}};
+    static const pro_library_row_t working[1] = {{"a2", "Bravo", "codex", "mac", "working", 1, NULL, 0}};
     pro_app_library(working, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_WORKING);
     pro_app_turn("a2", "started", "Pondering", 0);
     CHECK(agent("a2")->since_ms == 2000 && agent("a2")->elapsed_s == 7 && !strcmp(agent("a2")->activity, "Reading"));
-    static const pro_library_row_t finished[1] = {{"a2", "Bravo", "codex", "mac", "finished", 1}};
+    static const pro_library_row_t finished[1] = {{"a2", "Bravo", "codex", "mac", "finished", 1, NULL, 0}};
     pro_app_library(finished, 1, 0, 1);
     pro_app_turn("a2", "activity", "Late", 9);
     CHECK(agent("a2")->state == POD_DONE && strcmp(agent("a2")->activity, "Late"));
@@ -824,7 +823,7 @@ static void pro_app_test_other_computer_mid_sweep(void) {
     pro_app_link(true, "box");                                // the other computer's welcome on the live link
     pro_app_tick();                                            // asked at once, not after the 1 s retry
     CHECK(pod_ui_sweeping(&U) && LIB.n == 3 && LIB.offset[2] == 0);
-    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30}};
+    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30, NULL, 0}};
     pro_app_library(page, 1, 0, 1);
     CHECK(!pod_ui_sweeping(&U) && agent("d1") != NULL);
     CHECK(agent("b1") == NULL && agent("b2") == NULL && agent("c1") == NULL && agent("c2") == NULL);
@@ -876,7 +875,7 @@ static void pro_app_test_voice_gate(void) {
     pro_app_question_close("a1", "r1");
     CHECK(pro_app_test_blocked("a1") == NULL);
     // Library-only agents are matched by the machine NAME the row carries.
-    pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5}};
+    pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(!strcmp(pro_app_test_blocked("far"), "This computer is offline."));
     // The session ends: everything the daemon said is gone, including the machines.
@@ -948,7 +947,7 @@ static void agents_carry_app_and_view(void) {
     // A library-only agent never had an `agent` row: everything is allowed.
     now += 1000;
     pro_app_tick();
-    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5}};
+    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(agent("far") && agent("far")->caps == POD_CAPS_ALL);
     CHECK(LOCK_DEPTH == 0);
@@ -977,7 +976,7 @@ static void voice_needs_the_v_cap(void) {
     CHECK(pro_app_test_blocked(NULL) == NULL);   // a start with no agent: the daemon routes it
     now += 1000;
     pro_app_tick();
-    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5}};
+    static const pro_library_row_t lib[1] = {{"far", "Stylist", "codex", "Box", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(agent("far") && pro_app_test_blocked("far") == NULL);   // no `agent` row: voice as today
     pro_app_link(false, NULL);
@@ -1205,7 +1204,7 @@ static void gate_reads_rows(void) {
     CHECK(pro_app_test_blocked("a1") && !strcmp(pro_app_test_blocked("a1"), "Answer its question first."));
     pro_app_question_close("a1", "r1");
     CHECK(pro_app_test_blocked("a1") == NULL);
-    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
+    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     CHECK(pro_app_test_blocked("a2") == NULL);
 }
@@ -1475,15 +1474,15 @@ static void library_fills_other_tabs(void) {
     CHECK(pod_ui_sweeping(&U) && !pod_ui_sweep_due(&U, now + 1000));
     // 8 sessions, two pages of 6 (the second is clamped to offset 2 by the daemon).
     pod_library_row_t p0[] = {
-        {"a1", "Alpha", "claude", "Mac", "working", 4}, {"a2", "Bravo", "codex", "Mac", "idle", 90},
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600}};
+        {"a1", "Alpha", "claude", "Mac", "working", 4, NULL, 0}, {"a2", "Bravo", "codex", "Mac", "idle", 90, NULL, 0},
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0}};
     int next = pod_ui_library_page(&U, p0, 6, 0, 8, now);
     CHECK(next == 6 && pod_ui_sweeping(&U));
     pod_library_row_t p1[] = {
-        {"b1", "Delta", "gemini", "Box", "working", 3}, {"b2", "Echo", "codex", "Box", "question", 8},
-        {"c1", "Other", "claude", "Box", "idle", 500}, {"c2", "Other2", "claude", "Box", "idle", 600},
-        {"c3", "Other3", "claude", "Box", "idle", 700}, {"c4", "Other4", "claude", "Box", "idle", 800}};
+        {"b1", "Delta", "gemini", "Box", "working", 3, NULL, 0}, {"b2", "Echo", "codex", "Box", "question", 8, NULL, 0},
+        {"c1", "Other", "claude", "Box", "idle", 500, NULL, 0}, {"c2", "Other2", "claude", "Box", "idle", 600, NULL, 0},
+        {"c3", "Other3", "claude", "Box", "idle", 700, NULL, 0}, {"c4", "Other4", "claude", "Box", "idle", 800, NULL, 0}};
     next = pod_ui_library_page(&U, p1, 6, 2, 8, now);
     CHECK(next == -1 && !pod_ui_sweeping(&U));
     // An agent already working at link time reads WORKING after the first page; tab B has its agents.
@@ -1610,25 +1609,34 @@ static const pod_hit_t *hit(pod_action_t a, int arg) {
         if (U.frame.hits[i].action == a && U.frame.hits[i].arg == arg) return &U.frame.hits[i];
     return NULL;
 }
-// A filter of another app: its agents on Live, and that app at the front on the computer. A link too busy to take it says so.
-static void a_filter_brings_its_app(void) {
+// An app in the line over Live: its agents, at once, also where the cable takes nothing, as nothing is asked of the computer. A list of the apps that comes begins a sweep of the library.
+static void an_app_shows_its_agents(void) {
     setup();
-    pro_app_apps(APP_ROWS, 3, "harness");
+    now = 1000;
+    pro_app_tick();
+    static const pro_library_row_t ROWS[] = {{"a1", "Alpha", "claude", "Mac", "working", 4, "", 0}, {"x1", "Launch notes", "codex", "Mac", "idle", 90, "codex", 0},
+                                             {"x2", "Release", "claude", "Mac", "idle", 95, "vscode", 0}, {"x3", "Prices", "codex", "Mac", "idle", 99, "codex", 0}};
+    pro_app_library(ROWS, 4, 0, 4);
+    CHECK(!pod_ui_sweeping(&U));
+    pro_app_apps(APP_ROWS, 3, "");
+    now += 50;
+    const int asked = LIB.n;
+    pro_app_tick();
+    CHECK(pod_ui_sweeping(&U) && LIB.n == asked + 1);
+    pro_app_library(ROWS, 4, 0, 4);
     render();
     to_live();
-    (void)drag(500, 40, 200, 40, 8);   // the names end before Chief's light: the last ones slide into sight
-    const pod_hit_t *h = NULL;
-    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "codex")) h = &U.frame.hits[i];
-    CHECK(h && h->action == POD_A_PICK_APP);
-    (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
-    CHECK(R.picks == 1 && !strcmp(R.pick_app, "codex") && U.nav.team_app && !strcmp(U.nav.team_id, "codex") && !U.notice_on);
-    h = NULL;
-    for (int i = 0; i < U.frame.hit_count; i++) if (!strcmp(U.frame.hits[i].id, "vscode")) h = &U.frame.hits[i];
-    CHECK(h && h->action == POD_A_PICK_APP);
+    static const char *const APPS[] = {"codex", "vscode", "harness", ""}, *const WHO[] = {"x1", "x2", "a1", "x3"}, *const NOT[] = {"x2", "x1", "x1", "far"};
     UNSENT = true;
-    (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
+    for (int k = 0; k < 4; k++) {
+        const pod_hit_t *h = NULL;
+        for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == POD_A_PICK_APP && !strcmp(U.frame.hits[i].id, APPS[k])) h = &U.frame.hits[i];
+        CHECK(h);
+        (void)tap_at(h->x + h->w / 2, h->y + h->h / 2);
+        CHECK(!strcmp(U.nav.app, APPS[k]) && !U.notice_on && tile(WHO[k]) && !tile(NOT[k]));
+    }
     UNSENT = false;
-    CHECK(R.picks == 1 && !strcmp(R.pick_app, "vscode") && not_sent());
+    CHECK(!R.opens);
 }
 
 // A question is an alert; a failed turn files a failed entry as an alert.
@@ -1667,7 +1675,7 @@ static void notify_question_entry_ends_with_question(void) {
     pro_app_turn("a3", "done", "", 0);
     pro_app_turn("a3", "started", "Working", 0);
     pro_app_summary("a3", "t", "Done.", NULL, false, POD_TIER_SILENT);
-    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5}};
+    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
     CHECK(BEEPS == 1 && U.model.unread_count == 1 && e && e->ask && !strcmp(e->text, "Which branch?"));
@@ -2455,9 +2463,9 @@ static void *cable_task(void *arg) {
     (void)arg;
     pro_app_tick();                                          // the sweep begins and asks for offset 0
     pro_library_row_t lib[6] = {
-        {"a1", "Alpha", "claude", "mac", "working", 5}, {"a2", "Bravo", "codex", "mac", "finished", 60},
-        {"a3", "Charlie", "claude", "mac", "question", 9}, {"a4", "Delta", "codex", "pc", "idle", -1},
-        {"a5", "Echo", "claude", "pc", "failed", 3}, {"a6", "Foxtrot", "claude", "pc", "paused", 70},
+        {"a1", "Alpha", "claude", "mac", "working", 5, NULL, 0}, {"a2", "Bravo", "codex", "mac", "finished", 60, NULL, 0},
+        {"a3", "Charlie", "claude", "mac", "question", 9, NULL, 0}, {"a4", "Delta", "codex", "pc", "idle", -1, NULL, 0},
+        {"a5", "Echo", "claude", "pc", "failed", 3, NULL, 0}, {"a6", "Foxtrot", "claude", "pc", "paused", 70, NULL, 0},
     };
     pro_app_library(lib, 6, 0, 6);
     pro_app_library(lib, 6, 0, 6);                           // rows outside a sweep
@@ -2582,7 +2590,7 @@ int main(int argc, char **argv) {
         {"the_computer_moves_nothing", the_computer_moves_nothing},
         {"a_look_closes_with_its_agent", a_look_closes_with_its_agent},
         {"harness_alone_is_no_filter", harness_alone_is_no_filter},
-        {"a_filter_brings_its_app", a_filter_brings_its_app},
+        {"an_app_shows_its_agents", an_app_shows_its_agents},
         {"library_fills_other_tabs", library_fills_other_tabs},
         {"activity_text_is_stable_through_the_real_cadence", activity_text_is_stable_through_the_real_cadence},
         {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},

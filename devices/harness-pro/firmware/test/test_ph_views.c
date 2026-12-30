@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_key.h"
 #include "pod/pod_model.h"
@@ -208,26 +209,21 @@ static char IDS[POD_AGENTS_MAX][8];
 
 static void people(int n)
 {
-    static cable_swarm_t sw[SWARMS_MAX];
-    static const char *list[SWARMS_MAX][POD_PANES_MAX];
-    static const char *const *lists[SWARMS_MAX];
-    static uint8_t counts[SWARMS_MAX];
-    memset(sw, 0, sizeof sw); memset(counts, 0, sizeof counts);
+    static pod_app_t apps[POD_APPS_MAX];
+    memset(apps, 0, sizeof apps);
+    for (int k = 0; k < POD_APPS_MAX; k++) {
+        snprintf(apps[k].id, sizeof apps[k].id, k ? "k%d" : POD_APP_HARNESS, k);
+        snprintf(apps[k].name, sizeof apps[k].name, "%.20s", NAMES[k % NAMES_N]);
+    }
     pod_model_agents_begin(&M);
     for (int i = 0; i < n; i++) {
         snprintf(IDS[i], sizeof IDS[i], "a%d", i);
         pod_model_agent(&M, IDS[i], NAMES[i % NAMES_N], ENGINES[i % 6], "Mac");
-        pod_model_agent_app(&M, IDS[i], NULL, POD_CAPS_ALL);
+        pod_model_agent_app(&M, IDS[i], apps[i % POD_APPS_MAX].id, POD_CAPS_ALL);
+        apps[i % POD_APPS_MAX].count++;
     }
     pod_model_agents_end(&M);
-    for (int t = 0; t < NAMES_N; t++) {
-        snprintf(sw[t].id, sizeof sw[t].id, "t%d", t);
-        snprintf(sw[t].name, sizeof sw[t].name, "%s", NAMES[t]);
-        for (int i = t; i < n && counts[t] < POD_PANES_MAX; i += NAMES_N) list[t][counts[t]++] = IDS[i];
-        sw[t].agents = sw[t].panes = counts[t];
-        lists[t] = list[t];
-    }
-    pod_model_swarms(&M, sw, lists, counts, NAMES_N, "t0", NULL, 0);
+    pod_model_apps(&M, apps, POD_APPS_MAX, "");
     static const char *const kinds[] = {"started", "done", "error"};
     for (int i = 0; i < n; i++) {   // working for up to eleven days, done, failed, asking, and one nothing is known of
         if (i % 5 < 3) pod_model_turn(&M, IDS[i], "started", "Reading", i % 5 ? 0 : i * 15000, 1000);
@@ -288,7 +284,7 @@ static void live_keeps_to_its_keys(void)
         for (int y = 0; ; y = y + POD_LIVE_STEP > limit ? limit : y + POD_LIVE_STEP) {
             N.live_y = y;
             for (int slid = 0; slid <= 1; slid++) {
-                N.filters_x = slid ? 100000 : 0;
+                N.apps_x = slid ? 100000 : 0;
                 render(NOW);
                 int keys = 0;
                 for (int i = 0; i < F.hit_count; i++) {
@@ -342,7 +338,7 @@ static void a_long_name_has_two_rows(void)
         const char *row[2] = {"", ""}, *rest = WORDS[i];
         const ht_pro_font_t *face = &ph_sb_22;
         int n = 0;
-        for (int r = 0; r < S.count; r++) if (S.runs[r].pro_kind == K_TEXT) { CHECK(n < 2); row[n++] = S.runs[r].text; }
+        for (int r = 0; r < S.count; r++) if (S.runs[r].pro_kind == K_TEXT && S.runs[r].y > POD_LIVE_TOP) { CHECK(n < 2); row[n++] = S.runs[r].text; }
         CHECK(!strncmp(rest, row[0], strlen(row[0])));
         rest += strlen(row[0]);
         if (ht_pro_width(face, WORDS[i]) <= POD_KEY_W - 24) { CHECK(!*rest && n == 1); continue; }
@@ -616,7 +612,7 @@ static void what_changed_is_drawn_anew(void)
         case 7: C->thinking = C->talk && rand() % 2; C->fresh = rand() % 2; C->speaking = C->talk && !C->thinking && rand() % 2; break;
         case 8: N.live_y = rand() % 3 ? rand() % 3 * POD_LIVE_STEP : rand() % 1000; break;
         case 9: pod_model_link(&M, rand() % 4 != 0); C->ready = C->lines = true; break;
-        case 10: N.filters_x = rand() % 300; snprintf(N.team_id, sizeof N.team_id, "%s", rand() % 3 ? "" : "t1"); break;
+        case 10: N.apps_x = rand() % 300; snprintf(N.app, sizeof N.app, "%s", rand() % 3 ? "" : "k1"); break;
         default: break;   // only time goes on
         }
         render(now);
@@ -728,7 +724,7 @@ static void live_names_run_to_the_edge(void)
     }
     for (int i = 0; i < F.hit_count; i++)
         if (F.hits[i].y < POD_LIVE_TOP && F.hits[i].x + F.hits[i].w > touch) touch = F.hits[i].x + F.hits[i].w;
-    CHECK(words > POD_W && touch == POD_W && F.filters_max > 0);
+    CHECK(words > POD_W && touch == POD_W && F.apps_max > 0);
 }
 
 int main(void)

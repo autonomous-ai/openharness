@@ -136,7 +136,6 @@ static void on_wire(const char *what, const char *id) {
     snprintf(CAB.wire + n, sizeof CAB.wire - n, "%s %s;", what, id);
 }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; (void)swipe; return true; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; return true; }
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); (void)offset; (void)request; return true; }
 bool pro_cable_library_supported(void) { return false; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
@@ -346,7 +345,7 @@ static void begin_takes_the_callers_id(void) {
 }
 static void library_only(void) {   // an agent only the library lists: no pane, no roster row
     situation();
-    pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5}};
+    pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5, NULL, 0}};
     pro_app_library(lib, 1, 0, 1);
     live();
     focus_key("lib-7");

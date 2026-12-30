@@ -124,7 +124,7 @@ void pod_ui_apps_switch(pod_ui_t *, bool on);
 // every POD_SWEEP_MS while linked; one that has run longer than POD_SWEEP_MS is stalled and starts over.
 // pro_app.c owns the request (pinning, the 3 s retry); this owns the walk.
 #define POD_SWEEP_MS 30000
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pod_library_row_t;
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pod_library_row_t;
 bool pod_ui_sweep_due(const pod_ui_t *, uint32_t now_ms);
 void pod_ui_sweep_begin(pod_ui_t *, uint32_t now_ms);   // the caller then requests offset 0
 void pod_ui_sweep_abort(pod_ui_t *);                    // the link dropped
