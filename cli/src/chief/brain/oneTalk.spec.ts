@@ -1790,6 +1790,59 @@ describe('the talk', () => {
       return d
     }
 
+    it.each([
+      ['Remind me at two.', 'Weren’t you going to ask me something at two?', /newsletter|subject/i],
+      ['Nhắc lại lúc 2 giờ chiều nhé.', 'Lúc 2 giờ chiều định hỏi gì?', /tiêu đề|thư|newsletter|subject/i],
+    ] as const)('keeps the promise through an idle desk and a restart for %s', async (words, ask, topic) => {
+      const d = await askMail(at(10, 34, 22))
+      expect(await say(words)).toMatch(/2|14:00/)
+      expect(decisions.get(d.id)?.until).toBe(new Date(at(14, 0)).toISOString())
+      talk.line({ over: 'tap' })
+      reader.is = { ...reader.is, there: false, lastWord: new Date(Date.now()).toISOString() }
+      await until(at(13, 59))
+      await talk.close()
+      await start()
+      const before = devices.clips.length
+      await until(at(14, 0) - 1)
+      expect(devices.clips).toHaveLength(before)
+      await pass(100)
+      expect(last()).toMatch(topic)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      talk.line({ over: 'silence' })
+      await until(at(14, 10, 19))
+      expect(devices.clips).toHaveLength(before + 1)
+      expect(await say(ask)).toMatch(topic)
+      expect(devices.sends).toEqual([])
+    })
+
+    it.each([
+      ['Remind me ten minutes before the deadline.', 'What time will you remind me?'],
+      ['Nhắc tôi trước hạn 10 phút nhé.', 'Mấy giờ nhắc lại?'],
+    ] as const)('confirms the exact time before a deadline for %s', async (words, ask) => {
+      const d = await askMail(at(16, 27, 42), at(17, 0))
+      expect(await say(words)).toMatch(/4:50|16:50|4 giờ 50/)
+      expect(decisions.get(d.id)?.until).toBe(new Date(at(16, 50)).toISOString())
+      expect(await say(ask)).toMatch(/4:50|16:50|4 giờ 50/)
+      talk.line({ over: 'silence' })
+      const before = devices.clips.length
+      await until(at(16, 50) - 1)
+      expect(devices.clips).toHaveLength(before)
+      await pass(100)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(devices.sends).toEqual([])
+    })
+
+    it.each(['Remind me at two.', 'Nhắc lại lúc 2 giờ chiều nhé.'])('does not repeat a reminder after a decision was answered for %s', async (words) => {
+      const d = await askMail(at(10, 34, 22))
+      await say(words)
+      expect(decisions.get(d.id)?.how).toBe('later')
+      talk.line({ over: 'silence' })
+      decisions.close(d.id, 'typed', { call: 0, words: 'Yes' })
+      const before = devices.clips.length
+      await until(at(14, 1))
+      expect(devices.clips).toHaveLength(before)
+    })
+
     it('asks at two and knows what it promised ten minutes later', async () => {
       const d = await askMail(at(10, 34, 22))
       await until(at(10, 34, 26))
