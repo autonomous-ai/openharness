@@ -1687,6 +1687,14 @@ describe('the model never puts a decision in its own words', () => {
     expect(await say('van page tới đâu rồi')).not.toMatch(/Publish it to everyone/)
   })
 
+  // Agents and what they ask share their words: "Do you mean Door key or Shop letters?" was met with the shop door's own question, and the order was lost.
+  it.each([['Tell the door one to stop.', 'Do you mean Shop door key, or Welcome letter?'], ['Bảo con cửa dừng lại.', 'Shop door key, hay Welcome letter?'], ['Ask the key one how far it is.', 'The one with the shop door key, or the letters?']])('nor what it asks back about an order: "%s"', async (order, asks) => {
+    await begin()
+    mind = () => `<say>[curious] ${asks}</say>`
+    expect(await say(order)).toBe(asks)
+    expect(devices.sends).toEqual([])
+  })
+
   it('and a question of theirs is answered, never met with one that they did not bring up', async () => {
     await begin()
     const wrote = ['<say>[curious] Add the key tonight, or leave it for now?</say>', '<say>[cheerful] Four.</say>']
