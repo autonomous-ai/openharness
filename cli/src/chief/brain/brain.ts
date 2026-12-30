@@ -38,6 +38,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { through } from './through.js'
+import { whose } from './line/whose.js'
 import { toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
 import { openThink, THINKS, type Think } from './think.js'
@@ -201,6 +202,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
     tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, wrote: () => talk!.shared(),
+    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal), whose: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined

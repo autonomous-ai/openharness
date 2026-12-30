@@ -5,8 +5,8 @@
 import type { Devices } from '../types.js'
 import type { Overheard } from './toWhom.js'
 
-/** What they have said until then, and what was before it in the talk. */
-export interface Paused { said: string; talk: Pick<Overheard, 'past' | 'before'> }
+/** What they have said until then, and what was before it in the talk. [isOnLine]: they say it to one of their agents, on its line of LIVE, and not to Chief. */
+export interface Paused { said: string; talk: Pick<Overheard, 'past' | 'before'>; isOnLine?: true }
 
 export interface Pause {
   /** They paused in what `perhaps` [id] told. The same words are read once. */
