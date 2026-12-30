@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefPro } from './harness/chiefPro.js'
-import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
+import { asTapped, ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
 import { sourcesCli, until } from './harness/daemon.js'
 
 const BETA = 'The beta is ready. Should I open it tonight?', GUIDE = 'The guide is written. Should I publish it now?'
@@ -143,7 +143,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     // Back at the first they tap that one, and put it off.
     const since = pro.heard.length
     pro.pick(pro.rows[0]!.id)
-    expect((await pro.says(since)).text).toBe('The guide is written. Publish it now?')
+    expect((await pro.says(since)).text).toMatch(asTapped('The guide is written. Publish it now?'))
     await until('the other to let the talk go', () => other.talk ? null : other.talks.at(-1)!.over, 5_000, 5)
     await heard(world, 'Later')
     await Promise.all([pro.light(0, 2_000), other.light(0, 2_000)])

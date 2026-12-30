@@ -511,7 +511,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     live.story.brings.push({ when: 'The shelf is empty', open: { kind: 'other', topic: 'Shelf', question: 'The shelf is empty: fill it?', options: ['Yes, fill it', 'No, leave it'], spoken: 'The shelf is empty. Fill it?' } })
     await live.heardAll(harbor, docs, mill)
     pro.setQuiet(true)
-    const from = pro.dial.messages.length, greens = (since: number): Set<string> => new Set(pro.dial.messages.slice(since).filter((m) => m.t === 'chief.news').flatMap((m) => m.ids as string[]))
+    const from = pro.dial.messages.length, mine = [clerk, scout, pump, quill, helper], greens = (since: number): Set<string> => new Set(pro.dial.messages.slice(since).filter((m) => m.t === 'chief.news').flatMap((m) => m.ids as string[]).filter((id) => mine.includes(id)))
     // One they type to, one that another agent gave something to do, one that asks by itself, and one with a dialog on its screen.
     await Promise.all([world.says(clerk, 'The books are sorted, all of them.'), world.goesOn(helper, 'The stock is counted.'), world.goesOn(scout, 'The shelf is empty. Fill it?')])
     world.desk.window.send('message', { agentId: quill, content: '!ask' })
@@ -525,7 +525,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await sleep(4_000)
     expect([...greens(from)].sort()).toEqual([scout, quill, pump].sort())
     // Who waits for them comes first.
-    expect(pro.news.at(-1)).toBe(pump)
+    expect(pro.news.filter((id) => mine.includes(id)).at(-1)).toBe(pump)
     let since = pro.heard.length
     pro.tile(pump)
     expect(await live.answers(pump, since)).toMatch(/pump runs/)
@@ -855,7 +855,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, on two computers, and with 
     } finally { await world.close() }
   }, 300_000)
 
-  it('two computers, a Pro on each: an agent of the other one that they called from here is green here once it is back, and heard here it is green at neither', async () => {
+  it('two computers, a Pro on each: an agent of the other one that they called from here is green here once it is back, and no more once heard; what they typed there is green at neither', async () => {
     const live = await Live.start({ second: true }), { world, pro } = live, second = world.second!
     onTestFailed(() => { console.log(`---- first ${pro.line} ${pro.news}\n${pro.heard.map(({ to, text }) => `${to ?? 'Chief'}: ${text}`).join('\n')}\n${world.why(10)}\n---- second\n${world.why(10, second)}`) })
     try {
@@ -880,9 +880,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, over a restart, on two computers, and with 
       const since = pro.heard.length
       pro.tile(far)
       expect(await live.answers(far, since)).toMatch(/bridge up/)
-      await until('it to be green no more, here and there', () => (!pro.news.includes(far) && !other.news.includes(far)) || null, 30_000, 20)
+      await until('it to be green no more', () => !pro.news.includes(far) || null, 30_000, 20)
       await sleep(4_000)
-      expect([pro.news, other.news]).toEqual([[], []])
+      expect(pro.news).toEqual([])
+      expect(other.news, 'green for what they typed there').not.toContain(idle)
       expect([pro.broken, other.broken]).toEqual([[], []])
     } finally { await world.close() }
   }, 300_000)

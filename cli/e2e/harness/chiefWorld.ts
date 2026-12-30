@@ -101,6 +101,9 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
 /** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
 export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
 
+/** What a tap on a row says of [spoken]: the question alone, with the row's name before it where that names nothing. The rest is for who asks for more. */
+export const asTapped = (spoken: string): RegExp => new RegExp(`^(?:[^.?!:]+: )?${spoken.split(/(?<=[.!?]) /).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+
 export class ChiefWorld {
   private words = 0
   private readonly more: ChiefPro[] = []

@@ -56,7 +56,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     while (pro.mode !== mode) { pro.tapMode(); await sleep(450) }
   }
   /** One more of [thing] waits, and Chief would take [pick] of its two ways: undefined while it does not know. */
-  const opens = async (thing: Thing, pick?: 0 | 1, why = 'It is what they mostly do with one like it.', ofLook: 0 | 1 = 0): Promise<{ topic: string; spoken: string }> => {
+  const opens = async (thing: Thing, pick?: 0 | 1, why = 'It is what they mostly do with one like it.', ofLook: 0 | 1 = 0): Promise<{ topic: string; asks: string }> => {
     const name = thing.of[had.get(thing) ?? 0]
     if (!name) throw new Error('there are no more of them')
     had.set(thing, (had.get(thing) ?? 0) + 1)
@@ -66,7 +66,8 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     await world.says(shop, spoken)
     await until(`the ${name} to wait`, () => row(topic) ?? null, 45_000, 20)
     if (pick !== undefined && world.pro.mode !== 'ask') await until(`what Chief would do with the ${name}`, () => row(topic)?.pick ?? null, 15_000, 20)
-    return { topic, spoken }
+    // A tap says the question alone.
+    return { topic, asks: thing.asks }
   }
   /** They tap its row, and what they hear. */
   const hears = async (topic: string): Promise<string> => {
@@ -102,8 +103,8 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     const first = await opens(HANG, 1), second = await opens(PAINT, 1)
     expect(row(first.topic)?.pick).toBe('Leave it for now')
     expect(row(second.topic)?.pick).toBe('Paint it on Monday')
-    for (const [{ topic, spoken }, { says: [, its] }] of [[first, HANG], [second, PAINT]] as const) {
-      const advice = behind(await hears(topic), spoken)
+    for (const [{ topic, asks }, { says: [, its] }] of [[first, HANG], [second, PAINT]] as const) {
+      const advice = behind(await hears(topic), asks)
       expect(advice).toMatch(its)
       expect(advice.split(/[.!?](?:\s|$)/).filter(Boolean), 'one sentence').toHaveLength(1)
       expect(advice.split(' ').length, advice).toBeLessThanOrEqual(12)
@@ -148,8 +149,8 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     const one = await says('Yes.')
     expect(one.given).toEqual([HANG.options[1]])
     // The next one comes behind it, by itself or as they ask for it.
-    if (!one.heard.includes(second.spoken)) expect(await hears(second.topic)).toMatch(PAINT.says[1])
-    else expect(one.heard.slice(one.heard.indexOf(second.spoken))).toMatch(PAINT.says[1])
+    if (!one.heard.includes(second.asks)) expect(await hears(second.topic)).toMatch(PAINT.says[1])
+    else expect(one.heard.slice(one.heard.indexOf(second.asks))).toMatch(PAINT.says[1])
     expect((await says('Yes.')).given).toEqual([PAINT.options[1]])
     expect(pro.rows).toEqual([])
   }, 120_000)
@@ -165,15 +166,15 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
 
   it('in Ask they hear the question alone, no row has a pick, and a yes is as the question says; asked for its view, Chief has it', async () => {
     failure()
-    const { topic, spoken } = await opens(HANG, 1)
+    const { topic, asks } = await opens(HANG, 1)
     await goesTo('ask')
     expect(row(topic)).not.toHaveProperty('pick')
     await until('a list without', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.list')?.mode === 'ask' || null, 10_000, 20)
     expect(JSON.stringify(world.pro.dial.messages.findLast((m) => m.t === 'chief.list'))).not.toContain('"pick"')
-    expect(behind(await hears(topic), spoken)).toBe('')
+    expect(behind(await hears(topic), asks)).toBe('')
     expect((await says('Yes.')).given).toEqual([HANG.options[0]])
     const other = await opens(HANG, 1)
-    expect(behind(await hears(other.topic), other.spoken)).toBe('')
+    expect(behind(await hears(other.topic), other.asks)).toBe('')
     expect((await says('What would you do?')).heard).toMatch(/leave it/i)
     expect((await says('Yes.')).given, 'a yes to its view').toEqual([HANG.options[1]])
   }, 150_000)
@@ -257,7 +258,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     if (!one.given.length) expect(one.heard).toMatch(/\?/)
     pro.hangUp()
     const other = await opens(HANG, 1)
-    expect(behind(await hears(other.topic), other.spoken)).toBe('')
+    expect(behind(await hears(other.topic), other.asks)).toBe('')
     pro.tapMode()
     expect(pro.mode).toBe('advice')
     await sleep(600)
@@ -271,9 +272,9 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     // Nobody can say: no pick stands on the row in its first seconds, and none is said.
     trainer.status = 503
     onTestFinished(() => { trainer.status = undefined })
-    const { topic, spoken } = await opens(HANG, undefined, 'It is what they mostly do with one like it.', 1)
+    const { topic, asks } = await opens(HANG, undefined, 'It is what they mostly do with one like it.', 1)
     expect(row(topic)?.pick).toBeUndefined()
-    expect(behind(await hears(topic), spoken)).toBe('')
+    expect(behind(await hears(topic), asks)).toBe('')
     // After twenty seconds what the look would take is Chief's, and that is to leave it: it stands on the row, and they have not heard it.
     const late = await until('a pick on the row', () => row(topic)?.pick ?? null, 60_000, 50)
     expect(late).toBe('Leave it for now')
@@ -315,12 +316,12 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
 
   it('who cuts in on what Chief would do has not heard it, and nothing goes by it before it is said back', async () => {
     failure()
-    const { pro } = world, { topic, spoken } = await opens(HANG, 1), since = pro.refused.length
+    const { pro } = world, { topic, asks } = await opens(HANG, 1), since = pro.refused.length
     pro.hold = true
     pro.pick(row(topic)!.id)
     await until('it to speak', () => pro.speaking || null, 15_000, 5)
     // The question is about two seconds long, and what Chief would do begins after it.
-    await sleep(spoken.length * 55)
+    await sleep(`${topic}: ${asks}`.length * 55)
     pro.hold = false
     pro.touch()
     expect(pro.refused.length).toBe(since)
