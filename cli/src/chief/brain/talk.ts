@@ -203,11 +203,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     })
   }
 
-  const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
+  const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false, at = talk.now()): void => {
     isOver = false
     // A new talk of Chief's: what a lost one had left before them is no more, and a yes to its opening is none to that.
     if (began === 'chief' && !talk.talking) { const d = talk.onTable(); talk.forget(d ? { id: d.id, at: talk.now() } : talk.askedLast) }
-    talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
+    talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at }
     watchesMic(began)
     stayOn()
   }
@@ -326,7 +326,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** To what Chief asked back with [last]: "Which one, Docs or Site?" is of agents, whoever asked it. */
   const isOwnAsk = (heard: string, last: Exchange | undefined): boolean => {
     const agents = talk.reader.agents()
-    return asksOwn(agents, heard, last?.stands?.which !== undefined || namedIn(agents, questionsIn(last?.said ?? '')).length > 1)
+    return asksOwn(agents, heard, namedIn(agents, questionsIn(last?.said ?? '')).length > 1)
   }
   /** What they said last to what is before them now, [asked] or an order of theirs, where it was more than a yes or a no. */
   const lastReply = (asked: Decision | undefined): string | undefined => {
@@ -559,7 +559,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const isSaid: Talking['isSaid'] = (turn, { ms, from, code }) => {
     // A Chief that started in the middle of a talk goes on with it. One that is over is not begun again: nobody would tell of its end.
-    if (!isOver) talkBegins('person', 'they spoke')
+    // With these words, and not a millisecond after them: they are the first of it (saidHere).
+    if (!isOver) talkBegins('person', 'they spoke', [], false, turn.since)
     stayOn()
     if (talk.talking) talk.talking.isFresh = talk.talking.isStopped = false
     isTouched = false
@@ -583,6 +584,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isAfterStop = talk.talking?.isStopped, isAfterTouch = isTouched
     const turn: Answering = {
       id, heard, ...(last?.broke && { broke: last.broke }), ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
+      talk: saidHere().map((one) => `${one.heard} ${one.said}`).join(' '),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [], ...(isGuess && { isGuess }),
       step: talk.listening?.step ?? '',
     }

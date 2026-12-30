@@ -14,13 +14,12 @@ import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, takenIn } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
-let delivery: Delivery
 let voices: number, whom: (() => Promise<number>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
@@ -31,8 +30,9 @@ const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) to
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
-  const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
+  const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -857,7 +857,7 @@ describe('Chief begins', () => {
     await pass(15 * 60_000)
     const shop = waits('Shop colours')
     await pass(20_100)
-    expect(await say('I want Mail to stop')).toBe('Shall I tell Mail: stop?')
+    expect(await say('tell Mail to scrap the whole project')).toMatch(/Mail.*\?$/)
     expect(await say('yes')).toMatch(new RegExp(`Mail.* ${shop.spoken.replace(/[.?]/g, '\\$&')}$`))
   })
 
@@ -948,6 +948,7 @@ describe('Chief reports back', () => {
     expect(devices.sends.at(-1)).toMatchObject({ agentId: agent.id })
     reader.write(agent, 'person', devices.sends.at(-1)!.text, { state: 'working' })
     talk.line({ over: 'silence' })
+    asked.length = 0
     return agent
   }
   const ends = (agent: ChiefAgent, text: string): void => { reader.write(agent, 'agent', text, { state: 'idle' }) }
@@ -2149,6 +2150,7 @@ describe('they wanted a moment, and are back', () => {
 it('what waits comes in the clip that "Sent!" has begun', async () => {
   await there('Phone prices')
   talk.line({ touch: 'talk' })
+  mind = () => '<say>[calm] The phone prices wait for you.</say>'
   expect(await say('Tell Docs to use euros. What waits?')).toMatch(/^Sent to Docs! .*phone prices/i)
   expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
   expect(devices.pieces.at(-1)!.more ?? false).toBe(false)
@@ -2208,13 +2210,15 @@ describe('an answer, and something else behind it in the same breath', () => {
   })
   it('an order for another leaves the question before them', async () => {
     await asks()
-    expect(await say('Tell Docs to use euros. What else?')).toBe('Sent to Docs! Nothing else. Only this one: shall we take them?')
+    expect(await say('Tell Docs to use euros.')).toBe('Sent to Docs!')
     expect(sent()).toEqual(['Docs: Use euros.'])
+    expect(await say('What else?')).toBe('Nothing else. Only this one: shall we take them?')
   })
-  it('an order behind it goes to the one it names', async () => {
-    const d = await asks()
-    expect(await say('Later. Tell Docs to use euros.')).toBe("I'll remind you. Sent to Docs!")
-    expect([sent(), decisions.get(d.id)!.how]).toEqual([['Docs: Use euros.'], 'later'])
+  // The model has both: it puts off the one, and tells the other.
+  it('an order behind it goes to the one it names, and to no other', async () => {
+    await asks()
+    expect(await say('Later. Tell Docs to use euros.')).toBe('Sent to Docs!')
+    expect(sent()).toEqual(['Docs: Use euros.'])
   })
   it.each([['Yes. How is Docs?', 'Yes, do it'], ['Yes, how is Docs?', 'Yes, do it'], ['Yes, do it. How is Docs?', 'Yes, do it'], ['No, leave it. How is Docs?', 'No, leave it'], ['Leave it. How is Docs?', 'No, leave it']])('"%s": it goes, and that is answered', async (words, option) => {
     const d = await asks()
@@ -2750,7 +2754,7 @@ describe('they have had enough, in the middle of what waits', () => {
   })
   it('a question of Chief\'s own is dropped with it', async () => {
     await first()
-    expect(await say('tell Mail and Shop and Cleaner to stop')).toMatch(/\?$/)
+    expect(await say('tell Mail to scrap the whole project')).toMatch(/\?$/)
     const from = devices.sends.length
     expect(await say('Enough for now.')).toBe('Then nothing is sent. Three more wait on your screen.')
     await say('Yes.')

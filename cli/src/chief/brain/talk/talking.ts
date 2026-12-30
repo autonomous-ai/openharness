@@ -173,7 +173,7 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, isBack, isAgain, later, crowd, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {

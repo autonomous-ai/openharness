@@ -293,13 +293,13 @@ export function openSays(talk: Talking): Says {
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
     const offer = withAdvice(turn, stands.offer) ?? (stands.second === undefined ? talk.offerIn(text, turn.heard) : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(stands.which && { which: { ...stands.which, ...doubt } }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(talk.queue.length && { queue: talk.queue }) }))
     // It is put to them in its own words, and nothing else is asked: what Chief would do comes behind it. That stands as long as the question does: put
     // again without it, a yes is to the question alone.
     // What Chief took for them comes behind the first thing they asked or ordered in a talk, where nothing is asked back.
     const took = !up && !ends && !busy && !turn.isLast && !its.asks && !its.took && !its.redo && text && !text.includes('?') && !again.length ? talk.tookFirst((on?.text.length ?? 0) + rest.length) : undefined
     if (took) Object.assign(its, { took: took.ids, tells: true })
-    const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.which, its.opens].every((one) => !one)
+    const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.opens].every((one) => !one)
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
     const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
     // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
@@ -314,7 +314,7 @@ export function openSays(talk: Talking): Says {
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
     if (on && turn.taken && !await turn.taken) return void await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid)
-    const clip = on?.isOver && rest ? await speak({ text: behind(rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
+    await (on?.isOver && rest ? speak({ text: behind(rest), ...more }, undefined, laid) : speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid))
   }
   /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
   const early = (turn: Answering, text: string, why: string): void => {

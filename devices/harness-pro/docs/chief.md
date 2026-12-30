@@ -57,7 +57,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 1. "Sent" is said, and the light turns green, only when the delivery answered that the agent took the words.
 2. Chief sends nothing the person did not decide in that same turn of talk. An answer goes only to the question before them, or
    to one they name with words about that very question; a sentence that merely names an agent is none ("no, Docs is fine"). An
-   order goes only to an agent it is said to ("tell Docs to wait", "Docs should wait"), never to one it is about. What they take
+   order goes to whom they mean ("tell Docs to wait", "shorter, please", "ask the PM"), and never to one it is only about. They hear at once who
+   got it, and are asked only where nothing speaks for one agent more than for another. What they take
    back in the same breath, and what they said into a pause and went on from, goes nowhere. In doubt Chief asks: one question
    too many is better than one message nobody meant.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
@@ -577,8 +578,8 @@ Chief to devices:
   off is not begun again before the next is due, or where they had asked for it a quarter of an hour after it began, and what it had written
   down is held before that.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
-  the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), an order with an agent's name in
-  it and whether it was done (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
+  the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), whether an order was done
+  (`brain/plain.ts`), "why" and "what would you do" from what Think wrote down (a reason they have
   heard is never said twice: what is behind it the model finds), who waits for them when they ask who is stuck, what they decided
   last, "did you send it", "louder" (not "it'll speak up": that is somebody else), a goodbye. The rest goes to a second Claude Code session, which does not reason,
   as the person waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they
@@ -715,10 +716,9 @@ Chief to devices:
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
-- **An order that is asked back about** ("Which one, web in shop or web in bakery?") waits for its answer alone (`asksOwn` in `brain/plain.ts`). Asked
-  which agent, that is a name with small words around it: "Docs, I think", "Docs?". Asked anything else ("Which page?") it is whatever is no question,
-  and asks to hear nothing of an agent. All else ends it: "How is the bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the
-  order goes to nobody, and no "yes" after it sends it.
+- **An order that the model asks back about** ("Which one, web in shop or web in bakery?") is the model's to finish: it has their next words with the order that
+  stood before them, and calls `tell` with both. Code reads of those words only whether they ask something of their own (`asksOwn` in `brain/plain.ts`): "How is the
+  bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the order goes to nobody, and no "yes" after it sends it.
 - **What Chief is asked of itself** code says, with no model (`ITS_OWN`, there): who it is, how to use it or have it quiet, when it listens, who hears them
   and what is kept, how fast it answers, whose voice it has, and what is new on their Pro. Each says only what is so in the code: whoever changes the voice
   (`VOICE` in `model.ts`, and in the backend's `chiefRelay.ts`) changes that sentence too. "Which voice is that?" is of the film where the question before
@@ -786,9 +786,11 @@ Chief to devices:
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
 - **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). Of "can you ask Docs to close
   the page" Docs gets "Close the page.", and under it what they said, whole. A choice or an order
-  that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
-  by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Coral
-  PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
+  that one who heard nothing of the talk can carry out. Whom an order is for is read by the talk's model and by nothing else: it holds
+  the talk, and people call an agent by its work, by "him" or by half a name that was misheard. No code picks one by a name (the owner,
+  2026-12-30: "the model should detect who to send to"). What code holds back is what no reading makes good: words that are not theirs or say
+  nothing to do ("Site", a "yes" to something else), the same twice, one that does not run. More than two are said back with how many, and words that
+  the recognizer doubts first of all. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. Where it had tried to send something, nothing that it states after
   that is heard; only its answer to a question of theirs is, sentence by sentence, as far as what it was told bears it out
   (`brain/borne.ts`, asked with their question, one word back). An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said
@@ -825,7 +827,8 @@ Chief to devices:
   The first word took 4.7 s with looks on the same model, 0.5 s without.
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
   words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
-  letters and by sound, as a transcriber knows no names. Between two that fit alike, Chief asks.
+  letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model
+  reads by itself.
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what
   only somebody does ("what is time doing?"). Elsewhere it has to be written nearly so: "Is the goat fed?" is of a goat.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered

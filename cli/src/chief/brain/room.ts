@@ -11,7 +11,7 @@ import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPic
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
-import { order } from './plain.js'
+import { whomTold } from './other.js'
 import { ORDERS, sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
@@ -93,13 +93,13 @@ function personNamed(name: string, agents: ChiefAgent[]): boolean {
   return !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE)
 }
 
-/** An order and a second address in one breath. The ear often writes no commas.
- *  Keep the order as spoken, including a name *inside* it ("ask Docs to call Mia"). */
+/** What they want told to an agent, and words to somebody else, in one breath: the first alone. The ear often writes no commas.
+ *  It stays as spoken, with a name *inside* it ("ask Docs to call Mia"). Whose words these are is told here, and not whom an order is for. */
 export function orderBeside(heard: string, agents: ChiefAgent[]): string | undefined {
-  const said = heard.normalize('NFC').trim()
+  const said = heard.normalize('NFC').trim(), isTold = (own: string): boolean => whomTold(own.replace(/^chief[ ,]+/iu, ''), agents).length > 0
   // A fresh address to Chief is a boundary even when the first name sounds like an agent's.
   const before = /^(?:[Hh]ey )?(\p{Lu}\p{Ll}+)[ ,]+.+?\s+(?:and |then |còn |rồi )?([Cc]hief[ ,]+.+)$/u.exec(said)
-  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && order(before[2]!, agents)) return before[2]
+  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && isTold(before[2]!)) return before[2]
   for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
     const name = match[2]!
     if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
@@ -108,7 +108,7 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
     if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
     if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
     const own = said.slice(0, match.index).trimEnd()
-    if (order(own, agents)) return own
+    if (isTold(own)) return own
   }
   return undefined
 }
@@ -127,7 +127,6 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const against = signs.reduce((sum, { weight }) => sum + weight, 0)
 
   if (NAMES_CHIEF.test(said)) return chief('it names Chief')
-  if (order(heard, agents)) return chief('it is an order for an agent of theirs')
   // What they were just asked is answered: by a yes or a no, by a choice, in a few words, or with what it asked for.
   if (before.trim().endsWith('?')) {
     if (isYesOrNo(heard) || isHum(heard)) return chief('it answers what they were just asked')
@@ -229,6 +228,6 @@ export function withoutMachines(heard: string): string {
 const CALL = 16
 export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): boolean {
   const said = plain(heard)
-  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
+  return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }

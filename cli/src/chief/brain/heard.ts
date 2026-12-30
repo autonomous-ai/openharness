@@ -56,7 +56,7 @@ export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|�
 /** A sound, not a turn: nobody expects an answer to it. */
 export const isNoise = (text: string): boolean => !isHum(text) && !ONE_SOUND.test(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
-export const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their he she his her it its what which who whom when '
+export const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their theirs he she him his her hers it its what which who whom when '
   + 'how why can could will would should may might must now then there here not all any some so if as about up out let get got have has had do does did want need think guess know '
   + 'see say said mean like really very also too more much many well just still even than that this these those the a an one ones thing things something anything nothing everything someone anyone please okay maybe kind sort lets s t re ve ll d m '
   + 'cho là và của với một các những thì mà ở để tôi em anh chị bạn mình nó họ gì sao nào khi nếu đã đang sẽ rồi còn cũng thôi nữa lại ra vào lên xuống cái con chiếc việc hãy xin cứ giúp '
@@ -788,12 +788,8 @@ export function saidOfIt(words: string, { topic, agent, asks }: { topic: string;
 /** To "Shall I tell Docs: use topics?": no, with or without a reason. What else they want then is another thing. */
 export const beginsNo = (words: string): boolean => isNo(words) || (/^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]/iu.test(words) && !parted(words).slice(1).some((one) => isOrder(one) || readsAsAnswer(one, '') === 'plain'))
 const ASKING = has('what|how|why|which|who|whether|when|where|about|gì|sao|nào|thế nào|bao nhiêu|không biết')
-/** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */
-const EVERYONE = /(?:^| )(?:everyone|everybody|every (?:single )?(?:one|agent|harness)|all (?:of )?(?:my |the |your |our )?(?:agents|harnesses|sessions|teams?|guys|bots)|the whole (?:team|lot)|all of (?:them|you)|tất cả|mọi (?:agent|người|đứa|con)|cả (?:đội|nhóm|team|đám)|toàn bộ|hết cả)(?= |$)/u
-const EACH_OF = /(?:^| )(?:both|all of them|all (?:two|three|four)|the two(?: of them)?|cả hai|cả ba|hai đứa|hai con)(?= |$)/u
+/** Of a few just spoken of, those that are left. */
 const THE_REST = /(?:^| )(?:the (?:others?|rest)|còn lại|mấy (?:đứa|con) (?:kia|khác))(?= |$)/u
-export const saysEveryone = (words: string): boolean => EVERYONE.test(plain(words))
-export const saysEachOf = (words: string): boolean => EACH_OF.test(plain(words))
 export const saysTheRest = (words: string): boolean => THE_REST.test(plain(words))
 
 /** The part of [heard] that [words] are, in the person's own spelling. When the model got a few words of a quote wrong, all of it. */
