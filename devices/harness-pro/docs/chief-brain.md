@@ -44,8 +44,9 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
    nothing ("The new price page: put it up tonight?"), and what stood before it on "tell me more". Never `question` in place of `spoken`: a yes may mean the opposite
    of it. An idea stays whole, nobody can guess it. Tried on the last day: thirty lines, but 41 spec files and 17 stories put a question by a tap and wait for all of
    it, and in the first three files 15 specs were red. That is the work, so it is not in.
-3. **A yes to a colleague, right after Chief has asked, counts as the answer** where nobody else was heard lately: "Yes, tomorrow at ten." Code is sure of it
-   (`isSure` in `talk.ts`), so nobody is asked whose it was. In a room with others it is said back first.
+3. **A yes and a time, to a colleague, right after Chief has asked**, counts as the answer where nobody else was heard lately ("Yes, in five
+   minutes."): by words it cannot be told from theirs to Chief, only by the voice or the room. Where the question names a time and theirs is
+   another ("Yes, tomorrow at ten." to "open it tonight?"), it is said back first (`strays` in `talk/byCode.ts`).
 4. **A no in unknown words closes an idea** when the model reads it as one ("No, the map first."). Nobody is told anything, and the idea is gone. `ideaGoes` in
    `deliver.ts`. I would ask back, as for a yes.
 5. **"Yes, in spring", "yes, sounds good but wait"** to an idea get "Do it, yes?". Nothing goes, but it is clumsy: `saysOfIdea` in `initiative.ts` knows weeks and months,

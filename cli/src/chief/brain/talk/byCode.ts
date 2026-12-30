@@ -32,6 +32,10 @@ import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
 import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
 
+/** Two times this near are the same: "tonight at ten" to "tonight?". */
+const SAME_TIME_MS = 3 * 60 * 60_000
+/** What limits a yes, and moves nothing: "yes, but only until ten". */
+const LIMITS = /^(?:but|only|just|except|not|unless|until|till|as long as|nhưng|chỉ|trừ|đừng|không|miễn là|đến|tới)(?= |$)/u
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** Where an order begins after an answer, and an answer after an order: with a word that joins the two, or after a full stop. */
@@ -101,6 +105,16 @@ export function openByCode(talk: Talking): ByCode {
   /** Their words say by themselves what they want of [asked], and speak of no other agent. */
   const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && answersIt(turn.heard, asked) === true && (holdsIt(turn, asked) || isOwnAnswer(turn.heard, `${asked.question} ${asked.options.join(' ')} ${asked.spoken}`)) && !asksBeside(turn.heard) && !isOrder(turn.heard) && !turnsAway(turn.heard, talk.nameOf(asked.agent)) && misheard(asked.options, turn.heard) === undefined
     && !loudness(turn.heard, asked) && othersNamed(turn.heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent)
+
+  /** "Yes, tomorrow at ten." to "Open it tonight?": a yes, and another time than the question's. It may have been to somebody else in the room,
+   *  and it went as the answer (chief-brain.md, open 3): in doubt it is said back first (chief.md, 2). To a question with no time, "yes, in five
+   *  minutes" is the answer, and goes. */
+  const strays = (heard: string, asked: Decision): boolean => {
+    const rest = afterYes(heard), asks = timeIn(questionOf(asked.spoken) || asked.question, talk.now())
+    if (rest === heard || asks === undefined || !saysWhen(rest) || LIMITS.test(plain(rest))) return false
+    const theirs = timeIn(rest, talk.now())
+    return theirs === undefined || Math.abs(theirs - asks) > SAME_TIME_MS
+  }
 
   /** The decision they name, though another or none was put to them, and what they choose of it: "for the docs page, use the
    *  pictures" sent nothing, and they were told that Docs would. */
@@ -741,6 +755,7 @@ export function openByCode(talk: Talking): ByCode {
       if (isTheirAnswer(turn, asked)) {
         const sure = beforeDoubt(heard)
         if (shaky || sure !== undefined) return askFirst(asked.agent, sure ?? heard, asked.id, sure === undefined ? undefined : 'they end in doubt of it')
+        if (strays(heard, asked)) return askFirst(asked.agent, heard, asked.id, 'a yes, and another time than the question\'s: it may have been to somebody else')
         const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
         if (turn.asking) return await asks()
         if (own.ok) return did('they say in their own words what they want: that goes as it is', () => talk.finish(turn, ''))

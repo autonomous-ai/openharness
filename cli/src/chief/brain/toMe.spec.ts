@@ -300,11 +300,17 @@ describe('what comes after a yes, a no or an okay is no answer for that alone', 
     expect(last()).not.toMatch(/Shall I tell Van/)
     expect(devices.sends.filter((one) => one.agentId === van.id)).toEqual([])
   })
-  it.each(['Okay but quick', 'Okay, if it is short', 'Okay, after the game', 'Yes, but only until ten', 'No, keep it closed until Friday', 'Okay, after lunch', 'Okay, keep it closed until Friday', 'Yes, tell them to wait until tomorrow', 'No, wait until the sign is up'])('but "%s" is', async (words) => {
+  it.each(['Okay but quick', 'Okay, if it is short', 'Okay, after the game', 'Yes, but only until ten', 'No, keep it closed until Friday', 'Okay, keep it closed until Friday', 'Yes, tell them to wait until tomorrow', 'No, wait until the sign is up'])('but "%s" is', async (words) => {
     const d = await asks()
     await say(words)
     expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[van.id, words]])
     expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  // Lunch is another time than "tonight": in doubt it is said back first (chief-brain.md, open 3).
+  it('and "Okay, after lunch", to "Open the shop tonight?", is said back first', async () => {
+    await asks()
+    await say('Okay, after lunch')
+    expect(devices.sends).toEqual([])
   })
 })
 
