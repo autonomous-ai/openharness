@@ -775,7 +775,7 @@ Chief to devices:
 - **An order that is asked back about** waits for its answer alone. Asked which agent, by code or by the model ("Which one should wait?"), only words
   that plainly name one let it go (`saysWhom` in `brain/plain.ts`): "Docs", "the docs one", "Docs, please", "yes, Docs", "Docs and Site", or "both" of
   those that were named. All else, "Docs can't", "Docs is fine", "Docs, I think", is asked once more with the names; a second time the order is dropped,
-  and they hear that nothing is sent. The same is looked at again where it is sent (`tell` in `brain/deliver.ts`), whatever the model makes of it. Asked
+  and they hear that nothing is sent. However Chief asked ("Do you mean Docs?"), an agent they name is read so. A word that turns down ("Cancel.") is no name by itself, whatever an agent is called, and what names no agent is first read as the answer to the question before them, or as said to Chief. The same is looked at again where it is sent (`tell` in `brain/deliver.ts`), whatever the model makes of it. Asked
   anything else ("Which page?") it is whatever is no question,
   and asks to hear nothing of an agent. All else ends it: "How is the bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the
   order goes to nobody, and no "yes" after it sends it.

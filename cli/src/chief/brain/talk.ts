@@ -321,10 +321,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
   }
   /** Whom Chief asked about with [last], where that is which agent [order] is for. */
-  const askedWhom = (order: string, last: Exchange | undefined): string[] | undefined => last?.stands?.which?.agents ?? last?.stands?.whom?.agents ?? whomAsked(talk.reader.agents(), order, questionsIn(last?.said ?? ''))
+  const askedWhom = (order: string, heard: string, last: Exchange | undefined): string[] | undefined => last?.stands?.which?.agents ?? last?.stands?.whom?.agents ?? whomAsked(talk.reader.agents(), order, questionsIn(last?.said ?? ''), heard)
   /** [heard] does not go on with the [order] that Chief asked back about with [last]. */
   const leavesIt = (order: string, heard: string, last: Exchange | undefined): boolean => {
-    const agents = talk.reader.agents(), among = askedWhom(order, last)
+    const agents = talk.reader.agents(), among = askedWhom(order, heard, last)
     return among ? !saysWhom(agents, heard, among) : asksOwn(agents, heard)
   }
   /** What they said last to what is before them now, [asked] or an order of theirs, where it was more than a yes or a no. */
@@ -359,8 +359,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     const [first, ...more] = since, said = first ? [first.heard] : []
     for (const [index, one] of more.entries()) {
-      // What said nothing plainly, and was asked once more, is no part of it.
-      if (one.stands?.whom || one.stands?.which?.isAgain) continue
+      // What said nothing plainly, and was asked once more, is no part of it. Nor is "Louder.", which is for Chief.
+      if (one.stands?.whom || one.stands?.which?.isAgain || loudness(one.heard)) continue
       // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
       if (leavesIt(first!.heard, one.heard, since[index])) return undefined
       said.push(one.heard)
@@ -611,8 +611,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // A new order, or a question, leaves the one before it.
     const waiting = isOrder(heard) ? undefined : unfinished(), asker = talk.past.at(-1), isLeft = waiting !== undefined && leavesIt(waiting, whole ?? heard, asker)
     // "Docs?" says it too.
-    const pending = waiting !== undefined && isQuestion(heard) && (isLeft || askedWhom(waiting, asker) === undefined) ? undefined : waiting
-    const earlier = isLeft ? undefined : pending, among = isLeft && pending !== undefined ? askedWhom(pending, asker) : undefined
+    const pending = waiting !== undefined && isQuestion(heard) && (isLeft || askedWhom(waiting, whole ?? heard, asker) === undefined) ? undefined : waiting
+    const earlier = isLeft ? undefined : pending, among = isLeft && pending !== undefined ? askedWhom(pending, whole ?? heard, asker) : undefined
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined
     const isFresh = talk.talking?.isFresh === true, isCalled = callsChief(heard, whole), isToEm = callsEm(heard, whole), looks = isChiefs(whole ?? heard, room.hasChief()) ? ANOTHER_CHIEF : looksLike(heard, asked, earlier)
     const tongueWas = talk.tongue, stood = { before: talk.before, table: talk.table }

@@ -737,7 +737,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (doubts(heard) || (!said.turn.isOffered && beforeDoubt(heard) !== undefined)) return no(`They are not sure yet: "${heard}" is no order. Nothing was sent.`)
       if (!said.turn.isOffered && saysThere(heard)) return no(`"${heard}" only says that they hear you, and is no order. Nothing was sent.`)
       if (said.turn.mayBeCall) return no('That may have been a call beside the Pro. Nothing was sent. If it was said to you, say back in one short question, in their language, what they want; else say nothing.')
-      const among = earlier !== undefined && !said.turn.isOffered && !input.isSure ? whomAsked(reader.agents(), earlier, questionsIn(before)) : undefined
+      const among = earlier !== undefined && !said.turn.isOffered && !input.isSure ? whomAsked(reader.agents(), earlier, questionsIn(before), said.turn.whole ?? heard) : undefined
       if (said.turn.unnamed || (among && !saysWhom(reader.agents(), said.turn.whole ?? heard, among))) return no(`"${heard}" does not plainly say which agent that order is for. Nothing was sent. Ask which one, with the names.`)
       const names = handles(reader.agents())
       const nameOf = (agent: ChiefAgent): string => names.get(agent.id) ?? 'that agent'

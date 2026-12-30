@@ -236,6 +236,70 @@ describe('"Which one?" to an order for one of two that are called the same', () 
       }
     })
   })
+  const told = (from: number): boolean => asked.slice(from).some((text) => text.includes('about this order of theirs'))
+  const ONE = 'Tell one of them to wait until tomorrow.'
+  it.each([
+    [ONE, 'Do you mean Docs?', "Docs can't."], [ONE, 'Which?', "Docs can't."], [ONE, 'Which session?', "Docs can't."], [ONE, 'What agent?', 'Docs is fine.'], [ONE, 'Which project should wait?', "Docs can't."], [ONE, 'Should Docs wait?', "Docs can't."],
+    ['Tell one of them to update the docs.', 'Which one should do that?', "Site can't."], ['Tell it to stop.', 'Which one?', "Docs can't."],
+    [ONE, 'Which one should wait?', 'Let me see the docs.'], [ONE, 'Which one should wait?', 'I want the docs.'], [ONE, 'Which one should wait?', 'Yes, I want to shop.'],
+  ])('however it asked: "%s" "%s" "%s" sends nothing', async (order, asks, words) => {
+    up = asks
+    await taps()
+    await say(order)
+    const from = asked.length
+    await say(words)
+    expect([devices.sends, told(from)]).toEqual([[], false])
+  })
+  it.each([['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.']])('of an agent called "%s", "%s" is no name', async (name, words) => {
+    reader.add(name, { state: 'working' })
+    up = 'Which one should wait?'
+    await taps()
+    await say(ONE)
+    const from = asked.length
+    await say(words)
+    expect([devices.sends, told(from)]).toEqual([[], false])
+  })
+  it('but "the skip one" is', async () => {
+    reader.add('Skip', { state: 'working' })
+    expect(await goesOn(ONE, 'Which one should wait?', 'The skip one.')).toBe(true)
+  })
+  it.each([['Tell it to use the other picture.', 'Which one?', 'The blue one.'], ['Ask it to send the invitation.', 'Who should get it?', 'Anna.'], ['Tell it to use the other page.', 'Which page?', 'The docs page.']])('what is asked of a thing is not of an agent: "%s" "%s" "%s" goes on', async (order, asks, words) => { expect(await goesOn(order, asks, words)).toBe(true) })
+  it.each([['Docs then.'], ['Docs, thank you.'], ['Hmm, Docs.']])('"%s" says it plainly too', async (words) => { expect(await goesOn(ONE, 'Which one should wait?', words)).toBe(true) })
+  describe('with a question of an agent before them', () => {
+    let print: Decision
+    const asks = async (): Promise<void> => {
+      print = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', 'Print the poster?').n, question: 'Print the poster?', options: ['Yes, print it', 'No, leave it'], facts: [], spoken: 'The poster is done. Print it?', pick: 0, why: 'x', yes: 0, no: 1 })
+      talk.changed()
+      await taps()
+      talk.line({ touch: 'next', decision: print.id }); await pass(50)
+      up = 'Which one should wait?'
+      await say(ONE)
+    }
+    it.each([['Yes, print it.', 0], ['No, leave it.', 1]])('"%s" is the answer to that', async (words, call) => {
+      await asks()
+      await say(words)
+      expect([decisions.get(print.id)!.call, devices.sends.map(({ agentId }) => agentId)]).toEqual([call, [shop.id]])
+    })
+    it.each(['Never mind.', 'Forget it.', 'Not now.', 'Later.', 'I am in a meeting.', 'Remind me at five.'])('"%s" is taken as ever, and asks nobody which one', async (words) => {
+      await asks()
+      up = 'All right.'
+      expect(await say(words)).not.toMatch(/Which one/)
+      expect(devices.sends).toEqual([])
+      const from = asked.length
+      await say('Docs.')
+      expect([devices.sends, told(from)]).toEqual([[], false])
+    })
+  })
+  it('"Louder." is for Chief: it is louder, and asks what it had asked', async () => {
+    up = 'Which one should wait?'
+    await taps()
+    await say(ONE)
+    expect(await say('Louder.')).toMatch(/^Louder now\..*Which one should wait\?$/)
+    const from = asked.length
+    await say('Docs.')
+    expect(told(from)).toBe(true)
+    expect(asked.at(-1)).not.toMatch(/Louder\. … /)
+  })
   it('and so where Chief itself had asked: once more, and then nothing is sent', async () => {
     await taps()
     await say('tell web to stop')
