@@ -173,8 +173,8 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(other.broken).toEqual([])
   })
 
-  // A hold cuts what Chief says on every Pro of theirs at once, in the middle of a word, and nothing is said of it.
-  story('a hold for quiet at one computer cuts what Chief says at the other in the middle of a word, and neither begins anything while quiet', async (world, second) => {
+  // Quiet cuts what Chief says on every Pro of theirs at once, in the middle of a word, and nothing is said of it.
+  story('quiet asked for at one computer cuts what Chief says at the other in the middle of a word, and neither begins anything while quiet', async (world, second) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const site = await world.agent('site', desk)
     await world.plug({ desk: second, pro: other })
@@ -188,12 +188,12 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.goesOn(site, BETA, desk)
     await until('Chief to speak at the other computer', () => other.isSpeaking || null, 130_000, 10)
     await new Promise((done) => setTimeout(done, 300))
-    expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
+    expect(other.isSpeaking, 'still speaking as they ask for it').toBe(true)
     const overs = other.dial.messages.filter(({ t }) => t === 'chief.over').length, at = Date.now()
-    pro.holdLight()
+    pro.setQuiet(true)
     await until('silence at the other computer', () => other.isSpeaking || other.talk ? null : true, 10_000, 10)
     const ms = Date.now() - at
-    console.log(`quiet: from the hold to a voice cut at the other computer, ${ms} ms`)
+    console.log(`quiet: from their word to a voice cut at the other computer, ${ms} ms`)
     expect(other.dial.messages.filter(({ t }) => t === 'chief.over').length, 'what it said was cut').toBe(overs + 1)
     other.hold = false
     const heard = [pro.heard.length, other.heard.length]

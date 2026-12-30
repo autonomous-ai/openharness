@@ -425,12 +425,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(pump.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
   }, { before: (daemon) => { pump = new BusyEngine(daemon, 'pump') } })
 
-  /** The cable is in again, soon after it was pulled in the middle of a talk: the Pro says so, once, and listens on. */
+  /** The cable is in again, soon after it was pulled in the middle of a talk: the Pro listens again, without a word. */
   const backInTalk = async (it: ChiefWorld): Promise<void> => {
     const since = it.pro.heard.length
     await it.plug()
-    expect((await it.pro.says(since, 20_000)).text).toMatch(/dropped out/)
-    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    await until('it to listen', () => it.pro.isListening || null, 20_000, 20)
+    expect(it.pro.heard.slice(since)).toEqual([])
   }
   story('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async (it) => {
     const site = await brought(it)

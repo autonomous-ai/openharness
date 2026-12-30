@@ -86,31 +86,31 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     expect(await says('How is it going?')).not.toBe('')
   })
 
-  story('holds the light: Chief is quiet with no word, what comes up waits, and as the next hold ends it the hello they never had brings it', async (it, note, says) => {
+  story('has Chief quiet: what comes up waits, and as that ends the hello they never had brings it', async (it, note, says) => {
     const site = await it.agent('site')
     await it.plug()
     /** Nothing is said to it, and no microphone opens. */
-    const hold = async (): Promise<void> => {
+    const hushes = async (): Promise<void> => {
       const since = it.pro.heard.length
-      it.pro.holdLight()
+      it.pro.setQuiet(true)
       await sleep(3_000)
       expect([it.pro.heard.slice(since), it.pro.talk, it.pro.isListening]).toEqual([[], null, false])
     }
-    await hold()
+    await hushes()
     await it.goesOn(site, POSTER.words)
     await it.pro.light(1)
     const since = it.pro.heard.length
     await sleep(15_000)
     expect(it.pro.heard.slice(since), 'begun while it is quiet').toEqual([])
     const again = Date.now()
-    it.pro.holdLight()
+    it.pro.setQuiet(false)
     const brought = await it.pro.says(since, 30_000, 'what still needs them')
     note(`as quiet ends, ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
     // They never had Chief's hello: it comes now and gives the count, and says nothing "still" needs them.
     expect(brought.text).toMatch(/^(?:Hi|Hey|Hello)\b.*One thing needs you\.$/)
     expect(brought.text).not.toMatch(/\bstill needs?\b/i)
-    // Held in the middle of that talk, which it cuts. Whoever asks something is answered all the same.
-    await hold()
+    // Asked for in the middle of that talk, which it cuts. Whoever asks something is answered all the same.
+    await hushes()
     expect(await says('Hello?')).not.toBe('')
   })
 
