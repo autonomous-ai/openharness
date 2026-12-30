@@ -11,14 +11,16 @@ export const live: EngineLive = {
     const normalizer = new CodexNormalizer('live', codexSubagentResolverFor(session.codexHome))
     const generation = randomUUID()
     let turn = 0
-    let openedAt: number | undefined
+    let openedAt: number | undefined, aborted = false
     return {
       engine: session.engine,
       get turnOpen() { return normalizer.turnOpen },
       ingest(line) {
         const events = normalizer.ingest(line)
         const at = normalizer.at
-        for (const event of events) if (event.type === 'turn_started') { turn++; openedAt = at }
+        for (const event of events) {
+          if (event.type === 'turn_started') { turn++; openedAt = at; aborted = false } else if (event.type === 'turn_ended') aborted = event.payload.aborted === true
+        }
         const failure = codexTaskError(line)
         // A turn its account's limit refused keeps its card but did not fail: the row's limit says Needs you (#6170).
         const failed = failure !== null && !codexTaskLimited(line, failure)
@@ -29,9 +31,9 @@ export const live: EngineLive = {
           ...(over ? { over: true as const } : {}) }
       },
       snapshot: () => ({ identity: `${generation}:${turn}`, turnOpen: normalizer.turnOpen, continued: false,
-        ...(openedAt === undefined ? {} : { openedAt }), ...(normalizer.asking === undefined ? {} : { asking: normalizer.asking }),
+        ...(openedAt === undefined ? {} : { openedAt }), ...(aborted ? { aborted: true as const } : {}), ...(normalizer.asking === undefined ? {} : { asking: normalizer.asking }),
         ...(normalizer.openCall === undefined ? {} : { call: normalizer.openCall }), commands: normalizer.openCommands }),
-      closeTurn: () => { normalizer.closeTurn() },
+      closeTurn: (reason) => { if (normalizer.turnOpen && reason !== 'hook') aborted = true; normalizer.closeTurn() },
       windowStart: (offset) => { normalizer.thinkingPrefix = `thinking-codex-${offset.toString(36)}-` },
     }
   },

@@ -621,8 +621,9 @@ class AccountsController extends ChangeNotifier {
     (asked) => _Use(machineId, account, asked),
   );
 
-  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
-  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  /// The agents running on [machineId] on other accounts move to [account] (#5820): one after another, each once its
+  /// turn ended, or with [now], pressed where [nowLine] stands, at once, and everything they run stops (#6398). The move's
+  /// id makes one that is sent twice one move.
   Future<String?> move(
     String machineId,
     EngineAccount account, {
@@ -631,7 +632,7 @@ class AccountsController extends ChangeNotifier {
     'action': 'move',
     'id': account.id,
     'moveId': _newId(),
-    if (now) 'now': true,
+    if (now) ...{'now': true, 'stopsWork': true},
   });
 
   /// What [machineId] calls its agent [agentId], or null when it has none of that id.
@@ -932,8 +933,13 @@ class AccountsController extends ChangeNotifier {
     final answer = await _switch(id, {
       ...switch (tap) {
         SwitchTap.cancel || SwitchTap.dismissLeft => {'action': tap.name},
-        // The commands its button named as it was pressed: where more run by then, nothing stops, and it says the new count.
-        SwitchTap.now => {'action': 'now', 'mayEnd': mayEnd ?? state.mayEnd},
+        // Pressed where [nowLine] stands, it stops everything (#6398). An older Harness stops nothing where more commands run
+        // than its line said.
+        SwitchTap.now => {
+          'action': 'now',
+          'mayEnd': mayEnd ?? state.mayEnd,
+          'stopsWork': true,
+        },
         SwitchTap.go when stop == null => {'to': to ?? state.to},
         SwitchTap.back when stop == null => {'to': state.from},
         SwitchTap.go => {

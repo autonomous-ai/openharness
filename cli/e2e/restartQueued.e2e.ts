@@ -4,8 +4,8 @@
  * Before, grok and Command Code refolded the old turn as open at the new attach, Cursor's and Copilot's input kept it,
  * and the message waited until the turn's Stop (60 s in the probe of 2026-12-02, `[inject] queued · depth=1`). How soon
  * it is typed is no check here: under load it varies. A SessionStart again, the other
- * engines' worker restarting, a core restart and a new engine that writes on in the old turn close nothing; Claude Code
- * and Codex are as before.
+ * engines' worker restarting, a core restart and a new engine that writes on in the old turn close nothing. Claude Code's
+ * and Codex's turn ends there too (#6398).
  *
  * An isolated daemon with stand-in grok, Command Code, Copilot and Cursor that note each key and each submitted line,
  * with their pid and the time, in typed.log, and hooks the test posts as the engine would; Claude Code and Codex are the
@@ -14,6 +14,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { commandcodeProjectSlug } from '../src/engines/commandcode/contract.js'
 import { sid } from '../src/lib/log.js'
@@ -309,7 +310,8 @@ it('grok: the new engine writes on in the old turn before it announces itself: t
   expect(rig.endsFrom(at.frames).map((f) => !!f.payload?.aborted)).toEqual([false])
 })
 
-it.each(['claude', 'codex'] as const)('%s (fake engine): restarted mid-turn, everything is as before', async (engine) => {
+// It ended at the next message's record before #6398, and its row said until then that it worked.
+it.each(['claude', 'codex'] as const)('%s (fake engine): restarted mid-turn, that turn ends there, once and quietly, and the next message opens a new one', async (engine) => {
   const d = daemon = await IsolatedDaemon.create()
   onTestFailed(() => console.log(d.log()))
   await d.start()
@@ -330,14 +332,54 @@ it.each(['claude', 'codex'] as const)('%s (fake engine): restarted mid-turn, eve
   const from = c.frames.length, log = d.log().length
   expect((await c.request('agent_restart', { agentId: id }, 90_000)).error).toBeUndefined()
   await bound()
-  expect(turnLines(log)).toEqual([])
-  expect(d.log().slice(log)).not.toContain('ended the turn its engine was replaced in')
+  const ends = () => c.frames.slice(from).filter(isTurn('turn_ended', id)).map((f) => !!f.payload?.aborted)
+  await until('the row at rest', async () => (await rowOf(c, id))?.activity?.state === 'idle' || null, 30_000, 50)
+  expect(ends()).toEqual([true])
+  await until('its end logged', () => turnLines(log).length || null, 10_000, 25)
+  expect(turnLines(log)).toEqual([expect.stringContaining(`[turn] ${sid(sessionId)} ended · aborted`)])
   const started = c.next(prompted(id, MESSAGE), 15_000, 'the message turn')
+  const over = c.next(isTurn('turn_ended', id), 45_000, 'the message turn to end')
   c.send('message', { agentId: id, content: MESSAGE })
-  const next = await started
-  expect(c.frames.slice(from, c.frames.indexOf(next)).filter(isTurn('turn_ended', id)).map((f) => !!f.payload?.aborted)).toEqual([false])
-  const [ended, begun] = await until('the two turns logged', () => turnLines(log).length >= 2 && turnLines(log), 10_000, 25)
-  expect(ended).toContain(`[turn] ${sid(sessionId)} ended`)
-  expect(ended).not.toContain('aborted')
-  expect(begun).toContain(`[turn] ${sid(sessionId)} started`)
+  await started
+  // Nobody was told that the cut turn finished, and nothing more came of it.
+  expect(d.log().slice(log)).not.toContain('[recap] notify')
+  await over
+  expect(ends()).toEqual([true, false])
+  const lines = await until('the message turn logged', () => turnLines(log).length >= 3 && turnLines(log), 10_000, 25)
+  expect(lines.map((line) => line.includes(' started'))).toEqual([false, true, false])
+  expect(lines[2]).not.toContain('aborted')
+})
+
+// Before it stops an engine a restart waits for what is being typed. What a person sent meanwhile was typed into the engine on
+// its way out: told sent, and lost (#6398).
+it.each(['claude', 'codex'] as const)('%s (fake engine): messages sent one after another as it is restarted mid-turn go to the new engine from the wait on, once each', async (engine) => {
+  const d = daemon = await IsolatedDaemon.create()
+  onTestFailed(() => console.log(d.log()))
+  await d.start()
+  const c = await connect(d)
+  const cwd = join(d.projectsDir, engine)
+  mkdirSync(cwd, { recursive: true })
+  const made = await c.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
+  expect(made.error, JSON.stringify(made)).toBeUndefined()
+  const id = String(made.agent.id)
+  await until('bound', async () => { const row = await rowOf(c, id); return (row?.sessionId && row.status === 'active' && row) || null }, 60_000, 100)
+  const open = c.next(isTurn('turn_started', id), 45_000, 'the held turn')
+  c.send('message', { agentId: id, content: '!hold' })
+  await open
+  const from = c.frames.length, log = d.log().length, sent = Array.from({ length: 6 }, (_, i) => `${MESSAGE} ${i}`)
+  // From another window: what one connection asks is done in order, its messages after its restart.
+  const restarted = (await connect(d)).request('agent_restart', { agentId: id }, 90_000)
+  // One is typed in about 0.8 s: while they went into the old engine, it was stopped 3 s after the wait began, three or four of them in it.
+  for (const content of sent) {
+    c.send('message', { agentId: id, content })
+    await delay(300)
+  }
+  expect((await restarted).error).toBeUndefined()
+  const got = () => c.frames.slice(from).filter((f) => sent.some((text) => prompted(id, text)(f))).map((f) => sent.findIndex((text) => prompted(id, text)(f)))
+  await until('the last one in the new engine', () => got().includes(5) || null, 60_000, 50)
+  const typedInTheOld = d.log().slice(log).split(`[restart] ${sid(id)} keeps `)[0]!.split('\n').filter((line) => line.includes(`[inject] ${sid(id)} paste ok`))
+  // Before the wait began, one or two on a busy computer; then none.
+  expect(typedInTheOld.length).toBeLessThan(3)
+  const arrived = got()
+  expect(arrived).toEqual(sent.map((_, i) => i).slice(arrived[0]))
 })

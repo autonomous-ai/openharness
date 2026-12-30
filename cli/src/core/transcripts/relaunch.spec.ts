@@ -10,9 +10,9 @@ describe('relaunch marks', () => {
     const marks = createRelaunchMarks()
     marks.note('conversation', 1457)
     expect(marks.size).toBe(1)
-    expect(marks.read('conversation')).toEqual({ offset: 1457, engineStarted: false })
+    expect(marks.read('conversation')).toEqual({ offset: 1457, engineStarted: false, at: expect.any(Number) })
     const mark = marks.read('conversation')!
-    expect(mark).toEqual({ offset: 1457, engineStarted: false })
+    expect(mark).toEqual({ offset: 1457, engineStarted: false, at: expect.any(Number) })
     marks.complete('conversation', mark)
     expect(marks.read('conversation')).toBeUndefined()
     expect(marks.size).toBe(0)
@@ -26,7 +26,7 @@ describe('relaunch marks', () => {
     const marks = createRelaunchMarks()
     marks.note('conversation', 10)
     marks.note('conversation', 20)
-    expect(marks.read('conversation')).toEqual({ offset: 20, engineStarted: false })
+    expect(marks.read('conversation')).toEqual({ offset: 20, engineStarted: false, at: expect.any(Number) })
   })
 
   it('says whether a new engine was started on the conversation: by a resume, or by a restore that rebuilt its pane', () => {
@@ -37,9 +37,9 @@ describe('relaunch marks', () => {
     marks.note('survived', 8)
     // Nothing to mark for a conversation the daemon's start did not note.
     marks.engineStarted('never')
-    expect(marks.read('resumed')).toEqual({ offset: 3, engineStarted: true })
-    expect(marks.read('restored')).toEqual({ offset: 5, engineStarted: true })
-    expect(marks.read('survived')).toEqual({ offset: 8, engineStarted: false })
+    expect(marks.read('resumed')).toEqual({ offset: 3, engineStarted: true, at: expect.any(Number) })
+    expect(marks.read('restored')).toEqual({ offset: 5, engineStarted: true, at: expect.any(Number) })
+    expect(marks.read('survived')).toEqual({ offset: 8, engineStarted: false, at: expect.any(Number) })
     expect(marks.size).toBe(3)
   })
 
@@ -49,7 +49,7 @@ describe('relaunch marks', () => {
     const before = marks.read('conversation')!
     marks.note('conversation', 20, true)
     marks.complete('conversation', before)
-    expect(marks.read('conversation')).toEqual({ offset: 20, engineStarted: true })
+    expect(marks.read('conversation')).toEqual({ offset: 20, engineStarted: true, at: expect.any(Number) })
     marks.forget('conversation')
     marks.complete('conversation', before)
     expect(marks.read('conversation')).toBeUndefined()
@@ -90,8 +90,8 @@ describe('relaunch marks', () => {
     marks.note('restoring', 7)
     clock = 60 * 60_000
     marks.engineStarted('restoring')
-    expect(marks.read('queued')).toEqual({ offset: 5, engineStarted: true })
-    expect(marks.read('restoring')).toEqual({ offset: 7, engineStarted: true })
+    expect(marks.read('queued')).toEqual({ offset: 5, engineStarted: true, at: expect.any(Number) })
+    expect(marks.read('restoring')).toEqual({ offset: 7, engineStarted: true, at: expect.any(Number) })
     expect(marks.size).toBe(2)
   })
 })

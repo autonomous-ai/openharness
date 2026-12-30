@@ -97,7 +97,7 @@ function openCommands(value: unknown): value is string[] {
 export function liveTurn(value: unknown): value is LiveTurn {
   return record(value) && typeof value.identity === 'string' && value.identity.length <= 512
     && typeof value.turnOpen === 'boolean' && typeof value.continued === 'boolean'
-    && (value.openedAt === undefined || Number.isSafeInteger(value.openedAt))
+    && (value.openedAt === undefined || Number.isSafeInteger(value.openedAt)) && (value.aborted === undefined || value.aborted === true)
     && (value.asking === undefined || (typeof value.asking === 'string' && value.asking.length <= 200))
     && (value.call === undefined || (typeof value.call === 'string' && value.call.length <= 200))
     && (value.question === undefined || value.question === true)

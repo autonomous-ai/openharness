@@ -233,6 +233,8 @@ export class Mailbox {
       if (delivery.state !== 'queued' || !delivery.attempt) continue
       // Left in the agent's box by a core that is gone: the person's to send, and given to the hook too it would be read twice.
       if (delivery.attempt.typed) { this.fail(delivery, why('ENTER_WITHHELD')); continue }
+      // Its Enter went in: read, most likely, by an engine that ran on past that core.
+      if (delivery.attempt.entered) { this.finish(delivery, 'prompt', why('PANE_UNCONFIRMED')); continue }
       if (!delivery.attempt.parked && delivery.pane) this.deps.inbox.restore(delivery.pane, delivery.key)
       delivery.attempt = undefined
       delivery.nextTryAt = this.now()
@@ -270,6 +272,12 @@ export class Mailbox {
       if (event.reason === 'enter_withheld') {
         attempt.typed = true
         this.report(delivery, why('ENTER_WITHHELD'))
+      }
+      // Its Enter went in, its engine's word awaited (`onWord` there): the hook's copy goes, as once it is delivered.
+      if (event.reason === 'entered') {
+        attempt.entered = true
+        attempt.parked = false
+        if (delivery.pane) this.deps.inbox.withdraw(delivery.pane, delivery.key)
       }
       return this.save()
     }
@@ -427,7 +435,7 @@ export class Mailbox {
   private watch(delivery: LocalDelivery): void {
     const attempt = delivery.attempt!
     const now = this.now()
-    if (attempt.typed) return
+    if (attempt.typed || attempt.entered) return
     if (!attempt.parked && attempt.queuedAt !== undefined && now - attempt.queuedAt >= PARK_MS) {
       attempt.parked = true
       attempt.parkedAt = now

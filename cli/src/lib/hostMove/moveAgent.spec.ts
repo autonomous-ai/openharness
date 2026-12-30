@@ -294,7 +294,8 @@ describe('moveAgent', () => {
       capture: vi.fn(() => after(4_000, 'old')),
       buildLaunch: vi.fn(() => after(9_000, LAUNCH)),
       createSeeded: vi.fn(() => after(14_000, { ok: true as const, runtime: NEW })),
-      stopEngine: vi.fn(() => after(9_000, 'terminated' as const)),
+      // The 3 s that its last words may take, then the stop itself (#6398).
+      stopEngine: vi.fn(() => after(12_000, 'terminated' as const)),
       prepareResume: vi.fn(() => after(4_000, undefined)),
       respawn: vi.fn(() => after(14_000, { ok: true })),
       probeProcess: vi.fn(() => never<ProcessIdentity | null>()),
@@ -302,7 +303,7 @@ describe('moveAgent', () => {
       relaunchOld: vi.fn(() => never<boolean>()),
     })
     await run(slowest.deps)
-    // Held: stop 9 + prepare 4 + respawn 14 + probe 30 + closing the new pane 4 + relaunch 20. Before it: 4 + 9 + 14.
+    // Held: stop 12 + prepare 4 + respawn 14 + probe 30 + closing the new pane 4 + relaunch 20. Before it: 4 + 9 + 14.
     // Every bound was waited out, and no more: the hold within what a control waits for it (gate.ts), the move within
     // the mailbox's 120 s.
     expect(slowest.heldMs()!).toBeGreaterThan(80_000)

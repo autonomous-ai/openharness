@@ -198,9 +198,10 @@ it('an Interrupt that names its turn closes it with no Stop to match; a turn it 
 })
 it('a reading installed with no hold ends the turn an Interrupt named while it read, and no other', () => {
   const { session, replacements } = setup()
-  replacements.stop(session, 100)
   const named = opened(100), later = opened(200), unnamed = opened(), closed = opened(100, false), another = opened(50)
-  for (const next of [named, later, unnamed, closed]) replacements.settle(session, next)
+  // A reading that went past the turn leaves nothing of the Interrupt: each is one of its own.
+  for (const next of [named, later, unnamed, closed]) { replacements.stop(session, 100); replacements.settle(session, next) }
+  replacements.stop(session, 100)
   replacements.settle({ ...session, engine: 'codex' }, another)
   expect([named, later, unnamed, closed, another].map(next => vi.mocked(next.closeTurn).mock.calls)).toEqual([[['hook']], [], [], [], []])
 })

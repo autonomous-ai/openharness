@@ -136,7 +136,7 @@ void main() {
       await sheet(tester, _here);
       await press(tester, 'Now');
       expect(updates(rig), [
-        {...move, 'now': true},
+        {...move, 'now': true, 'stopsWork': true},
       ]);
       expect(find.text('Moving · 3 left'), findsOneWidget);
       await press(tester, 'Stop');

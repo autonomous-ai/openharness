@@ -43,6 +43,22 @@ class _AccountNoteState extends State<AccountNote> {
   /// of the menu `Wait` waits at. Each can be another by the release, and be on the line.
   ({String? to, int mayEnd, List<String>? menu})? _pressed;
 
+  final _nowLine = GlobalKey();
+
+  /// Scrolls Now's line whole into view. Whether an edge of the pane area hid some of it: that press only shows it (#6398).
+  bool _revealsNowLine() {
+    final line = _nowLine.currentContext!;
+    final box = line.findRenderObject()! as RenderBox;
+    final before = box.localToGlobal(Offset.zero);
+    for (final edge in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      Scrollable.ensureVisible(line, alignmentPolicy: edge);
+    }
+    return box.localToGlobal(Offset.zero) != before;
+  }
+
   /// The rows of Claude Code's own menu at its limit, while that is open in the pane.
   List<String>? _menuOf(AccountChoice choice) =>
       choice.engine == AccountEngine.claude
@@ -87,6 +103,7 @@ class _AccountNoteState extends State<AccountNote> {
           asks: machine.blockedAgents.containsKey(agent.id),
         );
     if (line == null) return const SizedBox.shrink();
+    final actions = _actions(choice);
     final note = PaneNote(
       icon: switch (choice.state.show) {
         AgentAccountShow.waiting ||
@@ -96,8 +113,11 @@ class _AccountNoteState extends State<AccountNote> {
       },
       text: line,
       wraps: true,
+      // Wherever Now can be pressed: it says what the press costs.
+      actionsLine: actions.any((each) => each.$1 == kNow) ? nowLine() : null,
+      actionsLineKey: _nowLine,
       actions: [
-        for (final (label, act) in _actions(choice))
+        for (final (label, act) in actions)
           // By what it says and at which limit: a press is never finished by another that took its place meanwhile. The two
           // that leave the limit are one, which does what it said at the press.
           PaneNoteAction(
@@ -176,10 +196,13 @@ class _AccountNoteState extends State<AccountNote> {
       ],
       AgentAccountShow.waiting => [
         if (choice.switches)
-          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+          (
+            kNow,
+            () => _revealsNowLine() ? null : tap(kNow, SwitchTap.now).$2(),
+          ),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
-      // A command that didn't stop: it is only to be read.
+      // What a Now left behind: it is only to be read.
       AgentAccountShow.moved when state.why == null => [
         tap(kDismiss, SwitchTap.dismissLeft),
       ],

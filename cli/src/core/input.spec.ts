@@ -324,6 +324,21 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
+  // A restart waits for what is being typed, and stops the engine then: a message that began meanwhile went with it (#6398).
+  it('begins no message while its agent takes none, a delivery\'s and a teammate\'s neither, and finishes the one it began', async () => {
+    let takes = false
+    const run = deps({ begins: (agentId) => agentId !== 'a1' || takes }), wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const refused = { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
+    expect(await wired.inject('a1', 'hello')).toEqual(refused)
+    expect(await wired.inject('a1', 'hello', 'delivery')).toEqual(refused)
+    expect(await wired.injectTeam!('a1', 'hello', 'team:1')).toEqual(refused)
+    expect(run.deps.terminal.captureTerminal).not.toHaveBeenCalled()
+    takes = true
+    vi.mocked(run.deps.terminal.captureTerminal).mockImplementation(async () => { takes = false; return READY_PANE })
+    expect(await wired.inject('a1', 'hello')).toEqual(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 hello'])
+  })
+
   // Codex on Windows takes a paste as keys, and an Enter too soon became a newline in it, stuck in the composer (lib/pasteOnScreen.ts).
   it.each([
     ['once the paste shows and has stopped changing', [{ draft: false, screen: 'empty' }, { draft: true, screen: 'pasted' }, { draft: true, screen: 'pasted' }], false],
@@ -1914,6 +1929,8 @@ describe('what became of a message, told to the app that sent it', () => {
         inputs.input.setTurnOpen('a1', true)
         vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
           run.calls.push(`submit ${id} ${text}`)
+          // Its engine says it took each, a moment after, as Claude Code's prompt hook does (core/main.ts `onPromptHook`).
+          setTimeout(() => inputs.input.promptTaken('a1'))
           if (text !== 'fix the gate') return ok
           if (!typedOver) return { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }
           inputs.input.personTyped('a1')
@@ -2165,8 +2182,8 @@ function picturePane(files: string[], words: string, { paste, before }: { paste?
     return ok
   })
   const write = messageWriter(run.deps, left)
-  const send = async () => {
-    const written = write('a1', withPictures(files.length, words), undefined, undefined, { goes: () => true, at: () => {}, pictures: { files, words } })
+  const send = async (alone?: string) => {
+    const written = write('a1', alone ?? withPictures(files.length, words), undefined, undefined, { goes: () => true, at: () => {}, ...(alone ? {} : { pictures: { files, words } }) })
     await vi.advanceTimersByTimeAsync(60_000)
     return await written
   }
@@ -2202,6 +2219,24 @@ describe('a message\'s pictures in its writer', () => {
     expect(writer.goes()).toBe(false)
     expect(await writer.settled('[Image #3][Image #4]hi')).toBe('stopped')
     expect(await writer.submit('more', async () => null, writer.goes)).toEqual(terminalActionNotStarted('terminal control revoked'))
+  })
+
+  // Typed in more than one write, it lost the pane between them as a restart named its new engine: a picture stayed in the box (#6398).
+  it('begins none while its agent\'s row waits for the name of its engine, and a message without them does', async () => {
+    const p = picturePane(files, 'hi'), row = agents.get('a1')!, { processIdentity } = row
+    Object.assign(row, { processIdentity: null, awaitsEngine: '1:1' })
+    try {
+      expect(await p.send()).toEqual({ state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED })
+      expect(p.steps).toEqual([])
+      expect(await picturePane(files, 'hi').send('hi')).toEqual(ok)
+      Object.assign(row, { processIdentity: { pid: 7, executable: 'claude', startMarker: 'b' } })
+      const before = p.steps.length
+      expect(await p.send()).toEqual(ok)
+      expect(p.steps.length).toBeGreaterThan(before)
+    } finally {
+      delete row.awaitsEngine
+      row.processIdentity = processIdentity
+    }
   })
 
   // The lib may lend a call an `allowed` that forgets a Stop: core's own guard is asked with it on every paste and key.

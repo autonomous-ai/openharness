@@ -1384,24 +1384,38 @@ describe('what the switch keeps', () => {
 
   // Move all (#5820): the batch each engine has under way, so that a daemon that restarts goes on with it.
   const batch = (over: Partial<Batch> = {}): Batch => ({
-    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, now: false, waiting: ['agent-2', 'agent-3'], asked: 'agent-1', moved: [], stayed: [], ...over,
+    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, now: false, waiting: ['agent-2', 'agent-3'], asked: ['agent-1'], moved: [], stayed: [], ...over,
   })
 
   it('one Move all for each engine, over a restart too; one of more than a day ago is none, and an ended one is dropped', async () => {
     const store = await started()
     await store.keepMove('claude', batch())
-    await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }))
+    await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: ['agent-2'], moved: ['agent-1'] }))
     const stayed: Batch['stayed'] = [{ agentId: 'agent-9', why: 'draft' }, { agentId: 'agent-8', why: 'lab_refused', from: 'acc-k' }]
     await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed }))
     for (const each of [store, opened()]) {
       expect(each.moves(now)).toEqual([
-        batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }),
+        batch({ waiting: ['agent-3'], asked: ['agent-2'], moved: ['agent-1'] }),
         batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed }),
       ])
       expect(each.moves(NOW + 24.5 * HOUR).map((one) => one.engine)).toEqual(['codex'])
     }
     await store.keepMove('claude', null)
     expect(opened().moves(now).map((one) => one.engine)).toEqual(['codex'])
+  })
+
+  // One went at a time until #6398, and the record named that one, or none.
+  it.each<[string, unknown, string[]]>([
+    ['one, as an older version wrote it', 'agent-1', ['agent-1']], ['none, as an older version wrote it', null, []],
+    ['four', ['agent-1', 'agent-4', 'agent-5', 'agent-6'], ['agent-1', 'agent-4', 'agent-5', 'agent-6']],
+    ['more than go side by side, and what is no agent', ['agent-1', 7, 'agent-4', 'agent-5', 'agent-6', 'agent-7'], ['agent-1', 'agent-4', 'agent-5', 'agent-6']],
+  ])('reads who of a Move all was under way: %s', async (_, asked, read) => {
+    const store = await started()
+    await store.keepMove('claude', batch())
+    const state = kept()
+    state.moves = [{ ...batch(), asked }]
+    writeFileSync(file('accounts-state.json'), JSON.stringify(state), { mode: 0o600 })
+    expect(opened().moves(now).map((one) => one.asked)).toEqual([read])
   })
 
   it('reads the account one stayed back on only as an id: one that is none is left out, and the agent still stayed', async () => {
@@ -1552,6 +1566,11 @@ describe('the accounts whose login no longer works here (#6030)', () => {
 
   it('the accounts a switch has been on, over a restart too; one that is none is dropped', async () => {
     const store = await started()
+    const cut = { engine: '42 Tue Dec 29 10:01:00 2026', start: { from: 7, to: 1_007 } }
+    for (const cuts of [[cut], [{ ...cut, next: { from: 9, to: 9 } }, { ...cut, start: null, next: null }], [{ ...cut, conversation: 's1', home: '/w/b' }]]) {
+      await store.saveSwitch(switching({ cuts }))
+      expect(opened().switches(now)).toEqual([switching({ cuts })])
+    }
     await store.saveSwitch(switching({ tried: ['from', 'to'] }))
     expect(opened().switches(now)).toEqual([switching({ tried: ['from', 'to'] })])
     writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), tried: ['from', 7, ''] }, { ...switching({ agentId: 'agent-2' }), tried: 'from' }] }), { mode: 0o600 })

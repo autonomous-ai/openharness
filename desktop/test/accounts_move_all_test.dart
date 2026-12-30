@@ -470,7 +470,7 @@ void main() {
         }
         await f.press('Now');
         expect(f.asked, [
-          {..._move, 'now': true},
+          {..._move, 'now': true, 'stopsWork': true},
         ]);
         expect(find.text('Moving · 3 left'), findsOneWidget);
         await f.menu('Move all agents here');

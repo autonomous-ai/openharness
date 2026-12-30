@@ -745,6 +745,25 @@ describe('a restart into another home', () => {
     expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: 2 } }])
   })
 
+  // As a person asks for one from its menu (#6398): with a home, the core would wait for its rest.
+  it('of one that stays where it is names the agent alone, and its end is read as any', async () => {
+    const { core, sent } = daemon(() => CREATED)
+    expect(await core.restartHere(ROW, 'creation-0000002')).toEqual({ ran: 'new', sessionId: 'session-1' })
+    expect(sent).toEqual([{ type: 'agent_restart', payload: { agentId: AGENT, creationId: 'creation-0000002' } }])
+    expect(await daemon(() => ({ error: 'AGENT_CHANGED' })).core.restartHere(ROW, 'creation-0000003')).toEqual({ refused: 'changed' })
+  })
+
+  // The service that asked for it is gone, and the core made it all the same (#6398).
+  it('that an earlier service asked for is asked about alone, until it is over', async () => {
+    let asked = 0
+    const { core, sent } = daemon(() => ++asked < 3 ? { state: 'pending' } : CREATED)
+    const ended = core.restartEnd(ROW, 'creation-0000002')
+    await tick(10_000)
+    expect(await ended).toEqual({ ran: 'new', sessionId: 'session-1' })
+    expect(sent).toEqual(Array(3).fill({ type: 'agent_create_status', payload: { creationId: 'creation-0000002' } }))
+    expect(await settledIn(daemon(() => ({ state: 'missing' })).core.restartEnd(ROW, 'creation-0000003'))).toEqual({ refused: 'other' })
+  })
+
   // An older daemon would restart the agent in the home it has, and say that it did.
   it.each([[['dial-watch']], [undefined]])('is sent to no daemon that does not name it (%j)', async (features) => {
     const { core, sent } = daemon(() => CREATED, features ?? null)
@@ -837,6 +856,7 @@ describe('words for an agent', () => {
     ['the paste failed partway', { state: 'rejected', reason: 'paste_failed' }, 'unsure'],
     ['its turn was not seen', { state: 'unknown', reason: 'x' }, 'unsure'],
     ['no turn began in time', { state: 'timeout', written: true }, 'unsure'],
+    ['it was called off before any of it was typed', { state: 'timeout', cancelled: true, written: false }, 'rejected'],
     ['a word unknown here', { state: 'perhaps' }, 'unsure'],
     ['the daemon takes no such input', { error: 'UNSUPPORTED' }, 'rejected'],
     ['the daemon failed', { error: 'INTERNAL' }, 'unsure'],

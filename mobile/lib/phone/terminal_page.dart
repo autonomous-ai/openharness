@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 // `PlatformException` — a refused camera permission arrives as one, and it is
 // the one picker failure with something the person can do about it.
 import 'package:flutter/services.dart';
@@ -1477,10 +1478,23 @@ class _TerminalPageState extends State<TerminalPage>
   /// tap — and the line above the mic asks for the answer: the question lifts clear of it until it
   /// is answered. And while its account's line is there, which stays until it is answered.
   double get _clearAboveMic => _facts?.accountSaid ?? false
-      ? _statusBottom + AccountChoiceCard.height(context)
+      ? _statusBottom + _accountCardHeight
       : _questionWatcher?.view != null
       ? _statusBottom + max(22, 8 + _sentLineHeight)
       : _windowBottomInset;
+
+  /// How tall [_accountCard] was last drawn over the mic. Its words take the lines they need, by the phone's width and the
+  /// text's size, so only its layout knows.
+  double _accountCardHeight = 0;
+
+  void _onAccountCardHeight(double height) {
+    // Heard inside a layout, where nothing can be marked to be drawn again.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && height != _accountCardHeight) {
+        setState(() => _accountCardHeight = height);
+      }
+    });
+  }
 
   /// How tall [_sentLine]'s words stand over the mic, which take the lines they need.
   double get _sentLineHeight {
@@ -5069,7 +5083,13 @@ class _TerminalPageState extends State<TerminalPage>
                             return Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [?said, _accountCard()],
+                              children: [
+                                ?said,
+                                _HeightReport(
+                                  onHeight: _onAccountCardHeight,
+                                  child: _accountCard(),
+                                ),
+                              ],
                             );
                           },
                         ),
@@ -7226,6 +7246,36 @@ class _SharedBar extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Says how tall [child] is laid out, each time that is another height.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeightReport renderObject,
+  ) => renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _said;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size.height != _said) onHeight(_said = size.height);
   }
 }
 
