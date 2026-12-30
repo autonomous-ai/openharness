@@ -501,6 +501,7 @@ void ram_telemetry_init(void) {}
 void ram_telemetry_checkpoint(const char *stage) { (void)stage; }
 void last_words_boot(void) {}
 uint32_t last_words_usj_streak(void) { return 0; }
+bool last_words_restarted(void) { return g_updated; }
 bg_act_t fw_boot_guard(void) { return BG_STAY; }
 void fw_confirm_frame_painted(void) {}
 bool fw_confirm_pending(void) { return false; }   // the late confirm is test_fw_update.c's
