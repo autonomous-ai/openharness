@@ -885,7 +885,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
   const permissionsOpen = new Map<string, string>()
   /** What each agent has open on its screen, here and on the other computers, for Chief's answer to it. */
-  const openQuestions = new OpenQuestions()
+  const openQuestions = new OpenQuestions((agentId) => chiefHeld.closed(agentId))
   const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
     permissionsOpen.delete(agentId)
     if (permission) permissionsOpen.set(agentId, requestId)
@@ -1949,6 +1949,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
     look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
+    send: (words, id) => { chiefSending++; return chiefSend(words, id).finally(() => { chiefSending-- }) },
   })
   /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
   let chiefSending = 0
@@ -2008,6 +2009,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     take: async (send) => (await chiefAnswers()).take(send),
     ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
     follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
+    wait: (words) => chiefHeld.wait(words),
+    waits: (agentId) => chiefHeld.waits(agentId),
     taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
@@ -5564,6 +5567,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return taken
       },
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
+      over: () => part.call('chief', () => chief.ends()),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       volume: (level) => {
         let now: number | undefined
@@ -5574,6 +5578,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       wrote: (to) => chiefSharing.wrote(to),
       model: (out) => chief.isOut('model', out),
       take: (id) => chiefSharing.take(id),
+      drop: (id) => chiefHeld.drop(id),
       forget: () => chiefSharing.forget(),
       own: (mind, chosen) => chiefSharing.own(mind, chosen),
     }),
@@ -6300,7 +6305,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       .then((result) => { if (!result.ok) log(`[cable] settings for ${id || 'no device'}: ${codeOrLength(result.error)}`) })),
     windowFocus: (next) => {
       // They went to another agent in a window here. What is told as the core connects is what was so already.
-      if (next.voice && focus.voice && next.voice.agentId !== focus.voice.agentId) part.call('chief', () => chiefSharing.acted())
+      if (next.voice && focus.voice && next.voice.agentId !== focus.voice.agentId) {
+        const opened = next.voice.agentId
+        part.call('chief', () => { chiefSharing.acted(); chiefLines.tell({ opened }) })
+      }
       focus = next
       // State replay after a service restart carries windowFocus, without another appFocus event.
       const selected = next.voice

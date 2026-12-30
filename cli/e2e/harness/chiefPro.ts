@@ -267,6 +267,14 @@ export class ChiefPro {
   }
   /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
   hangUp(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
+  /** They tapped it and shut the microphone: for ten minutes Chief begins none by itself, and a tap is answered as ever. Quiet is another thing: then nothing is
+   *  said but what they ask. */
+  async wantsNone(): Promise<void> {
+    this.tap()
+    await until('it to listen', () => this.isListening || null, 20_000, 20)
+    this.hangUp()
+    await sleep(300)
+  }
   /** They record a note to an agent, on its tile of Live, until the function ends it. A talk that is on waits for it, and goes on. */
   note(agentId: string): () => void {
     this.seen()
@@ -425,9 +433,9 @@ export class ChiefPro {
   }
 
   /** The person speaks to Chief. What they say is what the fake backend's speech to text is set to by the test. [gain]: of their voice, which
-   *  is lower from further off. */
-  speak(gain = 1): string {
-    const uploadId = this.press(false, gain), last = Date.now(), { mic } = this
+   *  is lower from further off. [letters]: how many they say, and it takes them as long: more than a clip holds is taken for words that nobody said. */
+  speak(gain = 1, letters = 0): string {
+    const uploadId = this.press(false, gain, letters), last = Date.now(), { mic } = this
     const ends = (): void => { this.pausing = null; this.release(uploadId, last); this.paused = Date.now() }
     if (!PAUSED_MS || !this.isTalker) { ends(); return uploadId }
     this.pausing = mic
@@ -464,7 +472,8 @@ export class ChiefPro {
   }
   /** The microphone opens, and what it hears goes out. In a talk it is open already, and where Chief is speaking or none is on they
    *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
-  press(isLoud = false, gain = 1): string {
+  press(isLoud = false, gain = 1, letters = 0): string {
+    const said = Array.from({ length: Math.max(1, Math.ceil(letters / 20)) }, () => heardClip()).flat()
     if (this.isTalker) {
       if (!this.mic) this.touch()
       const { mic } = this
@@ -475,14 +484,14 @@ export class ChiefPro {
       clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
-      for (const frame of heardClip()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
+      for (const frame of said) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
       if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }
     const uploadId = `chief-${++this.uploads}`
     this.recording = true
     this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
-    for (const frame of heardClip()) this.dial.audio(frame)
+    for (const frame of said) this.dial.audio(frame)
     return uploadId
   }
   /** The note ends. [last]: when their last word was. */

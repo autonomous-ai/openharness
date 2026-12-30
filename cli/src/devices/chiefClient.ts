@@ -52,13 +52,14 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, opened, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
+  if (typeof opened === 'string') return { opened }
   if (typeof locked === 'boolean') return { locked }
   if (touch === 'talk' || touch === 'stop' || touch === 'shut') return { touch }
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
@@ -169,11 +170,11 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
       return !(object(answer) && answer.ok === false)
     },
-    async say({ id, text, answers, about, ends, more, quiet }) {
+    async say({ id, text, answers, taps, about, ends, more, quiet }) {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) },
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(taps && { taps }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) },
         { timeoutMs: answers === undefined ? SAY_WAIT_MS : undefined })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
@@ -182,9 +183,14 @@ export function createChiefClient(dataDir: string, deps: {
     async end(renews, answers) {
       await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }), ...(answers !== undefined && { answers }) })
     },
+    async over() { await tell(dataDir, { type: 'chiefEnd', over: true }) },
     async volume(level) {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
+    },
+    async drop(id) {
+      const answer = await ask(dataDir, { type: 'chiefDrop', id })
+      return object(answer) && typeof answer.ok === 'boolean' ? answer.ok : undefined
     },
     async send({ agentId, text, machine, decision, about }) {
       // A choice that is cut is none: then all they said goes.
@@ -193,7 +199,7 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       const followed = typeof answer.id === 'string' && { id: answer.id }
-      if (answer.ok === true) return { ok: true, held: answer.held === true, ...followed }
+      if (answer.ok === true) return { ok: true, held: answer.held === true, ...(answer.asks === true && { asks: true }), ...followed }
       return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...(isOver(answer.over) && { over: answer.over }), ...followed }
     },
   }

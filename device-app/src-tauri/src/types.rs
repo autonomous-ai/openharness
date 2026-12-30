@@ -136,6 +136,9 @@ impl Default for Saved {
 pub enum Screen {
     Install,
     SignIn,
+    /// Opened from the menu. Its window asks the CLI through its own command (chief.rs), so its view is only that it
+    /// shows: its phase is always Offer, with no lines.
+    ChiefModels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -182,6 +185,7 @@ pub enum MenuAction {
     About,
     Quit,
     ExportLogs,
+    ChiefModels,
 }
 
 /// Text is a disabled line. Check: the action a click does, the label, whether it is checked. Submenu: its label and
@@ -246,6 +250,8 @@ pub enum LoginEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
+    /// Chief models' page holds what the person typed, or an ask under way; false once it is empty again.
+    ChiefHeld(bool),
     MenuOpened { now: u64, desktop_installed: bool },
     PointerOver,
     Cli(bool),
@@ -511,6 +517,7 @@ mod tests {
             json!({"screen":"sign_in","phase":"browser","lines":["Waiting"]})
         );
         assert_eq!(serde_json::to_value(Screen::Install).unwrap(), json!("install"));
+        assert_eq!(serde_json::to_value(Screen::ChiefModels).unwrap(), json!("chief_models"));
     }
 
     #[test]
@@ -609,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn the_webview_may_close_itself_and_call_two_commands() {
+    fn the_webview_may_close_itself_and_call_three_commands() {
         let capability: Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         assert_eq!(
             capability["permissions"],
@@ -618,9 +625,12 @@ mod tests {
                 "core:event:allow-unlisten",
                 "core:window:allow-close",
                 "allow-view",
-                "allow-act"
+                "allow-act",
+                "allow-chief-models"
             ])
         );
+        // Each command is one the binary registers (build.rs), and no other.
+        assert!(include_str!("../build.rs").contains(r#".commands(&["view", "act", "chief_models"])"#));
         // The updater is registered in Rust only: the capability above grants the webview none of it.
         let plugins: Vec<&str> =
             include_str!("../Cargo.toml").lines().filter(|line| line.contains("tauri-plugin")).collect();

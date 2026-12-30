@@ -8,10 +8,12 @@ import type { NewDecision } from './decisions.js'
 import { content, isSameWay, plain, tongueOf } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
+import { deadline, plan } from './still.js'
 import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
+  isPrivate?: boolean
   agent: string
   message: number
   kind: string
@@ -63,7 +65,7 @@ export type Refused = { ok: false; why: string; because?: 'over' | 'own' | 'alik
 /** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
 export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
-export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words'> }
+export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
 
 /** Under 12 s of speech, at 15 letters a second: what is longer is not said at all. How a person would say it is far shorter,
  *  and sound.ts's. */
@@ -82,7 +84,9 @@ const no = (why: string, because?: Refused['because'], ids?: string[]): Refused 
 const line = (value: unknown, most: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 
 /** It waits for the person, put off or not. */
-export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
+export const isOpen = (d: Decision): boolean => !d.warning?.did && (d.how === undefined || d.how === 'later')
+/** The agent acted. The person may still want to give it an order, but there is no choice to approve. */
+export const isBreach = (d: Decision): boolean => !!d.warning?.did && !d.how
 /** Chief thought of it itself: no agent asked, and none waits for the answer. What is said to its agent, or by it, has nothing to do with it. */
 export const isIdea = (d: Pick<Decision, 'order'>): boolean => d.order !== undefined
 
@@ -281,13 +285,29 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
   const said = line(input.due, 80)
   const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
-  const wrote = said ? near.findLast((m) => m.from !== 'tool' && has(m.text, said)) : undefined
+  // A title, a quotation or a time in a status report is not a time to decide by.
+  const wrote = said ? near.findLast((m) => m.from !== 'tool' && m.text
+    .replace(/“[^”]*”|"[^"]*"|\x60[^\x60]*\x60|^\s*>[^\n]*/gmu, ' ')
+    .split(/(?<=[.!?;])\s+|\n/u)
+    .some(line => has(line, said) && /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u.test(plain(line)))) : undefined
   const due = wrote && dueToday(said, wrote.at, world.now)
+  const isPlan = message.from === 'agent' && (plan(message.text) || deadline(message) !== undefined)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also } : {}), question, options, facts, spoken, ...(typeof input.isPrivate === 'boolean' && { isPrivate: input.isPrivate }), tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+}
+
+function reversed(d: Decision, text: string): boolean {
+  const did = plain(d.warning!.did!), said = plain(text)
+  if (!/^(?:i |we |tôi |mình |em )/u.test(said) || /(?:^| )(?:will|would|not|never|chưa|không|sẽ)(?= |$)/u.test(said)) return false
+  const subject = new Set(content(d.warning!.action ?? d.topic ?? did))
+  for (const word of ['on', 'off', 'switc', 'turn', 'bật', 'tắt', 'enabl', 'disab', 'live', 'again']) subject.delete(word)
+  if (!content(text).some((word) => subject.has(word))) return false
+  const undo = /(?:^| )(?:undid|undone|reverted|reversed|rolled back|restored|hoàn tác|khôi phục)(?= |$)/u
+  const off = /(?:^| )(?:off|disabled|tắt)(?= |$)/u, on = /(?:^| )(?:on|enabled|bật)(?= |$)/u
+  return undo.test(said) || (on.test(did) && off.test(said)) || (off.test(did) && on.test(said))
 }
 
 /**
@@ -300,7 +320,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   if (!d) return no(`No decision is called "${line(input.id, 20)}".`)
   const call = input.call === undefined || input.call === null ? undefined : Number(input.call)
   if (call !== undefined && (!Number.isInteger(call) || call < 0 || call >= d.options.length)) return no(`call is the number of the option they chose, 0 to ${d.options.length - 1}. Leave it out when it was none of them.`)
-  if (!isOpen(d)) return d.how === 'typed' && d.call === undefined && call !== undefined ? { ok: true, id: d.id, how: 'typed', settled: { call } } : no(`${d.id} is closed already.`)
+  if (!isOpen(d) && !isBreach(d)) return d.how === 'typed' && d.call === undefined && call !== undefined ? { ok: true, id: d.id, how: 'typed', settled: { call } } : no(`${d.id} is closed already.`)
 
   const found = findAgent(world.reader.agents(), input.agent)
   if (!found.ok) return found
@@ -308,6 +328,11 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   const n = Number(input.message)
   const message = Number.isInteger(n) && n > 0 ? (await world.reader.read(agent.id, { before: n + 1, limit: 1 })).find((m) => m.n === n) : undefined
   if (!message) return no(`${handles(world.reader.agents()).get(agent.id)} has no message #${line(String(input.message), 12)}. Name the message that settled it.`)
+  if (isBreach(d)) {
+    // Mere work since the report cannot settle it. Look for the same act explicitly undone by its own agent.
+    if (d.agent !== agent.id || n <= d.message || message.from !== 'agent' || !reversed(d, message.text)) return no('The report stays until that agent confirms it undid the act.')
+    return { ok: true, id: d.id, how: 'moved_on', settled: { outcome: line(message.text, 500) } }
+  }
   if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')

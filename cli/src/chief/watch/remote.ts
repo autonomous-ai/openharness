@@ -30,13 +30,14 @@ const FIND_MS = 6_000
 const AGAIN_MS = 1_000
 const AGAIN_MAX_MS = 15_000
 
-/** Whether Chief runs there, and when it last wrote a step: of two at work the one that thinks writes. */
+/** Whether Chief runs there, and when it last wrote a step, or kept a look where no steps were kept: of two at work the one that
+ *  thinks writes. */
 export interface Where { runs: boolean; wrote: number }
 
 export async function whereOf(folder: string | null): Promise<Where> {
   if (!folder || !readRunning(folder)) return { runs: false, wrote: 0 }
   const last = (await stepsFiles(stepsFolder(folder))).at(-1)
-  return { runs: true, wrote: last ? await stat(join(stepsFolder(folder), last)).then((is) => is.mtimeMs, () => 0) : 0 }
+  return { runs: true, wrote: await stat(last ? join(stepsFolder(folder), last) : join(folder, 'looks.json')).then((is) => is.mtimeMs, () => 0) }
 }
 
 type Payload = Record<string, unknown>

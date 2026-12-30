@@ -16,7 +16,7 @@ import { handles } from './names.js'
 import { countSaid } from './picking.js'
 import { prompt } from './prompts.js'
 import { jsonIn, LookFailed, type Reason } from './reason.js'
-import { MOST_LETTERS, notPlain, sayable, sentences } from './speech.js'
+import { MOST_LETTERS, notPlain, sayable, sentences, withoutHoles } from './speech.js'
 import { untraced } from './steps.js'
 import { asks } from './still.js'
 
@@ -49,7 +49,7 @@ export type Line = Pick<Exchange, 't' | 'heard' | 'sent' | 'landed'>
 /** How it ended, and what came of it, as it stands after that. Whether something is done only the model says: code knows that a turn
  *  is over, and has the agent's own sentence for it, `says`, which is true whatever stands there. It once said "is done" to "I did
  *  not touch the photo" (chief-review). */
-export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string }
+export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string; isPrivate?: boolean }
 export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
   says: { en: 'says', vi: 'báo' },
@@ -109,8 +109,9 @@ export function readReport(written: string, { order, words, all: every = words, 
   const how = ENDED[String(found.done)]
   if (!how) return { not: 'unreadable', why: 'it did not say whether it is done' }
   const no = (why: string): { not: 'unsayable'; why: string; is: News['how'] } => ({ not: 'unsayable', why, is: how })
-  const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', own = all.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
+  const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', whole = withoutHoles(all), own = whole.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
   const what = inside(sayable(own, SAID_LETTERS)).replace(/[.!\s]+$/, ''), source = `${every}\n${order}`
+  if (all && !whole) return no('it would be heard with a hole where a value it cannot say stood')
   if (!what) return no('it gave no sentence')
   if (own.length > SAID_LETTERS || what.endsWith('…')) return no('too long to say in one breath')
   if (what.includes('?')) return no('it asks instead of telling')
@@ -125,13 +126,13 @@ export function readReport(written: string, { order, words, all: every = words, 
   // In another language than the agent's no program can hold them side by side.
   if (!wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
   if (how === 'done' && LEFT.test(words) && !NOT.test(what)) return no('it hides that something was left undone')
-  return { how, what }
+  return { how, what, ...(typeof found.isPrivate === 'boolean' && { isPrivate: found.isPrivate }) }
 }
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
 export function ownReport({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
   if (HEARD.test(words.trim()) && words.length <= HEARD_LETTERS) return undefined
-  const all = words.split(/\n+/).filter((line) => !/^\s*(?:#|\||```|[-*•]\s|\*\*[^*]+\*\*:?\s*$)/.test(line)).flatMap((line) => sentences(sayable(line.replace(/ ?\([^()]*\)/g, ''), WORDS_LETTERS)))
+  const all = words.split(/\n+/).filter((line) => !/^\s*(?:#|\||```|[-*•]\s|\*\*[^*]+\*\*:?\s*$)/.test(line)).flatMap((line) => sentences(sayable(withoutHoles(line.replace(/ ?\([^()]*\)/g, '')), WORDS_LETTERS)))
   const first = all.find((one) => one.length <= OWN_LETTERS && content(one).length > 1 && shares(one, order) && !wrongTongue(one, tongue) && !unsaid(one, order) && !one.endsWith('…'))
   return first === undefined ? undefined : { how: 'says', what: first.replace(/[.!\s]+$/, '') }
 }

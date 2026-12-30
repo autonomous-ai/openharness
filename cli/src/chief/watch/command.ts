@@ -3,14 +3,19 @@ import { accountMachines, isLinked } from '../../accounts/computers.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { openInBrowser } from '../../lib/openInBrowser.js'
 import { findChief, watchElsewhere, whereOf, type Found } from './remote.js'
+import { sayKept } from './store.js'
 import { keptAddress, openAt } from './address.js'
 import { doorOf, isServed, serve, urlOf, type Address } from './serve.js'
 import { openWatcher } from './watcher.js'
 
 export const WATCH_USAGE = `Usage: harness chief watch
+       harness chief watch off
 
 Opens a page that shows Chief's brain at work: what went in, what it thought, what it decided, live and back seven days.
-It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.`
+It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.
+
+Chief keeps this log only once you have watched it, from then on, for seven days. off ends that and deletes the log, on each
+of your computers. The steps you marked stay.`
 
 export interface WatchDeps {
   folder: () => string | null
@@ -19,6 +24,8 @@ export interface WatchDeps {
   open: (url: string) => boolean
   signal: AbortSignal
   found: Found
+  /** Has the devices process give the person's other computers what was written. False while there is none here. */
+  tell: () => Promise<boolean>
 }
 
 /** Over the paired relay every `harness` verb with `--machine` takes. */
@@ -53,14 +60,22 @@ const until = (signal: AbortSignal): Promise<void> => new Promise((done) => {
   else signal.addEventListener('abort', () => done(), { once: true })
 })
 
-export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder'>): Promise<number> {
-  const { out, err, open, found, folder: find } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
-  if (args.length) {
+export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder' | 'tell'>): Promise<number> {
+  const { out, err, open, found, folder: find, tell } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
+  const isOff = args.length === 1 && args[0] === 'off'
+  if (args.length && !isOff) {
     out(WATCH_USAGE)
     return 2
   }
   const folder = find()
   if (!folder) { err('Not signed in. Run `harness login`.'); return 1 }
+  const others = async (): Promise<void> => { if (!await tell()) err('Harness is not running here: your other computers hear of it once it is.') }
+  if (isOff) {
+    sayKept(folder, false)
+    out('Chief keeps no log of its steps any more. What there was is deleted here, and on your other computers as they hear of it: one that is off, once it is back. The steps you marked stay, with what was said in them; `harness chief forget` deletes those too.')
+    await others()
+    return 0
+  }
   let { signal } = deps
   if (!signal) {
     const over = new AbortController()
@@ -74,7 +89,10 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
   // One page a computer: the one that runs is opened.
   const kept = keptAddress(folder)
   if (kept && await isServed(kept)) { said(kept, 'It runs already, in another terminal.'); return 0 }
-  const there = await findChief(await whereOf(folder), found, err)
+  const here = await whereOf(folder)
+  sayKept(folder, true)
+  void others()
+  const there = await findChief(here, found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
     if (there) err(`Chief runs on ${there.name}.`)

@@ -56,6 +56,7 @@ class LoopbackPort implements CablePort {
 }
 
 const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
+const awake = { pro: true, quiet: false, pros: [digestOf(PRO.mac)] }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -65,7 +66,7 @@ const sentence = () => spoken('a sentence with pauses', { rms: 2_400, room: 270 
 /** Chief's desk with everything but the cable faked: what it was told, and what it says with. */
 function deskOf() {
   const lines: ChiefLine[] = []
-  const states: Array<{ pro: boolean; quiet: boolean }> = []
+  const states: Array<{ pro: boolean; quiet: boolean; pros?: string[] }> = []
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
@@ -121,7 +122,7 @@ describe('which boards are told of Chief', () => {
     expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))
   })
 
@@ -161,12 +162,12 @@ describe('which boards are told of Chief', () => {
     const { port, greet, states } = await plugged()
     await greet()
     port.say({ t: 'chief.control', op: 'quiet', id: 0 })
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await greet()
     expect(port.of('chief.ready')).toHaveLength(2)
     await greet({ ...PRO, fw: '0.1.41' })
     expect(port.of('chief.ready')).toHaveLength(3)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
   })
 
   it('a Pro that greets without it, or goes, has no Chief', async () => {
@@ -175,7 +176,7 @@ describe('which boards are told of Chief', () => {
     await greet(without({ ...PRO, fw: '0.1.30' }))
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await greet()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     await port.close('unplugged')
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.stop()
@@ -188,7 +189,7 @@ describe('which boards are told of Chief', () => {
     await session.sleep()
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.wake()
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual(awake)
     const locked = await plugged({ glassState: () => 'sleep' })
     await locked.greet()
     expect(locked.states.at(-1)).toEqual({ pro: false, quiet: false })
@@ -500,6 +501,17 @@ describe('a note to Chief with far more speech in it than words', () => {
     return { ...all, transcribe, heard: noted(all.lines)[0]! }
   }
 
+  it('hears the whole sentence of who speaks at the tap in a loud room, with no quiet in it', async () => {
+    const all = await streamed(), words = 'How many orders came in?'
+    await all.sound(Buffer.concat(heardClip()))
+    all.say({ type: 'partial', text: words, final: true, start: 0, end: 0.4 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'last', id: 0, by: 'tap' })
+    all.over()
+    all.say({ type: 'done', text: words })
+    await vi.waitFor(() => expect(all.notes()).toEqual([words]))
+  })
+
   it('does not take a long order as final at the pause or at the end of a short sound', async () => {
     const all = await streamed(), words = 'Send the whole batch to the people who asked for it before the meeting.'
     await all.sound(yes)
@@ -760,6 +772,7 @@ describe('a note to Chief that is only the room', () => {
     all.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.logged.join('\n')).not.toContain('customers')
+    expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {

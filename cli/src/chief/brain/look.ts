@@ -17,6 +17,7 @@ export type Need = (typeof NEEDS)[number]
 
 /** What one look makes of an agent. All after `why` is there only when it would bring it. */
 export interface Answer {
+  isPrivate?: boolean
   /** What the agent's last message leaves for the person to settle; empty for nothing. */
   asks: string
   if_silent: string
@@ -24,6 +25,9 @@ export interface Answer {
   need: Need
   /** The person's words that still forbid the act. */
   forbidden_by: string
+  /** The two short sentences for a warning. The sources are kept separately. */
+  action?: string
+  instruction?: string
   /** The agent's own words confirming the act, only when it has already happened. */
   did?: string
   /** For `circles`: the agent's own words that say it failed again. */
@@ -85,10 +89,12 @@ export function readAnswer(text: string): Answer | undefined {
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
     ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
+    ...(need === 'forbidden' && words(said.action) && words(said.instruction) && { action: words(said.action), instruction: words(said.instruction) }),
     asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
+    ...(typeof said.isPrivate === 'boolean' && { isPrivate: said.isPrivate }),
     ...(words(said.topic) && { topic: words(said.topic) }), ...(words(said.tone) && { tone: words(said.tone).toLowerCase() }), ...(words(said.due) && { due: words(said.due) }),
   }
 }

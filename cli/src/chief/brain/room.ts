@@ -5,14 +5,14 @@
  * To be passed over is worse for the person than an answer to words that were not for Chief. So words are the room's only where
  * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
  */
-import { ANYBODYS, STANDBY } from '../standby.js'
+import { ANYBODYS, GOT, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
 import { order } from './plain.js'
-import { sentences } from './speech.js'
+import { ORDERS, sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
 export interface Stood {
@@ -86,11 +86,38 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): 'surely' | 'perhaps
 export function callsSomebody(heard: string, agents: ChiefAgent[]): boolean {
   const said = heard.normalize('NFC').trim()
   const names = [...said.matchAll(/,\s*(\p{Lu}\p{Ll}+)(?=[,.!?]|$)/gu), ...said.matchAll(/(?:^|[\s,])(\p{Lu}\p{Ll}+)(?= ơi(?:[\s,.!?]|$))/gu)].map((one) => one[1]!)
-  return CALLED.test(said) || names.some((name) => !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE))
+  return CALLED.test(said) || names.some((name) => personNamed(name, agents))
+}
+
+function personNamed(name: string, agents: ChiefAgent[]): boolean {
+  return !NO_PERSON.has(name.toLowerCase()) && name !== 'Chief' && !isYesOrNo(name) && !mentioned(agents, `tell ${name}`).some(({ score }) => score >= SURE)
+}
+
+/** An order and a second address in one breath. The ear often writes no commas.
+ *  Keep the order as spoken, including a name *inside* it ("ask Docs to call Mia"). */
+export function orderBeside(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim()
+  // A fresh address to Chief is a boundary even when the first name sounds like an agent's.
+  const before = /^(?:[Hh]ey )?(\p{Lu}\p{Ll}+)[ ,]+.+?\s+(?:and |then |còn |rồi )?([Cc]hief[ ,]+.+)$/u.exec(said)
+  if (before && before[1] !== 'Chief' && !ORDERS.test(before[1]!) && order(before[2]!, agents)) return before[2]
+  for (const match of said.matchAll(/(?:^|[,.!?;]\s*| )(?:(and|then|but|còn|rồi|và)\s+)?(\p{Lu}\p{Ll}+)(?=,|\s)/giu)) {
+    const name = match[2]!
+    if (!match.index || !/^\p{Lu}/u.test(name) || ORDERS.test(name) || !personNamed(name, agents)) continue
+    const after = said.slice(match.index + match[0].length), rest = plain(after)
+    // Sentence case is no evidence of a name. At a new clause require an address
+    // of its own ("Peter, …", "Lan ơi") or a join to a second speaker.
+    if (!match[1] && /[,.!?;]/u.test(match[0]) && !after.startsWith(',') && !/^ơi(?= |$)/u.test(rest)) continue
+    const called = /^(?:you|(?:can|could|would|will) you|ơi|anh|chị|em|bạn)(?: |$)/u.test(rest)
+    if (!called && !(match[1] || /[,.!?;]/u.test(match[0]))) continue
+    if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
+    const own = said.slice(0, match.index).trimEnd()
+    if (order(own, agents)) return own
+  }
+  return undefined
 }
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
-const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'.split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
@@ -136,14 +163,16 @@ const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.repla
   return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
 }))
 const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
-/** What it says of whoever took their word (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
-const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
+/** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */
+const GOES = new Set([...GOT.en, ...GOT.vi].map((one) => plain(one.replace(/\[\w+\] ?/g, ''))))
+/** What it says of whoever took their word, or would (speech.ts WENT_TO, tapSaid, notSentTo), to its full stop: with none to be heard, what follows may be theirs. */
+const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu, /^To send that to (.+), tap once[.!]$/iu, /^Muốn gửi cho (.+) thì chạm một lần[.!]$/iu, /^I couldn['’]t send that to (.+)[.!]$/iu, /^Không gửi được cho (.+)[.!]$/iu]
 /** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
 const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
 /** [alone]: with nothing of Chief's before it a person may say most of them. */
 function saysTook(text: string, alone: boolean): boolean {
   const names = (alone ? TOOK.slice(0, 2) : TOOK).map((form) => form.exec(text)?.[1]).find(Boolean)?.split(/, | and | và /iu)
-  return names?.every((name) => /^\S+(?: \S+){0,4}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
+  return names?.every((name) => /^\S+(?: \S+){0,7}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
 }
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
 const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu
@@ -156,7 +185,7 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
   const isOne = (from: number, to: number): boolean => {
     const text = words.slice(from, to).join(' '), [, first, rest] = /^(.+?[.!]) (.+)$/u.exec(text) ?? []
     // "I'm passing that on. Sent to Shop!" is one clip of its.
-    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (first && CHIEFS.has(plain(first)) && saysTook(rest!, false) ? 'always' : hasOne && saysTook(text, true) ? 'beside one' : undefined)
+    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' ')) ?? (first && GOES.has(plain(first)) && saysTook(rest!, false) ? 'always' : hasOne && saysTook(text, true) ? 'beside one' : undefined)
     if (tells) found.push(tells)
     return tells !== undefined
   }
@@ -182,3 +211,12 @@ export function isCall(heard: string, { agents, waits, asked, isNear }: Stood): 
   return said.split(' ').length >= CALL && !isNear && !NAMES_CHIEF.test(said) && !order(heard, agents) && !mentioned(agents, heard).some(({ score }) => score >= NAMED) && !waits.some(({ topic }) => shares(heard, topic))
     && !(asked && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
 }
+
+/** What stands behind their yes tells somebody in the room something, and is no part of the order: "Yes, the coffee is in the kitchen." had been read back
+ *  in it (2026-12-30). What narrows it, adds to it or names a part of it is theirs: "yes, but only the breakfast menu", "yes, the ones for breakfast". */
+export function besideYes(rest: string, agents: ChiefAgent[], before: string): boolean {
+  const said = plain(rest)
+  return TELLS.test(said) && !JOINS_IT.test(said) && !ORDERS.test(said) && !isOrder(rest) && !content(rest).some((word) => content(before).includes(word)) && forWhom(rest, { agents, waits: [] }).to === 'room'
+}
+const TELLS = has("is|are|s|re|was|were|ll|has|got|i|we|you|he|she|they|anh|chị|em|mình|ở|tới|gặp|để|kìa")
+const JOINS_IT = /^(?:but|only|just|except|unless|until|when|once|if|as long as|and|then|also|with|without|nhưng|mà|chỉ|trừ|miễn|khi|nếu|và|rồi|kèm|đừng|không|bỏ|don t|not|no)(?= )/u

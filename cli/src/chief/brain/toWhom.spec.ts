@@ -142,7 +142,7 @@ describe('in a talk', () => {
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
   const puts = async (): Promise<void> => {
-    beta = decisions.add({
+    beta = decisions.add({ isPrivate: false,
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
       facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })
@@ -222,9 +222,9 @@ describe('in a talk', () => {
     const n = overheard.length
     expect(await say(words)).toBe('')
     expect([overheard.length - n, devices.sends]).toEqual([1, []])
-    // It is before them all the same: a yes in a room of many is said back first.
+    // It is before them all the same: a yes in a place with people is read back for their tap.
     odds = 3
-    expect(await say('yes')).toMatch(/^Open it, yes\?$/)
+    expect(await say('yes')).toMatch(/tap once\.$/)
   })
   it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
     odds = -6
@@ -252,8 +252,7 @@ describe('in a talk', () => {
     expect([devices.sends, decisions.get(beta.id)?.how]).toEqual([[], undefined])
     // And its question stands.
     odds = 3
-    expect(await say('yes')).toMatch(/yes\?$/)
-    expect(await say('yes')).toMatch(/Sent|Done|have your/)
+    expect(await say('yes')).toMatch(/tap once\.$/)
   })
   it('knows a call beside the Pro though Chief has just asked something', async () => {
     await say('how is Site')

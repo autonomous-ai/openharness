@@ -16,6 +16,7 @@ import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
+import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
@@ -90,6 +91,8 @@ export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: str
 
 export class ChiefWorld {
   private words = 0
+  /** Of each desk, an agent of the person's own that asks nothing: where they go on to something else. */
+  private aside = new Map<Desk, string>()
   private readonly more: ChiefPro[] = []
   private readonly others: IsolatedDaemon[] = []
   private constructor(
@@ -136,6 +139,8 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       if (!options.isNew) desks.forEach(knowsChief)
+      // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
+      for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
@@ -230,6 +235,13 @@ export class ChiefWorld {
     }
   }
 
+  /** They go on to something else: a prompt to an agent of their own that asks nothing. A pause in what they do (part 13a), and
+   *  they leave the agent they were with, whose asks Chief may bring from then on (part 5). */
+  async elsewhere(desk: Desk = this.desk): Promise<void> {
+    let notes = this.aside.get(desk)
+    if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
+    await this.says(notes, 'Noted.', desk)
+  }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {
     const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
@@ -276,7 +288,15 @@ export class ChiefWorld {
   tell(words: string, pro = this.pro, gain = 1): string {
     this.backend.speech = words
     this.said = { at: Date.now(), heard: pro.heard.length }
-    return pro.speak(gain)
+    return pro.speak(gain, words.replace(/\P{L}/gu, '').length)
+  }
+  /** The light is held, and Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
+   *  before that would be cut by it. */
+  async quiets(pro = this.pro): Promise<void> {
+    const words = (): number => { try { return readFileSync(join(this.folderOn(this.desk), 'quiet.jsonl'), 'utf8').split('\n').length } catch { return 0 } }, before = words()
+    pro.setQuiet(true)
+    await until('quiet to reach Chief', () => words() > before || null, 10_000, 20)
+    await new Promise((done) => setTimeout(done, 200))
   }
   private said = { at: 0, heard: 0 }
   /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens
@@ -292,14 +312,22 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */
+  async wakes(ms: number): Promise<void> {
+    this.later(ms)
+    await this.lock(true)
+    await this.lock(false)
+  }
   /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
-   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
+   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. Once Chief begins they listen: a touch would end
+   *  its talk. */
   async back(ms: number): Promise<void> {
     this.later(ms)
     for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
+      if (this.pro.talk) return
       this.pro.passes(60_000)
       this.pro.swipe(screen)
-      await new Promise((done) => setTimeout(done, 3_000))
+      await until('Chief to begin', () => this.pro.talk, 3_000, 20).catch(() => {})
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */

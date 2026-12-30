@@ -222,6 +222,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
+    // Their prompt had Site work: until they go on to something else, Site's question is theirs to see there (part 5).
+    await it.elsewhere()
     await it.pro.says(0, 60_000, 'Chief to begin')
     // Nobody answers. Twenty minutes on they are back, and hear of it once more. Who comes and goes is not asked each time.
     await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
@@ -234,6 +236,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(20_000)
     expect(it.pro.talks).toHaveLength(2)
     await it.says(shop, BUTTON.words)
+    await it.elsewhere()
     await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
@@ -296,6 +299,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     mind.settles.push({ when: 'The prices are settled', is: 'moot' })
     await finish('The prices are settled. I merged them already.')
     await it.pro.light(0)
+    // They see so before they go: what came of a prompt of theirs after they had gone is told as an answer.
+    await it.lock(true)
+    await it.lock(false)
     await it.back(35 * MINUTE)
     expect(begun(it)).toBe(0)
     expect(it.pro.heard).toEqual([])
@@ -327,8 +333,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.pro.light(1)
       const since = it.pro.heard.length
       const shift = 6 * MINUTE
-      it.later(shift)
-      it.pro.swipe('light')
+      await it.wakes(shift)
       if (minutes === 8) {
         const clip = await it.pro.says(since, 45_000, 'the deadline inside the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
@@ -337,8 +342,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       } else {
         await until('the tap to hold the opening', () => it.why().includes('they tapped the last talk shut') || null, 45_000, 100)
         expect(begun(it)).toBe(0)
-        it.later(5 * MINUTE)
-        it.pro.swipe('light')
+        await it.wakes(5 * MINUTE)
         const clip = await it.pro.says(since, 45_000, 'a warning after the ten minutes')
         expect(clip.text).toMatch(/phone prices/i)
         expect(clip.began + shift + 5 * MINUTE - shut).toBeGreaterThanOrEqual(10 * MINUTE)
@@ -347,11 +351,27 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     }, { clock: true })
   }
 
+  // Part 5: what the agent they are talking with asks, they see in its own window. Chief says it once they go on to something else.
+  story('nothing of the agent they talk with: its question waits, past a pause, until they go on to something else', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, PHONE.words)
+    await sleep(90_000)
+    expect(begun(it), 'begun while they were with Site').toBe(0)
+    expect(it.why(40)).toContain('they are talking with its agent')
+    await it.elsewhere()
+    await until('Chief to begin as they left Site', () => begun(it) === 1 || null, 45_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    expect(it.pro.heard.at(-1)!.text).toMatch(/phone prices/i)
+  }, { ms: 300_000 })
+
   story('Chief begins once in an hour for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
     const site = await it.agent('site')
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
+    await it.elsewhere()
     await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
     await until('the talk to be over', () => it.pro.talks[0].over, 40_000, 50)
     const again = async (what: string, ms = 32_000) => {
@@ -377,6 +397,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
+    await it.elsewhere()
     await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
@@ -421,12 +442,14 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(agents[0], PHONE.words)
+    await it.elsewhere()
     await until('Chief to begin', () => it.pro.talks.length === 1 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Yes.')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
     await it.says(agents[1], BUTTON.words)
+    await it.elsewhere()
     await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 110_000, 50)
     // Nobody says a word to that one.
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
@@ -572,7 +595,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('the second of two things in a row is answered as well when it is made out before the first', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
     const without: string[] = []
     for (const [at, after] of [0, 100, 200, 300, 400, 500].entries()) {
@@ -604,7 +627,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   for (const [when, waitMs] of [['at once', 2_500], ['half a minute later', 30_000]] as const) story(`what they answer at the keyboard right after they heard it is not asked again: they tap ${when}`, async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     await it.says(site, PHONE.words)
     await it.pro.light(1)
     expect(await hears(it, () => it.pro.tap())).toContain('Put them up today?')
@@ -630,10 +653,13 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.setQuiet(true)
     await it.says(site, PHONE.words)
     await it.says(shop, BUTTON.words)
+    // With Shop, its question would wait for the pause after this talk (part 5): they go on to something else first.
+    await it.elsewhere()
     await it.pro.light(2)
     it.pro.setQuiet(false)
     await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
-    const first = await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
+    // As quiet ends it says how many, and the first question itself (part 13a).
+    const first = it.pro.heard.find(({ answer }) => !answer)!.text, isPhone = first.includes(PHONE.spoken)
     expect(isPhone || first.includes(BUTTON.spoken), first).toBe(true)
     const second = await goesOnAfter(it, 'Yes.'), next = isPhone ? BUTTON : PHONE, [had, asks] = isPhone ? [site, shop] : [shop, site]
     expect(second).toMatch(SAYS_SENT)
@@ -699,7 +725,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('a question that did not get out any more, as they had spoken after all, is not before them', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    await it.pro.wantsNone()
     await it.says(site, PHONE.words)
     await it.pro.light(1)
     mind.hears.unshift({ when: /what time/i, answer: ['I only follow your agents.'] })

@@ -4,7 +4,7 @@
  * second, which has none, and is asked as its page asks. What it shows was sealed on the way: the relay never saw it.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -91,4 +91,16 @@ describe('harness chief watch, on another computer', () => {
     expect(command.exitCode).toBeNull()
     stop()
   }, 150_000)
+
+  it('ends the log where Chief runs too, said from here, and leaves the marks', async () => {
+    const steps = join(made.folder, 'steps')
+    expect(existsSync(steps)).toBe(true)
+    const off = spawn(process.execPath, [...sourcesCli(), 'chief', 'watch', 'off'], { env: fleet.b.daemon.env })
+    let told = ''
+    for (const stream of [off.stdout, off.stderr]) stream.on('data', (bytes: Buffer) => { told += bytes.toString() })
+    await until('the command to end', () => off.exitCode !== null, 60_000)
+    expect([off.exitCode, told]).toEqual([0, expect.stringMatching(/^Chief keeps no log of its steps any more\.[^\n]*\n$/)])
+    await until('the log there to be gone', () => !existsSync(steps), 30_000)
+    expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).toContain('too short')
+  }, 120_000)
 })

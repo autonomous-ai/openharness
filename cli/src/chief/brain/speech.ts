@@ -7,9 +7,10 @@ import type { ChiefState, Decision, Over } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { MASK } from '../listen/redact.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
+export interface Told { who: string; ok: boolean; held?: boolean; asks?: true; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
 export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
@@ -32,6 +33,11 @@ export const isAnswerAlone = (said: string): boolean => /\p{L}/u.test(said) && w
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
 const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
 const nameless = (id: string): string => { const kind = /^\p{L}{3,}(?=[-_:])/u.exec(id)?.[0]; return kind ? `one ${kind}` : '' }
+
+/** Without the sentences that would be heard with a hole: where a hidden value or an id with no kind to name it stood. */
+export function withoutHoles(text: string): string {
+  return sentences(text).filter((one) => !one.includes(MASK) && !(one.match(ID) ?? []).some((id) => !nameless(id))).join(' ')
+}
 
 /** [text] as it can be said: no marks, no links, no ids, whole sentences, no longer than a clip. */
 export function sayable(text: string, most = MOST_LETTERS): string {
@@ -217,12 +223,35 @@ const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
 }
+/** To a bare yes in a place with people: Chief had asked just that, and who touches it for something else hears what a tap does. */
+export const tapSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Muốn gửi cho ${who} thì chạm một lần.` : `[calm] To send that to ${who}, tap once.`)
+/** Behind a tap that sent nothing. */
+export const notSentTo = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[sorry] Không gửi được cho ${who}.` : `[sorry] I couldn't send that to ${who}.`)
+/** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. */
+export function waitsSaid(who: string[], tongue: Tongue, isBrought = false): string {
+  const all = tongue === 'vi' ? some(who, 'và', (n) => `${n} agent khác`) : some(who, 'and', (n) => `${n} others`)
+  if (tongue === 'vi') return who.length > 1 ? `Sẽ chuyển lời cho ${all} ngay khi câu hỏi của từng bên được trả lời hoặc đóng lại.` : `Sẽ chuyển lời cho ${all} khi câu hỏi ${isBrought ? 'này' : 'trên màn hình'} được trả lời hoặc đóng lại.`
+  return `I'll pass your message to ${all} ${who.length > 1 ? "as each one's question closes" : isBrought ? 'once this question closes' : 'once the question on its screen closes'}.`
+}
+/** What was [said], as it is by now: of these [waits] alone that they wait. */
+export function waitsYet(said: string, waits: string[], tongue: Tongue): string {
+  return said.replace(/(?:I'll pass your message to|Sẽ chuyển lời cho) .*?\.(?= |$) ?/u, (one) => {
+    // "Docs, Site and 3 others" names not all of them.
+    const who = [...new Set(waits)].filter((name) => /\d (?:others|agent khác)/u.test(one) || one.includes(name))
+    return who.length ? `${waitsSaid(who, tongue, who.length === 1 && /once this question|khi câu hỏi này/u.test(one))} ` : ''
+  }).trim()
+}
+/** They want it no more. [asking]: whose question still waits for them. */
+export function canceledSaid(asking: string[], tongue: Tongue): string {
+  if (tongue === 'vi') return ['Đã hủy lời nhắn.', asking.length ? `${some(asking, 'và', (n) => `${n} agent khác`)} vẫn đang chờ trả lời.` : ''].filter(Boolean).join(' ')
+  return ["I've canceled your message.", asking.length ? `${some(asking, 'and', (n) => `${n} others`)} still ${asking.length > 1 ? 'need' : 'needs'} an answer.` : ''].filter(Boolean).join(' ')
+}
 /** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else.
- *  [way]: which way to say it, another each time. */
-export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
+ *  [way]: which way to say it, another each time. [isBrought]: what an agent asks first comes right after this. */
+export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = false): string {
   const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
-  const held = names(told.filter((one) => one.ok && one.held))
+  const held = names(told.filter((one) => one.ok && one.held && !one.asks)), waits = names(told.filter((one) => one.ok && one.asks))
   const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
@@ -236,6 +265,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
     for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] Câu của ${who} đã được trả lời rồi.` : `[calm] Câu hỏi của ${who} ${what === 'changed' ? 'đã đổi' : 'đã đóng'}. Chưa gửi câu trả lời.`)
     if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận chưa.`)
+    if (waits.length) out.push(waitsSaid(waits, tongue, isBrought && waits.length === 1))
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
@@ -248,6 +278,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   }
   for (const { who, over: what } of over) out.push(what === 'answered' ? `[calm] You have already answered ${who}.` : `[calm] ${who}'s question ${what === 'changed' ? 'changed' : 'is closed'}. I didn't send your answer.`)
   if (lost.length) out.push(`[concerned] I can't tell if ${them(lost)} got ${isAnswer ? 'your answer' : 'it'}.`)
+  if (waits.length) out.push(waitsSaid(waits, tongue, isBrought && waits.length === 1))
   return out.join(' ')
 }
 
@@ -329,8 +360,10 @@ export const optionsSaid = (options: string[], tongue: Tongue): string => {
   return sayable(`${each.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${each.at(-1)}?`)
 }
 /** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */
-export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' } | undefined, tongue: Tongue): string {
+export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'asks' | 'not' | 'unknown' } | undefined, tongue: Tongue): string {
   if (!last) return tongue === 'vi' ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.'
+  if (last.how === 'asks') return waitsSaid(last.who, tongue)
+  if (last.how === 'unknown') return outcomeSaid(last.who.map((who) => ({ who, ok: false, unknown: true })), tongue)
   const who = some(last.who, tongue === 'vi' ? 'và' : 'and', (n) => tongue === 'vi' ? `${n} agent khác` : `${n} others`), one = last.who.length === 1
   if (tongue === 'vi') return last.how === 'has' ? `${who} nhận được rồi.` : last.how === 'held' ? `${who} đang bận, làm xong sẽ nhận được.` : `Chưa gửi được cho ${who}.`
   return last.how === 'has' ? `${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `It did not reach ${who}.`
@@ -390,15 +423,28 @@ export function leaveSaid(who: string[], machine: string | undefined, tongue: To
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
  *  what they were to say yes to (2026-12-29). */
-function goesOut(words: string, tongue: Tongue): string {
+/** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
+export function partOf(words: string, who: string): string {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
+  return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
+}
+/** All of [words] stands in what they said themselves ([theirs], a line for each time), piece by piece as they said it. */
+export function saidIt(words: string, theirs: string): boolean {
+  const lines = theirs.split('\n').map((one) => ` ${plain(one)} `), pieces = words.split(/[.,;:!?…]+(?=\s|$)/u).map(plain).filter(Boolean)
+  return pieces.length > 0 && pieces.every((piece) => lines.some((line) => line.includes(` ${piece} `)))
+}
+/** The longest that is read back to them whole. */
+export const MOST_WHOLE = 260
+function goesOut(words: string, tongue: Tongue, isWhole = false): string {
   const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
-  if (all.length <= 90) return all
+  if (all.length <= 90 || isWhole) return all
   // At a comma, else at a word that does not hang.
   const cut = all.slice(0, 60), at = cut.lastIndexOf(', '), part = at > 25 ? cut.slice(0, at) : cut.replace(/\s+\S*$/u, '').replace(/(?:[\s,;:–-]+(?:and|or|then|but|the|a|an|to|of|in|on|for|with|my|và|hoặc|rồi|thì|của|cho|với|ở))+$/iu, '')
   return `${part}, ${tongue === 'vi' ? 'và phần còn lại như vừa nói' : 'and the rest as you said it'}`
 }
-/** Whether they want that told to [who], in their own words. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+/** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
+ *  so of nothing that they never said. */
+export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
@@ -425,24 +471,50 @@ const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|
 /** [question] offers to put a decision off, and nothing else. */
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
-const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me to|(?:would|do) you like me to) (?:tell|ask) |(?:^|[^\p{L}])(?:bảo|nói với|nhắn) )(.+?)\?$/iu
+const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me to|(?:would|do) you like me to) (?:tell|ask) |\b(?:do|would) you (?:want|like) (?=\S+(?: \S+){0,3} to )|(?:^|[^\p{L}])(?:bảo|nói với|nhắn) )(.+?)\?$/iu
 /** [question] has an agent do something. Where it does not say what ("shall I ask Docs to send it?"), no words of theirs from before stand for that. */
 export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \S/iu.test(question)
+/** Behind a dash, and in "or do you want to look first?" or "and tell Docs to wait", Chief speaks to the person: no order of theirs, and an agent had it. */
+const TO_THEM = /\s[—–-]\s|—|[,;] (?:or|hay|hoặc)(?= )|[,;] (?:(?:and|then|and then|rồi|và|còn) )?(?:tell|ask|bảo|nhắn|nói với) /iu
+/** "Do you want Docs told anything?", "có muốn bảo Docs làm gì không?": a yes to that says nothing of what. "See where it broke" does. */
+const IS_OPEN = /^(?:to )?(?:\p{L}+ )?(?:anything|something|something else|anything else)$|^(?!.*(?:^| )(?:xem|hỏi|tìm|biết|kiểm tra)(?= )).*(?:^| )(?:gì|nào|ai|đâu|sao)(?: (?:khác|thêm|nữa|cả))*$/iu
+/** A word for what was spoken of before: who was not there does not know what it is. */
+const POINTS = /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$|['’])/iu
+/** "It would be good if ...", "it looks like ...", "it's time to ...": this "it" is for nothing that was spoken of. */
+const EMPTY_IT = /(?:^| )it(?:['’](?:s|d|ll)| (?:is|was|would|will|might|may))(?: (?:be|not|really|also|much|very|so|about))*(?: (?:good|nice|great|better|best|lovely|helpful|useful|important)(?: if| that| to(?! go(?: |$)))| time to)(?= )|(?:^| )it (?:looks|seems|feels|sounds) (?:like|as if|that)(?= (?!an? ))/iu
+/** "That button on the site", "cái nút đó ở trang đầu": said with where it is, which finds it. */
+const NO_THING = '(?!(?:and|or|to|up|down|off|out|away|back|over|in|on|at|now|then|again) )', NO_TIME = '(?!(?:the |a |an )?(?:it|that|this|them|once|noon|midnight|night|morning|evening|afternoon|weekend|week|month|end|meantime|minute|hour|\\p{L}+day)(?= |$)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?= |$))'
+const PLACED = new RegExp(`(?:^| )(?:that|this|those|these)(?: ${NO_THING}\\p{L}+){1,2} (?:on|in|at|under|above|below|behind|beside|near) ${NO_TIME}\\p{L}+|(?:^| )(?:cái|con|tấm|mấy|những|các)(?: \\p{L}+){1,3}? (?:đó|này|kia|ấy) (?:ở|trên|dưới|trong|cạnh) (?!(?:đó|này|kia|đây|sáng|trưa|chiều|tối|đêm|tuần|tháng|ngày|hôm|lúc)(?= |$))\\p{L}+`, 'iu')
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
- *  Undefined where it does not say what ("add it now"), or names more than one, or nobody. */
-export function tellAsked(question: string, names: string[]): { name: string; words: string } | undefined {
+ *  [isPointing]: it says so only by what was spoken of ("add it now"). Undefined where it names more than one, or nobody. */
+export function tellAsked(question: string, names: string[]): { name: string; words: string; isPointing?: true } | undefined {
   const rest = TELLS_WHOM.exec(question.trim())?.[1]
   if (rest === undefined) return undefined
   const name = names.filter((one) => rest.toLowerCase().startsWith(`${one.toLowerCase()} `) || rest.toLowerCase().startsWith(`${one.toLowerCase()}:`)).sort((a, b) => b.length - a.length)[0]
   if (name === undefined) return undefined
+  // "I almost told Shop to rest: do you want Shop told to rest?" In two clauses of one agent only the last one asks.
+  const last = /[,;:—–-]\s+(?!.*[,;:—–-]\s)(.+)$/u.exec(question)?.[1], asked = last === undefined ? undefined : tellAsked(last, names)
+  // "Shall I tell Shop to wait, or shall I tell Shop to go on with it?" A yes says neither.
+  if (asked && /^(?:or|hay|hoặc) /iu.test(last!)) return undefined
+  if (asked?.name === name) return asked
+  if (TO_THEM.test(rest)) return undefined
   const isVi = !/ (?:tell|ask) /iu.test(question), after = rest.slice(name.length)
   // "Shall I ask Mail about the demo?" asks something of it, in their words (offersToAsk).
   if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
-  const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
-  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words) || /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words)) return undefined
-  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) }
+  const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải|thật) không|luôn nhé|nhé|nha|không|chứ|hả|à)$/iu, '').trim()
+  if (words.split(' ').length < 2 || IS_OPEN.test(words) || /^(?:and|or|và|hay|hoặc|với) /iu.test(words)) return undefined
+  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(POINTS.test(words.replace(EMPTY_IT, '').replace(PLACED, '')) && { isPointing: true as const }) }
 }
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
+const WHAT = "(?:that|this|it|those|these|them)(?: (?:one|all))?", WOULD = '(?:(?:shall|should|can|could|may) i|(?:do you )?want me to|(?:would|do) you (?:like|want) me to)'
+const LOOSELY = [
+  `${WOULD} (?:just )?(?:pass|send|hand|forward|give|take|relay|mention|say|bring) ${WHAT}(?: (?:on|along|over|up))? to @`, `${WOULD} (?:just )?(?:pass|hand|forward) (?:on|along|over) ${WHAT} to @`,
+  `${WOULD} (?:just )?(?:tell|let|give) @(?: know)?(?: (?:that|this|it|so|(?:about|of) ${WHAT}))?`, `(?:is|was) ${WHAT} (?:something |one |meant |a job |a thing )?for @(?: to (?:know|do|see|hear))?`,
+  '(?:(?:em|tôi|mình|để em) )?(?:có (?:muốn|cần|nên) )?(?:(?:em|tôi|mình) )?(?:chuyển|nhắn|gửi|báo|nói|kể)(?: lại)?(?: (?:chuyện|điều|việc|ý|cái|lời|câu|câu hỏi))?(?: (?:đó|này|ấy|kia))?(?: lại)? (?:cho|với|tới|đến) @(?: (?:biết|hay|nghe))?(?: (?:chuyện|điều|việc|về chuyện) (?:đó|này|ấy))?',
+  '(?:(?:em|tôi|mình|để em) )?(?:có (?:muốn|cần|nên) )?(?:(?:em|tôi|mình) )?(?:nhắn|báo|bảo)(?: cho)? @(?: (?:biết|hay|nghe))?(?: (?:(?:về )?(?:chuyện|điều|việc) )?(?:đó|này|ấy))?', '(?:chuyện|điều|việc|cái) (?:đó|này|ấy) (?:là )?(?:cho|dành cho|của) @',
+].map((one) => new RegExp(`^(?:(?:so|and|okay|then|well|vậy|thế|rồi) )?${one}(?: (?:then|now|please|for you|luôn|nhé|nha|không|chứ|hả|à|phải không|đúng không|được không))*$`, 'u'))
+/** [question] offers to tell [name] what they had said, and does not say what: "Shall I pass that on to Shop?", "Is that something for Shop?" */
+export const passesOn = (question: string, name: string): boolean => LOOSELY.some((one) => one.test(` ${plain(question)} `.replace(` ${plain(name)} `, ' @ ').trim()))
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
@@ -488,7 +560,7 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
-  notIn: { en: "That isn't in it yet. Say the whole thing again?", vi: 'Phần đó chưa có. Nói lại cả câu giúp nhé?' },
+  notIn: { en: 'I only got part of that. Could you say the whole message again?', vi: 'Mới nghe được một phần. Nói lại cả câu giúp nhé?' },
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
   oneDecision: { en: "That's the only decision I found.", vi: 'Đó là quyết định duy nhất về việc này.' },
@@ -496,6 +568,11 @@ export const SAID = {
   choseAgain: { en: 'You chose {option} both times.', vi: 'Cả hai lần đều chọn {option}.' },
   choseEachTime: { en: 'You chose {option} every time.', vi: 'Lần nào cũng chọn {option}.' },
   changedChoice: { en: 'You switched from {was} to {option}.', vi: 'Đã đổi từ {was} sang {option}.' },
+  noChangeToday: { en: "I couldn't find a change of mind today.", vi: 'Hôm nay chưa thấy đổi ý về việc nào.' },
+  noApproval: { en: 'I found no approval.', vi: 'Chưa thấy lời duyệt nào.' },
+  askedToRemind: { en: 'You said, “{words}”', vi: 'Đã dặn: “{words}”' },
+  approvedAt: { en: 'You said yes {when}.', vi: 'Đã đồng ý {when}.' },
+  cancelledAt: { en: 'You cancelled it {when}.', vi: 'Đã hủy {when}.' },
   gaveReason: { en: 'You said {reason}.', vi: 'Lý do lúc đó là {reason}.' },
   ruleLasting: { en: 'Got it. From now on, ', vi: 'Đã rõ. Từ nay, ' },
   ruleTimed: { en: 'Got it. ', vi: 'Đã rõ. ' },
@@ -524,6 +601,7 @@ export const SAID = {
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
+  closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { LookFailed } from './reason.js'
-import { openReports, readReport, reportSaid, type Line, type News, type Reports } from './report.js'
+import { openReports, ownReport, readReport, reportSaid, type Line, type News, type Reports } from './report.js'
 import type { Reason } from './reason.js'
 import { FakeReader } from './testing/fakes.js'
 
@@ -337,6 +337,20 @@ describe('the sentence', () => {
     ['a question', done('the photo is up, is it right?'), 'unsayable'], ['the other language', done('hình mới đã lên trang đầu rồi'), 'unsayable'], ['what the agent did not say', done('the customers got a letter about the prices'), 'unsayable'], ['too much for one breath', done(`the photo is up ${'on the first page of the launch '.repeat(6)}`), 'unsayable'],
     ['what Chief would do', done('the photo is up, and I would keep the old one'), 'unsayable'],
   ])('is not said when it is %s', (_, written, not) => { expect(read(written)).toMatchObject({ not }) })
+  // What would be heard with a hole where an id or a hidden value stood, "at reference if you need it later", is not said (2026-12-30).
+  it('leaves out what hangs on a value that cannot be said, in both languages', () => {
+    const order = 'give me the first step of the returns page in plain English'
+    const own = (words: string, tongue: 'en' | 'vi' = 'en') => ownReport({ order, words, tongue })?.what
+    for (const value of ['RP-48213', '4821390', '[secret]']) {
+      expect(own(`The returns page is currently at reference ${value} if you need it later.`), value).toBeUndefined()
+      expect(own(`The returns page is at reference ${value}. The first step on the returns page: tell us within 14 days.`), value).toBe('The first step on the returns page: tell us within 14 days')
+      expect(own(`Trang returns page hiện ở mã ${value} nếu cần sau này.`, 'vi'), value).toBeUndefined()
+      expect(read(done(`the launch photo is up under reference ${value}`), { words: `The launch photo is up under reference ${value}.` }), value).toMatchObject({ not: 'unsayable' })
+    }
+    // A name stands in for one with a kind: that is still heard whole.
+    expect(own('The returns page is at ticket-48213 now.')).toBe('The returns page is at one ticket now')
+  })
+
   it('hides nothing that was left undone', () => {
     const words = 'The photo is on the first page. I could not change it on the phone page.'
     expect(read(done('the photo is up'), { words })).toMatchObject({ not: 'unsayable', why: expect.stringContaining('left undone') })

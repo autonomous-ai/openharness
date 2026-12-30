@@ -1,9 +1,10 @@
-import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
 import { keptAddress, openAt } from './address.js'
 import { runWatch, type WatchDeps } from './command.js'
 import { serve, type Served } from './serve.js'
@@ -13,7 +14,7 @@ import { openWatcher } from './watcher.js'
 let made: Made
 let said: string[], wrong: string[]
 let over: AbortController
-const run = (args: string[], more: Partial<WatchDeps> = {}) => runWatch(args, { folder: () => made.folder, out: (line) => said.push(line), err: (line) => wrong.push(line), open: () => true, signal: over.signal, found: { computers: async () => [], open: async () => { throw new Error('none') } }, ...more })
+const run = (args: string[], more: Partial<WatchDeps> = {}) => runWatch(args, { tell: async () => true, folder: () => made.folder, out: (line) => said.push(line), err: (line) => wrong.push(line), open: () => true, signal: over.signal, found: { computers: async () => [], open: async () => { throw new Error('none') } }, ...more })
 beforeEach(() => { made = makeSteps({ count: 30, folder: mkdtempSync(join(tmpdir(), 'chief-command-')) }); said = []; wrong = []; over = new AbortController() })
 afterEach(() => { over.abort(); rmSync(made.folder, { recursive: true, force: true }) })
 
@@ -80,8 +81,27 @@ it('keeps no address it cannot use', () => {
   }
 })
 
+it('turns Chief\'s log of its steps on by being run, and off ends that; both are said to every computer of theirs', async () => {
+  const steps = join(made.folder, 'steps'), kept = () => { const all: unknown[] = []; new Book(made.folder).news('settings', (line) => all.push(line.steps)); return all }
+  let told = 0
+  const tell = async () => { told++; return true }
+  rmSync(steps, { recursive: true })
+  writeFileSync(join(made.folder, 'marks.jsonl'), '{}\n')
+  const running = run([], { tell })
+  await vi.waitFor(() => expect(said[0]).toMatch(/http:\S+/))
+  expect([existsSync(steps), kept(), told]).toEqual([true, [true], 1])
+  over.abort()
+  await running
+  expect(await run(['off'], { tell })).toBe(0)
+  expect([existsSync(steps), existsSync(join(made.folder, 'marks.jsonl')), kept(), told]).toEqual([false, true, [true, false], 2])
+  expect(said.at(-1)).toBe('Chief keeps no log of its steps any more. What there was is deleted here, and on your other computers as they hear of it: one that is off, once it is back. The steps you marked stay, with what was said in them; `harness chief forget` deletes those too.')
+  // With no Harness here to tell them.
+  expect(await run(['off'], { tell: async () => false })).toBe(0)
+  expect([wrong.at(-1), kept()]).toEqual(['Harness is not running here: your other computers hear of it once it is.', [true, false, false]])
+})
+
 it('refuses what it does not know', async () => {
-  expect([await run(['--all']), await run(['--json'])]).toEqual([2, 2])
+  expect([await run(['--all']), await run(['--json']), await run(['off', 'now'])]).toEqual([2, 2, 2])
   expect(await run([], { folder: () => null })).toBe(1)
   expect(wrong.at(-1)).toContain('harness login')
 })

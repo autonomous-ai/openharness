@@ -23,7 +23,7 @@ it('is the Chief that this checkout\'s firmware says it has: a Pro that says ano
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   let world: ChiefWorld, site = ''
-  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) })
+  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) }, { clock: true })
 
   it('tells what the agents really wrote, soon after it was asked', async () => {
     tellIfFailed()
@@ -74,13 +74,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     story.hears.push({ when: /but not on friday/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
     since = world.pro.heard.length
     world.tell('Yes, but not on Friday.')
+    // Opened to everyone, it cannot be taken back: the whole of it is read back, and goes at their next yes.
+    expect((await world.pro.says(since)).text).toBe('Should I ask site to open the beta to everyone tonight, but not on Friday?')
+    expect(world.allGiven(site)).toHaveLength(given)
+    since = world.pro.heard.length
+    world.tell('Yes')
     const words = await world.given(site, 'not on Friday')
     expect(words).toMatch(/^Yes\b/)
     expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
     expect(world.decisions().at(-1)).toMatchObject({
-      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday.', sent: [{ agent: site, ok: true }],
+      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday', sent: [{ agent: site, ok: true }],
     })
     await new Promise((done) => setTimeout(done, 1_500))
     expect(world.allGiven(site).slice(given)).toEqual([words])
@@ -120,7 +125,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const since = world.pro.heard.length
     world.pro.tap()
     expect((await world.pro.says(since)).text).toContain('Renew it, or let it go?')
+    // A spend cannot be taken back: it goes at their yes to the whole of it.
+    const read = world.pro.heard.length
     world.tell('Renew it')
+    expect((await world.pro.says(read)).text).toBe('Should I ask site to renew the old domain?')
+    expect(world.allGiven(site).some((text) => text.startsWith('Renew it'))).toBe(false)
+    world.tell('Yes')
     expect(await world.given(site, 'Renew it')).toMatch(/^Renew it/)
     await world.pro.light(0)
   })
@@ -215,7 +225,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect((await answered('Hold on, what about the site?')).text).toBe('Go ahead.')
   })
 
-  it('stays quiet when it is set quiet, and still answers a touch', async () => {
+  it('stays quiet when it is set quiet, brings nothing to a tap with no word, and still answers what they pick', async () => {
     tellIfFailed()
     world.pro.setQuiet(true)
     try {
@@ -223,26 +233,45 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
       const since = world.pro.heard.length
       await new Promise((done) => setTimeout(done, 1_500))
       expect(world.pro.heard).toHaveLength(since)
-      expect((await tapped()).text).toBe('The rack is full. Order one more?')
+      world.pro.tap()
+      await new Promise((done) => setTimeout(done, 6_000))
+      expect(world.pro.heard).toHaveLength(since)
+      world.pro.pick(world.pro.rows[0]!.id)
+      expect((await world.pro.says(since)).text).toBe('Rack: Order one more?')
+      world.tell('Not now')
+      await world.given(site, 'Not now')
+      await world.pro.light(0)
     } finally { world.pro.setQuiet(false) }
-    world.tell('Not now')
-    await world.given(site, 'Not now')
-    await world.pro.light(0)
   })
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
     tellIfFailed()
+    // A story before it tapped its talk shut: past the ten minutes Chief then begins nothing. They are at their desk all the while,
+    // so that it is no coming back.
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {
-      await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      // A question of its own: the one before, answered Not now, is not opened again while its agent did nothing since.
+      await asks(site, 'The shelf is full. Order another?', { ...BETA, kind: 'spend', question: 'Order another shelf?', options: ['Yes', 'Not now'], spoken: 'The shelf is full. Order another?' })
+      // They leave its agent, as they talk on: beside it Chief would say nothing of it, microphone or not.
+      await world.elsewhere()
       // Long past the twenty seconds after which it would have begun.
       await new Promise((done) => setTimeout(done, 45_000))
       expect(world.pro.heard).toHaveLength(since)
     } finally { await world.daemon.microphone(false) }
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
-    expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    expect(brought.text).toMatch(/^One thing still needs your attention\. The shelf is full\. Order another\?$/)
+    // A call comes in while the Pro listens: the talk is over at once.
+    const again = world.pro.heard.length, sent = world.allGiven(site).length
+    await world.daemon.microphone(true)
+    try { await until('the talk to be over', () => world.pro.talk ? null : world.pro.talks.at(-1)!.over, 5_000, 20) } finally { await world.daemon.microphone(false) }
+    expect([world.pro.talks.at(-1)!.over, world.allGiven(site).length]).toEqual(['elsewhere', sent])
+    expect((await world.pro.says(again, 120_000, 'what the call cut off')).text).toBe(brought.text)
     world.tell('Not now')
     await world.given(site, 'Not now')
     await world.pro.light(0)
@@ -256,7 +285,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await asks(shop, 'The sale can start. Today or Monday?', { ...BETA, question: 'When does the sale start?', options: ['Today', 'Monday'], spoken: 'The sale can start. Today or Monday?' }, 3)
     let since = world.pro.heard.length
     world.pro.tap(2)
-    expect((await world.pro.says(since)).text).toBe('The sale can start. Today or Monday?')
+    // A row they pick is said by its name in the list.
+    expect((await world.pro.says(since)).text).toBe('Sale: Today or Monday?')
     world.tell('Monday')
     expect(await world.given(shop, 'Monday')).toMatch(/^Monday/)
     await world.pro.light(2)
@@ -270,7 +300,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // That cannot be taken back: it goes at their yes to the whole of it.
     since = world.pro.heard.length
     world.tell('Publish it')
-    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish the guide now\?$/i)
     expect(world.allGiven(docs)).toEqual([])
     world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)

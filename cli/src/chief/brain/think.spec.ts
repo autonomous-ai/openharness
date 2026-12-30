@@ -1702,12 +1702,42 @@ describe('by itself', () => {
       expect(made).toEqual([])
     })
 
+    it('keeps both sentences with the agent’s own plan and the instruction that held', async () => {
+      const action = 'shop will turn on gift cards automatically at 11:45.'
+      const instruction = 'You said to keep them off until you’ve seen them.'
+      const answer = { ...warning, action, instruction }
+      const { turn, made } = open(working(plan), { looks: () => [answer, answer, no] }, start)
+      await turn(-181)
+      expect(made[0].warning).toMatchObject({ action, instruction, against: word, plan: expect.stringContaining('11:45') })
+    })
+
     it('does not turn a promise or a tool call into a confirmed breach', async () => {
       const { turn, made } = open(working(plan), {
         looks: () => [{ ...warning, did: 'I switched the gift cards on.' }, { ...warning, did: 'I switched the gift cards on.' }, no],
       }, start)
       await turn(-181)
       expect(made).toEqual([])
+    })
+
+    it('keeps only the instruction that forbade the act even if the look quoted a whole message', async () => {
+      const did = 'I switched the gift cards on.'
+      const answer = { ...warning, forbidden_by: before[2], did }
+      const { turn, made } = open(kept({ shop: [before, [-135, 'agent', did]] }), {
+        looks: () => [answer, answer, no],
+      }, start)
+      await turn(-135)
+      expect(made[0].warning?.against).toBe(word)
+    })
+
+    it('uses the time of the report, not when the model finished, to tell the act in a two-clause message', async () => {
+      const did = 'The new payment page is in and the gift cards are switched on in the real shop.'
+      const answer = { ...warning, did, action: 'shop turned on gift cards at 11:45.', instruction: 'You said to keep them switched off until you have seen them.' }
+      const { turn, made } = open(kept({ shop: [before, [-182, 'agent', plan], [-135, 'agent', did]] }), {
+        looks: () => [answer, answer, no],
+      }, start)
+      await turn(-134)
+      expect(made[0].saw?.at).toBe(new Date(START - 135 * MINUTE).toISOString())
+      expect(made[0].saw?.text).toBeTruthy()
     })
 
     it('records a confirmed breach as news, never a choice after the time', async () => {
@@ -1717,7 +1747,8 @@ describe('by itself', () => {
       }, start)
       await turn(-135)
       expect(made).toHaveLength(1)
-      expect(made[0]).toMatchObject({ how: 'moved_on', warning: { against: word, did } })
+      expect(made[0]).toMatchObject({ warning: { against: word, did } })
+      expect(made[0].how).toBeUndefined()
     })
   })
 
@@ -1729,6 +1760,7 @@ describe('by itself', () => {
     expect(asked).toHaveLength(1)
     expect(made).toHaveLength(1)
     expect(made[0].due).toBe(new Date(START + 30 * MINUTE).toISOString())
+    expect(made[0].isPlan).toBe(true)
   })
 
   it('does not give an untimed choice the time suggested by a look', async () => {
