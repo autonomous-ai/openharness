@@ -39,3 +39,11 @@ it('has no idea where the model tells nothing, and where it takes longer than an
   await expect(ask('How is Site?')).rejects.toThrow('timeout')
   expect(Date.now() - since).toBeLessThan(4_000)
 })
+
+it('on a line of LIVE the agent stands in the place of Chief', async () => {
+  await through({ said: 'Paint the', isOnLine: true, talk: { past: [], before: { text: 'Which colour is the fence?', ago: 0 } } }, access, new AbortController().signal)
+  await through({ said: 'Paint the', isOnLine: true, talk: { past: [] } }, access, new AbortController().signal)
+  expect(sent.slice(-2).map(({ body }) => body.messages[1]!.content)).toEqual(['The agent said last: "Which colour is the fence?"\n\nThe person, since they began: "Paint the"', 'The agent has said nothing yet.\n\nThe person, since they began: "Paint the"'])
+  expect(sent.at(-1)!.body.messages[0]!.content).toMatch(/talks aloud to the agent/)
+  expect(sent.at(-1)!.body.messages[0]!.content).not.toContain('Chief')
+})

@@ -39,7 +39,8 @@ the agent after it.
 Right after a press of theirs on a tile that was not green they are theirs: the press says so. From then on the microphone has opened by itself, in an open office, beside a lamp that
 talks, and hears whoever is there. So the model of the talk is asked, beside the other question and in the same moment, whether what was said is for that agent or for somebody in the
 room: by what the agent said last, what they said to it before, and how loud it was against them. What is for somebody else goes to nobody, and does not begin the twenty seconds anew.
-In doubt it goes, as they would think that it had; but a bare yes or no goes only from somebody who is as loud as they are.
+In doubt it goes, as they would think that it had; but a bare yes or no goes only from somebody who is as loud as they are. How loud that is their first words after a press tell, and
+what was surely theirs on the light. `brain/line/whose.ts`, measured by `brain/testing/lineWhomScore.ts`.
 
 ## How it looks
 
@@ -144,11 +145,12 @@ the glass shows as a short green bar at the edge on its side.
 ## Between the processes
 
 `chief/types.ts`: `to` on `touch` and `heard`; `screen`; `ChiefClip.to` and `.voice`; `Devices.news`. `brain/line/`: `line.ts` (which line is open, what goes, what a press on green says),
-`news.ts` (what is new for them), `says.ts` (what is spoken of a message). `chief/voices.ts`: the voices. `brain.ts` gives the line what has a `to`, and the talk with Chief all else.
+`news.ts` (what is new for them), `says.ts` (what is spoken of a message), `whose.ts` (whether what was heard is for the agent). `chief/voices.ts`: the voices. `brain.ts` gives the line what has a `to`, and the talk with Chief all else.
 
 With a Pro that does not know lines, what they said in a note from LIVE is told as `{ note: { to, text } }`, and that agent's answer is spoken as a clip without `to`; what they say next goes to it.
 
 ## Design: what is stored
 
-What they say is in the agent's own session, as typed. What was spoken is a line of `talk.jsonl` with `to`. Which agent has which voice is a line of `settings.jsonl`, the same on all their
+What they say is in the agent's own session, as typed. What they heard is a line of `talk.jsonl` with `to`, written once they did, and with what they had heard by then: `upTo`, the time of that message, and `words`, a digest
+of it, as each computer has a time of its own for one message. Which agent has which voice is a line of `settings.jsonl`, the same on all their
 computers.
