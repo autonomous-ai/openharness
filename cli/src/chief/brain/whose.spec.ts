@@ -3,14 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { openDecisions, type Decisions } from './decisions.js'
+import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { tongueOf } from './heard.js'
 import { asksReady } from './plain.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, familiarPro, folder, ordinaryDesk } from './testing/fakes.js'
 import { whoseWork } from './whose.js'
 
 const UP = 'The new page is up.', UP_VI = 'Trang mới lên rồi.'
@@ -21,7 +21,7 @@ let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : up.endsWith('nào?') ? up : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
-  talk.line({ pro: true, quiet: false })
+  talk.line(familiarPro)
   talk.line({ locked: false })
 }
 beforeEach(async () => {
@@ -33,7 +33,7 @@ beforeEach(async () => {
   asked = []
   up = UP
   voices = 0
-  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+  decisions = await ordinaryDesk({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })

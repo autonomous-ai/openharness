@@ -52,6 +52,8 @@ spoken, topic, question and options are in the language the person writes to thi
 
 topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name. For a plan give only its subject, with no status or time: "Phone prices", "Button edge", "Giá điện thoại".
 
+Add "isPrivate" to the same answer. True if any part of the topic, spoken words, choices, warning or facts names a person other than an agent, a customer or deal, a sum of money, pay, health, a password or an address. If unsure, use true. False for ordinary work safe to say where others can hear.
+
 tone: how you would say it: concerned when something went wrong or may be lost, cheerful when something is ready, curious for all else.
 
 due: the time by which it has to be settled, copied from the agent's message: "before 17:00", "in 45 minutes". Empty when they name none. For forbidden, give two short sentences for the person to hear, in their language, both ending in a period. In action, start with the agent's exact name. Say what the agent itself will do, automatically, and its time as HH:MM if named. Only for a confirmed act use the past tense. Then give just that act, omitting other work in the same message. Use the time it reports, or the time of that confirming message when the act is reported as just done. Never infer an act from a deadline. In instruction, give just the person's restriction in one clause, including what would lift the hold. No semicolon or explanation afterwards. No pronouns in Vietnamese. Do not add a question or invent a time. Chief asks the question itself. For example:
