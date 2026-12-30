@@ -5974,18 +5974,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             // Clarify's is no voice's, no draft's and no prompt of the person's.
             if (source !== 'clarify') usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
-            // Listed as its prompt came: a short run may be over once its place is known.
-            const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
-            const listed = entries.some(({ agent }) => running(agent)
-              && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
+            const rowsOf = (entries: HostEntry[]) => entries.filter(({ agent }) =>
+              agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId))
+            // Listed as its prompt came: a short run may be over once its place is known.
+            const came = rowsOf(registry.entries())
+            const listed = came.some(({ agent }) => running(agent))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            const shown = usageAgent(hooked) !== undefined
             whenPlaced(hooked, () => {
-              const agent = usageAgent(hooked)
-              // It left before its place was known: not counted, as it was not seen to be on no known app.
-              if (shown && !agent) return
-              usage.hooked(hooked, { ...unknown, ...agent, listed, otherApp: observed.otherApp(hooked) })
+              const entries = registry.entries()
+              // It left before its place was known: not counted, as nothing says where it was.
+              if (came.length && !rowsOf(entries).length) return
+              usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
             })
           })
         }
