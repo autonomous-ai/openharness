@@ -968,9 +968,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     if (d && isOpen(d) && (talk.isQuiet() ? talk.isPrivate(d) : talk.covered(d))) {
       talk.table = undefined
-      showing = { id: d.id, until: now() + 60_000, w: d.w }
+      const selected = showing = { id: d.id, until: now() + 60_000, w: d.w }
       const tongue = tongueOf(d.spoken, talk.tongue), name = talk.nameOf(d.agent)
-      await talk.speak({ text: d.warning ? screenWarning(d, name, tongue) : screenQuestion(name, tongue), from: [from], decision: d.id, reads: [d.id] })
+      const text = d.warning ? screenWarning(d, name, tongue) : screenQuestion(name, tongue)
+      const stands: Stands = { tells: true, reads: [d.id] }
+      if (await talk.speak({ ...stands, text, from: [from], decision: d.id }) !== undefined) {
+        talk.keep({ t: iso(talk.now()), heard: '', said: text, stands, told: [d.id] }, false)
+      } else if (showing === selected) showing = undefined
       return
     }
     await talk.bring(d && isOpen(d) ? [d] : [], SAID.settled[talk.tongue], { from, isTapped: true })

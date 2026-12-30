@@ -59,12 +59,12 @@ const wordsOf = (d: Matter): string[] => {
 
 /** A change of words needs a new judgment, also on another computer. */
 function privacy(d: Matter, agents: ChiefAgent[], reviewing = false, disagree = false): boolean | { names: string[]; key: string; words: string[]; particular: boolean } {
-  if (d.isPrivate === true && !disagree) return true
+  if (d.isPrivate === true && !reviewing) return true
   const w = d.warning
   const words = wordsOf(d)
   if (words.some(s => hasMoney(s) || PERSONAL.test(plain(s)))) return true
   const subject = words.some(s => SUBJECT.test(plain(s)))
-  if (subject && !d.checkedNames && (!reviewing || d.isPrivate !== false)) return true
+  if (subject && !d.checkedNames && !reviewing) return true
   // Old public choices predate the extra question. Do not start a new check every time a row is read.
   if (!reviewing && d.isPrivate === false && !d.checkedNames) return false
   const known = new Set(agents.flatMap(a => plain(a.name + (a.id === d.agent ? ' ' + project(a) : '')).split(' ')))
@@ -73,7 +73,8 @@ function privacy(d: Matter, agents: ChiefAgent[], reviewing = false, disagree = 
   if (subject && names.length) return true
   const particular = d.isPrivate !== undefined && words.some(s => PARTY.test(plain(s)))
   const disputed = disagree && words.some(s => s.match(FILE) || /\p{N}/u.test(s))
-  if (d.isPrivate === true && !disputed) return true
+  // A feature can be named after a private subject. At opening, ask what these words actually reveal.
+  if (d.isPrivate === true && !disputed && !subject) return true
   if (!names.length && !particular && !disputed && !subject) return false
   // Message numbers are local. Facts can be added later, and the money and subject checks above still apply to them.
   const key = createHash('sha256').update(JSON.stringify([d.agent, d.topic, d.question, d.spoken, d.order, w, d.options, names, ...(subject ? [d.facts] : [])])).digest('hex')
@@ -82,6 +83,12 @@ function privacy(d: Matter, agents: ChiefAgent[], reviewing = false, disagree = 
 
 export function privateRow(d: Decision, agents: ChiefAgent[]): boolean {
   return privacy(d, agents) !== false
+}
+
+// Only a verdict on its own line counts, even if the judge adds an explanation below it.
+function verdictOf(answer: string): string {
+  const first = answer.trim().split(/\r?\n/u, 1)[0]!.trim().toLowerCase()
+  return first.replace(/^\*\*(yes|no|unsure)\*\*$/u, '$1')
 }
 
 /** A row can arrive before the look. Keep the answer with the exact words that were judged. */
@@ -121,7 +128,7 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5_000)])
       void judge(wordsOf(d).join('\n'), signal).then(answer => {
         if (signal.aborted || Date.now() >= until) return
-        const verdict = answer.trim().toLowerCase()
+        const verdict = verdictOf(answer)
         if (verdict === 'yes' || verdict === 'no') {
           check.public = verdict === 'no'
           check.next = Infinity
@@ -148,7 +155,7 @@ export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((questio
   const end = Date.now() + 10_000
   let answer = await ask(text).catch(() => '')
   if (!answer.trim() && Date.now() < end) answer = await ask(text).catch(() => '')
-  return Date.now() < end && answer.trim().toLowerCase() === 'no' ? { isPrivate: false, checkedNames: check.key } : { isPrivate: true }
+  return Date.now() < end && verdictOf(answer) === 'no' ? { isPrivate: false, checkedNames: check.key } : { isPrivate: true }
 }
 
 /** Never "check the screen": what is private is offered aloud, and a yes hears it (owner, 2026-12-30: always voice, never UI). */
