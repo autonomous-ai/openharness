@@ -909,6 +909,31 @@ describe('a decision', () => {
 
 
 describe('what the person says', () => {
+  it('keeps a sentence about every project in the brief, and gives Talk the whole part by name', async () => {
+    const at = Date.now()
+    let page = ''
+    for (let i = 0; i < 30; i++) {
+      const name = i ? 'Project ' + i : 'Orchard'
+      const lines = ['The trees are ready. ' + 'word '.repeat(16).trim(), 'The gate opens Friday. ' + 'word '.repeat(16).trim()]
+      const next = writeSection(page, name, lines.map((line) => line + ' (' + stamp(at - (30 - i) * 60_000) + ')'), at)
+      if (!next.ok) throw new Error(next.why)
+      page = next.page
+    }
+    for (let i = 0; i < 58; i++) reader.add('Office ' + i)
+    notes.writePage(page)
+    mind = () => 'I see.'
+    await say('What could hold up the shipment?')
+    const first = asked.find((one) => one.includes('<page>'))!
+    const part = first.split('<page>')[1]!.split('</page>')[0]!.trim()
+    expect(part.length).toBeLessThanOrEqual(6_000)
+    expect(part).not.toContain('projects that moved longer ago')
+    for (const { project } of sectionsOf(page, at)) expect(part).toContain('## ' + project + '\n- ')
+    expect(part.split('## Orchard\n')[1]).toContain('The gate opens Friday.')
+    expect(part.split('## Orchard\n')[1]).not.toContain('The trees are ready.')
+    await say('What could hold up Orchard?')
+    expect(asked.at(-1)).toContain(sectionsOf(page, at).at(-1)!.lines.join('\n'))
+  })
+
   it('is answered from what Chief knows, aloud and short', async () => {
     reader.write(site, 'agent', 'The sign-in page is done.')
     notes.addRule('nothing goes out on a Friday')
