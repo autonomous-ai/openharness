@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
+import { calledOf, nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 describe('the question to the model', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -40,6 +40,19 @@ describe('the question to the model', () => {
     expect(told![1]!.endsWith('Heard now: "the blue ones, over there"')).toBe(true)
     expect(alone!.join()).not.toContain('side by side')
     expect(alone![0]).toBe(told![0])
+  })
+  it('begins with the names of their agents, where there are any', async () => {
+    says = [{ token: 'chief', logprob: 0 }]
+    await ask({ agents: ['Menu photos', 'Docs'], before: { text: 'Site is live.', ago: 9_000 } })
+    await ask({ agents: [] })
+    expect(sent.map(({ body }) => body.messages[1]!.content)).toEqual([
+      'Their agents: Menu photos, Docs.\n\nChief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"', expect.not.stringContaining('agents'),
+    ])
+  })
+  it('those are the forty that they wrote to last, the newest first, and none that is gone', () => {
+    const agents = Array.from({ length: 100 }, (_, i) => ({ name: `Agent ${i}`, state: i === 99 ? 'gone' as const : 'idle' as const, personAt: i < 10 ? '' : new Date(2026, 11, 1, i).toISOString() }))
+    expect(calledOf(agents)).toEqual(Array.from({ length: 40 }, (_, i) => `Agent ${98 - i}`))
+    expect(calledOf(agents.slice(0, 11))[0]).toBe('Agent 10')
   })
   it('gives how sure it is, over all the ways it may write the word', async () => {
     says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
