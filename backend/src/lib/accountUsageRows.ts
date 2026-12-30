@@ -105,7 +105,7 @@ export async function writeAccountDays(userId: string, computer: string, days: A
         expiresAt: { $add: [{ $max: ['$expiresAt', date(at + DIAL_DAYS * DAY + spread())] }, inTime] },
       } }] }
     }))
-  const rows = days.map(({ day, system, cli, turns, dials, agents }) => {
+  const rows = days.map(({ day, system, cli, turns, dials, agents, others = {} }) => {
     const at = Date.parse(day)
     return { q: { dayUtc: date(at), userId, computer }, upsert: true, u: [
       { $set: { dials: { $ifNull: ['$dials', {}] }, agents: { $ifNull: ['$agents', {}] } } },
@@ -115,6 +115,8 @@ export async function writeAccountDays(userId: string, computer: string, days: A
       } },
       ...Object.entries(dials).map(([id, dial]) => withDial(id, dial)),
       ...Object.entries(agents).flatMap(([engine, apps]) => Object.entries(apps).map(([app, n]) => withPair(engine, app, n))),
+      // Made by the first name: a row of an older CLI's days has none.
+      ...Object.entries(others).map(([name, n]) => ({ $set: { others: { $mergeObjects: ['$others', { [name]: larger(`others.${name}`, n) }] } } })),
     ] }
   })
   if (dials.length) await update('account_usage_dials', dials)
