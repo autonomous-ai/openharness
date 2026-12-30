@@ -74,7 +74,7 @@ describe('chief models', () => {
       'Choose a model for each task. Your choices apply to all your computers.',
       "If your model fails, that task pauses. Chief won't switch to a Harness model.",
       'Your API key syncs across your computers and goes to the model address you enter.',
-      "Harness still handles speech and uses parts of your conversations, agent messages and choices to check what you meant and flag actions that can't be undone.",
+      "Harness still handles speech. Its servers use parts of your conversations, agent messages and choices to check what you meant and flag actions you can’t undo.",
       'Deepgram (speech recognition)',
       'ElevenLabs (voice)',
     ]) {
@@ -249,7 +249,7 @@ describe('chief models', () => {
     })
     expect(seen(row('talk'))).toContain('Model not responding')
     expect(seen(row('ideas'))).toContain('API key rejected')
-    expect(seen(row('think'))).toContain('Waiting for the API key to sync to this computer')
+    expect(seen(row('think'))).toContain('Waiting for your API key on this computer.')
     // No new key while one syncs: the field asks for nothing, and Test waits for it.
     expect(input('think', 'key').closest('[hidden]')).not.toBeNull()
     expect(button('think', 'Test')?.disabled).toBe(true)
@@ -285,14 +285,14 @@ describe('chief models', () => {
     expect(input('talk', 'key').value).toBe('')
   })
 
-  it('a test Harness did not answer', async () => {
+  it('a test Harness gave no answer to', async () => {
     await open(ALL_HARNESS, { error: 'no answer' })
     choose('talk', 'own')
     type('talk', 'url', URL)
     type('talk', 'model', MODEL)
     type('talk', 'key', KEY)
     await click('talk', 'Test')
-    expect(said('talk')).toBe('Harness did not answer.')
+    expect(said('talk')).toBe('Harness didn’t respond.')
     expect(button('talk', 'Save')?.disabled).toBe(true)
   })
 
