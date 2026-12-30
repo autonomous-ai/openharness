@@ -19,9 +19,9 @@ jobs:
           sparse-checkout: .github/try-console
           persist-credentials: false
       - shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-console/run.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-console/facts.ps1
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: screens-${{ matrix.os }}
-          path: ${{ runner.temp }}/ck/out
+          path: ${{ runner.temp }}/fa/out
