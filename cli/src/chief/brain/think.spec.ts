@@ -1023,6 +1023,51 @@ describe('a question that nobody answered', () => {
 })
 
 describe('what the session is told', () => {
+  it('keeps an omitted correction unread until Think sees it, even after thanks', async () => {
+    const of = kept({ film: [
+      [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+      ...Array.from({ length: 12 }, (): Said => [0, 'agent', 'x'.repeat(1200)]),
+      [0, 'agent', 'y'.repeat(12_000)],
+      [1, 'person', 'thanks'],
+    ] })
+    const reached: string[] = []
+    const { turn, asked } = open(of, { folder, reached: (to) => reached.push(to) })
+    await turn(0)
+    expect(asked[0]).not.toContain('Friday, not Wednesday')
+    const seen = () => JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8'))
+    expect(seen().read.film ?? 0).toBe(0)
+    expect(seen().gaps).toEqual({ film: 1 })
+    expect(Date.parse(reached.at(-1)!)).toBeLessThan(START)
+    await turn(1)
+    expect(asked.slice(1).join('\n')).toContain('Friday, not Wednesday')
+    expect(asked.at(-1)).toContain('thanks')
+    expect(seen().told.film).toBe(15)
+    expect(seen().gaps).toEqual({})
+    expect(Date.parse(reached.at(-1)!)).toBeGreaterThanOrEqual(START + MINUTE)
+  })
+
+  it('recovers an omitted correction across restart even beyond the newest 80 messages', async () => {
+    const of = kept({ film: [
+      [0, 'agent', `Friday, not Wednesday. ${'x'.repeat(1200)}`],
+      ...Array.from({ length: 12 }, (): Said => [0, 'agent', 'x'.repeat(1200)]),
+      [0, 'agent', 'y'.repeat(12_000)],
+      [1, 'person', 'thanks'],
+      ...Array.from({ length: 80 }, (_, i): Said => [1, 'agent', `Scene ${i}`]),
+    ] })
+    const first = open(of, { folder })
+    await first.turn(0)
+    expect(first.asked[0]).not.toContain('Friday, not Wednesday')
+    await think!.close()
+    vi.useFakeTimers({ now: START + MINUTE })
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader })
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    const news = second.asked.join('\n')
+    expect(news).toContain('Friday, not Wednesday')
+    expect(news).toContain('Scene 0')
+    expect(news).toContain('thanks')
+    expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read.film).toBe(95)
+  })
+
   it('stays under its size: the rest is told next, and none is lost', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `agent${i}`)
     const { turn, asked } = open(kept(Object.fromEntries(names.map((name, i): [string, Said[]] => [name, [[-50, 'person', 'Do it'], ...Array.from({ length: 30 }, (_, j): Said => [-40 + j, 'agent', 'words '.repeat(400)]), [-i / 60, 'agent', `Done ${name}. ${'More words. '.repeat(1500)}`]]]))))
