@@ -52,7 +52,8 @@ signed in, and they are one Chief to the person ([One Chief, every computer](#on
 9. An answer goes only where two readers say the same of it: code or the model that talks, and one small question beside that
    (`brain/reads.ts`), one word back, which way they chose if any. Each wrong send of 2026-12-29 rested on one reader alone. Where
    the two differ they are asked, by what would go out. The option's own words, and a plain yes or no right after the question,
-   wait for nobody.
+   wait for nobody. So does one that is passed on ("tell him yes", "yes, tell them to go ahead"), and one behind a word that they
+   like it ("great, go ahead"). Any of them with a voice that goes up ("tell him okay?") is said back first.
 10. Who hands it to somebody has answered ("I'll leave that to Mia", `brain/hands.ts`): the agent that asks settles it with them,
    as Chief can write to no person. Who wants time for it, or needs it no more, has not: it is put off, or its agent has one
    line that it is not needed. Once they are back to it in that talk ("I'm back.", "what was it?", or "okay" after a while), it
@@ -62,12 +63,14 @@ signed in, and they are one Chief to the person ([One Chief, every computer](#on
 12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
    yes stays one ([Heard right](#heard-right)).
 13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
-   for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard. With nothing again they
-   hear what code knows of the agent they ask about, that Chief has not seen anything about it, or that they may say it once
-   more. What is for the room gets silence.
+   for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose
+   (`brain/door.ts`) when it only thought. With nothing again they hear what code knows of the agent they ask about, that Chief has
+   not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
+   question stands before them. What is for the room gets silence.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
-   Which words those are stands in one place, by kind (`brain/words.ts`).
+   Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
+   "hỏi em" keeps it. The "không" or "chưa" at the end of a question is no no: "được chưa?" is answered.
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
    not sure" is asked back. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
    each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
