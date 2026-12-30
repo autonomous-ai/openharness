@@ -464,6 +464,14 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is said when there is no answer to give. */
 export const SAID = {
   ...AWAY, ...SHORT,
+  noDecision: { en: 'I have no decision about that.', vi: 'Mình chưa có quyết định nào về việc đó.' },
+  oneDecision: { en: 'I only have that one decision.', vi: 'Mình chỉ có một quyết định này.' },
+  chose: { en: 'You chose ', vi: 'Bạn chọn ' },
+  choseAgain: { en: ' both times.', vi: ' cả hai lần.' },
+  choseEachTime: { en: ' each time.', vi: ' mỗi lần.' },
+  changedFrom: { en: 'You changed from ', vi: 'Bạn đổi từ ' },
+  changedTo: { en: ' to ', vi: ' sang ' },
+  gaveReason: { en: 'You said ', vi: 'Bạn nói ' },
   ruleLasting: { en: 'Got it. From now on, ', vi: 'Đã rõ. Từ nay, ' },
   ruleTimed: { en: 'Got it. ', vi: 'Đã rõ. ' },
   ruleUntil: { en: ' until ', vi: ' đến ' },

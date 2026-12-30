@@ -297,6 +297,66 @@ describe('a rule of their own', () => {
   })
 })
 
+describe('what they decided and whether they changed their mind', () => {
+  const choice = (option: number, reason?: string) => {
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Ten dollars', 'Twelve dollars'], pick: 1, why: 'Chief prefers the higher price.' })
+    decisions.called(d.id, { call: option, words: 'yes', ...(reason && { reason }), sent: [{ agent: site.id, ok: true }] })
+  }
+
+  it('uses the recorded calls and their own reason, even after a restart and a later unrelated choice', async () => {
+    choice(0)
+    choice(1, 'The shipping cost went up')
+    const other = open(docs, 'Which title?', { topic: 'Guide title', options: ['Blue', 'Green'] })
+    decisions.close(other.id, 'typed', { call: 0, words: 'Blue' })
+    await talk.close()
+    decisions.stop()
+    decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+    start()
+    hear('What did I decide about checkout price, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You changed from Ten dollars to Twelve dollars. You said the shipping cost went up.')
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not infer a change from an agent moving on or from Chief’s pick', async () => {
+    choice(0)
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Ten dollars', 'Twelve dollars'], pick: 1 })
+    decisions.close(d.id, 'moved_on')
+    hear('What did I decide about the checkout price and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You chose Ten dollars. I only have that one decision.')
+    expect(asked).toEqual([])
+  })
+
+  it('does not mistake an option that moved for a change of mind', async () => {
+    choice(0)
+    const d = open(site, 'Which price for checkout?', { topic: 'Checkout price', options: ['Twelve dollars', 'Ten dollars'] })
+    decisions.close(d.id, 'typed', { call: 1, words: 'Ten dollars' })
+    hear('What did I decide about checkout price, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('You chose Ten dollars both times.')
+    expect(asked).toEqual([])
+  })
+
+  it('answers in Vietnamese without inventing a reason', async () => {
+    const d = open(site, 'Mở cửa hàng không?', { topic: 'Cửa hàng', options: ['Mở', 'Để sau'] })
+    decisions.close(d.id, 'typed', { words: 'Để sau', call: 1 })
+    hear('Mình đã quyết gì về cửa hàng, có đổi ý không?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('Bạn chọn Để sau. Mình chỉ có một quyết định này.')
+    expect(asked).toEqual([])
+  })
+
+  it('says when it lacks a decision on that subject', async () => {
+    choice(0)
+    hear('What did I decide about taxes, and did I change my mind?')
+    await answered()
+    expect(devices.clips.at(-1)?.text).toBe('I have no decision about that.')
+    expect(asked).toEqual([])
+  })
+})
+
 describe('a decision', () => {
   it('is told at once in the words it has, and the microphone opens', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?')
