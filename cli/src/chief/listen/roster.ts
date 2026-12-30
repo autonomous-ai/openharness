@@ -117,7 +117,7 @@ const CLOUD = join('cloud', 'harnesses.json')
  *  agent changed, which it tells no tool. */
 export function watchRoster(dataDir: string, changed: () => void): Roster {
   const path = join(dataDir, 'registry.json'), cloudPath = join(dataDir, CLOUD), programs = new ProgramRecords(dataDir)
-  let clouds = new Set<string>()
+  let clouds = new Set<string>(), cloudText = ''
   let guests = new Set<string>(), all = new Set<string>(), seen: string | null = null
 
   const read = (): void => {
@@ -134,13 +134,18 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
     seen = now
     if (isNew) changed()
   }
-  const readClouds = (): void => {
+  /** Whether it is another than was read last. */
+  const readClouds = (): boolean => {
     try {
-      const { harnesses } = JSON.parse(readFileSync(cloudPath, 'utf8')) as { harnesses: Array<{ harness?: { agentId?: unknown; state?: unknown } } | null> }
+      const text = readFileSync(cloudPath, 'utf8')
+      if (text === cloudText) return false
+      const { harnesses } = JSON.parse(text) as { harnesses: Array<{ harness?: { agentId?: unknown; state?: unknown } } | null> }
       clouds = new Set(harnesses.flatMap((one) => (one?.harness && one.harness.state !== 'stopped' ? [String(one.harness.agentId)] : [])))
-    } catch { /* None yet, or what was read last stands. */ }
+      cloudText = text
+      return true
+    } catch { return false }
   }
-  const stops = [watchReplaced(path, AGAIN_MS, read), watchReplaced(cloudPath, AGAIN_MS, () => { readClouds(); changed() })]
+  const stops = [watchReplaced(path, AGAIN_MS, read), watchReplaced(cloudPath, AGAIN_MS, () => { if (readClouds()) changed() })]
   read()
   readClouds()
   // One that comes later is news.
