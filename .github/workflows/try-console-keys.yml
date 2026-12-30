@@ -1,0 +1,22 @@
+name: A console program's keys and screen
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-keys']
+permissions:
+  contents: read
+jobs:
+  keys:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/try-console
+          persist-credentials: false
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-console/run.ps1
