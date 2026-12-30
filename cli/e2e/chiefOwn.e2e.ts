@@ -3,7 +3,6 @@
  * none, all is as it was. Its pick is written down, and told only to who asks for it. Where it is dead, slow, refuses or makes no sense, the
  * pick that was there stands, and no question and no answer is later for it. And nothing is ever sent by it. The world of chief.e2e.ts.
  */
-import { createHmac } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
@@ -13,8 +12,8 @@ import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-/** Their own key for it, which nobody hands out: made of the relay's. */
-const ownKey = (keyFile: string): string => createHmac('sha256', (JSON.parse(keyFile) as { key: string }).key).update('chief own model').digest('base64url')
+/** Their own key for it, which nobody hands out: Chief made it by chance. */
+const ownKey = (world: ChiefWorld): string => world.files().map(({ text }) => /"own":"([\w-]{43})"/.exec(text)?.[1]).find(Boolean) ?? 'none was made'
 
 /** The server of their own model: it takes the option with [likes] in it, or does as [is] says. */
 class OwnModel {
@@ -131,12 +130,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     expect(own.asked).toHaveLength(OPTIONS.length)
     expect(new Set(own.asked.map(({ text }) => /^A\. (.*)$/m.exec(text)![1]))).toEqual(new Set(OPTIONS))
     for (const { key, text } of own.asked) {
-      expect(key).toBe(`Bearer ${ownKey(world.relay.keyFile)}`)
+      expect(key).toBe(`Bearer ${ownKey(world)}`)
       expect(text).toContain(`The agent itself proposes: ${OPTIONS[0]}`)
       expect(text).not.toContain('What they chose before')
     }
     // At the relay it opens the way to that server, and is in nothing else that goes there.
-    expect(world.relay.sent.filter((one) => !/^\w+ \/own\//.test(one)).join('\n')).not.toContain(ownKey(world.relay.keyFile))
+    expect(world.relay.sent.filter((one) => !/^\w+ \/own\//.test(one)).join('\n')).not.toContain(ownKey(world))
     await sleep(2_000)
     expect(world.pro.heard.map(({ text }) => text).join(' ')).not.toMatch(/matte|I'd/i)
     // They have it before them first: a tap on it, and its question.
@@ -218,12 +217,12 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     }
     expect(late, `with none it waits after ${usual.waits} and is answered after ${usual.answers}`).toEqual([])
     expect(sent(), 'sent by a pick').toHaveLength(went)
-    expect(world.log).not.toContain(ownKey(world.relay.keyFile))
+    expect(world.log).not.toContain(ownKey(world))
     own.is = 'good'
   }, 400_000)
 
-  it('has broken no word of the contract, and its key is in no file of Chief\'s', () => {
+  it('has broken no word of the contract, and its key is in no file of Chief\'s but the one that their computers share', () => {
     expect(world.pro.broken).toEqual([])
-    expect(world.files().filter(({ text }) => text.includes(ownKey(world.relay.keyFile))).map(({ path }) => path)).toEqual([])
+    expect(world.files().filter(({ text }) => text.includes(ownKey(world))).map(({ path }) => path)).toEqual([expect.stringMatching(/settings\.jsonl$/)])
   })
 })

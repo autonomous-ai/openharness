@@ -412,12 +412,13 @@ export interface ModelAccess {
    *  leaves for its maker. A mind that is left out runs on this one. */
   minds?: Partial<Record<'talk' | 'ideas', Pick<ModelAccess, 'baseUrl' | 'model'>>>
   /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
-  own?(): OwnAccess | undefined
+  own?(): OwnPlace | undefined
 }
 
-/** The model of the person's own (decide/own.ts): its address, and a key of its own that opens this person's and no other. [pass]: the relay's key, where it
- *  is the relay that leads there. */
-export interface OwnAccess { url: string; key: string; pass?: string }
+/** Where the models of people's own are (decide/own.ts). [pass]: the relay's key, where it is the relay that leads there. */
+export interface OwnPlace { url: string; pass?: string }
+/** One of them, with the key that opens this person's and no other (decide/key.ts). */
+export interface OwnAccess extends OwnPlace { key: string }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

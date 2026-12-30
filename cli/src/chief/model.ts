@@ -10,7 +10,6 @@
  * sessions run as everyone's will. Chief's own process asks the model too, many things at once, and holds its token in
  * memory (`ModelAccess.key`).
  */
-import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { accountHome } from '../lib/accountHome.js'
 import { AuthSessionManager } from '../lib/authRefresh.js'
@@ -19,7 +18,7 @@ import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { baseNode } from '../harnessd/baseNode.js'
 import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
-import type { Log, ModelAccess, OwnAccess, VoiceAccess } from './types.js'
+import type { Log, ModelAccess, OwnPlace, VoiceAccess } from './types.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -159,21 +158,22 @@ function whyMissing(error: unknown, asked = 'the Harness server'): string {
 }
 
 const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'
-/** The model that learns from this person's calls, by the file as it is now: at the relay, or where `own` says. Its key is made of the relay's, so nobody has to
- *  be given one: the same on each computer of theirs, and it tells the card (training/serve.py) nothing of the relay's. An address that is not right is said once. */
-function ownModel(log: Log): OwnAccess | undefined {
+/** Where the models are that learn from one person's calls each, by the file as it is now: at the relay, or where `own` says. Which one is this person's is told
+ *  by a key of theirs (decide/key.ts). An address that is not right is said once. */
+function ownModel(log: Log): OwnPlace | undefined {
   let file: ReturnType<typeof keyFile>
   try { file = keyFile() } catch { return undefined }
   if (!file) return undefined
-  const { key: pass, url, own } = file, key = createHmac('sha256', pass).update('chief own model').digest('base64url')
-  const found = own === undefined ? { url: `${url}/own`, key, pass } : opens({ url: (own as { url: unknown } | null)?.url, key })
+  const { key: pass, url, own } = file, there = own === undefined ? undefined : opens({ url: (own as { url: unknown } | null)?.url, key: pass })
+  // Somewhere else the relay's key is nobody's business.
+  const found = own === undefined ? { url: `${url}/own`, pass } : there && { url: there.url }
   if (found) said.delete('own')
   else if (said.get('own') !== OWN_WRONG) { log(`[chief] no model of their own: ${OWN_WRONG}`); said.set('own', OWN_WRONG) }
   return found
 }
 
 /** A key and an address as they may be used, or undefined. A test's server is on this computer. */
-function opens(given: { key: unknown; url: unknown } | null): OwnAccess | undefined {
+function opens(given: { key: unknown; url: unknown } | null): { key: string; url: string } | undefined {
   try {
     const { key, url } = given ?? {}, { protocol, hostname } = new URL(url as string)
     return typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1')) ? { key, url: (url as string).replace(/\/+$/, '') } : undefined
@@ -182,7 +182,7 @@ function opens(given: { key: unknown; url: unknown } | null): OwnAccess | undefi
 
 /** The tester's key and the relay's root, null when there is no such file. One that is there and is not right is not passed
  *  over: the tester would be using their sign-in without knowing. */
-function keyFile(): OwnAccess & { own?: unknown } | null {
+function keyFile(): { key: string; url: string; own?: unknown } | null {
   let text: string
   try {
     text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)

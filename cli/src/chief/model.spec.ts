@@ -99,16 +99,13 @@ describe('with a key file', () => {
     expect(lines).toEqual([])
   })
 
-  it('says where the model of the person\'s own is: at the relay, with a key that nobody had to give them', async () => {
+  it('says where the model of the person\'s own is: at the relay, and nothing of whose it is, as others may have the same key', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
-    const access = (await modelAccess(log))!, key = 'NhywraWlFU_tGgfvuxV-ye1vElppFTOQgS3WU3UOKYU'
-    // The same on every computer of theirs, by what it is made of: the calls that one sent have to be found from the other.
-    expect(access.own!()).toEqual({ url: `${relay.url}/own`, key, pass: 'Pump_abc' })
+    const access = (await modelAccess(log))!
+    expect(access.own!()).toEqual({ url: `${relay.url}/own`, pass: 'Pump_abc' })
     // Somewhere else for now: the relay's key stays with the relay.
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/' } }))
-    expect(access.own!()).toEqual({ url: 'https://own.example/kim', key })
-    keyFile(JSON.stringify({ key: 'Pump_xyz', url: relay.url }))
-    expect(access.own!()!.key).not.toBe(key)
+    expect(access.own!()).toEqual({ url: 'https://own.example/kim' })
     rmSync(KEY_FILE)
     expect(access.own!()).toBeUndefined()
     expect(lines).toEqual([])

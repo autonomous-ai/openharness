@@ -5,7 +5,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
 import { Book } from '../shared/book.js'
-import type { ChiefList, OpenBrain, Trace } from '../types.js'
+import type { ChiefList, OpenBrain, OwnAccess, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -19,6 +19,7 @@ import { openNotes } from './notes.js'
 import { pickedIn } from '../decide/advice.js'
 import { openAuto, type Auto } from '../decide/auto.js'
 import { isSmall } from '../decide/final.js'
+import { openOwnKey } from '../decide/key.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
 import { openTrainer, type Trainer } from '../decide/trainer.js'
@@ -76,7 +77,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
   // Chief's own waits on nobody's words.
   reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
-  const notes = await openNotes({ book, log }), modes = openMode(book)
+  const notes = await openNotes({ book, log }), modes = openMode(book), ownKey = openOwnKey(book)
+  const theirs = (): OwnAccess | undefined => { const at = model.own?.(); return at && { ...at, key: ownKey() } }
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
@@ -126,7 +128,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
-          own: (d, signal) => { const theirs = model.own?.(); return theirs && ownPick(d, theirs, { signal }) },
+          own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           reached(until) {
@@ -135,7 +137,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           },
         }),
         past,
-        trainer: openTrainer({ book, decisions, past, own: () => model.own?.(), log, trace }),
+        trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(model), log, trace, tongues: () => talk?.tongues() ?? [],

@@ -5,12 +5,12 @@
  *
  * The server is harness/chiefTrainer.ts, the model that reads the old answers a fake one. All of it is made up.
  */
-import { createHmac } from 'node:crypto'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, onTestFailed } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
 import { chiefFolder } from '../src/chief/folder.js'
+import { openOwnKey } from '../src/chief/decide/key.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
@@ -78,8 +78,8 @@ function reads(world: ChiefWorld, story: StoryMind, shown: string[]): void {
     return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
   }
 }
-/** Their own key for that server, which nobody hands out: made of the relay's. */
-const ownKey = (world: ChiefWorld): string => createHmac('sha256', (JSON.parse(world.relay.keyFile) as { key: string }).key).update('chief own model').digest('base64url')
+/** Their own key for that server, which nobody hands out: Chief made it by chance. */
+const ownKey = (world: ChiefWorld): string => world.files().map(({ text }) => /"own":"([\w-]{43})"/.exec(text)?.[1]).find(Boolean) ?? 'none was made'
 const past = (world: ChiefWorld, desk?: Desk) => world.decisions(desk).filter(({ imported }) => imported)
 
 /** An agent asks something of today: what Chief would take, and whose pick that is. */
@@ -184,6 +184,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       trainer.nightMs = 1_000
       world.later(ahead)
       onRecord(world.daemon, machineId, 130, now())
+      openOwnKey(new Book(chiefFolder(machineId, world.daemon.dataDir)!))()
       // It learned from the first 105 of them last night.
       trainer.knows(ownKey(world), { at: new Date(now() - 23 * 60 * MINUTE - 30_000).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
       const begun = Date.now()

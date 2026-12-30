@@ -162,6 +162,8 @@ class Log {
 }
 
 /** Whether a line of another computer's is one of these files': the words in it are for whoever reads the file. */
+/** The key of their own model (decide/key.ts), as its server takes one. */
+export const OWN_KEY = /^[\w-]{43}$/
 function isOne(kind: Kind, line: string): boolean {
   if (Buffer.byteLength(line) > LINE_BYTES || line.includes('\n')) return false
   const record = parsed(line)
@@ -170,6 +172,7 @@ function isOne(kind: Kind, line: string): boolean {
   if (kind === 'talk') return typeof record.t === 'string' && typeof record.heard === 'string' && typeof record.said === 'string'
   if (kind === 'rules') return typeof record.rule === 'string'
   if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
+  if (typeof record.own === 'string') return OWN_KEY.test(record.own)
   return (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
 }
 
