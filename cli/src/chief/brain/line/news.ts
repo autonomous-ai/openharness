@@ -1,6 +1,6 @@
 /**
- * Which agents have something new for the person: their tiles on LIVE are green (devices/harness-pro/docs/live-talk.md, "What is news, and what is spoken"). A message of
- * the agent's that they have not heard, and that is for them. By code alone.
+ * Which tiles on LIVE are green (devices/harness-pro/docs/live-talk.md, "What is news, and what is spoken"): an agent that they called has something for them, as what they said to
+ * it last they said here; or one waits for their decision. That another is done with its work is no news here: with a hundred at work every tile would be green. By code alone.
  */
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader } from '../../types.js'
 import { isIdea, isOpen } from '../check.js'
@@ -24,6 +24,8 @@ export interface NewsOf {
   of(agent: string): New | undefined
   /** Those that have something new: who asks them first, then the newest, and no more than fit on one screen. The next is among them once they have heard one. */
   green(): string[]
+  /** They said [words] to [agent] here, at [at]: what comes of them rings. */
+  called(agent: string, words: string, at: string): void
   /** The newest that [agent] has written, whoever it was for. */
   last(agent: string): ChiefMessage | undefined
   /** They heard all of [agent]'s up to [at]. */
@@ -39,7 +41,7 @@ export interface NewsOf {
 }
 
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
-  const latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  const calls = new Map<string, { words: string; at: string }>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, string>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
   const isFresh = (at: string): boolean => now() - Date.parse(at) < NEWS_MS
   /** They have heard it, or have written to that agent since. */
@@ -55,6 +57,10 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     screens.set(id, is)
     return is
   }
+  /** Their words stand in its conversation as they were sent. Any others there since are typed: they are at the computer with it, and see what it answers. */
+  const typed = (id: string, { from, text, at }: ChiefMessage): boolean => { const call = calls.get(id); return call !== undefined && from === 'person' && at > call.at && !plain(text).includes(plain(call.words)) }
+  /** What it does now it does for them. */
+  const isTheirs = (agent: ChiefAgent): boolean => calls.has(agent.id) && agent.person > 0 && agent.answered === agent.person
   /** Which agents have a question before them that is open: the first of several. */
   const waiting = (): Map<string, Decision> => { const all = new Map<string, Decision>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && d.how === undefined && d.message > 0 && d.message < (all.get(d.agent)?.message ?? Infinity)) all.set(d.agent, d); return all }
   const of = (id: string, waits = waiting()): New | undefined => {
@@ -70,7 +76,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     }
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
-    if (agent.state === 'failed' && agent.person > 0 && agent.answered === agent.person) {
+    if (agent.state === 'failed' && isTheirs(agent)) {
       const isOf = notice !== undefined && notice.n > agent.person, since = newest !== undefined && newest.n > agent.person ? newest : undefined
       return isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: since?.text ?? '', n: agent.last, of: 'message', failure: isOf ? notice.text : '' } : undefined
     }
@@ -85,11 +91,12 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   /** Its turn is over, and the last word to it was theirs: what it ended with is for them. */
   const ended = (agent: ChiefAgent): void => {
     const message = latest.get(agent.id)
-    if (message && agent.state !== 'working' && agent.state !== 'asking' && agent.person > 0 && agent.answered === agent.person && message.n > agent.person) theirs.set(agent.id, message)
+    if (message && agent.state !== 'working' && agent.state !== 'asking' && isTheirs(agent) && message.n > agent.person) theirs.set(agent.id, message)
   }
   return {
     of: (id) => of(id),
     green: () => { const waits = waiting(); return reader.agents().flatMap(({ id }) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
+    called(id, words, at) { if (at > (calls.get(id)?.at ?? '')) calls.set(id, { words, at }) },
     last: (id) => latest.get(id),
     heard(id, at) {
       if (at > (upTo.get(id) ?? '')) upTo.set(id, at)
@@ -101,16 +108,16 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     answers(id, message) { theirs.set(id, message) },
     change({ agent, messages, older }) {
       if (older) return
-      for (const message of messages) put(agent.id, message)
+      for (const message of messages) { put(agent.id, message); if (typed(agent.id, message)) calls.delete(agent.id) }
       ended(agent)
       see(agent)
     },
     async begin() {
       // A few at a time: a computer may have hundreds of them.
-      const left = reader.agents().filter((agent) => agent.state !== 'gone' && isFresh(agent.at))
+      const waits = waiting(), left = reader.agents().filter((agent) => agent.state !== 'gone' && (calls.has(agent.id) || waits.has(agent.id)) && isFresh(agent.at))
       await Promise.all(Array.from({ length: LANES }, async () => {
         for (let one = left.pop(); one; one = left.pop()) {
-          for (const by of one.state === 'failed' ? ['agent', 'harness'] as const : ['agent'] as const) for (const message of await reader.read(one.id, { limit: 1, by })) put(one.id, message)
+          for (const by of ['agent', 'person', ...(one.state === 'failed' ? ['harness'] as const : [])] as const) for (const message of await reader.read(one.id, { limit: 1, by })) { put(one.id, message); if (typed(one.id, message)) calls.delete(one.id) }
           ended(reader.agent(one.id) ?? one)
         }
       }))
