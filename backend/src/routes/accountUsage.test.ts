@@ -64,6 +64,13 @@ it('drops a name it does not know and keeps the rest', async () => {
   expect(taken()).toEqual(day)
 })
 
+// #6454: the backend takes the names before any CLI sends them.
+it.each(['crash', 'sleep', 'power', 'restart', 'link'])('takes disconnects by the cause %s', async (cause) => {
+  const counts = { disconnects: 3, [`disconnected_${cause}`]: 2 }
+  expect((await submit(withDay({ dials: { [ID]: { ...dial, counts } } }))).statusCode).toBe(200)
+  expect(taken()).toEqual({ ...day, dials: { [ID]: { ...dial, counts } } })
+})
+
 it('keeps a board, system or release outside the lists as other or unknown, never as it came', async () => {
   await submit(withDay({ system: 'CANARY', cli: '0.9.0-CANARY', dials: { [ID]: { ...dial, board: 'CANARY', firmware: 'CANARY' } } }))
   expect(taken()).toEqual({ ...day, system: 'other', cli: 'unknown', dials: { [ID]: { ...dial, board: 'other', firmware: 'unknown' } } })

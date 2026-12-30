@@ -86,6 +86,12 @@ struct HarnessKeyStroke: Hashable {
 
   static func fromEvent(_ event: NSEvent) -> Self? {
     guard event.type == .keyDown || event.type == .keyUp else { return nil }
+    // An arrow, Home or F5 by its function-key character: the layout's translation gives an arrow as a control
+    // character (U+001C for left), no key here.
+    if let named = event.charactersIgnoringModifiers, let scalar = named.unicodeScalars.first,
+       named.unicodeScalars.count == 1, (0xf700...0xf8ff).contains(scalar.value) {
+      return fromCharacters(named, modifiers: event.modifierFlags)
+    }
     // Remove Shift/Option from translation, but keep them in the stroke. This
     // resolves Shift-1 through the user's layout without treating '!' as a key.
     guard let text = event.characters(byApplyingModifiers: event.modifierFlags.intersection(.command))
@@ -186,14 +192,6 @@ final class HarnessNativeKeymap {
     bindings[context]?.first(where: { $0.command == command })?.hint
   }
 
-  // WKWebView is a native responder, so it does not forward this app action
-  // through Flutter's keyboard dispatcher. Respect the resolved user binding,
-  // including remapping/unbinding, instead of hard-coding Command-P in AppKit.
-  func viewerOrchestratorCommand(_ stroke: HarnessKeyStroke) -> String? {
-    let command = match([stroke], context: "workspace").binding?.command
-    return command == "project.orchestrate" ? command : nil
-  }
-
   /// Only explicitly identified Harness rows change. AppKit's Edit, Window,
   /// Services and font-size commands retain their native ownership.
   func applyMenuKeys(to menu: NSMenu, context: String) {
@@ -218,13 +216,28 @@ final class HarnessNativeKeymap {
 /// Display the effective native shortcuts without dispatching them ahead of
 /// the focused Flutter input. The union of first strokes is deliberate: the
 /// synchronous Dart focus context, not an asynchronous menu snapshot, decides
-/// whether a terminal-only override or unbinding applies to this event.
+/// whether a terminal-only override or unbinding applies to this event. A page
+/// with the keyboard has no Flutter input to defer to: its window asks
+/// [takesPageKey] instead.
 final class HarnessKeymapMenu: NSMenu {
   static let actionPrefix = "harness.keymap."
   weak var ownerWindow: NSWindow?
   private var inputStrokes: Set<HarnessKeyStroke> = []
+  /// Keys while a page has the keyboard: WKWebView is a native responder, so they never reach Flutter's keymap.
+  private var pageKeys: HarnessNativeKeyDispatch?
   private var keymap: HarnessNativeKeymap?
+  /// Runs a command as Flutter's keymap would: keymapCommand to Dart.
   var dispatchViewerCommand: ((String) -> Bool)?
+
+  /// The web view [responder] is, or is inside: that page has the keyboard.
+  static func page(holding responder: NSResponder?) -> WKWebView? {
+    var view = responder as? NSView
+    while let current = view {
+      if let page = current as? WKWebView { return page }
+      view = current.superview
+    }
+    return nil
+  }
 
   static func replacing(_ previous: NSMenu) -> HarnessKeymapMenu {
     let menu = HarnessKeymapMenu(title: previous.title)
@@ -241,6 +254,7 @@ final class HarnessKeymapMenu: NSMenu {
 
   func update(_ map: HarnessNativeKeymap, window: NSWindow) {
     keymap = map
+    if let pageKeys { pageKeys.update(map) } else { pageKeys = HarnessNativeKeyDispatch(map) }
     ownerWindow = window
     inputStrokes = map.inputStrokes
       ?? Set(map.bindings.values.flatMap { $0.compactMap { $0.keys.first } })
@@ -253,21 +267,58 @@ final class HarnessKeymapMenu: NSMenu {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if let ownerWindow, (event.window ?? NSApp.keyWindow) === ownerWindow,
-       let stroke = HarnessKeyStroke.fromEvent(event),
-       let command = keymap?.viewerOrchestratorCommand(stroke) {
-      var responder = ownerWindow.firstResponder as? NSView
-      while let view = responder {
-        if view is WKWebView {
-          if event.isARepeat { return true }
-          if dispatchViewerCommand?(command) == true { return true }
-          break
-        }
-        responder = view.superview
-      }
-    }
-    if defersToInput(event) { return false }
+    // A page with the keyboard: its window asked the keymap first ([takesPageKey]), so the rest are the menu's
+    // own (Hide, Undo, Full Screen), and none is Flutter's.
+    if Self.page(holding: ownerWindow?.firstResponder) == nil && defersToInput(event) { return false }
     return super.performKeyEquivalent(with: event)
+  }
+
+  private static let arrows: Set<String> = ["left", "right", "up", "down"]
+
+  /// The tab keys without Cmd: when bound they run before the page, as ⌘ keys that leave the pane do. A page never
+  /// hands Tab back (WebKit keeps it for its own focus moves), so page-first they would never switch a tab. Empty
+  /// this set to make them the page's first again.
+  private static let tabKeysBeforePage: Set<HarnessKeyStroke> = [HarnessKeyStroke("ctrl+tab")!,
+                                                                 HarnessKeyStroke("ctrl+shift+tab")!]
+
+  /// A key while [page] has the keyboard, in the workspace's keymap, the terminal's find left out. [ahead], before
+  /// the page sees it: a Cmd chord, as from a terminal, or any stroke once a sequence began, a plain letter too.
+  /// Otherwise the page left it: a chord without Cmd or a ⌘ or ⇧⌘ arrow, which a page's editor may use first. True
+  /// when the keymap took it: its command ran, or a sequence goes on or ended.
+  func takesPageKey(_ event: NSEvent, page: WKWebView, ahead: Bool) -> Bool {
+    guard let pageKeys else { return false }
+    let stroke = HarnessKeyStroke.fromEvent(event)
+    // A chord without Cmd, or a text field's own Cmd arrow (⌘ to the line's end, ⇧⌘ choosing to it, as a Flutter
+    // field keeps them), is the page's first. ⌥⌘ arrows switch tabs: they leave the page, so they stay Harness's.
+    let fieldArrow = Self.arrows.contains(stroke?.key ?? "")
+      && [[.command], [.command, .shift]].contains(stroke?.modifiers ?? [])
+    let tabKey = stroke.map(Self.tabKeysBeforePage.contains) == true
+    let pageFirst = (!event.modifierFlags.contains(.command) && !tabKey) || fieldArrow
+    guard ahead ? !pageFirst || !pageKeys.pending.isEmpty : pageFirst else { return false }
+    // A terminal's find has no terminal from a page: a lone chord is the page's, its own find. A sequence's last
+    // stroke is the keymap's, as any stroke of a sequence is, and runs nothing: never typed into the page, and its
+    // release consumed with the rest.
+    let isFind = { (command: String) in command.hasPrefix("terminal.find") }
+    if pageKeys.pending.isEmpty, let stroke, let keymap,
+       keymap.match([stroke], context: "workspace").binding.map({ isFind($0.command) }) == true {
+      return false
+    }
+    let result = pageKeys.dispatch(stroke, keyCode: event.keyCode,
+      repeated: event.isARepeat, composing: (page as? NSTextInputClient)?.hasMarkedText() == true,
+      context: "workspace", owner: page, canExecute: { !isFind($0) })
+    if let command = result.command { _ = dispatchViewerCommand?(command) }
+    return result.handled
+  }
+
+  /// The keys left the page, or the window stopped being the key window: the sequence ends, the held keys are
+  /// forgotten, as Flutter's KeymapHost does.
+  func suspendPageKeys() {
+    pageKeys?.suspend()
+  }
+
+  /// A key's release while a page has the keyboard: whether the keymap took its press.
+  func releasesPageKey(_ keyCode: UInt16) -> Bool {
+    pageKeys?.release(keyCode) ?? false
   }
 }
 

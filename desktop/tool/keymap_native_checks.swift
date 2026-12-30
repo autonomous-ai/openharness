@@ -40,12 +40,6 @@ for (key, command) in [
   try checkKeymap(defaults.match([stroke(key)], context: "workspace").binding?.command == command,
     "Preserve the current default for \(key)")
 }
-try checkKeymap(defaults.viewerOrchestratorCommand(stroke("cmd+p")) == nil,
-  "The pane picker chord is not mistaken for an orchestrator command")
-try checkKeymap(defaults.viewerOrchestratorCommand(stroke("cmd+b")) == nil,
-  "The viewer bridge does not change single-agent routing")
-try checkKeymap(defaults.viewerOrchestratorCommand(stroke("cmd+shift+p")) == nil,
-  "The viewer bridge does not take the command palette chord")
 for context in HarnessNativeKeymap.contexts {
   try checkKeymap(defaults.match([stroke("cmd+m")], context: context).binding?.command == "machines.list",
     "Command-M opens Machines from \(context)")
@@ -163,12 +157,6 @@ func payload(_ rows: [[String: Any]]) -> [String: Any] {
   ["version": 1, "contexts": Dictionary(uniqueKeysWithValues: HarnessNativeKeymap.contexts.map { ($0, rows) })]
 }
 let prefix: [String: Any] = ["keys": ["cmd+k"], "command": "example", "hint": "⌘K", "repeatable": false]
-let remappedOrchestrator = HarnessNativeKeymap(payload([
-  ["keys": ["cmd+y"], "command": "project.orchestrate", "hint": "⌘Y", "repeatable": false],
-]))!
-try checkKeymap(remappedOrchestrator.viewerOrchestratorCommand(stroke("cmd+p")) == nil &&
-  remappedOrchestrator.viewerOrchestratorCommand(stroke("cmd+y")) == "project.orchestrate",
-  "Native viewers respect an orchestrator shortcut remap")
 let sequence: [String: Any] = ["keys": ["cmd+k", "cmd+n"], "command": "example", "hint": "⌘K ⌘N", "repeatable": false]
 try checkKeymap(HarnessNativeKeymap(payload([prefix, sequence])) == nil, "Reject ambiguous prefixes atomically")
 try checkKeymap(HarnessNativeKeymap(payload([prefix, prefix])) == nil, "Reject duplicate strokes atomically")

@@ -66,6 +66,29 @@ Unavailable harnesses are dimmed, with a short reason replacing the age. You can
 The terminal keeps ⌘C, ⌘V, ⌘A, Esc, ⌥⏎ and ⌃C for itself. `pane.pin`, `pane.focus_1…9`,
 `pane.resize`, `pane.reset_sizes`, `machine.link` and a few others ship unbound and are in the palette.
 
+### In a web page
+
+A web page in a pane (a viewer, the Browser, a web pane) gets the keyboard when you click it, and its pane's frame
+moves there. Moving to its pane with a Harness key (⌘H ⌘J ⌘K ⌘L, a pane number) or a click on its frame does the same.
+The page's own script cannot take the keyboard or move the frame. Closing a menu or a dialog over the page gives it the
+keys back. On a Mac; Linux and Windows follow.
+
+| Keys, typed in a page | 1.5.2 | Now |
+|---|---|---|
+| Letters, Return, Esc | Went to the terminal of the pane focused before | The page |
+| ⌘C ⌘X ⌘V ⌘A | The terminal's copy, cut, paste, select all | The page's, on any keyboard layout |
+| A bound ⌘ key (⌘T ⌘P ⌘W ⌘1…9 ⌘N ⌘B and the rest) | Harness's | Harness's, before the page |
+| ⌘H · ⌘M | Focus left · Machines | Focus left · Machines, before the menu's Hide and Minimize |
+| ⌘F · ⌘G · ⇧⌘G | Nothing: the page's pane has no terminal | The page's |
+| A sequence (`cmd+k cmd+l`) | Harness's | Harness's: after its first stroke the next ones are the keymap's, plain letters too, until it ends |
+| ⌃Tab · ⌃⇧Tab | Next · previous tab | Next · previous tab, before the page |
+| Another bound ⌃ key | Harness's | The page first; Harness's when the page leaves it |
+| ⌘arrows · ⇧⌘arrows | Focus · move the pane | The page first (a line's start and end in a field); Harness's when the page leaves them. ⌘H ⌘J ⌘K ⌘L, ⌥⌘← ⌥⌘→ and ⌘1…9 still move, before the page |
+| An unbound ⌘ key | The menu bar | The page, then the menu bar; Quit and Hide Others first |
+
+In the Browser the page keeps ⌘← ⌘→ as Home and End and ⌘↑ ⌘↓ as its top and bottom, with ⇧ to select, as every Mac
+browser does; ⌘H ⌘J ⌘K ⌘L move the pane from it.
+
 Remap anything in `~/.config/harness/keybindings.jsonc` (`$XDG_CONFIG_HOME` respected). The file is
 JSONC: `{ "version": 1, "bindings": [{ "keys": "cmd+k cmd+l", "command": "pane.focus_right",
 "when": "workspace" }] }`. Sequences are one to four strokes; `"command": null` unbinds a key or a

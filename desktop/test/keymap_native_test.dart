@@ -145,6 +145,22 @@ void main() {
     },
   );
 
+  // macos/RunnerTests read the app's default keymap from this file, as AppKit gets it: it must not drift.
+  test('the macOS runner tests\' keymap is the app\'s default', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final keymap = MemoryKeymap();
+    addTearDown(keymap.dispose);
+    final file = File('macos/RunnerTests/keymap_defaults.json');
+    expect(
+      jsonDecode(await file.readAsString()),
+      jsonDecode(jsonEncode(nativeKeymapSnapshot(keymap))),
+      reason:
+          'write nativeKeymapSnapshot of the default keymap on macOS to '
+          '${file.path}',
+    );
+  });
+
   test('a snapshot that names its input hands AppKit those keys alone, and '
       'keeps every binding for the menu rows', () {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

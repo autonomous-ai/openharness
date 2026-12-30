@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'accounts_controller.dart';
+import 'accounts_models.dart';
 
 /// Where an agent is: its account's folder and its conversation. A folder alone doesn't always tell its account: it can
 /// be a link, and Codex's own is written out where System default's id has none.
@@ -13,7 +14,8 @@ typedef _Agent = ({String machine, String agent});
 /// Which account each agent runs on, as its computer says (`accounts_list {agentId}`), for the footer and the Models
 /// picker alike: asked once for each place an agent is in. One question on its way per agent; one for a place it moved to
 /// meanwhile goes once that one is answered. What its computer didn't say (it didn't answer, or can't tell yet) is not
-/// kept: the next one to ask asks again. Its listeners hear a computer connect again, as what it didn't say it may now.
+/// kept, nor that it is on none, which a switch to System default can change with no other place on its row (#6416): the
+/// next one to ask asks again. Its listeners hear a computer connect again, as what it didn't say it may now.
 class PaneAccounts extends ChangeNotifier {
   PaneAccounts(this._accounts);
 
@@ -27,13 +29,9 @@ class PaneAccounts extends ChangeNotifier {
   /// How many times each computer connected again.
   final _connects = <String, int>{};
 
-  /// The id of the account [agentId] of [machineId] runs on in [place], null for one on none; null itself where its
-  /// computer doesn't say (see [AccountsController.accountOf]).
-  Future<({String? id})?> of(
-    String machineId,
-    String agentId,
-    PanePlace place,
-  ) {
+  /// What [machineId] says that [agentId] runs on in [place]; null where it doesn't say (see
+  /// [AccountsController.accountOf]).
+  Future<AgentOn?> of(String machineId, String agentId, PanePlace place) {
     final agent = (machine: machineId, agent: agentId);
     final connects = connectsOf(machineId);
     final known = _answers.remove(agent);
@@ -53,7 +51,7 @@ class PaneAccounts extends ChangeNotifier {
     _answers[agent] = question;
     unawaited(
       question.said.then((answer) {
-        if (answer != null) {
+        if (answer?.id != null) {
           question.answered = true;
         } else if (identical(_answers[agent], question)) {
           _answers.remove(agent);
@@ -63,10 +61,7 @@ class PaneAccounts extends ChangeNotifier {
     return question.said;
   }
 
-  Future<({String? id})?> _ask(
-    _Agent agent, {
-    Future<({String? id})?>? after,
-  }) async {
+  Future<AgentOn?> _ask(_Agent agent, {Future<AgentOn?>? after}) async {
     await after;
     try {
       return await _accounts.accountOf(agent.machine, agent.agent);
@@ -93,6 +88,6 @@ class _Question {
 
   /// How many times its computer had connected when it was asked.
   final int connects;
-  final Future<({String? id})?> said;
+  final Future<AgentOn?> said;
   bool answered = false;
 }

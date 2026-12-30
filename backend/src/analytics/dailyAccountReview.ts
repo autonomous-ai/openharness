@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
-import { ACCOUNT_DIAL_COUNTS, ACCOUNT_TURN_RANGES } from '../types/dialUsage.js'
+import { ACCOUNT_DIAL_COUNTS, ACCOUNT_DISCONNECT_CAUSES, ACCOUNT_TURN_RANGES } from '../types/dialUsage.js'
 
 /** The `accounts` section of usage:daily (#6375): a dial's use by account, everybody's added up in the database. No account id leaves this
  *  module. */
@@ -24,9 +24,14 @@ const RETURN_DAYS = [1, 7, 28] as const
 const FEWEST = 5
 const count = (n = 0): Count => n < FEWEST ? '<5' : n
 /** Counts that add up to others printed beside them, or nearly, and which small cells that would give away. The languages add up to
- *  delivered, the failures to failed, the answers to rings; the lengths, of every message sent, to delivered, queued and no_turn. */
-const SUMS = [/^voice_lang_/, /^voice_failed_/, /^answered_/].map(parts => ({ parts, small: parts }))
+ *  delivered, the failures to failed, the answers to rings, the causes to disconnects; the lengths, of every message sent, to
+ *  delivered, queued and no_turn. */
+const SUMS = [/^voice_lang_/, /^voice_failed_/, /^answered_/, /^disconnected_/].map(parts => ({ parts, small: parts }))
   .concat({ parts: /^voice_(short|middle|long)$/, small: /^voice_(short|middle|long|delivered|queued|failed_no_turn)$/ })
+/** The disconnects whose cause is not known: no count of its own, but what an account's causes leave of its disconnects. */
+const NOT_KNOWN = 'disconnected_not_known'
+const LAST_CAUSE = `disconnected_${ACCOUNT_DISCONNECT_CAUSES.at(-1)!}`
+const REPORTED: string[] = ACCOUNT_DIAL_COUNTS.flatMap(name => name === LAST_CAUSE ? [name, NOT_KNOWN] : [name])
 const TEAM_EMAIL = /@autonomous\.ai$/.source
 
 export async function dailyAccountReview(db: PrismaClient, now: Date) {
@@ -62,7 +67,8 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
     { $project: { userId: 1, dials: { $map: { input: { $objectToArray: '$dials' }, in: '$$this.v' } } } },
     { $project: { userId: 1, ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, { $sum: `$dials.${name}` }])) } },
     { $group: { _id: '$userId', ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.map(name => [name, { $sum: `$${name}` }])) } },
-    { $group: { _id: { team: team('$_id') }, ...Object.fromEntries(ACCOUNT_DIAL_COUNTS.flatMap(name => [[`n_${name}`, some(`$${name}`)], [`s_${name}`, { $sum: `$${name}` }]])) } },
+    { $set: { [NOT_KNOWN]: { $max: [0, { $subtract: ['$disconnects', { $add: ACCOUNT_DISCONNECT_CAUSES.map(cause => `$disconnected_${cause}`) }] }] } } },
+    { $group: { _id: { team: team('$_id') }, ...Object.fromEntries(REPORTED.flatMap(name => [[`n_${name}`, some(`$${name}`)], [`s_${name}`, { $sum: `$${name}` }]])) } },
   ], BY_DAY)
   const inColumn = (column: Column) => ({ $sum: { $cond: [{ $gte: ['$dayUtc', ago(SPAN[column])] }, '$app.v', 0] } })
   const pairs = await read<Two<{ engine: string; app: string }> & Sums>('accountUsageDay', [
@@ -100,7 +106,7 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
       accounts: Object.fromEntries(COLUMNS.map(column => [column, count(accounts(column))])) as Cells,
       total: Object.fromEntries(COLUMNS.map(column => [column, accounts(column) < FEWEST ? '<5' : total(column)])) as Cells }]
     const sums = Object.fromEntries(COLUMNS.map(column => [column, mine(byColumn[column])[0]])) as unknown as Record<Column, Sums | undefined>
-    const counts = ACCOUNT_DIAL_COUNTS.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0))
+    const counts = REPORTED.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0))
     // What few accounts did is their sum less the other parts: the smallest of those goes too.
     for (const { parts, small } of SUMS) for (const column of COLUMNS) {
       if (!counts.some(({ name, accounts }) => small.test(name) && accounts[column] === '<5' && sums[column]?.[`n_${name}`])) continue
@@ -120,10 +126,12 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
     limits: [
       'Accounts that share, had a dial and whose Harness counts by account; the rest are in the dial section alone. Never add the two.',
       'accounts are different accounts in the whole column, never account-days; any cell of fewer than 5, none too, and the total beside it, shows "<5".',
-      'hidden: this total would give away a "<5" beside it, as the voice languages, lengths and failures and the answers add up to another count.',
+      'hidden: this total would give away a "<5" beside it, as the voice languages, lengths and failures, the answers and the disconnect causes add up to another count.',
       'day is the last whole UTC day; d7 and d28 the 7 and 28 before today. A computer sends a few times a day, up to 14 days late, so the last days fill in.',
       'agents: an agent counts once a day, so its total is agent-days.',
       "turns: accounts by one computer's busiest day of the 28, and how many of them used a dial in the last 7.",
+      'disconnected_link: the dial kept running; one on battery whose cable was pulled is here too.',
+      'disconnected_not_known: no cause was read: the dial did not come back, dropped again first or could not say, or Harness restarted meanwhile. Every disconnect of a CLI from before the causes is in it.',
       'voice_lang: the language set on the dial, not the one spoken.',
       'lastConnected: by the last day any of its dials was connected, today included, kept for 13 months.',
       'newAccounts: a first dial that the computer did not have before the counts began. Used again on exactly that day, not within so many days; day 28 fills in as the weeks pass.',
