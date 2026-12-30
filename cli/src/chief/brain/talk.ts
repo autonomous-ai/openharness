@@ -649,7 +649,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped, isAfterTouch = isTouched
     const turn: Answering = {
-      id, heard, theirs: [...talk.past.slice(-EXCHANGES).map((one) => one.heard), whole ?? heard].filter(Boolean).join('\n'), ...((last?.broke || (asked && talk.table?.broke && !own && !last?.second && !putsOwn(last))) && { broke: last?.broke ?? true }), ...(whole && { whole }), ...(among && { unnamed: { agents: among, ...((asker?.stands?.whom || asker?.stands?.which?.isAgain) && { isAgain: true as const }) } }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted() && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
+      id, heard, ...(talk.isQuiet() && { isOnQuiet: true }), theirs: [...talk.past.slice(-EXCHANGES).map((one) => one.heard), whole ?? heard].filter(Boolean).join('\n'), ...((last?.broke || (asked && talk.table?.broke && !own && !last?.second && !putsOwn(last))) && { broke: last?.broke ?? true }), ...(whole && { whole }), ...(among && { unnamed: { agents: among, ...((asker?.stands?.whom || asker?.stands?.which?.isAgain) && { isAgain: true as const }) } }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted() && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [], ...(isGuess && { isGuess }), ...(isTap && { isTap }),
       step: talk.listening?.step ?? '',
     }
@@ -698,7 +698,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn
   }
   const run = async (turn: Answering): Promise<void> => {
-    const { step: first } = turn, waits = talk.tap
+    const { step: first } = turn, waits = talk.tap, its = talk.talking
     let { heard } = turn
     turn.early ??= talk.askEarly(turn)
     try {
@@ -758,6 +758,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // Cut off while it was on its way: the next turn knows what became of it.
         void Promise.allSettled(turn.done.values()).then(() => { if (!turn.spoken && turn.sent.length) talk.keep(talk.exchange(turn, talk.feelings.words(talk.outcome(turn))), false) })
       }
+      if (turn.done.size) void Promise.allSettled(turn.done.values()).then(() => talk.took(turn.sent, turn.since))
+      // Cut off by the quiet, asked for in it or by the light, or the talk is over: nobody told them. After what is written of it, which says that they were just asked.
+      if (!turn.spoken) void Promise.allSettled(turn.done.values()).then(() => { if (turn.hush !== undefined || talk.isQuiet() || !talk.talking || talk.talking !== its) talk.keepsMissed(turn) })
       if (talk.current === turn) talk.current = undefined
       for (const release of turn.release) release()
       talk.turnOver()
