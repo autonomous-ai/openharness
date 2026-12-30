@@ -83,18 +83,25 @@ what they answer each day  --------------------------------------> guessed befor
    it is not sure; then which one the agent itself proposed. On 16,125 answers of one person that made 2,439 decisions.
    Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
    it had 57, so what is held against the unsure ones says little.
-3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and stops at 1,000 decisions or 10,000
-   answers. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after 30 days, so of
+3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
+   said that there is nothing older. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after 30 days, so of
    somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is slow. A restart goes on where it was, and so does another
    computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
-4. **Train** (`decide/trainer.ts` says when, `training/` does it). First with 300 decisions, or with 100 where there are no more to be had; again with
-   half as many more; then every night, at three, with 20 new ones or more. The newest two fifths judge it: used where it had more of them right than
+4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
+   100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
+   three, with 20 new ones or more. The newest two fifths judge it, a thousand at most, and all the older ones teach it: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
    whose reading is sure: from the surest down, as far as nine in ten were right, over 50 at least. Else there is none, and Auto takes nothing.
-6. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
+6. **What they decided after they heard Chief's pick** (`afterView`) is learned from and judged by like all else. In Advice, where everybody begins, that is
+   nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of all.
+   It may also sway them, and then the model learns itself. So each night says how it did with those among the calls that judged it, `"seen": {"of": 120,
+   "right": 101}` in `runs.jsonl`, beside `right` of all. What would show that it goes wrong: right among the seen far above right among the others, while
+   more and more of what Auto took is undone. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
+   chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these.
+7. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
 
 What Auto would have taken of 1,007 calls of one person that the model had never seen, each period by the bar of the other: 45 in 100. Where the reading
 was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; with the unsure ones counted too, 372 of 452, 82 in 100.
@@ -128,8 +135,8 @@ whose model it is comes from the sign-in alone.
 
 | | |
 |---|---|
-| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then; `alone` is the bar for Auto, null where there is none. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
-| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","calls":[…]}`: every line of their decisions, whole each time, 10 MB at most and 3 MB packed, of which the newest 4,000 decisions count, only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
+| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"knew":1040,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then, and how many Chief `knew` as it sent them: some are set aside there, such as an answer that was given again, so half as many more is held against that number; `alone` is the bar for Auto, null where there is none. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
+| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","knew":1040,"calls":[…]}`: every line of their decisions, whole each time, 64 MB at most and 8 MB packed, some 25,000 decisions; above it the newest go. Only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
 | `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…],"alone":0.66}`, for each order how likely each letter is, as logs, and the bar's `sure` or null. 26 orders of 20,000 letters at most. 409 where no model of theirs is in use. |
 | `DELETE /api/chief/decide/forget` | nothing. All that was learned of them is gone, from every server that was there within a day. 503 where one of them did not say so: Chief asks again until it is done. |
 

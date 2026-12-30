@@ -8,16 +8,17 @@ Nothing listens here, so nobody can come in. It asks Harness's server for what p
 signed in there, and no other person's model is opened by it:
 
     state    whether it learns, whether a model of theirs is in use, and how often that had their call
-    calls    {"zone": "Asia/Tokyo", "calls": [all they decided]}: a night of theirs begins (nightly.py)
+    calls    {"zone": "Asia/Tokyo", "knew": 2592, "calls": [all they decided]}: a night of theirs begins (nightly.py). `knew` is how many their Chief counts, and `state`
+             says it back: by that it knows when there are half as many more, as some are set aside here
     pick     {"asked": [[{"role": "user", "content": "..."}], ...]}: a question, once for each order of its options, and how likely each letter is
     forget   their account is gone, and so is all that is here of them
 
 One base stays on the first card, and on it each person's adapter answers, where their last night says that trained is used. Every other card learns, each for
 one person at a time: one more card in the machine is one more that learns, from the next start on. Where there is one card alone it does both. What they sent
-is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for sixty days is forgotten.
+is gone once that is over, and what is asked is neither kept nor logged. Who is not heard of for thirty days is forgotten.
 
 What anybody sends is as long as they like, so everything here is bounded: how much of it is read, how long the card is at one question, how long one waits for
-it, and how many of their calls a night learns from. Nobody's folder is another's trouble, however it looks.
+it, and how long a night takes, by how many calls it learns from. Nobody's folder is another's trouble, however it looks.
 """
 
 import argparse
@@ -59,8 +60,8 @@ PATIENCE = 40
 LATEST = 60
 # So many orders of one question are read at once.
 AT_ONCE = 12
-# Some 4,000 calls, or a question with 26 options, as text.
-MOST = 10_000_000
+# As text: seven years of the most that anybody we know decides, some 25,000 calls, or a question with 26 options.
+MOST = {"calls": 64_000_000, "pick": 10_000_000}
 # One order of a question of Chief's is two messages, of 12,000 letters at most (cli/src/chief/decide/recall.ts).
 IN_ONE, IN_ALL = 12_000, 60_000
 # And of lines to learn from: one person's 2,590 decisions had 3,955.
@@ -108,7 +109,7 @@ def state_of(folder):
     # First: a night that ends while this is read is one that goes on, and not one that nobody heard of.
     since = waits_since(folder)
     runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
-    last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
+    last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({"knew": read["knew"]} if "knew" in read else {}), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
     numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
     learning = {"learning": False} if since is None else {"learning": True, "since": f"{datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"}
     return {"ready": adapter_of(folder) is not None, **learning, **last, **numbers}
@@ -119,7 +120,8 @@ def told_in(sent):
     with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
         ZoneInfo(sent["zone"])
         if isinstance(sent["calls"], list) and len(sent["calls"]) <= MOST_LINES and understood("\n".join(map(json.dumps, sent["calls"])))[0]:
-            return {"zone": sent["zone"], "calls": sent["calls"]}
+            knew = sent.get("knew")
+            return {"zone": sent["zone"], "calls": sent["calls"], "knew": knew if type(knew) is int and 0 <= knew < 10**9 else None}
     return None
 
 
@@ -133,11 +135,11 @@ def asked_in(sent):
     return None
 
 
-def unpacked(body):
-    """The JSON that their Chief packed, or None where there is none, or too much of it."""
+def unpacked(body, most):
+    """The JSON that their Chief packed, or None where there is none, or more than `most` of it."""
     with contextlib.suppress(ValueError, TypeError, zlib.error):
         packed = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        text = packed.decompress(base64.b64decode(body), MOST)
+        text = packed.decompress(base64.b64decode(body), most)
         if packed.eof:
             return json.loads(text)
     return None
@@ -250,10 +252,10 @@ def cards():
     return [str(number) for number in range(listed.count("\n"))]
 
 
-def night(folder, zone, lines, card, base=None):
+def night(folder, zone, lines, card, knew=None, base=None):
     """nightly.py, on that card, for the base that answers here: another card may be of another size. It says one line, with none of their words."""
     env = {**os.environ, **({"CUDA_VISIBLE_DEVICES": card} if card else {})}
-    done = subprocess.run([sys.executable, HERE / "nightly.py", folder, "--zone", zone, *(["--base", base] if base else [])], input=lines, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+    done = subprocess.run([sys.executable, HERE / "nightly.py", folder, "--zone", zone, *([] if knew is None else ["--knew", str(knew)]), *(["--base", base] if base else [])], input=lines, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
     return f"{folder.name}: {done.stdout.strip()}"
 
 
@@ -325,7 +327,7 @@ class Learner:
         before = (folder / "runs.jsonl").stat().st_mtime_ns if (folder / "runs.jsonl").exists() else 0
         try:
             told = json.loads(now.read_text())
-            print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"]), card), flush=True)
+            print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"]), card, told.get("knew")), flush=True)
             if adapter := adapter_of(folder):
                 with contextlib.suppress(Exception):
                     self.reader.ask(adapter, [FIRST], wait=LOOK)
@@ -373,7 +375,7 @@ class Desk:
     def do(self, one):
         person, what = one["person"], one["what"]
         try:
-            return getattr(self, what)(person, unpacked(one["body"]) if "body" in one else None) if PERSON.fullmatch(person) and what in ("state", "calls", "pick", "forget") else (404, {"error": "not here"})
+            return getattr(self, what)(person, unpacked(one["body"], MOST[what]) if "body" in one and what in MOST else None) if PERSON.fullmatch(person) and what in ("state", "calls", "pick", "forget") else (404, {"error": "not here"})
         except Exception as error:
             # Its name alone: its message may hold what was asked.
             print(f"{what}: not answered, {type(error).__name__}", flush=True)

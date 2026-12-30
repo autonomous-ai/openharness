@@ -67,8 +67,8 @@ function day(t: string, zone: string): string {
 
 /** What the person had answered with one of its options when [asked] was opened, the oldest first. */
 export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
-  const isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
-  return all.filter((d) => isTheirs(d) && answeredAt(d) < Date.parse(asked.t)).sort((a, b) => answeredAt(a) - answeredAt(b) || (a.id < b.id ? -1 : 1))
+  const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options.length > 1 && d.options[d.call!] !== undefined
+  return all.filter(isTheirs).map((d) => ({ d, at: answeredAt(d) })).filter(({ at }) => at < opened).sort((a, b) => a.at - b.at || (a.d.id < b.d.id ? -1 : 1)).map(({ d }) => d)
 }
 
 function terms({ question, options, facts, t }: Asked, zone: string): Set<string> {
@@ -76,16 +76,30 @@ function terms({ question, options, facts, t }: Asked, zone: string): Set<string
   return new Set((text.match(/[\p{L}\p{N}_]+/gu) ?? []).filter((word) => Array.from(word).length > 2))
 }
 
+/** Kept of each past call, by the record, which a change makes anew: its words are found once, and not at each question, where 10,000 calls held up all of Chief
+ *  for 320 ms and 25,000 for 870 (2026-12-30). Each word is a number here, as 25,000 calls have two million. */
+const kept = new WeakMap<Decision, { zone: string; words: Uint32Array; at: number }>(), numbers = new Map<string, number>()
+const numberOf = (word: string): number => { const its = numbers.get(word) ?? numbers.size; numbers.set(word, its); return its }
+function keptOf(d: Decision, zone: string): { words: Uint32Array; at: number } {
+  const had = kept.get(d)
+  if (had?.zone === zone) return had
+  const its = { zone, words: Uint32Array.from(terms(d, zone), numberOf), at: answeredAt(d) }
+  kept.set(d, its)
+  return its
+}
+
 /** The past calls most like it, the most like last: those of its kind before others, then by the words they share, where one
  *  that few have counts for more. As many as fit in [letters]. */
 export function nearest(asked: Asked, past: readonly Decision[], zone = HERE, letters = LETTERS): Decision[] {
-  const held = past.map((d) => terms(d, zone)), mine = terms(asked, zone), common = new Map<string, number>()
-  for (const words of held) for (const word of words) common.set(word, (common.get(word) ?? 0) + 1)
+  const held = past.map((d) => keptOf(d, zone)), isMine = new Uint8Array(numbers.size), common = new Uint32Array(numbers.size)
+  for (const word of terms(asked, zone)) { const its = numbers.get(word); if (its !== undefined) isMine[its] = 1 }
+  for (const { words } of held) for (const word of words) common[word]!++
   const found = past.map((d, i) => {
-    const shared = [...held[i]].filter((word) => mine.has(word)).reduce((sum, word) => sum + Math.log((1 + past.length) / common.get(word)!), 0)
+    let shared = 0
+    for (const word of held[i]!.words) if (isMine[word]) shared += Math.log((1 + past.length) / common[word]!)
     // Rounded: words added up in another order must not put another call first.
-    return { d, isKind: Number(d.kind === asked.kind), shared: Math.round(shared * 1e6) / 1e6 }
-  }).sort((a, b) => a.isKind - b.isKind || a.shared - b.shared || answeredAt(a.d) - answeredAt(b.d)).slice(-NEAREST).map(({ d }) => d)
+    return { d, isKind: Number(d.kind === asked.kind), shared: Math.round(shared * 1e6) / 1e6, at: held[i]!.at }
+  }).sort((a, b) => a.isKind - b.isKind || a.shared - b.shared || a.at - b.at).slice(-NEAREST).map(({ d }) => d)
   while (found.reduce((sum, d) => sum + Array.from(told(d, zone)).length + 1, 0) > letters) found.shift()
   return found
 }

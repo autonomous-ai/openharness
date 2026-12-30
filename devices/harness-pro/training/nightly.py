@@ -25,14 +25,15 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
-from dataset import read, split
+from dataset import is_option, read, split
 from score import CHIEF, ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
-MINUTES = 300
+# So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 2,439 took a card of 24 GB 28 minutes (2026-12-30).
+MINUTES, CALLS_A_MINUTE = 120, 40
 # How many of their calls judge what learned from the older ones. Better by 3 in 100, as one person's own model was, it has
-# more of 400 right than recalling 19 times in 20, and of 200 nine times in ten.
-HELD = 0.4
+# more of 400 right than recalling 19 times in 20, and of 200 nine times in ten. A thousand judge it well enough: the older ones teach it.
+HELD, MOST_HELD = 0.4, 1000
 FREE_GB = 5
 
 
@@ -121,14 +122,15 @@ def use(new, folder):
             shutil.rmtree(old)
 
 
-def learn(folder, zone, base, run=script):
-    """What was done, and its numbers."""
+def learn(folder, zone, base, run, knew, begins):
+    """What was done, and its numbers. `begins` is told how many it learns from. `knew`: how many their Chief had as it sent them."""
     work = folder / "work"
     decisions, before = work / "decisions.jsonl", (runs_of(folder) or [{}])[-1]
     questions, _ = read(decisions)
-    newest = int(HELD * len(questions))
+    begins(len(questions))
+    newest = min(int(HELD * len(questions)), MOST_HELD)
     train, held = split(questions, newest)
-    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": used_in(folder)}
+    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": used_in(folder), **({} if knew is None else {"knew": knew})}
     if len(held) < 2 * ENOUGH:
         return {"did": f"not enough yet, {len(held)} of {2 * ENOUGH} calls held out", **did}
     # All that it learns from, and what the bar is found with: the same call may have been read anew.
@@ -144,6 +146,11 @@ def learn(folder, zone, base, run=script):
     told = json.loads(run("score.py", decisions, "--zone", zone, "--newest", newest, "--recalled", "--json", "--adapter", new, work=work).splitlines()[-1])
     marks = {"trained": told["marks"].pop(str(new)), **told["marks"]}
     right = {name: mark.count("1") for name, mark in marks.items()}
+    # Whether it sways them: far more right here than of the others, while they undo more of what Chief decides, would say so.
+    of_these = list(zip(held, marks["trained"], strict=True))
+    saw = [mark for question, mark in of_these if question.seen]
+    # What a model of their own is for: whoever goes by what the agent proposes has none of these.
+    against = [mark for question, mark in of_these if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
     # Better than recalling, and than what the agent proposes, the first and the most common option, which need no model at all.
     is_used = right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF))
     if is_used:
@@ -152,17 +159,23 @@ def learn(folder, zone, base, run=script):
         use(whole, folder)
     compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(held)} calls ({beside(marks['trained'], marks[RECALLED])})"
     # Where on Chief may decide alone was found with the one that was judged, and holds for the one that is used.
-    return {**did, "did": compared, "right": right, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
+    return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
 
 
-def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, run=script):
+def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=None, run=script, knew=None):
     os.umask(0o077)
     folder.mkdir(parents=True, exist_ok=True)
     folder.chmod(0o700)
     began, work, failed = time.monotonic(), folder / "work", False
     signal.signal(signal.SIGTERM, stop("stopped"))
-    signal.signal(signal.SIGALRM, stop(f"out of time, after {minutes} minutes"))
-    signal.setitimer(signal.ITIMER_REAL, minutes * 60)
+
+    def begins(count=0):
+        """From now on it has as long as so many calls take."""
+        most = minutes or MINUTES + count // CALLS_A_MINUTE
+        signal.signal(signal.SIGALRM, stop(f"out of time, after {most} minutes"))
+        signal.setitimer(signal.ITIMER_REAL, most * 60)
+
+    begins()
     try:
         with alone():
             try:
@@ -171,7 +184,7 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, 
                 work.mkdir()
                 with open(work / "decisions.jsonl", "wb") as copy:
                     shutil.copyfileobj(decisions, copy)
-                did = learn(folder, zone, base, run)
+                did = learn(folder, zone, base, run, knew, begins)
             finally:
                 # Nothing may cut this short: it is what removes their words.
                 signal.setitimer(signal.ITIMER_REAL, 0)
@@ -197,5 +210,6 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, help="the person's own, such as people/kim")
     parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--base", help="another model than this computer's own")
+    parser.add_argument("--knew", type=int, help="how many their Chief had as it sent them, which it is told again")
     given = parser.parse_args()
-    sys.exit(night(given.folder.resolve(), given.zone, given.base))
+    sys.exit(night(given.folder.resolve(), given.zone, given.base, knew=given.knew))

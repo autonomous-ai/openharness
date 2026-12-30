@@ -50,10 +50,16 @@ class Serving(unittest.TestCase):
         self.may_end.set()
         reader, people = serve.Reader(self.read), serve.People(self.people)
         self.learner = serve.Learner(people, reader, self.night)
-        self.learner.start()
+        # Once it has looked at who waits, and found nobody: slower than the test it took what that had only begun to put there.
+        looks = threading.Event()
+        with mock.patch.object(people, "sweep", lambda _: looks.set()):
+            self.learner.start()
+            looks.wait(10)
+            with self.learner.due:
+                pass
         self.desk = serve.Desk(people, reader, self.learner)
 
-    def night(self, folder, zone, lines, card):
+    def night(self, folder, zone, lines, card, knew=None):
         """What nightly.py leaves behind, without the card."""
         self.nights.append((folder.name, zone, len(lines.splitlines())))
         self.cards.append(card)
@@ -66,7 +72,7 @@ class Serving(unittest.TestCase):
         link = folder / "link"
         link.symlink_to(name)
         link.replace(folder / "adapter")
-        line = {"at": "2026-12-30T03:20:00Z", "answered": len(lines.splitlines()), "newest": "2026-12-29T21:00:00+00:00", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91} if used == "trained" else None, "used": used}
+        line = {"at": "2026-12-30T03:20:00Z", "answered": len(lines.splitlines()), "newest": "2026-12-29T21:00:00+00:00", "held": 80, "right": {"trained": 66, RECALLED: 60}, "alone": {"sure": 0.66, "share": 0.44, "right": 0.91} if used == "trained" else None, "used": used, **({"knew": knew} if knew is not None else {})}
         with open(folder / "runs.jsonl", "a") as runs:
             runs.write(json.dumps(line) + "\n")
         return f"{folder.name} is done"
@@ -114,6 +120,28 @@ class Asked(Serving):
             self.assertEqual((status, len(said["letters"]), len(said["letters"][0])), (200, 2, 26))
             self.assertEqual([max(range(26), key=one.__getitem__) for one in said["letters"]], [letter, letter])
         self.assertEqual(self.reads, [(KIM, 2), (LEE, 2)])
+
+    def test_it_says_back_how_many_their_chief_knew(self):
+        """By that it learns again, and not by how many of them were of use here."""
+        for knew, said in ((260, 260), (0, 0), (None, None), ("many", None), (True, None), (-1, None), (10**12, None)):
+            with self.subTest(knew=knew):
+                self.assertEqual(self.ask(LEE, "calls", {"zone": "Asia/Tokyo", "calls": calls(3), **({} if knew is None else {"knew": knew})})[0], 202)
+                self.assertEqual(self.learned(LEE).get("knew"), said)
+
+    def test_the_night_is_told_how_many_were_known(self):
+        with mock.patch.object(serve.subprocess, "run", return_value=mock.Mock(stdout="done\n")) as run:
+            serve.night(self.people / LEE, "Asia/Tokyo", "", None, 260, base="b")
+            serve.night(self.people / LEE, "Asia/Tokyo", "", None)
+        self.assertEqual([list(map(str, one.args[0][2:])) for one in run.call_args_list], [[str(self.people / LEE), "--zone", "Asia/Tokyo", "--knew", "260", "--base", "b"], [str(self.people / LEE), "--zone", "Asia/Tokyo"]])
+
+    def test_many_years_of_calls_are_taken_and_a_question_as_long_is_not(self):
+        self.person(KIM)
+        many = [{**calls(1)[0], "id": f"d{place}", "facts": ["a" * 2_000]} for place in range(25_000)]
+        self.assertEqual(self.teach(LEE, many)[0], 202)
+        self.learned(LEE)
+        self.assertEqual(self.nights[-1][2], 25_000)
+        with mock.patch.object(serve, "asked_in", side_effect=lambda sent: self.assertIsNone(sent)):
+            self.assertEqual(self.pick(KIM, [{"role": "user", "content": "a" * 11_000_000}])[0], 400)
 
     def test_nobody_is_who_has_none_and_what_is_no_person_or_no_request_is_nothing(self):
         self.person(KIM)
@@ -303,10 +331,10 @@ class Asked(Serving):
     def test_what_a_night_left_that_was_killed_is_gone_as_it_ends(self):
         night = self.learner.night
 
-        def killed(folder, zone, lines, card):
+        def killed(folder, zone, lines, card, knew):
             (folder / "work").mkdir()
             (folder / "work" / "decisions.jsonl").write_text(lines)
-            return night(folder, zone, lines, card)
+            return night(folder, zone, lines, card, knew)
 
         self.learner.night = killed
         self.teach(LEE, calls(3, words="the violet kettle"))
@@ -430,7 +458,7 @@ class Asked(Serving):
             self.assertEqual(self.teach(LEE, sent, zone)[0], 400)
         for body in (None, "", "not packed", base64.b64encode(b"[]").decode(), packed([]), packed({"zone": "Asia/Tokyo", "calls": calls(3)})[:-40]):
             self.assertEqual(self.desk.take({"id": secrets.token_hex(8), "person": LEE, "what": "calls", **({} if body is None else {"body": body})})[0], 400)
-        with mock.patch.object(serve, "MOST", 500):
+        with mock.patch.dict(serve.MOST, {"calls": 500}):
             self.assertEqual(self.teach(LEE)[0], 400)
         self.assertEqual((self.nights, list(self.people.iterdir())), ([], []))
 

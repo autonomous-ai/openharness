@@ -140,8 +140,10 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
 
       // What left for it: every call of theirs, by the sign-in, and nothing that names a person, an agent, a computer or a key.
       expect(trainer.nights).toHaveLength(1)
-      const [{ calls, zone }] = trainer.nights as [typeof trainer.nights[number]], sent = JSON.stringify(calls)
+      const [{ calls, zone, knew }] = trainer.nights as [typeof trainer.nights[number]], sent = JSON.stringify(calls)
       expect(new Set(calls.map(({ id }) => id)).size).toBeGreaterThanOrEqual(110)
+      // The pick of before it learned was asked of a question that nobody has answered.
+      expect(knew).toBe(110)
       expect(zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
       expect(sent).not.toMatch(/"(?:agent|machine|topic|saw|message)"|\/Users\/|kim-mac|0b1c2d3e/)
       for (const text of [sent, shown.join('\n'), world.log, ...world.files().map(({ text: kept }) => kept)]) expect(text).not.toContain(SECRET)
@@ -166,7 +168,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       const at = new Date(now - (n + 1 - i) * 60 * MINUTE).toISOString()
       book.write('decisions', { id: `p2-${String(i).padStart(10, '0')}`, t: at, agent: uuid(1), machine: machineId, message: 0, kind: 'design', question: `Which wood for shelf ${i}?`, options: ['Oak', 'Pine'], facts: [], spoken: '', call: i % 3 ? 0 : 1, read: 0.99, proposed: 0, pick: -1, why: '', by: 'm', words: answered(i), how: 'typed', called: at, imported: true })
     }
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date(now - DAY).toISOString(), looked: n, machines: { [machineId]: 'all' }, isOver: true }), { mode: 0o600 })
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date(now - DAY).toISOString(), looked: n, machines: { [machineId]: 'all' }, isAll: true }), { mode: 0o600 })
   }
 
   it('learns again in the night where enough is new, and not before that', async () => {

@@ -22,7 +22,8 @@ ASKED = ("t", "kind", "question", "options", "facts", "spoken", "proposed")
 # Written once the person has said something to it.
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
-# the pick can copy it, and once this model makes the pick it would be reading its own answers.
+# the pick can copy it, and once this model makes the pick it would be reading its own answers. That they had heard it is kept
+# beside the question (`seen`), for nightly.py to tell.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
             "topic", "tone", "because", "about", "due", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
             "imported", "read", "order", "afterView", "comes")
@@ -55,6 +56,9 @@ class Question:
     final: bool = True
     """How sure the reading of an old session was that their words say this call. What they told Chief itself says it."""
     read: float = 1.0
+    """They had heard Chief's pick when they answered. It counts like any other: in Advice nearly every call is one. Who only read it on
+    the Pro's row is not marked."""
+    seen: bool = False
 
 
 def moment(text):
@@ -120,10 +124,6 @@ def given_again(histories):
     return {id for id, first in firsts.items() if is_near(moment(histories[id][0]["t"]), same[asks(first)])}
 
 
-# So many, the newest, are learned from and judged by: a night is bounded, as somebody else waits for the card.
-MOST = 4000
-
-
 def read(path):
     return understood(Path(path).read_text(encoding="utf-8"))
 
@@ -143,12 +143,6 @@ def understood(text):
             aside["not a decision"] += 1
 
     questions = []
-    # A copy may omit the mark. Leave the whole decision out before finding
-    # duplicates, so it cannot affect the split, a prompt or a score.
-    for id, history in list(histories.items()):
-        if any(line.get("afterView") is True for line in history):
-            aside["after Chief's pick"] += 1
-            del histories[id]
     for history in histories.values():
         history.sort(key=written)
     again = given_again(histories)
@@ -184,11 +178,11 @@ def understood(text):
                 recalled=recalled if is_option(recalled, options) else None,
                 final=first.get("final") is not False,
                 read=last["read"] if isinstance(last.get("read"), (int, float)) else 1.0,
+                # A copy may omit the mark.
+                seen=any(line.get("afterView") is True for line in history),
             ))
     questions.sort(key=lambda question: (question.at, question.id))
-    if len(questions) > MOST:
-        aside["before the newest"] = len(questions) - MOST
-    return questions[-MOST:], aside
+    return questions, aside
 
 
 def split(questions, newest=None):

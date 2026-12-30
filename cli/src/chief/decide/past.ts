@@ -1,6 +1,6 @@
 /**
  * Chief looks back, once: at what the person decided by typing to their agents before it was there, over all their computers and all the sessions these
- * still have (collect.ts), the newest first. What it reads out of that (read.ts) is what its pick goes by from the first day (recall.ts), and what a model
+ * still have (collect.ts), the newest first, until every computer has said that there is nothing older. What it reads out of that (read.ts) is what its pick goes by from the first day (recall.ts), and what a model
  * of their own learns from (trainer.ts): somebody new would else be somebody unknown for weeks.
  *
  * Each is kept as a decision that was `imported` (`Decisions.past`). It waits for nobody, and is in no list, light or count.
@@ -18,11 +18,6 @@ import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
 import { flat, isOlder, type None, PASS, pastId, read as readOne } from './read.js'
 
-/** So many decisions are enough: a model that learned from 600 of one person's had 805 right of 1,007, from 300 of them 793, and from all 2,439 of them
- *  807 (2026-12-30). */
-export const ENOUGH = 1_000
-/** So many answers are looked at for them at most: of one person's every seventh had decided something. */
-export const LOOKED_MOST = 10_000
 /** Read at once while the model is as fast as ever, and one while nobody can tell. */
 export const AT_ONCE = 4
 /** Asked of a computer at once. */
@@ -37,8 +32,9 @@ const SOON_MS = 10_000, SOON = 3
 /** A computer that was not there for so long is not waited for. */
 const GONE_MS = 7 * 24 * 60 * 60_000
 
-/** `past.json`: which pass it is, since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it. */
-interface Saved { pass: number; began: string; looked: number; machines: Record<string, string>; isOver?: true }
+/** `past.json`: which pass it is, since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
+ *  [isAll]: nothing more is to come. One that says `isOver` in its place had stopped at a thousand decisions, and goes on. */
+interface Saved { pass: number; began: string; looked: number; machines: Record<string, string>; isAll?: true }
 const ALL = 'all'
 
 export interface Past {
@@ -85,8 +81,6 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   /** The model gives no answer, a computer is out of reach, or it is to stop: what is left is looked at later. */
   class Later extends Error {}
 
-  /** [more]: those under way, each of which may be one. */
-  const isEnough = (more = 0): boolean => is.looked + more >= LOOKED_MOST || decisions.past().length + more >= ENOUGH
   /** How many answers may be under way: none while the model is slow, or does not answer. */
   const room = (): number => { const its = pace?.(); return its === 'usual' ? AT_ONCE : its === undefined ? 1 : 0 }
 
@@ -144,10 +138,10 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const walk = async (ids: string[]): Promise<void> => {
     const answers = newest(ids), under = new Set<Promise<void>>(), order: Array<{ machine: string; at: string; isDone: boolean }> = []
     let cut: unknown, isAll = false
-    while (!cut && !stop.signal.aborted && !isEnough()) {
+    while (!cut && !stop.signal.aborted) {
       const most = room()
       if (!most) { await sleep(slowMs, undefined, { signal: stop.signal }).catch(() => {}); continue }
-      if (under.size >= most || isEnough(under.size)) { await Promise.race(under); continue }
+      if (under.size >= most) { await Promise.race(under); continue }
       const next = await answers.next().catch((error: unknown) => { cut = error; return undefined })
       if (!next) break
       if (next.done) { isAll = true; break }
@@ -172,12 +166,12 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     const older = decisions.past().filter(isOlder)
     for (const { id } of older) decisions.takeBack(id)
     if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
-    if (is.isOver || !reader.past) return
+    if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
-    if (!isEnough()) await walk(left().filter(({ reachable }) => reachable).map(({ id }) => id))
+    await walk(left().filter(({ reachable }) => reachable).map(({ id }) => id))
     if (stop.signal.aborted) return
-    if (!isEnough() && left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
-    is.isOver = true
+    if (left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
+    is.isAll = true
     save()
     const count = decisions.past().length
     log(`[chief] past: looked back, ${is.looked} answers looked at, ${count} kept${[...none].map(([why, times]) => `, ${times} ${why}`).join('')}`)
@@ -185,21 +179,22 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     told?.()
   }
 
-  let working: Promise<void> = Promise.resolve(), wasAway: boolean | undefined, soon = SOON
+  let working: Promise<void> = Promise.resolve(), said: string | undefined, soon = SOON
   const begin = (): void => {
     working = lookBack().catch((error: unknown) => {
       if (stop.signal.aborted) return
-      const isAway = error instanceof Later
+      const isAway = error instanceof Later, all = reader.machines(), done = all.filter(({ id }) => is.machines[id] === ALL).length
+      const line = `[chief] past: it goes on later${isAway ? ', as the model or a computer is out of reach' : ` (${errorKind(error)})`}: ${done} of ${all.length} computers read to the end, ${all.length - done} to go`
       // Once: a laptop may be off for days.
-      if (isAway !== wasAway) log(isAway ? '[chief] past: it goes on later, as the model or a computer is out of reach' : `[chief] past: it goes on later (${errorKind(error)})`)
-      wasAway = isAway
+      if (line !== said) log(line)
+      said = line
       again = setTimeout(begin, isAway && soon-- > 0 ? soonMs : againMs)
     })
   }
   begin()
 
   return {
-    isOver: () => is.isOver === true,
+    isOver: () => is.isAll === true,
     async close() {
       stop.abort()
       clearTimeout(again)

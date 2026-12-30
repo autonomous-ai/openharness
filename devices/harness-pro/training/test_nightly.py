@@ -36,7 +36,7 @@ class ANight(unittest.TestCase):
         made_up.write(self.decisions, count=200)
         self.asked = []
 
-    def night(self, new=30, recalled=20, fails=None, count=None, others=10, seed=None, **options):
+    def night(self, new=30, recalled=20, fails=None, count=None, others=10, seed=None, held=80, **options):
         """A night with a stand-in for the two scripts that need the model. The numbers are what each has right: of the same
         calls from the first on, so that whichever has more had every one of the other's too."""
 
@@ -51,7 +51,7 @@ class ANight(unittest.TestCase):
                 (out / "weights").write_text(f"learned from {'all' if '--all' in given else 'the older'}, seed {seed or 1}")
                 return ""
             right = {given[given.index("--adapter") + 1]: new, CHIEF: recalled, RECALLED: recalled, PROPOSED: others, "always the first": others, "the most common": others + 1}
-            return json.dumps({"held": 80, "marks": {name: "1" * count + "0" * (80 - count) for name, count in right.items()}, "alone": {given[given.index("--adapter") + 1]: ALONE}}) + "\n"
+            return json.dumps({"held": held, "marks": {name: "1" * count + "0" * (held - count) for name, count in right.items()}, "alone": {given[given.index("--adapter") + 1]: ALONE}}) + "\n"
 
         if count or seed:
             made_up.write(self.decisions, count=count or 200, seed=seed or 1)
@@ -80,6 +80,43 @@ class Night(ANight):
         _, line = self.night(count=200)
         self.assertEqual((line["learned"], line["held"]), (120, 80))
         self.assertEqual([given[given.index("--newest") + 1] if "--newest" in given else None for _, given in self.asked], ["80", "80", None])
+
+    def test_of_very_many_the_newest_thousand_judge_it_and_all_the_older_ones_teach_it(self):
+        _, line = self.night(count=3000, held=1000)
+        self.assertEqual((line["answered"], line["learned"], line["held"]), (3000, 2000, 1000))
+        self.assertEqual([given[given.index("--newest") + 1] if "--newest" in given else None for _, given in self.asked], ["1000", "1000", None])
+
+    def test_it_says_how_many_were_known_when_it_began(self):
+        """Chief counts all of them, and here some are set aside: held against these it would have it learn every hour."""
+        self.assertEqual(self.night(knew=260)[1]["knew"], 260)
+        self.assertEqual(self.night(knew=270)[1]["knew"], 270)
+        self.assertNotIn("knew", self.night(seed=2)[1])
+
+    def test_it_says_how_often_it_was_right_where_they_had_chiefs_pick(self):
+        self.assertEqual(self.night()[1]["seen"], {"of": 0, "right": 0})
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        order = {id: place for place, id in enumerate(dict.fromkeys(line["id"] for line in lines if "call" in line))}
+        # Of the 80 that judge it, which are the newest, the first 30 are right: five of the ten that are marked.
+        self.decisions.write_text("".join(json.dumps({**line, **({"afterView": True} if "call" in line and 145 <= order[line["id"]] < 155 else {})}) + "\n" for line in lines))
+        self.assertEqual(self.night()[1]["seen"], {"of": 10, "right": 5})
+
+    def test_it_says_how_often_it_was_right_where_they_went_against_what_the_agent_proposed(self):
+        """Going along with it has three of four right: what a model of their own is for is the fourth."""
+        self.assertEqual(self.night()[1]["against"], {"of": 0, "right": 0})
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        calls = {line["id"]: line["call"] for line in lines if "call" in line}
+        order = {id: place for place, id in enumerate(calls)}
+        # What it proposes is theirs up to the 145th, another option in the next ten, and none of them after that.
+        proposes = lambda id: calls[id] if order[id] < 145 else 1 - min(calls[id], 1) if order[id] < 155 else -1
+        self.decisions.write_text("".join(json.dumps({**line, "proposed": proposes(line["id"])}) + "\n" for line in lines))
+        self.assertEqual(self.night()[1]["against"], {"of": 10, "right": 5})
+
+    def test_a_night_has_as_long_as_what_it_learns_from_takes(self):
+        """Two hours, and a minute more for every 40 calls, from when it has read them."""
+        given, alarm = [], nightly.signal.setitimer
+        with mock.patch.object(nightly.signal, "setitimer", lambda which, seconds: (given.append(seconds), alarm(which, seconds))):
+            self.night(count=2000)
+        self.assertEqual(given, [120 * 60, 170 * 60, 0])
 
     def test_what_is_as_good_or_worse_is_not_used_and_decides_nothing_alone(self):
         for number, (new, recalled, said) in enumerate(((20, 20, "(0 to 0, p 1.00)"), (15, 30, "(0 to 15, p 0.00)")), 1):

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision, PastAnswer, Step, Trace } from '../types.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
-import { AT_ONCE, ENOUGH, LOOKED_MOST, openPast, PAGE, type Past } from './past.js'
+import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
 import { PASS, pastId, type None } from './read.js'
 
 /** What somebody who does not exist typed on two computers. How one answer is read is read.spec.ts's, and who finds them collect.spec.ts's. */
@@ -75,7 +75,7 @@ describe('Chief looks back', () => {
     isOff.add('laptop')
     neverGives.add('laptop')
     open({ againMs: 60_000, soonMs: 30 })
-    await vi.waitFor(() => { expect(logs).toEqual(['[chief] past: it goes on later, as the model or a computer is out of reach']) }, { timeout: 3_000, interval: 2 })
+    await vi.waitFor(() => { expect(logs).toEqual(['[chief] past: it goes on later, as the model or a computer is out of reach: 1 of 2 computers read to the end, 1 to go']) }, { timeout: 3_000, interval: 2 })
     isOff.clear()
     await vi.waitFor(() => { expect(asked.map(({ machine }) => machine)).toContain('laptop') }, { timeout: 3_000, interval: 2 })
     neverGives.clear()
@@ -92,26 +92,28 @@ describe('Chief looks back', () => {
     await past!.close()
     expect([asked.length, seen.length, steps.length]).toEqual([before, 40, 1])
   })
-  it('a page at a time, and so far back as it has to', async () => {
+  it('a page at a time, at every one that is there, however many it has already', async () => {
     shelf = numbers(3 * PAGE, 1).map((n) => typed(n, { machine: 'desk' }))
-    kept = numbers(ENOUGH, 151).map((n) => ({ ...decided(typed(n, { words: `other ${n}` })), id: `d${n}-aaa` }))
+    kept = numbers(4_000, 1).map((n) => ({ ...decided(typed(n, { words: `other ${n}` })), id: `d${n}-aaa` }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 30_000, machines: {} }))
     open()
     await isDone()
-    expect(kept).toHaveLength(ENOUGH)
-    expect(found().filter((n) => n > 3 * PAGE - 150)).toHaveLength(150 + ENOUGH - 3 * PAGE + 150)
-    expect(asked.filter(({ machine }) => machine === 'desk')).toHaveLength(1)
+    expect(seen).toEqual(numbers(3 * PAGE, 1))
+    expect(kept).toHaveLength(4_000 + 3 * PAGE)
+    expect(asked.filter(({ machine }) => machine === 'desk')).toHaveLength(3)
+  })
+  it('on from where one stopped that had thought it was enough', async () => {
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 10_000, machines: { desk: at(31), laptop: at(30) }, isOver: true }))
+    open()
+    expect(past!.isOver()).toBe(false)
+    await isDone()
+    expect(seen).toEqual(numbers(29, 1))
   })
   it('from the first that it saw itself: what they decided since is known', async () => {
     own = [{ ...decided(typed(30)), id: 'd1-aaa' }, { ...decided(typed(35)), id: 'd2-aaa' }]
     open()
     await isDone()
     expect(seen).toEqual(numbers(29, 1))
-  })
-  it('at so many at most, whatever it found in them', async () => {
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: LOOKED_MOST - 3, machines: {} }))
-    open()
-    await isDone()
-    expect(seen).toEqual([40, 39, 38])
   })
 
   it('has four read at once while the model is as fast as ever, one while nobody can tell, and none while it is slow', async () => {
@@ -155,7 +157,7 @@ describe('Chief looks back', () => {
     await isDone()
     expect(found()).toEqual(numbers(40, 1).filter((n) => n !== 7))
     expect(seen.filter((n) => n === 7)).toHaveLength(3)
-    expect(logs[0]).toBe('[chief] past: it goes on later, as the model or a computer is out of reach')
+    expect(logs[0]).toBe('[chief] past: it goes on later, as the model or a computer is out of reach: 0 of 2 computers read to the end, 2 to go')
     expect(logs).toHaveLength(2)
   })
   it('a computer that is there and never has a page to give does not stop what the others have, and is not waited for longer than a week', async () => {

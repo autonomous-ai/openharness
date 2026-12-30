@@ -22,9 +22,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
    and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
-2. Of their calls the newest 4,000 count, and the newest two fifths of these are held out. Under 40 of those (100 calls) it says "not enough yet" and trains
-   nothing.
-3. It trains an adapter on the newest 2,500 of the rest, each shown once (up to three times where there are few), and asks
+2. The newest two fifths of their calls are held out, a thousand at most. Under 40 of those (100 calls) it says "not enough yet" and trains nothing.
+3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
@@ -34,9 +33,10 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
    far as nine in ten were right, over 50 at least; else there is no such bar.
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
-   numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
+   numbers to `runs.jsonl`, also how it did on the calls that they made after they heard Chief's pick (`seen`),
+   and on those where they went against what the agent proposed (`against`). None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, five hours at most, one adapter a person. First comes who never had one, then whose last one is longest
+One night at a time on a card, two hours and a minute more for every 40 calls at most, one adapter a person. First comes who never had one, then whose last one is longest
 ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks

@@ -18,8 +18,6 @@ from trl import DPOConfig, DPOTrainer, GRPOConfig, GRPOTrainer, SFTConfig, SFTTr
 
 from dataset import orders, read, split
 
-# A night is bounded: the newest are what they are like now. So many take a card of 24 GB a quarter of an hour, a Mac Studio four.
-NEWEST = 2500
 # Each decision is shown once, and where there are fewer than this, twice or three times, its options laid out another way each time.
 LESSONS = 1000
 RATE = 1e-4
@@ -64,7 +62,7 @@ METHODS = {
 
 
 def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=None):
-    questions, began = questions[-NEWEST:], time.monotonic()
+    began = time.monotonic()
     model, tokenizer = load(base)
     trainer, reads, settings = METHODS[method]
     same = {

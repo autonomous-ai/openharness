@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import made_up
-from dataset import ANSWERED, ASKED, LEFT_OUT, MOST, messages, orders, read, split
+from dataset import ANSWERED, ASKED, LEFT_OUT, messages, orders, read, split
 
 ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
@@ -119,28 +119,23 @@ class NothingLeaks(unittest.TestCase):
 
 
 class WhatIsRead(unittest.TestCase):
-    def test_a_call_after_chiefs_pick_is_absent_from_training_and_scoring(self):
-        records = [answered(str(i), question=f"Question {i}?", called=f"2026-12-18T10:{40+i:02d}:00Z")
-                   for i in range(1, 11)]
+    def test_a_call_after_chiefs_pick_is_learned_from_and_judged_by_like_any_other(self):
+        """In Advice nearly every call is one, and who chose otherwise all the same says most of all."""
+        records = [answered(str(i), question=f"Question {i}?", called=f"2026-12-18T10:{40 + i:02d}:00Z") for i in range(1, 11)]
         records[0].update(afterView=True)
         records[-1].update(afterView=True, how="typed")
         questions, aside = reading(records)
         train, held = split(questions)
-        self.assertEqual([q.id for q in train + held], [str(i) for i in range(2, 10)])
-        self.assertTrue(train and held)
-        self.assertEqual(aside, {"after Chief's pick": 2})
+        self.assertEqual([question.id for question in train + held], [str(i) for i in range(1, 11)])
+        self.assertEqual(([question.id for question in questions if question.seen], aside), (["1", "10"], {}))
 
-    def test_a_later_unmarked_copy_cannot_put_the_same_call_back(self):
-        given = answered(afterView=True, w="2026-12-18T10:45:00Z")
-        copied = answered(w="2026-12-18T10:46:00Z")
+    def test_that_they_had_chiefs_pick_is_known_by_any_line_and_is_in_no_prompt(self):
+        given, copied = answered(afterView=True, w="2026-12-18T10:45:00Z"), answered(w="2026-12-18T10:46:00Z")
+        [plain], _ = reading([copied])
         for lines in ([given, copied], [copied, given]):
-            self.assertEqual(reading(lines), ([], {"after Chief's pick": 1}))
-
-    def test_a_call_after_chiefs_pick_does_not_exclude_a_separate_answer(self):
-        first = answered("d1", afterView=True)
-        second = answered("d2", t=first["called"], called="2026-12-18T10:50:00Z")
-        questions, _ = reading([first, second])
-        self.assertEqual([q.id for q in questions], ["d2"])
+            [question], _ = reading(lines)
+            self.assertEqual((question.seen, prompts(question)), (True, prompts(plain)))
+        self.assertFalse(plain.seen)
 
     def test_only_an_answer_that_is_an_option_counts(self):
         questions, aside = reading([
@@ -244,7 +239,7 @@ class WhatIsRead(unittest.TestCase):
         began, start = time.monotonic(), datetime(2026, 1, 1, tzinfo=timezone.utc)
         at = [(start + timedelta(minutes=3 * place)).isoformat() for place in range(40_000)]
         questions, aside = reading([answered(f"d{place}", t=when, called=(datetime.fromisoformat(when) + timedelta(minutes=1)).isoformat()) for place, when in enumerate(at)])
-        self.assertEqual((len(questions), aside, questions[-1].id), (MOST, {"before the newest": 40_000 - MOST}, "d39999"))
+        self.assertEqual((len(questions), aside, questions[-1].id), (40_000, {}, "d39999"))
         self.assertLess(time.monotonic() - began, 60)
 
     def test_a_line_that_cannot_be_read_costs_that_line_alone(self):

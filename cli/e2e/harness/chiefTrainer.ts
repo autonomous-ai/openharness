@@ -4,7 +4,7 @@
  * would choose a story says. `FakeBackend.decides`: the account of that backend is the one person here.
  *
  *     GET  state   {"ready", "learning"}, and after a night when it was, what it learned from, and how often it had their call
- *     PUT  calls   {"zone", "calls"}: 202, and it learns
+ *     PUT  calls   {"zone", "knew", "calls"}: 202, and it learns. How many Chief knew it says back
  *     POST pick    {"asked"}, the question once for each order of its options: {"letters", "alone"}; 409 where no model is used
  *     DELETE forget   all that was learned of them is gone, and what it learns from now
  */
@@ -32,7 +32,7 @@ export class ChiefTrainer {
   status?: number
   says?: 'no letters' | 'a page' | 'half of it'
   /** Each night that began, with what was sent for it. */
-  readonly nights: Array<{ at: number; zone: string; calls: Call[] }> = []
+  readonly nights: Array<{ at: number; zone: string; knew: number; calls: Call[] }> = []
   readonly asked: Asked[] = []
   /** How often it was asked where it stands. */
   states = 0
@@ -66,10 +66,10 @@ export class ChiefTrainer {
       return say(200, this.state())
     }
     if (as === 'PUT calls') {
-      const { zone, calls } = body as { zone: string; calls: Call[] }
+      const { zone, knew, calls } = body as { zone: string; knew: number; calls: Call[] }
       // What cannot be learned from is no call: a question, options, and which of them it was.
       if (!Array.isArray(calls) || !zone || !calls.some((one) => one.question && Array.isArray(one.options) && one.options[one.call ?? -1] !== undefined)) return say(400, { error: 'no calls' })
-      this.learn(zone, calls)
+      this.learn(zone, knew, calls)
       return say(202, this.state())
     }
     if (as !== 'POST pick') return say(404, { error: 'not here' })
@@ -89,8 +89,8 @@ export class ChiefTrainer {
 
   private state(): object { return { ready: this.isReady, learning: this.isLearning, ...this.last, ...this.numbers } }
   /** One night after the other: what comes meanwhile is learned next. */
-  private learn(zone: string, calls: Call[]): void {
-    this.nights.push({ at: Date.now(), zone, calls })
+  private learn(zone: string, knew: number, calls: Call[]): void {
+    this.nights.push({ at: Date.now(), zone, knew, calls })
     this.isLearning = true
     clearTimeout(this.night)
     this.night = setTimeout(() => {
@@ -99,7 +99,7 @@ export class ChiefTrainer {
       for (const line of calls) its.set(line.id, { ...its.get(line.id), ...line })
       const answered = [...its.values()].filter(({ call }) => call !== undefined && call >= 0), held = Math.floor(answered.length * HELD), of = JSON.stringify(answered)
       this.isLearning = false
-      this.last = { at: new Date(this.now()).toISOString(), calls: answered.length, newest: answered.map(({ called, t }) => String(called ?? t)).sort().at(-1) }
+      this.last = { at: new Date(this.now()).toISOString(), calls: answered.length, knew, newest: answered.map(({ called, t }) => String(called ?? t)).sort().at(-1) }
       if (held < ENOUGH || this.of === of) return
       this.of = of
       this.isReady = this.isBetter

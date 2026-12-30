@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision } from '../types.js'
 import { prompt } from '../brain/prompts.js'
 import type { LookAccess } from '../brain/reason.js'
@@ -44,6 +44,18 @@ describe('the past calls beside a question', () => {
     expect(known(last, [...all, { ...last, call: 0, how: 'said', called: last.t }])).toEqual(past)
   })
 
+  it('are found by words that are looked for once in each, and anew where it changed or the person is somewhere else', () => {
+    const own = all.map((d) => ({ ...d })), past = known(last, own), clock = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts')
+    const read = (run: () => unknown): number => { clock.mockClear(); run(); return clock.mock.calls.length }
+    try {
+      expect(read(() => nearest(last, past, 'Asia/Tokyo'))).toBeGreaterThan(past.length)
+      const again = read(() => nearest(last, past, 'Asia/Tokyo'))
+      expect(again).toBeLessThan(40)
+      expect(read(() => nearest(last, past, 'Europe/Paris'))).toBeGreaterThan(past.length)
+      const next = [{ ...past[0]!, kind: last.kind, question: last.question, options: last.options, facts: last.facts }, ...past.slice(1)]
+      expect(nearest(last, next, 'Europe/Paris').at(-1)).toBe(next[0])
+    } finally { clock.mockRestore() }
+  })
   it('take no more room than they may', () => {
     const long = all.map((d) => ({ ...d, facts: Array.from({ length: 5 }, () => 'long '.repeat(60)), words: 'and long '.repeat(60) }))
     const past = nearest(last, known(last, long))

@@ -1,6 +1,6 @@
 /**
  * Has a model of the person's own learn from what they decide, and learn on (devices/harness-pro/training). It is sent every call of theirs that is known: as
- * soon as there are enough, again with half as many more, and from then on every night that some are new. What it learned goes stale: of one
+ * soon as there are enough, again each time there are half as many more, and every night that some are new. What it learned goes stale: of one
  * person's calls it had 90 in 100 right in the first week after, and 83 after two (2026-12-30).
  *
  * Nobody has to do anything for it, and nothing waits for it: Chief's pick is made with what they chose before until theirs is right more often, which its
@@ -24,8 +24,8 @@ import { known } from './recall.js'
 /** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more: of one person's 1,007 it had 789 right
  *  having learned from 150, which is what their past calls beside the question give, 793 from 300, 805 from 600 and 807 from all 2,439. */
 const LEAST = 100, FIRST = 300
-/** Until it learned from so many it learns again by day, with so many times what it had: from more it is no better, and those have the night. */
-const ENOUGH = 600, MORE = 1.5
+/** With so many times what it had it learns again by day, however many that is: nothing they decided waits for a night while Chief reads on. */
+const MORE = 1.5
 /** So many new ones are worth a night. */
 const NEW = 20
 /** Their night begins then, and what comes after counts for the next one. */
@@ -36,15 +36,16 @@ const CLOCKS_MS = 10 * 60_000
 /** While it learns, which takes 10 to 30 minutes, and after it could not be asked: then twice as long each time, up to [LATEST_MS]. */
 const AGAIN_MS = 10 * 60_000, LATEST_MS = 2 * HOUR_MS
 const ASK_MS = 60_000
-/** Under what its server takes, as text and packed. In letters of three bytes 9 MB can pack to 5, which would be refused every night. */
-const MOST_BYTES = 9_000_000, MOST_PACKED = 2_900_000
+/** Under what its server takes, as text and packed: 64 MB there, and 8 MB on the way. It is against a Chief that is broken, and no choice of what counts: one
+ *  person's 2,592 decisions are 4.3 MB, and 0.8 packed (2026-12-30). In letters of three bytes they pack to half, which would be refused every night. */
+const MOST_BYTES = 63_000_000, MOST_PACKED = 7_900_000
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
-const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called'] as const
+const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called', 'afterView'] as const
 
-/** Where it stands (training/serve.py): [calls] is what it last learned from, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
+/** Where it stands (training/serve.py): [calls] is what it last learned from, [knew] how many Chief had when it sent them, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
  *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before.
  *  [since]: when what it learns from now came there. */
-interface State { ready: boolean; learning: boolean; since?: string; failed?: boolean; at?: string; calls?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
+interface State { ready: boolean; learning: boolean; since?: string; failed?: boolean; at?: string; calls?: number; knew?: number; newest?: string | null; right?: number; of?: number; recalled?: number }
 
 /** The last time that a night of theirs began, which is [its] after [NIGHT]. */
 function lastNight(now: number, its: number): number {
@@ -59,12 +60,14 @@ const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) 
 
 /** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
 export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number, its = 0): boolean {
-  const { at, calls: before = 0, newest } = state, isFew = before < ENOUGH
-  // Chief may have read older ones since. Beyond that only what is newer counts: of somebody's 9,000 it learns from the newest, and is never told of all.
-  const fresh = Math.max(isFew ? calls.length - before : 0, calls.filter(({ called }) => time(called) > time(newest)).length)
+  // Held against how many Chief knew then: its server sets some aside, as an answer that was given again, and by its own count half as many more could be there
+  // every hour.
+  const { at, calls: learned = 0, knew: before = learned, newest } = state
+  // Chief may have read older ones since.
+  const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
-  return (isFew && calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
+  return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
 }
 
 /** Whether all that is there is from after [forgot], when they had everything forgotten: by the calls' own times, or for what is learned now by when it came. Where
@@ -132,7 +135,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now(), its)) {
-      is = await ask('calls', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
+      is = await ask('calls', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, knew: mine.length, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
     said = undefined

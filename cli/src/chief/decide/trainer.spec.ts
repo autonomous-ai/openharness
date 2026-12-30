@@ -35,10 +35,13 @@ describe('when it learns', () => {
     ['where it had learned from more, with what they decided since then', [...many(500, 500), ...many(20, 2_500)], last(9, 2_439), true, true],
     ['and not without that', many(500, 500), last(9, 2_439), true, false],
     ['never within an hour of the last time, whatever came of that', many(600), last(0.5, 0), false, false],
-    ['by day no more once it learned from as many as make it better', many(3_000), last(2, 675), false, false],
-    // Its server counts the newest 4,000, or fewer where theirs are long: it would learn every hour from then on.
-    ['nor where they have more than it can learn from', many(9_000), { ...last(2, 4_000), newest: at(8_979) }, true, false],
-    ['and there too by night only what is new counts', many(9_000), { ...last(9, 4_000), newest: at(8_999) }, true, false],
+    ['by day however many it learned from', many(9_000), last(2, 6_000), false, true],
+    ['and not with fewer than half as many more', many(8_999), last(2, 6_000), true, false],
+    // Its server sets some aside, as an answer that was given again, and of far too many it is sent the newest: held against those it would learn every hour.
+    ['by how many were known then, not how many of these were of use', many(9_000), { ...last(2, 4_000), knew: 9_000, newest: at(8_979) }, true, false],
+    ['again with half as many more than were known', many(9_000), { ...last(2, 4_000), knew: 6_000, newest: at(8_979) }, true, true],
+    ['by night too', many(9_000), { ...last(9, 4_000), knew: 9_000, newest: at(8_999) }, true, false],
+    ['and by night older ones count that were read since', many(9_020), { ...last(9, 4_000), knew: 9_000, newest: at(9_019) }, true, true],
   ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
 
   // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from.
@@ -66,27 +69,35 @@ describe('what it is sent', () => {
     // As dense as a language gets: 2,000 letters of three bytes each, one like any other.
     let at_ = 1
     const letters = (count: number): string => Array.from({ length: count }, () => String.fromCodePoint(0x4e00 + (at_ = (at_ * 48_271) % 2_147_483_647) % 2_000)).join('')
-    const calls = Array.from({ length: 1_200 }, (_, n) => call(n, { facts: [letters(3_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+    const calls = Array.from({ length: 3_000 }, (_, n) => call(n, { facts: [letters(3_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
     const lines = linesOf(file, calls)
-    expect(lines.length).toBeGreaterThan(400)
-    expect(gzipSync(JSON.stringify({ zone: 'Asia/Tokyo', calls: lines })).length).toBeLessThan(3_000_000)
+    expect(lines.length).toBeGreaterThan(1_200)
+    expect(gzipSync(JSON.stringify({ zone: 'Asia/Tokyo', calls: lines })).length).toBeLessThan(8 * 1024 * 1024)
+  })
+  it('is all of them, many years of the most that anybody decides', () => {
+    const calls = many(25_000).map((one) => ({ ...one, facts: ['x'.repeat(1_400)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+    expect(linesOf(file, calls)).toHaveLength(25_000)
+  })
+  it('says which of them they made after they had Chief\'s pick', () => {
+    const file = [call(1, { afterView: true }), call(2)].map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+    expect((linesOf(file, [call(1), call(2)]) as Decision[]).map(({ afterView }) => afterView)).toEqual([true, undefined])
   })
   it('is the newest, where all of them are too much', () => {
-    const calls = many(40).map((one) => ({ ...one, facts: ['x'.repeat(60_000), 'x'.repeat(200_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+    const calls = many(300).map((one) => ({ ...one, facts: ['x'.repeat(60_000), 'x'.repeat(200_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
     const lines = linesOf(file, calls) as Decision[]
-    expect(Buffer.byteLength(JSON.stringify(lines))).toBeLessThan(9_100_000)
-    expect([lines.length < 40, lines.at(-1)!.id]).toEqual([true, 'p2-39'])
+    expect(Buffer.byteLength(JSON.stringify(lines))).toBeLessThan(64_000_000)
+    expect([lines.length > 200, lines.length < 300, lines.at(-1)!.id]).toEqual([true, true, 'p2-299'])
   })
 })
 
 describe('at work', () => {
   /** Its server as Chief has it: where it stands, or that it cannot be asked. */
-  let folder: string, asked: Array<{ what: string; body?: { zone: string; calls: Decision[] } }>, state: object, fails: Error | undefined
+  let folder: string, asked: Array<{ what: string; body?: { zone: string; knew: number; calls: Decision[] } }>, state: object, fails: Error | undefined
   let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
   /** When they had everything forgotten. */
   let forgot: string | undefined
   const decide: DecideAccess = async (what, body) => {
-    asked.push({ what, ...(body && { body: body as { zone: string; calls: Decision[] } }) })
+    asked.push({ what, ...(body && { body: body as { zone: string; knew: number; calls: Decision[] } }) })
     if (fails) throw fails
     if (what === 'forget') state = { ready: false, learning: false }
     if (what === 'calls') state = { ...state, learning: true }
@@ -114,6 +125,8 @@ describe('at work', () => {
     await until(() => sent().length === 1)
     expect(sent()[0]!.body!.zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
     expect(sent()[0]!.body!.calls).toHaveLength(300)
+    // What it says back is held against as many as are known the next time.
+    expect(sent()[0]!.body!.knew).toBe(300)
     // While it learns nothing is sent, whatever is new.
     has(many(700))
     await new Promise((done) => setTimeout(done, 30))
