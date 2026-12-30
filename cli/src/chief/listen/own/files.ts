@@ -12,6 +12,7 @@ import type { AgentEngine } from '../../../engines/types.js'
 import { errorKind } from '../../../lib/log.js'
 import { HISTORY_MAX_BYTES, Watcher, type HistoryEvent, type LineEvent } from '../../../watcher/watcher.js'
 import { timeOf } from './lines.js'
+import { isAnothers } from './owner.js'
 import type { Place } from './types.js'
 
 /** A file's place: `at` is the byte a line starts at. */
@@ -378,6 +379,10 @@ export class Files {
   /** Has the follower read on from the last line told if this is still the file that was read to there, else from its start. */
   private async check(one: Followed, handle: FileHandle): Promise<void> {
     const info = await handle.stat({ bigint: true }), size = Number(info.size), isCursor = one.engine === 'cursor'
+    if (isAnothers(info)) {
+      this.sayOnce(`[chief] listen: a conversation of ${one.engine} is another user's · it is not read`)
+      throw new Error('CONVERSATION_ANOTHERS')
+    }
     // The one that reads looks for itself.
     const isLeft = (): boolean => this.byId.get(one.id) !== one || (one.reading !== undefined && one.reading !== handle)
     if (isCursor && one.isOpen) {
