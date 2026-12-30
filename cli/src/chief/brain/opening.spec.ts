@@ -3,7 +3,7 @@ import { type Around, type Back, BACK_MS, busyUntil, hasNoTime, isBusy, isNear, 
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
-let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number; shutAt: number }
+let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; hush: number; times: number; shutAt: number }
 let deadlines: Map<string, number>
 /** The agent they are talking with now (part 5). */
 let talkingWith: string | undefined
@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
   around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
-  begun = { raised: new Map(), at: 0, until: 0, times: 0, shutAt: 0 }
+  begun = { raised: new Map(), at: 0, until: 0, hush: 0, times: 0, shutAt: 0 }
   deadlines = new Map()
   talkingWith = undefined
   urgent = new Set()
