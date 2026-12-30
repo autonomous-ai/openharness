@@ -14,7 +14,8 @@ more agents and pull requests at the cost of people's attention or quality.
 
 Not built: our own agent or model; what one lab already gives away, unless ours works across vendors, machines or
 accounts; chat for people talking to people; work beyond code (CAD, music, games, new viewers, Store growth are
-paused); new surfaces or hardware. The terminal interface is maintenance only.
+paused); new surfaces or hardware. The terminal interface is maintenance only. Harness OS gets no further release; its
+code is kept on the branch `archive/harness-os`, and `os/` here is what sets up an Intern 3.
 
 Priority, in order: production down or a security problem; data loss or a tech limit that got worse; what the outside
 company needs; polish.

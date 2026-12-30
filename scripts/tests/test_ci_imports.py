@@ -420,14 +420,6 @@ def read_yaml(source):
 # The folders whose Python the workflows and local actions run only as `python3 -I <file>`: scripts/, .github/ with
 # the local actions' own, and the one script of another folder that loads scripts/ by path.
 GUARDED = ("scripts", ".github", "desktop/scripts/build-macos-variants.py")
-# Harness OS is no longer maintained (AGENTS.md): its workflows are not checked. Each is named, so the list only
-# shrinks.
-UNMAINTAINED = frozenset({
-    "os.yml", "os-arm-boot.yml", "os-arm-session.yml", "os-asahi-image.yml", "os-asahi-media.yml", "os-compression.yml",
-    "os-fedora-package.yml", "os-footprint.yml", "os-hardware.yml", "os-input.yml", "os-local-ai.yml", "os-memory.yml",
-    "os-nvidia.yml", "os-publish-update.yml", "os-runtime.yml", "os-runtime-updates.yml", "os-t2.yml",
-    "os-t2-firmware.yml", "os-t2-update.yml",
-})
 # What CI runs as `python -I -c`, reviewed here: windows.yml's list of the planner's Windows specs, read from the
 # planner's source.
 PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); "
@@ -782,12 +774,12 @@ def called(paths):
 
 
 def workflows():
-    """Every workflow but the unmaintained ones, every action under .github/actions at any depth, and every local
+    """Every workflow, every action under .github/actions at any depth, and every local
     workflow or action they call: {path from the repository's root: the action's folder, or None for a workflow}.
     File names compare in any letter case."""
     root = SCRIPTS.parent
     found = {f".github/workflows/{path.name}": None for path in sorted((root / ".github/workflows").iterdir())
-             if path.suffix.lower() in (".yml", ".yaml") and path.name not in UNMAINTAINED}
+             if path.suffix.lower() in (".yml", ".yaml")}
     found.update({path.relative_to(root).as_posix(): path.parent.relative_to(root).as_posix()
                   for path in sorted((root / ".github/actions").rglob("*"))
                   if path.name.lower() in ("action.yml", "action.yaml") and path.is_file()})
@@ -811,29 +803,20 @@ class WorkflowTests(unittest.TestCase):
         checked = workflows()
         self.assertLessEqual({".github/workflows/release-desktop.yml", ".github/workflows/production-be-build.yaml",
                               ".github/actions/setup-gcloud/action.yml"}, set(checked))
-        self.assertNotIn(".github/workflows/os.yml", checked)
-        # What any checked workflow or action calls is never skipped.
+        # What any workflow or action calls is checked too.
         self.assertLessEqual({".github/workflows/windows.yml", ".github/actions/desktop-flutter/action.yml"},
                              set(called({".github/workflows/ci.yml": None})))
         for path, action in checked.items():
             with self.subTest(path=path):
                 self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
 
-    def test_each_skipped_workflow_is_named_and_still_there(self):
-        # A name added to the list is an edit here too.
-        self.assertLessEqual(len(UNMAINTAINED), 19)
-        for name in UNMAINTAINED:
-            with self.subTest(name=name):
-                self.assertTrue((SCRIPTS.parent / ".github/workflows" / name).is_file())
-
-    def test_every_workflow_but_the_named_ones_and_every_local_action_they_reach_is_checked(self):
+    def test_every_workflow_and_every_local_action_they_reach_is_checked(self):
         step = "jobs:\n  a:\n    steps:\n      - run: echo\n"
         action = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo\n"
         files = {
-            ".github/workflows/ci.yml": "jobs:\n  os:\n    uses: ./.github/workflows/os-runtime.yml\n"
+            ".github/workflows/ci.yml": "jobs:\n  part:\n    uses: ./.github/workflows/part.yml\n"
                                         "  tools:\n    steps:\n      - uses: ./tools/act\n",
-            ".github/workflows/os.yml": step,
-            ".github/workflows/os-runtime.yml": step,
+            ".github/workflows/part.yml": step,
             ".github/workflows/osv-scanner.yml": step,
             ".github/actions/a/action.yml": action,
             ".github/actions/a/notes.yml": "notes: none\n",
@@ -850,8 +833,8 @@ class WorkflowTests(unittest.TestCase):
                 checked = workflows()
         self.assertEqual(checked, {
             ".github/workflows/ci.yml": None,
-            ".github/workflows/os-runtime.yml": None,
             ".github/workflows/osv-scanner.yml": None,
+            ".github/workflows/part.yml": None,
             ".github/actions/a/action.yml": ".github/actions/a",
             ".github/actions/c/ACTION.YML": ".github/actions/c",
             ".github/actions/group/b/action.yaml": ".github/actions/group/b",
