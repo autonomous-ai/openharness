@@ -94,7 +94,7 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
     const key = async () => ownKey(theirs(), mind, chosen.url)
     minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind, chosen.url), key, isTheirs: true }
   }
-  // On a model of theirs the talk has none for its one word, which gives odds: ours is asked, and nothing goes to one that they did not choose.
+  // On a model of theirs the talk asks that one for its one word as well (brain.ts `word`): nothing goes to one that they did not choose.
   if (minds.talk?.isTheirs) delete minds.word
   return Object.keys(minds).length ? { ...access, minds } : access
 }

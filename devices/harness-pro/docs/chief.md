@@ -1491,10 +1491,12 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
   answer, and Think's pick with the person's past calls beside it are asked of the mind's model as one word in text, with no
   thinking first. Anything but that word is the safe side: not borne, not said, no pick; options that come out even are no pick.
   Measured on made-up sets with deepseek-flash (2026-12-30, `brain/testing/measureTheirs.ts`): as good as ours or better.
-- **What stays on ours whatever is chosen:** whether words were for Chief, whether a yes is a yes, which option their words
-  propose, and whether an order can be taken back. Each is given the question, its options and what was just said, or the order,
-  nothing else, and needs the model's odds. So do these: whether they are through with what they say (`through`: that, and Chief's
-  last sentence, or on LIVE the agent's), whether what an agent's open line there heard was for it (`line-whom`), whether what Chief says to an order that was not sent sounds as if it was (`claims`), and whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).
+  So are the talk's own: whether an order can be taken back (`lasting`), whether they are through with what they say (`through`: that,
+  and Chief's last sentence, or on LIVE the agent's), whether what an agent's open line there heard was for it (`line-whom`), and
+  whether what Chief says to an order that was not sent sounds as if it was (`claims`). What nobody can read there is read back, or not said.
+- **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`) and which option their words are for
+  (`reads`). With a model of theirs for the talk nobody is asked, and code's own rules tell.
+- **What stays on ours whatever is chosen:** whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).
   Hearing and the voice too: they go through the Harness server on the sign-in, or a tester's key file, and read nothing of this setting.
 
 ## Heard right

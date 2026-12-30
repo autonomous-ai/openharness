@@ -33,6 +33,8 @@ const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chi
 const EVEN = -0.5
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+  // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
+  if (access.isTheirs) return undefined
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${before.text.trim().endsWith('?') ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`

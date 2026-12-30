@@ -26,8 +26,9 @@ const PICKS = 'Where it only picks one of several, and no word says what comes o
 /** The log of the odds that it cannot be taken back. Undefined: no answer. */
 export async function effectOf({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> {
   const isOver = new AbortController(), until = AbortSignal.any([signal, isOver.signal])
-  const ask = (ms: number): Promise<number> => oddsOf({
-    system: prompt('lasting'), access, of: 'never', against: 'undo', timeoutMs: ms, signal: until,
+  // Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them.
+  const ask = async (ms: number): Promise<number> => -await oddsOf({
+    system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
     text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}It offered: ${d.options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"` : `The agent is told to do this: "${chosen}"\n${PICKS}`,
   })
   const since = Date.now(), first = ask(timeoutMs)

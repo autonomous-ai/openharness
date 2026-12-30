@@ -137,3 +137,11 @@ describe('how the model is asked', () => {
     expect(await says).toBe(false)
   })
 })
+
+// A word that is neither had counted as "undo", and the order went.
+it.each([['undo', false], ['never', true], ['I would say it depends', true]])('of a model of theirs "%s" is read back: %s', async (word, isReadBack) => {
+  const server = createServer((_, answer) => { answer.setHeader('content-type', 'application/json'); answer.end(JSON.stringify({ content: [{ type: 'text', text: word }] })) })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const access = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', isTheirs: true as const }
+  try { expect(await lastsBy(access)({ d: { question: 'Let the old names go?', spoken: 'Let the old names go?', options: ['Yes', 'No'] }, chosen: 'Yes' }, new AbortController().signal)).toBe(isReadBack) } finally { server.close(); server.closeAllConnections() }
+})

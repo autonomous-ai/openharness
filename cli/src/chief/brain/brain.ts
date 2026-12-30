@@ -90,8 +90,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  /** What the talk asks for one word: whom words were for, whether they are through, what they answer. None of it asks [model] itself. */
-  const word = { ...model, ...model.minds?.word }
+  // How each mind's own model does, for Harness Device (part 9). Their answers tell nothing of ours: reach.ts watches our server alone.
+  const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
+  const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
+  const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
+  /** What the talk asks for one word: whom words were for, whether they are through, what they answer. On a model of theirs it is that one. */
+  const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
@@ -111,10 +115,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
-  // How each mind's own model does, for Harness Device (part 9). Their answers tell nothing of ours: reach.ts watches our server alone.
-  const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
-  const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
-  const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))

@@ -254,6 +254,22 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
+  // Two of them need its odds, which a model of theirs has none of: those are asked of nobody.
+  it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
+    await brain.close()
+    const asked: Array<{ url: string; text: string }> = []
+    vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => {
+      asked.push({ url: String(url), text: (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.at(-1)!.content })
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: 'through' }] }))
+    })
+    brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { talk: { baseUrl: 'http://127.0.0.1:3', model: 'theirs', keyHelper: 'y', key: async () => 'theirs', isTheirs: true } } }, log: () => {} })
+    brain.line({ pro: true, quiet: false })
+    brain.line({ touch: 'talk' })
+    for (const [i, text] of ['the painters would want to see it first', 'that will be a cold one then'].entries()) { brain.line({ perhaps: { id: `v${i}`, text } }); await pass(600); brain.line({ heard: { id: `v${i}`, text } }); await pass(3_000) }
+    const small = asked.filter(({ text }) => /Heard now: |The ways to answer it:|since they began: /.test(text))
+    expect(small.length).toBeGreaterThan(0)
+    expect(small.filter(({ url, text }) => !url.startsWith('http://127.0.0.1:3/') || !text.includes('since they began: '))).toEqual([])
+  })
 })
 
 describe('in Auto', () => {

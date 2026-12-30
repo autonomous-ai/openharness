@@ -65,6 +65,10 @@ describe('the question to the model', () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
     expect(await ask()).toBeUndefined()
   })
+  it('and a model of theirs, which gives no odds, is not asked', async () => {
+    expect(await toWhom({ heard: 'the blue ones, over there', past: [] }, { ...model, isTheirs: true }, new AbortController().signal)).toBeUndefined()
+    expect(sent).toEqual([])
+  })
 })
 
 it('a voice counts against how loud theirs mostly is, once that is known, and never for more than the words can', () => {

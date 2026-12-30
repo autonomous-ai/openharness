@@ -22,6 +22,8 @@ export interface Reading { options: number[]; ways: Record<Way, number> }
 /** They wait for no longer than this: then what goes is what one reader says, as before. */
 const READS_MS = 2_000
 export async function readsAs({ d, before, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
+  // One of theirs gives no odds of each: code's own rules tell.
+  if (access.isTheirs) return undefined
   const text = [
     `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"${advice ? ` Chief added what it would do: "${advice}" A yes alone is to that.` : ''}`,
     ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
