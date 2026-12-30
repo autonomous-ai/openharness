@@ -35,15 +35,15 @@ export class KeptVoice {
 
   constructor(private readonly deps: KeptVoiceDeps) {}
 
-  /** The service is not even asked for a sentence that is kept. */
-  readonly voice: VoiceAccess = { speak: (text, signal) => this.speak(text, signal) }
+  /** The service is not even asked for a sentence that is kept. [its]: an agent's own voice, of which nothing is kept. */
+  readonly voice: VoiceAccess = { speak: (text, signal, its) => this.speak(text, signal, its) }
 
-  private async *speak(text: string, signal: AbortSignal): AsyncGenerator<Buffer> {
-    const kept = soundOf(this.file(text, await this.deps.voiceId()))
+  private async *speak(text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
+    const kept = its === undefined ? soundOf(this.file(text, await this.deps.voiceId())) : undefined
     if (kept) return yield kept
     const voice = await this.deps.voice()
     if (!voice) throw Object.assign(new Error('this computer has no voice for Chief'), { code: 'NO_VOICE' })
-    yield* voice.speak(text, signal)
+    yield* voice.speak(text, signal, its)
     // It works: now is the time.
     void this.prepare()
   }

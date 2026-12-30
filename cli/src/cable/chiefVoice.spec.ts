@@ -13,8 +13,8 @@ let isWanted: boolean
 const PLAIN = 'Okay.', SHOP = 'The shop is open.'
 const refused = new VoiceFailed('sign in', 'HTTP_401'), away = new VoiceFailed('the voice cannot be reached', 'UNREACHABLE')
 const watch = () => new VoiceWatch({
-  voice: async (): Promise<VoiceAccess | null> => does[0] === null ? null : { async *speak(text) {
-    asked.push(text)
+  voice: async (): Promise<VoiceAccess | null> => does[0] === null ? null : { async *speak(text, _signal, its) {
+    asked.push(its ? `${its}: ${text}` : text)
     const what = does.length > 1 ? does.shift()! : does[0]!
     if (what instanceof Error) throw what
     yield Buffer.alloc(320)
@@ -33,6 +33,13 @@ beforeEach(() => { vi.useFakeTimers(); does = ['sound']; asked = []; changes = [
 afterEach(() => { vi.useRealTimers() })
 
 describe('whether Chief has a voice', () => {
+  it('an agent says it in its own, also as it is said once more; the plain word is Chief\'s', async () => {
+    does = [away, 'sound']
+    for await (const _ of (await watch().access())!.speak(SHOP, new AbortController().signal, 'an agent\'s')) { /* It speaks. */ }
+    expect(asked).toEqual([`an agent's: ${SHOP}`, PLAIN, `an agent's: ${SHOP}`])
+    expect(changes).toEqual([])
+  })
+
   // Behind the sign-in a key that the relay refuses is the server's 502: no code tells it from a bad moment.
   it.each<[string, Error]>([['is refused', refused], ['is refused behind the sign-in', new VoiceFailed('the voice did not answer', 'HTTP_502')], ['cannot be reached', away]])(
     'it is out within the one clip that %s: one plain word is asked at once, and fails too', async (_name, what) => {
