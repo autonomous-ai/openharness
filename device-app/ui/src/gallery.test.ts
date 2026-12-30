@@ -68,6 +68,7 @@ describe('gallery', () => {
       'Chief models · new address',
       'Chief models · Harness over own',
       'Chief models · not saved',
+      'Chief models · not saved, key saved',
       'Chief models · no answer',
     ])
     const root = document.createElement('div')
