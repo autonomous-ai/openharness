@@ -12,7 +12,7 @@ import type { Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
-import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen } from '../heard.js'
+import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, isOneAsked } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
@@ -224,7 +224,7 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   /** After a yes they say [then], and that is about the same thing: a no, a doubt, later, a limit. An order by itself is not. */
-  const turnsYes = (heard: string, then: string, asked: Decision | undefined, before = ''): boolean => takenBack(heard, asked, before) || otherAct(heard, before) || beforeDoubt(heard) !== undefined || isNo(then) || asksLater(then) || asksAgain(then)
+  const turnsYes = (heard: string, then: string, asked: Decision | undefined, before = ''): boolean => takenBack(heard, asked, before) || (otherAct(heard, before) && !isOneAsked(heard, asked?.options ?? [], before)) || beforeDoubt(heard) !== undefined || isNo(then) || asksLater(then) || asksAgain(then)
     || (asked !== undefined && (wantsTime(then, asked) || letsGo(then, asked) !== undefined)) || (readsAsWish(then) && !order(then, talk.reader.agents()) && !isYes(then))
   // A no may be to what Chief has misheard: "No, what waits?"
   const thenElse = (heard: string, d: Decision): { first: string; then: string } | undefined => {
@@ -699,7 +699,7 @@ export function openByCode(talk: Talking): ByCode {
       return did('an order for fewer of them', () => agents.length === 1 ? talk.finish(turn, tellSaid(talk.nameOf(agents[0]!), message, talk.tongue), { offer: { agent: agents[0]!, words: message } })
         : talk.finish(turn, crowdSaid(agents.length, message, talk.tongue), { ...stands, second: undefined, crowd: { agents, message, words: message } }))
     }
-    if (turn.second && !isGarbled && !isQuestion(heard) && otherAct(heard, turn.before)) return did('another act than what was read back: nothing goes, and they are asked what instead', () => talk.finish(turn, insteadSaid(namesSaid(turn.second!.agents.map(talk.nameOf), talk.tongue), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
+    if (turn.second && !isGarbled && !isQuestion(heard) && otherAct(heard, turn.before) && !isOneAsked(heard, asked?.options ?? [], turn.before)) return did('another act than what was read back: nothing goes, and they are asked what instead', () => talk.finish(turn, insteadSaid(namesSaid(turn.second!.agents.map(talk.nameOf), talk.tongue), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
     if (!isPlainly && (turn.second || isLimited)) {
       const { offer, crowd } = turn.stands, was = (crowd?.message ?? offer?.words ?? (turn.put?.option !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[turn.put.option] ?? 'yes')) ? asked!.options[turn.put.option]! : talk.tongue === 'vi' ? 'Có' : 'Yes')).replace(/[.!…]+$/u, '')
       const rest = afterYes(heard)

@@ -487,9 +487,18 @@ function turnsRound(parts: string[], question: string): boolean {
   }
   return false
 }
+/** One of the ways they were asked about, in its own words: "wait with it", of "Order it, or wait with it?". That is the answer, whatever else it sounds like. */
+export function isOneAsked(words: string, options: string[], question: string): boolean {
+  const said = plain(words).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, ''), behind = plain(afterYes(words)).replace(/(?: (?:please|then|nhé|nha|đi|ạ))+$/u, '').replace(new RegExp(`^(?:(?:${OPENS}) )+`, 'u'), '')
+  const named = question.split(/[?.!:;]/u).filter((one) => /(?:^|[\s,])(?:or|hay|hoặc)\s/iu.test(one)).flatMap((one) => one.split(/,\s*(?:(?:or|hay|hoặc)\s+)?|\s(?:or|hay|hoặc)\s/iu)).map(plain)
+  const own = options.map((one) => ({ way: plain(afterYes(one)), isNo: /^(?:no|không)(?!\p{L})/iu.test(one.trim()) }))
+  // Behind a yes the option that says no is not what they want.
+  return [...named.map((way) => ({ way, isNo: false })), ...own].some(({ way, isNo }) => way !== '' && !isYesOrNo(way) && (way === said || (way === behind && !(isNo && afterYes(words) !== words))))
+}
 /** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
  *  whether to cancel it. */
 export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>, question = ''): boolean {
+  if (question && isOneAsked(words, asked?.options ?? [], question)) return false
   // Piece by piece: "open it, wait, no" says it in two, and "open it but never mind" has no comma.
   const parts = piecesOf(words), last = parts.at(-1) ?? '', two = parts.length > 2 ? `${parts.at(-2)} ${last}` : ''
   const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)

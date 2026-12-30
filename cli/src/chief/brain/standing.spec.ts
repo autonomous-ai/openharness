@@ -576,3 +576,21 @@ describe('a yes that says something else of what was read back', () => {
   })
 })
 
+describe('words that sound like a taking back, and are one of what was asked', () => {
+  const or = (one: string, two: string, by = 'or') => { const question = `${one}, ${by} ${two[0]!.toLowerCase()}${two.slice(1)}?`; return { question, spoken: question, options: [one, two], yes: undefined, no: undefined } }
+  const EN = (one: string, two: string) => or(one, two), VI = (one: string, two: string) => or(one, two, 'hay')
+  it.each(([
+    [EN('Order it', 'Wait with it'), 'wait with it'], [EN('Send it', 'Hold it'), 'hold it'], [EN('Send it', 'Hold it'), 'Hold it.'], [EN('Print the note', 'Leave it out'), 'leave it out'], [EN('Publish them', 'Keep them private'), 'Keep them private.'],
+    [EN('Publish them', 'Keep them private'), 'Oh, keep them private.'], [EN('Publish them', 'Leave them until Monday'), 'leave them until Monday'], [EN('Delete them', 'Just hide them'), 'Just hide them.'], [EN('Delete them', 'Archive them'), 'Just archive them.'], [EN('Delete them', 'Archive them'), 'Oh, archive them.'],
+    [VI('Đăng giá mới', 'Giữ kín'), 'giữ kín'], [VI('Đăng giá mới', 'Giữ kín'), 'À, giữ kín nhé.'], [VI('Gửi luôn', 'Để mai'), 'để mai'], [VI('Xoá đi', 'Chỉ lưu trữ thôi'), 'Chỉ lưu trữ thôi.'], [VI('Xoá đi', 'Khoan xoá'), 'Khoan xoá.'],
+  ] as const).flatMap(([one, words]) => [[one, words, ''], [one, words, 'yes']] as const))('%j, "%s", behind "%s"', async (one, words, first) => {
+    await put(one)
+    // A yes to two ways has them named once more, and is no answer yet.
+    if (first) await say(first)
+    expect(sent()).toEqual([])
+    await say(words)
+    for (let n = 0; n < 2 && !devices.sends.length; n++) await say(one.options[1]!.match(/[đăểạêớ]/iu) ? 'Ừ.' : 'Yes.')
+    expect(sent()).toEqual([expect.stringContaining(one.options[1]!)])
+  })
+})
+

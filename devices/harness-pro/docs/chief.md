@@ -687,7 +687,8 @@ Chief to devices:
   gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
   other one" another order. "Yes, the May ones only." and "Ừ, không phải ảnh xanh, chỉ ảnh đỏ thôi." stand in what is
   asked back. Another act in place of the one read back ("Yes, actually only archive them.", to deleting) sends neither: what to say
-  instead is asked (`otherAct` in `brain/second.ts`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
+  instead is asked (`otherAct` in `brain/second.ts`). One of
+  the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
