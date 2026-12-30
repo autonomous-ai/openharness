@@ -127,7 +127,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   let why: string[] = []
   let steps = 0
   const devices: Devices = {
-    list: async () => {}, model: () => {},
+    news: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')

@@ -179,17 +179,23 @@ export type ChiefLine =
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number } }
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
    *  a pause had ended that a moment before. */
   | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
+  /** A tile of LIVE was pressed: they are on the line with that agent. `talk`: the microphone is open for it. `next`: it was green, and is to say what is new. */
+  | { touch: 'talk' | 'next'; to: string }
+  /** The screen they went to, and the one it is on as the stream opens. */
+  | { screen: 'light' | 'live' | 'decisions' }
+  /** A note from LIVE that an agent took, of a Pro that knows no lines. */
+  | { note: { to: string; text: string } }
   /** They tapped the mode on a Pro: the one they went to. */
   | { mode: Mode }
-  /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */
-  | { nothing: true }
+  /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. [to]: on that agent's line, which says where it stands. */
+  | { nothing: true; to?: string }
   /** The talk is over, told once for each, whoever began it. `end`: the clip that ends it was spoken. `lost`: the Pro sleeps,
    *  was set quiet or is gone. `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a
    *  `next` with none on, or the first `speaks` of Chief's own. */
@@ -223,6 +229,9 @@ export interface ChiefClip {
   answers?: string
   /** The decision it is about: its row is lit until a clip about another or about none, or the talk's end. */
   about?: string
+  /** The agent that says it, on its line of LIVE, and the voice it has (voices.ts). Chief's own have neither. */
+  to?: string
+  voice?: string
   /** The talk is over with it: a goodbye. After every other clip the microphone opens. Of a clip that comes in pieces, the last
    *  piece's counts. */
   ends?: true
@@ -241,6 +250,8 @@ export interface ChiefRow { id: string; topic: string; agent: string; since?: nu
 export interface Devices {
   /** DECISIONS as it is now, whole, the most pressing first, and the mode that stands over it. */
   list(rows: ChiefRow[], mode?: Mode): Promise<void>
+  /** The agents with news for them: their tiles on LIVE are green. Whole each time. */
+  news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
@@ -397,8 +408,8 @@ export interface OwnAccess { url: string; key: string; pass?: string }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {
-  /** [text] said: 16 kHz mono PCM16, each piece as the voice makes it. Throws `VoiceFailed`, whose words are safe to log. */
-  speak(text: string, signal: AbortSignal): AsyncIterable<Buffer>
+  /** [text] said: 16 kHz mono PCM16, each piece as the voice makes it. [voice]: another than Chief's (voices.ts). Throws `VoiceFailed`, whose words are safe to log. */
+  speak(text: string, signal: AbortSignal, voice?: string): AsyncIterable<Buffer>
 }
 
 /**

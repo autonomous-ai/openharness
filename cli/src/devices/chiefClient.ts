@@ -106,6 +106,7 @@ export function createChiefClient(dataDir: string, deps: {
   }
   const listShown = shown(({ rows, mode }: { rows: readonly ChiefRow[]; mode?: Mode }) => ({ type: 'chiefList', rows, ...(mode && { mode }) }))
   const keysShown = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
+  const newsShown = shown((ids: readonly string[]) => ({ type: 'chiefNews', ids }))
   const wroteShown = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
   const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
   /** Clips the devices have, whose `said` has not come. */
@@ -136,6 +137,7 @@ export function createChiefClient(dataDir: string, deps: {
             if (!told) {
               void listShown.again()
               void keysShown.again()
+              void newsShown.again()
               void wroteShown.again()
               void modelShown.again()
             }
@@ -165,6 +167,7 @@ export function createChiefClient(dataDir: string, deps: {
     list: (rows, mode) => listShown.say({ rows: rows.slice(0, ROWS_MAX).map((row) => row.options
       ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row), mode }),
     keys: (ids) => keysShown.say(ids.slice(0, KEYS_MAX)),
+    news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     model: (out) => { void modelShown.say(out) },
     async take(id) {

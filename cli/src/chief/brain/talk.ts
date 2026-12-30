@@ -795,7 +795,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         isTouched = true
         cut()
         if (talk.talking) talk.talking.isShut = undefined
-        if (line.touch === 'next') go(touched(line.decision))
+        if ('decision' in line) go(touched(line.decision))
         else if (line.touch === 'talk') {
           talkBegins('person', 'they tapped the light', [], true)
           // Also where Chief was still in the talk before.

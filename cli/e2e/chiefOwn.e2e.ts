@@ -184,8 +184,8 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
   it.each(['dead', 'slow', 401, 409, 503, 'no letter', 'no sense', 'cut off', 'a file that is not right'] as const)('leaves recalling\'s pick, and holds nobody up, when it is %s', async (is) => {
     failure()
     const went = sent().length
-    if (is === 'dead') file({ key: ownKey(world.relay.keyFile), url: 'http://127.0.0.1:9' })
-    else if (is === 'a file that is not right') file({ key: ownKey(world.relay.keyFile), url: 'http://example.com' })
+    if (is === 'dead') file({ url: 'http://127.0.0.1:9' })
+    else if (is === 'a file that is not right') file({ url: 'http://example.com' })
     else {
       file({ url: own.url })
       own.is = is
