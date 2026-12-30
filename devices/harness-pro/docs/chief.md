@@ -132,7 +132,9 @@ biggest feature"). `brain/opening.ts`:
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
   morning. "Yes. Enough for now." is the answer, and then the end. Where the question is whether it is enough, it is their answer.
-- As they come back after ten minutes away: at once, with what is new and with what nobody had answered.
+- As they come back after ten minutes away: two seconds later, with what is new and with what nobody had answered. At once it met the
+  finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
+  three seconds, then six, and so on up to a minute.
 - To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
   "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into

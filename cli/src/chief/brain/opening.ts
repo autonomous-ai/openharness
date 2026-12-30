@@ -28,9 +28,11 @@ const APART_MS = 10 * 60_000
 export const BUSY_MS = 60 * 60_000
 /** Each time twice as long, up to this. */
 const MOST_MS = 24 * 60 * 60_000
-/** The Pro did not take it, for a reason of its own: asked again after this. */
-const AGAIN_MS = 60_000
-/** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. */
+/** The Pro did not take it, for a reason of its own, as a finger that is on it: asked again after this, then after twice as long each time, up
+ *  to a minute. */
+const SOON_MS = 3_000, AGAIN_MS = 60_000
+/** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
+ *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
 /** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
  *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
@@ -174,9 +176,9 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
     isBeginning = false
     if (!told) {
       for (const id of ids) held(id, 'the Pro did not take it')
-      // Somebody new has heard nothing yet, and the voice may not be there in its first seconds.
-      return wait(ids.some(isFirst) ? Math.min(AGAIN_MS, READING_MS * 2 ** refused++) : AGAIN_MS)
+      return wait(Math.min(AGAIN_MS, SOON_MS * 2 ** refused++))
     }
+    refused = 0
     if (told.length === ids.length) returned = undefined
     rest()
   }
@@ -187,7 +189,7 @@ export function openOpening({ waits, isUrgent, isNews = () => false, isIdea = ()
     changed() { void attempt() },
     back(finished) {
       returned = { finished }
-      void attempt()
+      wait(BACK_MS)
     },
     poke() { if (returned || waits().length) wait(BACK_MS) },
     close() { isClosed = true; clearTimeout(timer) },
