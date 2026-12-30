@@ -82,6 +82,16 @@ describe('where others are about', () => {
     await ask(POSTER); odds = undefined
     expect([await say('Then I am in.'), sent()]).toEqual(['', []])
   })
+  it.each([['with no verdict', undefined], ['and the judge against it', -5]])('a yes with the name goes after the cue, long after it, with others in between, %s', async (_how, is) => {
+    await ask(POSTER); expect(await say('Yes.')).toBe(CUE)
+    odds = -5; await say('they moved the desk over there', 6_000); odds = is
+    await say('Yes, Shop.', 9_000)
+    expect(sent()).toEqual(['Print it now'])
+  })
+  it.each([['Yes.', CUE], ['Yes, do it.', CUE], ['Not yet.', CUE.replace('yes,', 'no,')]])('but "%s" to what Chief has just asked has its cue, once, as that sends nothing', async (words, cue) => {
+    await ask(POSTER); odds = -5; await say('they moved the desk over there'); odds = undefined
+    expect([await say(words), await say(words), sent()]).toEqual([cue, '', []])
+  })
   it.each(['Chief?', 'Hey Chief.', 'Chief, what is it about?', 'What is Shop doing?', 'How is Shop?', 'Shop làm tới đâu rồi?'])('"%s" is answered, whatever the judge thinks', async (words) => {
     odds = 0.1
     expect(await say(words)).not.toBe('')

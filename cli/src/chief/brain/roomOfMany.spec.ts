@@ -140,7 +140,9 @@ describe('people beside the Pro', () => {
   // With the agent's name it goes (byName.ts).
   it('nor does a yes with no name go without a verdict', async () => {
     await others(...CHAT); await puts('poster'); await others('are you coming'); odds = undefined
-    for (const words of ['Yes.', 'Yes, tomorrow at ten.']) await say(words, -21)
+    expect(await say('Yes.', -21)).toBe('To confirm, say “yes, Site.”')
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    await say('Yes, tomorrow at ten.', -21)
     expect(devices.sends).toEqual([])
     await say('Yes, Site.', -21)
     expect(devices.sends).toHaveLength(1)

@@ -153,10 +153,10 @@ describe('where others are about', () => {
     await say('Tell Shop to use the short title.')
     expect(sent()).toEqual([expect.stringMatching(/use the short title/i)])
   })
-  it('without a verdict of the judge a bare yes is somebody else\'s, and one with the name goes', async () => {
+  it('without a verdict of the judge a bare yes sends nothing, and one with the name goes', async () => {
     odds = -5; await say('she is back on Thursday'); odds = 4
     await ask('The poster is ready. Print it?'); odds = -5; await say('they moved the desk over there'); odds = undefined
-    expect([await say('Yes.'), sent()]).toEqual(['', []])
+    expect([await say('Yes.'), sent()]).toEqual([CUE, []])
     await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
   })

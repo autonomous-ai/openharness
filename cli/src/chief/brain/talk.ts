@@ -605,6 +605,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // No verdict in time, which is every third on a bad evening: in the middle of a talk they get an answer, as silence says that Chief is gone.
     // Between talks, while others talk, silence for what code can't tell either. In a room of many nothing goes on it.
     if (odds === undefined) {
+      // A bare yes or no to what Chief has just asked sends nothing without the name: it hears how to confirm it, once.
+      if (isMany && turn.needsName && isYesOrNo(turn.heard) && turn.before.endsWith('?') && !isToAnother && !isAcross) return true
       if (turn.needsName || (turn.isUncalled && (!isTold || isAsked) && !wasPassed)) return isRooms()
       const isAnybodys = room.said().length > 0 && !isTold && !wasPassed && !turn.isSure
       if (isAnybodys && !here.length) return isRooms()
