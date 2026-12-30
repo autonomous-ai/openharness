@@ -105,8 +105,6 @@ export function openStandsOn(talk: Talking): StandsOn {
   const waits = (): Waits[] => talk.decisions.open().map((d) => ({ id: d.id, topic: d.topic ?? `${talk.nameOf(d.agent)}'s question`, agent: talk.nameOf(d.agent), question: d.question, options: d.options }))
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {
-    // In the words it was heard in at the end: only their marks can be others.
-    if (talk.guess) { const { turn, then } = talk.guess; return void then.push(() => keep({ ...exchange, ...(exchange.heard && { heard: turn.heard }) }, heardBySession)) }
     talk.past = [...talk.past, exchange].slice(-PAST)
     heed(exchange)
     if (!heardBySession) talk.unheard.push(exchange)

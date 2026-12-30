@@ -109,6 +109,8 @@ export interface Talked {
   past: Exchange[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
+  /** What the session was asked, and nobody heard its answer to: they went on, somebody else had said it, or code answered. */
+  unsaid?: string[]
   tongue: Tongue
   /** What was not looked at yet (speech.ts `Behind`), and so may still need them. */
   behind: Behind
@@ -221,7 +223,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, tongue, behind, background, isWhy, isBare, written }) {
+    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -273,6 +275,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!, isBare)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
+      if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
       if (isBehind(behind)) {

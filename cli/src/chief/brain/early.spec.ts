@@ -1,4 +1,5 @@
-/** They pause for half a second, and it may be all they say: it is thought about at once, and nothing else is done on it. */
+/** What only the model can answer is asked of it at once: as they pause for half a second, when that may be all they say, and beside the question whose
+ *  words they are. Nothing is said or done on it before all else is known. */
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
@@ -11,8 +12,10 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, dir: string, site: ChiefAgent
 let steps: Map<string, Step>, asked: string[], stopped: number
-/** The model writes when it is let to. */
-let write: (words: string) => void
+/** The model writes when it is let to, a sentence and all of it. */
+let write: (words: string) => void, begin: (words: string) => void
+/** How sure the model is that they spoke to Chief: told when it is let to. Nobody is asked while there is none. */
+let whose: ((odds: number) => void) | undefined, judged: string[], isJudged: boolean
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
 /** What the file of the talk holds: another Chief reads it. */
@@ -28,17 +31,22 @@ beforeEach(async () => {
   steps = new Map()
   asked = []
   stopped = 0
+  judged = []
+  isJudged = false
+  whose = undefined
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace })
   const session: Session = {
-    ask: (text, { signal } = { timeoutMs: 1 }) => new Promise((done, failed) => {
+    ask: (text, { signal, onText } = { timeoutMs: 1 }) => new Promise((done, failed) => {
       asked.push(text)
+      begin = (words) => onText?.(`<say>${words}`, false)
       write = (words) => done({ text: `<say>${words}</say>`, tokens: 1, run: { out: `<say>${words}</say>`, ms: 1 } })
       signal?.addEventListener('abort', () => { stopped++; failed(new SessionFailed('cancelled', true)) })
     }),
     close: async () => {},
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace })
+  const whom = ({ heard }: { heard: string }): Promise<number | undefined> => { judged.push(heard); return isJudged ? new Promise((tell) => { whose = tell }) : Promise.resolve(undefined) }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace, whom })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const beta = (): Decision => decisions.add({
@@ -46,21 +54,20 @@ const beta = (): Decision => decisions.add({
 })
 const tap = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await devices.says() }
 
-it('a question is asked of the model at once, its answer is made, and it is kept once it was all they said', async () => {
+it('a question is asked of the model at once, and its answer is said once it was all they said', async () => {
   talk.line({ speaking: true })
   talk.line({ perhaps: { id: 'v1', text: 'how is Site' } })
   await settle()
   expect(asked).toHaveLength(1)
   write('Site is live since ten.')
   await settle()
-  expect(devices.clips).toMatchObject([{ text: 'Site is live since ten.', answers: 'v1' }])
-  expect(kept()).toEqual([])
+  expect([devices.clips, kept()]).toEqual([[], []])
   expect([...steps.values()].find((one) => one.kind === 'talk')).toMatchObject({ early: 'begun' })
   talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 300 } })
   await settle()
   expect(kept()).toEqual(['How is Site? / Site is live since ten.'])
   expect(asked).toHaveLength(1)
-  expect(devices.clips).toHaveLength(1)
+  expect(devices.clips).toMatchObject([{ text: 'Site is live since ten.', answers: 'v1' }])
   expect([...steps.values()].find((one) => one.kind === 'talk')).toMatchObject({ early: 'stood' })
   expect([...steps.values()].map((one) => one.title)).toContain('They said: How is Site?')
 })
@@ -115,18 +122,117 @@ it('and a model that wants to send on it is refused', async () => {
   expect(devices.sends).toEqual([])
 })
 
-it('what wants a tool at a pause is asked for anew once they are done: nothing of it is lost to the pause', async () => {
+it('what wants a tool is not begun at a pause: it is asked once they are done', async () => {
   const d = beta()
   await tap(d)
   talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed' } })
   await settle()
-  expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })
-  await settle()
-  expect([stopped, talk.turn()]).toEqual([1, undefined])
+  expect([asked, talk.turn()]).toEqual([[], undefined])
   talk.line({ heard: { id: 'v1', text: 'could you keep it closed' } })
   await settle()
-  // The answer made on that refusal is not what they hear.
-  expect(asked).toHaveLength(2)
-  expect(devices.clips.filter((one) => one.answers === 'v1')).toEqual([])
+  expect(asked).toHaveLength(1)
   expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: true })
+})
+
+it('other words than those of the pause are asked anew', async () => {
+  talk.line({ perhaps: { id: 'v1', text: 'how is Site' } })
+  await settle()
+  talk.line({ heard: { id: 'v1', text: 'how is Docs' } })
+  await settle()
+  expect([asked.length, stopped]).toEqual([2, 1])
+  write('Docs is done.')
+  expect(await devices.says()).toMatchObject({ text: 'Docs is done.' })
+  await settle()
+  expect(kept()).toEqual(['how is Docs / Docs is done.'])
+})
+
+it.each(['Chief, who are you?', 'Chief, what can you do?', 'Chief, are you always listening?', 'Chief, how do I use this?', 'who are you?', 'are you always listening?'])('what code has the answer to is said by code, however they paused before it was over: "%s"', async (words) => {
+  for (const pauses of [false, true]) {
+    devices.clips.length = 0
+    talk.line({ touch: 'talk' })
+    if (pauses) talk.line({ perhaps: { id: `p${words}`, text: words } })
+    await settle()
+    if (asked.length) write('I am a model, and I make this up.')
+    await settle()
+    expect(devices.clips).toEqual([])
+    talk.line({ heard: { id: `p${words}`, text: words, ms: 300 } })
+    await settle()
+    expect(devices.clips).toHaveLength(1)
+    expect(devices.clips[0]!.text).not.toMatch(/make this up/)
+    talk.line({ over: 'end' })
+    await settle()
+  }
+})
+
+const news = async (): Promise<void> => {
+  // Somebody else was heard here: code alone does not know whose a question is.
+  isJudged = true
+  talk.line({ touch: 'talk' })
+  talk.line({ heard: { id: 'v0', text: 'how is Site', ms: 200 } })
+  await settle()
+  write('Site is live since ten.')
+  await settle()
+  devices.clips.length = asked.length = judged.length = 0
+}
+const OPEN = 'and how many people came to the shop today'
+
+it.each([['at a pause', true], ['once they are done', false]])('whose words they are is asked beside the answer to them, and nothing is said before that is known: %s', async (_, pauses) => {
+  await news()
+  if (pauses) talk.line({ perhaps: { id: 'v1', text: OPEN } })
+  else talk.line({ heard: { id: 'v1', text: OPEN, ms: 200 } })
+  await settle()
+  expect([asked.length, judged]).toEqual([1, [OPEN]])
+  const said = devices.pieces.length
+  begin('Forty people came. Ten')
+  await settle()
+  if (pauses) talk.line({ heard: { id: 'v1', text: OPEN, ms: 200 } })
+  await settle()
+  expect([devices.clips, devices.pieces.length]).toEqual([[], said])
+  whose!(4)
+  await settle()
+  // The first of it is said at once, though the model is not done.
+  expect(devices.pieces.at(-1)).toMatchObject({ text: 'Forty people came.', answers: 'v1', more: true })
+  write('Forty people came. Ten more than yesterday.')
+  await settle()
+  expect([asked.length, judged.length]).toEqual([1, 1])
+  expect(kept().at(-1)).toBe(`${OPEN} / Forty people came. Ten more than yesterday.`)
+})
+
+it('how many decisions wait comes first, also where the model had written before they were done', async () => {
+  beta()
+  talk.line({ perhaps: { id: 'v1', text: 'what is going on' } })
+  await settle()
+  begin('Docs is on the guide. It')
+  await settle()
+  expect(devices.pieces).toEqual([])
+  talk.line({ heard: { id: 'v1', text: 'What is going on?', ms: 200 } })
+  await settle()
+  expect(devices.pieces.map((one) => one.text).join(' ')).toMatch(/^\S.*waits? for you.*Docs is on the guide\.$/i)
+})
+
+it('who goes on before the model was asked leaves nothing with it', async () => {
+  talk.line({ perhaps: { id: 'v1', text: 'how is Site' } })
+  talk.line({ speaking: true })
+  await settle()
+  talk.line({ heard: { id: 'v2', text: 'how is Docs' } })
+  await settle()
+  expect(asked).toHaveLength(1)
+  expect(asked[0]).not.toContain('Nobody heard')
+})
+
+it('what was somebody else\'s has no answer, and the model is told so before it hears of anything else', async () => {
+  await news()
+  talk.line({ heard: { id: 'v1', text: OPEN, ms: 200 } })
+  await settle()
+  begin('Forty people came. Ten')
+  whose!(-12)
+  await settle()
+  expect([devices.clips, stopped]).toEqual([[], 1])
+  expect([...steps.values()].findLast((one) => one.kind === 'talk')).toMatchObject({ early: 'dropped' })
+  talk.line({ heard: { id: 'v2', text: 'how is Docs', ms: 200 } })
+  await settle()
+  expect(asked.at(-1)).toContain(`Nobody heard what you wrote to "${OPEN}"`)
+  talk.line({ heard: { id: 'v3', text: 'how is Site', ms: 200 } })
+  await settle()
+  expect(asked.at(-1)).not.toContain('Nobody heard what you wrote to "and how many')
 })

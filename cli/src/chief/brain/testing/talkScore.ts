@@ -15,6 +15,7 @@ import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../../types.js'
 import { openDecisions } from '../decisions.js'
 import { openDelivery } from '../deliver.js'
+import { openDoor } from '../door.js'
 import { wrongTongue } from '../heard.js'
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
@@ -31,6 +32,8 @@ import { toWhom } from '../toWhom.js'
 const MINUTE = 60_000
 /** The model gets so many times as long as on the Pro: whether an answer is right is one thing, and how fast it came another. */
 const PATIENCE = 4
+/** From a person's pause to the end of the recording it ends: what may be begun at the pause is. */
+const PAUSE_MS = 600
 /** A turn that has said nothing by then says nothing. */
 const TURN_MS = LIMITS.answer * PATIENCE + 10_000
 
@@ -95,7 +98,7 @@ export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefi
 export interface Told { lines: string[]; wrong: number; ms: number[] }
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
-export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession }: { log?: Log; session?: (options: SessionOptions) => Session } = {}): Promise<Told> {
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS }: { log?: Log; session?: (options: SessionOptions) => Session; pause?: number } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
   const { reader, write } = world(now)
@@ -143,7 +146,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const delivery = openDelivery({ reader, decisions, devices })
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
-  const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
+  const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => talk?.turn()?.isPlain === true, log })
+  const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: { ...model, baseUrl: door.url }, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
     book, reader, decisions, notes, delivery, devices, session, log, whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
     trace: ({ id, code }) => { why.push(...(code ?? [])); return id ?? String(++steps) }, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
@@ -163,14 +167,17 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       if (index === 0 && turn.say !== undefined) talk.line({ touch: 'talk' })
       // A tap on the light says nothing by itself.
       if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
-      const since = Date.now()
+      let since = Date.now()
       voice = turn.say === undefined ? undefined : `v${index}`
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
         const comes = turn.comes === true ? COMES : turn.comes
         if (comes) return void decisions.add({ ...comes, agent: idOf(comes.agent), message: reader.agent(idOf(comes.agent))!.last })
-        talk!.line(turn.tap !== undefined ? { touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' } : { heard: { id: `v${index}`, text: turn.say! } })
+        if (turn.tap !== undefined) return talk!.line({ touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' })
+        const words = { id: `v${index}`, text: turn.say! }
+        talk!.line({ perhaps: words })
+        setTimeout(() => { since = Date.now(); talk!.line({ heard: words }) }, pause)
       })
       const ms = Date.now() - since
       // Nobody answers before a clip is there, and why it was said is written as the turn ends.
@@ -188,6 +195,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     await talk.close()
     await session.close()
     await tools.close()
+    await door.close()
     decisions.stop()
     rmSync(folder, { recursive: true, force: true })
   }

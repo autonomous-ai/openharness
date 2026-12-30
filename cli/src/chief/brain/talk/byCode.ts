@@ -56,6 +56,12 @@ export interface ByCode {
   isAt(turn: Answering, d: Decision): 'said' | 'near' | undefined
   /** The one decision they name, just put to them or not, and what they say of it. Not a question, nor an order for an agent. */
   saidOfOne(heard: string, asked: Decision | undefined): { d: Decision; words: string; isIt: boolean } | undefined
+  /** What they say to the question before them, and something of its own right behind it. */
+  thenElse(heard: string, d: Decision): { first: string; then: string } | undefined
+  /** How everything goes, whether anything is broken, or how one project stands: from the page and what is open, where that has words for it (going.ts). */
+  pageSays(heard: string, asked: Decision | undefined): ReturnType<typeof everything>
+  /** Who is stuck, where nobody is but those that wait for them. */
+  whoWaits(heard: string): string | undefined
   /** What needs no model. True once the turn is answered. */
   byCode(turn: Answering): Promise<boolean>
 }
@@ -137,7 +143,7 @@ export function openByCode(talk: Talking): ByCode {
   /** After a yes they say [then], and that is about the same thing: a no, a doubt, later, a limit. An order by itself is not. */
   const turnsYes = (heard: string, then: string, asked: Decision | undefined): boolean => takenBack(heard, asked) || beforeDoubt(heard) !== undefined || isNo(then) || asksLater(then) || asksAgain(then)
     || (asked !== undefined && (wantsTime(then, asked) || letsGo(then, asked) !== undefined)) || (readsAsWish(then) && !order(then, talk.reader.agents()) && !isYes(then))
-  /** What they say to the question before them, and something of its own right behind it. A no may be to what Chief has misheard: "No, what waits?" */
+  // A no may be to what Chief has misheard: "No, what waits?"
   const thenElse = (heard: string, d: Decision): { first: string; then: string } | undefined => {
     for (const parts of [/^\s*([^.;!?…]+)[.;!…]+\s+(\S[^]*)$/u, /^\s*([^.,;!?…]+),\s+(\S[^]*)$/u]) {
       const [, first = '', then = ''] = parts.exec(heard) ?? []
@@ -237,11 +243,21 @@ export function openByCode(talk: Talking): ByCode {
     return isDone
   }
 
+  const pageSays = (heard: string, asked: Decision | undefined): ReturnType<typeof everything> => {
+    const around = { page: talk.notes.page(), open: talk.decisions.open(), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }, own = afterPutOff(heard)
+    if (asksPicture(heard)) return everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) })
+    return asked ? undefined : asksTrouble(own) ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+  }
+  const whoWaits = (heard: string): string | undefined => {
+    const { theirs, asking, failed } = talk.brief.cannot()
+    return !asksStuck(heard) || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
+  }
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     const { asked, heard } = turn
     const did = async (line: string, doing: () => Promise<unknown>): Promise<true> => {
-      talk.trace({ id: turn.step, code: [...turn.code, line, 'no model was asked'] })
+      turn.early?.drop()
+      talk.trace({ id: turn.step, code: [...turn.code, line, turn.early ? 'what the model had begun to write is left' : 'no model was asked'] })
       await doing()
       return true
     }
@@ -755,17 +771,12 @@ export function openByCode(talk: Talking): ByCode {
       const last = talk.decisions.all().filter((d) => (d.how === 'said' || d.how === 'typed') && d.words && d.called).sort((a, b) => (a.called! < b.called! ? -1 : 1)).at(-1)
       if (last) return did('they ask what they decided: their last call, and what it was to', () => talk.finish(turn, decidedSaid(inWords(last.topic ?? `${talk.nameOf(last.agent)}'s question`, talk.tongue), last.words!, talk.tongue), { asks: asked?.id }))
     }
-    if (asksStuck(heard)) {
-      const { theirs, asking, failed } = talk.brief.cannot()
-      if (!asking.length && !failed.length) return did('they ask who is stuck: nobody but those that wait for them', () => talk.finish(turn, stuckSaid(theirs.map(talk.nameOf), true, talk.tongue), { asks: asked?.id }))
-    }
-    // How everything goes, and how one project stands: from the page and what is open, where that has words for it (going.ts).
-    const around = { page: talk.notes.page(), open: talk.decisions.open(), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }
-    const isAll = asksPicture(heard), own = afterPutOff(heard), isTrouble = !asked && asksTrouble(own)
-    const going = isAll ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) }) : asked ? undefined : isTrouble ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
+    const stuck = whoWaits(heard)
+    if (stuck !== undefined) return did('they ask who is stuck: nobody but those that wait for them', () => talk.finish(turn, stuck, { asks: asked?.id }))
+    const going = pageSays(heard, asked), isAll = asksPicture(heard)
     if (going) {
       turn.code.push(...going.code)
-      return did(isAll ? 'they ask how everything goes' : isTrouble ? 'they ask whether anything is broken' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, going.text, { asks: asked?.id, ...(isAll && { told: talk.toldFirst('found') }) }))
+      return did(isAll ? 'they ask how everything goes' : asksTrouble(afterPutOff(heard)) ? 'they ask whether anything is broken' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, going.text, { asks: asked?.id, ...(isAll && { told: talk.toldFirst('found') }) }))
     }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
@@ -847,5 +858,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { apart, known, isAt, saidOfOne, byCode }
+  return { apart, known, isAt, saidOfOne, thenElse, pageSays, whoWaits, byCode }
 }

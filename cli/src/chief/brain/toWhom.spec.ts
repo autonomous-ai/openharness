@@ -140,11 +140,12 @@ describe('in a talk', () => {
     await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
   }
 
-  it('says nothing to the room, opens the microphone for no longer, and asks no other model', async () => {
+  it('says nothing to the room, and opens the microphone for no longer', async () => {
     await say('how is Site')
     const clips = devices.clips.length, models = asked.length
     for (const words of ['a ladder, no, the small one', 'somebody tried to call you', 'we sat there for an hour', 'is the lift still broken?']) expect(await say(words), words).toBe('')
-    expect([devices.clips.length, devices.missed, asked.length]).toEqual([clips, 4, models])
+    // Only what asks something is asked of the model beside that, and nobody hears its answer.
+    expect([devices.clips.length, devices.missed, asked.length]).toEqual([clips, 4, models + 1])
     expect(overheard.map(({ heard }) => heard)).toHaveLength(4)
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])

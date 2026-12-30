@@ -20,7 +20,7 @@ import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
 import type { ByModel } from './byModel.js'
-import type { Early } from './early.js'
+import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
 import type { Heard, Reading } from '../reads.js'
@@ -127,6 +127,10 @@ export interface Answering extends Turn {
   isChiefs?: true
   /** The model was asked, and took them for the room's (toWhom.ts). */
   isRooms?: true
+  /** How sure the model is that they are for Chief (toWhom.ts): asked once. */
+  odds?: Promise<number | undefined>
+  /** What the model was asked for it before all else was known. */
+  early?: AskedEarly
   /** The language of the talk before it. */
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
@@ -277,12 +281,11 @@ export interface State {
   readonly opening: Opening
   readonly heldSteps: Map<string, string>
   readonly heldWhy: Map<string, string>
-  /**
-   * They paused, and this may be all they say. What only the model can answer is asked at once, and the answer is made; the
-   * devices say it once they are done. Nothing is sent, decided or kept on it: "yes" may go on "but not Europe". All that a turn
-   * changes is put back when they do go on.
-   */
-  guess?: { id: string; turn: Answering; then: Array<() => void>; putBack: () => void }
+  /** They paused, and this may be all they say (early.ts). Nothing is said, sent or kept on it: "yes" may go on "but not Europe". [tongue]: the
+   *  language of the talk before it. */
+  guess?: { turn: Answering; tongue: Tongue }
+  /** What the model was asked, and nobody heard its answer to: it is told so. */
+  unsaid: string[]
   readonly unfollow: () => void
 }
 
@@ -309,13 +312,15 @@ export interface Turns {
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
-  /** Begins to answer [heard]. */
-  open(id: string, heard: string, ms?: number, unsure?: string[], isGuess?: boolean, loud?: number, whole?: string): { turn: Answering; done: Promise<void> }
+  /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */
+  turnOf(id: string, heard: string, more?: { ms?: number; unsure?: string[]; loud?: number; whole?: string; isGuess?: true }): Answering
+  /** The words of [turn] are all they said: the talk goes on with them, and what a touch or a stop of theirs led up to has come. */
+  isSaid(turn: Answering, more: { ms?: number; from?: string; code?: string[] }): void
+  /** Brings [turn] to its answer. */
+  run(turn: Answering): Promise<void>
+  /** The session holds nothing that it can be sure of: it is told all of it again. */
+  tellAnew(): void
   go(doing: Promise<unknown>): void
-  talkBegins(began: 'person' | 'chief', why: string, from?: string[], isFresh?: boolean): void
-  spoke(): (() => void) | undefined
-  /** Their words, in the step that listened to them where there is one. */
-  heardStep(step: { title: string; in: string; from?: string[]; decision?: string; code?: string[] }, ms?: number): string
 }
 
 /** One talk: what its parts share, and how each reaches the others. */

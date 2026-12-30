@@ -249,7 +249,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
-| `{"perhaps":{"id":"<voice>","text":"…","unsure":["…"],"loud":-20.8}}` | They paused for half a second, or in a room where no pause is heard their words read as a whole sentence, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
+| `{"perhaps":{"id":"<voice>","text":"…","unsure":["…"],"loud":-20.8}}` | They paused for half a second, or in a room where no pause is heard their words read as a whole sentence, and this may be all they say. Chief asks its model at once what only that can answer, and says, sends, decides and keeps nothing on it ("yes" may go on "but not Europe"). A `heard` with the same `id` and words: it was all, and its answer comes. `speaking` again, or any other `heard`: what was begun is dropped. A `chiefSay` for a recording that is not over yet is made ready, and said once they are done; Chief sends none. |
 | `{"heard":{"id":"<voice>","text":"…","ms":640,"unsure":["…"],"loud":-20.8}}` | What the person said, and how long after its end the words were there. `unsure`: the words of it that the recognizer itself doubts, left out when there is none; a `heard`'s own holds, whatever its `perhaps` said. `loud`: how loud the voice in it was, in dB of full scale (the `voice` of its log line), at its pause or at its end, whichever was louder; a `perhaps` has it as far as it goes. No sound and no other number of it is kept or sent. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. That nothing was made out in a talk that is over by then is not told to the next one, and words made out after their talk begin none. |
 | `{"touch":"talk"}`, `{"touch":"next","decision":"d142-k3f"}`, `{"touch":"stop"}`, `{"touch":"shut"}` | The controls above. After `talk` Chief says nothing by itself; `next` is answered with that decision. `shut` is a `last` that came `by` a tap, never one that the time brought: told at once, so before the `heard` of what they had said, or after it where a pause had ended that recording a moment before. It ends nothing that is being thought. |
 | `{"nothing":true}` | Once a talk, 2.5 s after `talk`, and nobody spoke: what waits first is brought, by a `chiefSay` without `answers`. Or, where something waits, the first they recorded in it is over and shows no word: a room's voices end a recording as theirs do, and the Pro then never says so. The light thinks until the clip is there, 6 s at most, and a word that is made out after all is `heard`, and answered in its place. |
@@ -452,7 +452,7 @@ Chief to devices:
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1
   that sets `tool_choice` to none for such a turn and changes nothing else: one conversation, with one history. The door has no key of its own.
-  Such a turn can send nothing, so its first sentence is said at once also with a decision before them. Where it says that nobody has told
+  Such a turn can send nothing, so its first sentence is said at once also with a decision before them, and it is begun before all else is known (below). Where it says that nobody has told
   it that, they hear "Let me look that up." and it is asked again, with its tools. An answer, an order and a wish ("can you ask Docs for the
   plan?") have their tools from the start, and so has what may be their answer to the decision before them: "What if we wait until Monday?"
 - **What was written of what they ask** (`brain/beside.ts`, `listen/search.ts`) stands beside their question before the model begins, as
@@ -506,8 +506,11 @@ Chief to devices:
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not
   bring up. An answer that names something else as well is asked back: "No to the welcome letter?" (`brain/other.ts`).
-- **At their pause** the model is asked already what only it can answer. Its answer is made, and said once they are done; when
-  they go on, all that the turn changed is put back (`early.spec.ts`).
+- **The model is asked beside all that comes first** (`brain/talk/early.ts`), as one after the other they waited two seconds longer: at their
+  pause, when that may be all they say, and beside the question whose words they are. Only what is answered with no tool is begun so, and
+  nobody hears, sends or changes anything by it. Whether they are done, whether they spoke to Chief (above) and whether code has an answer
+  of its own is found out as if it were not there; then what the model wrote is said, and what it still writes. Else it is stopped, and the
+  model's next turn begins with "Nobody heard what you wrote to …", as its question stands in the conversation all the same.
 - **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",
   and goes again word for word with their yes, never by itself.
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice

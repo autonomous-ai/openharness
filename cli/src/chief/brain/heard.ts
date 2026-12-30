@@ -857,10 +857,11 @@ const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'
 /** Something is to be done for it: now, or as soon as something else has happened. */
 const WANTS_DONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:can|could|will|would) you(?= |$)|(?:^| )(?:được|giúp)(?: (?:không|hông))?$`, 'u')
 const ONCE = /(?:^| )(?:(?:tell|let) (?:me|us) (?:know )?(?:when|once|if|whenever|as soon as)|(?:remind|wake|call|warn) (?:me|us)|(?:báo|nhắc|gọi) (?:tôi|anh|em|chị|mình)|khi nào \p{L}.* thì)(?= |$)/u
-/** They want to be told something, and nothing done: a question, or "tell me about the shop". */
-export function wantsAnswer(text: string): boolean {
+/** They want to be told something, and nothing done: a question, or "tell me about the shop". [isAsked]: with a question before them, to which "what if we
+ *  wait until Monday?" may be their answer. */
+export function wantsAnswer(text: string, isAsked = false): boolean {
   const said = plain(text)
-  if (ONCE.test(said)) return false
+  if (ONCE.test(said) || (isAsked && proposes(said))) return false
   return TELLS_ME.test(said) || (!WANTS_DONE.test(said) && (isQuestion(text) || asksStatus(text) || asksPicture(text) || wantsMore(text) || asksBackground(text)))
 }
 
