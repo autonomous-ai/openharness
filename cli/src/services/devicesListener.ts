@@ -64,7 +64,7 @@ import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isLevel } from '../cable/chiefVolume.js'
-import type { ChiefClip, ChiefLine, ChiefRow } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Mode } from '../chief/types.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -1201,14 +1201,14 @@ export const CHIEF_ROW_TEXT_MAX = 200
 /** Of a decision's options, so many and so much of each: words to be heard by (cable/voiceTerms.ts). */
 export const CHIEF_OPTIONS_MAX = 8
 export const CHIEF_OPTION_MAX = 100
-/** Two texts and the options a row, six bytes a letter at most once escaped, and its id. */
-const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (6 * (2 * CHIEF_ROW_TEXT_MAX + CHIEF_OPTIONS_MAX * CHIEF_OPTION_MAX) + 160)
+/** Two texts, the options and one of them again a row, six bytes a letter at most once escaped, and its id. */
+const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (6 * (2 * CHIEF_ROW_TEXT_MAX + (CHIEF_OPTIONS_MAX + 1) * CHIEF_OPTION_MAX) + 160)
 /** On a connection. Chief's list changes a few times a minute; a decision several agents wait on goes to each at once. */
 export const CHIEF_MESSAGES_PER_SECOND = 10
 
 /** What the devices do for Chief (cable/chiefPro.ts, cable/chiefSend.ts). */
 export interface ChiefActs {
-  list(rows: ChiefRow[]): void
+  list(rows: ChiefRow[], mode?: Mode): void
   /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
   say(clip: ChiefClip): boolean | Promise<boolean>
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
@@ -1237,9 +1237,10 @@ const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => t
 /** Seconds since 1970, as a Pro holds them. */
 const isSecond = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 32
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, since, urgent, options } = (row ?? {}) as Record<string, unknown>
+  const { id, topic, agent, since, urgent, options, pick } = (row ?? {}) as Record<string, unknown>
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
+    && (pick === undefined || isRowText(pick, CHIEF_OPTION_MAX))
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
 
@@ -1251,9 +1252,9 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     chiefList: {
       maxBytes: CHIEF_LIST_MAX_BYTES,
       perSecond,
-      handle: ({ rows }) => {
-        if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow)) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, since, urgent, options }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }) })))
+      handle: ({ rows, mode }) => {
+        if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow) || (mode !== undefined && !MODES.includes(mode as Mode))) return REFUSED
+        chief.list(rows.map(({ id, topic, agent, since, urgent, options, pick }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }) })), mode as Mode | undefined)
       },
     },
     chiefSay: {

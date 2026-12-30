@@ -5474,7 +5474,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     chief: chiefLines.handler,
     ...chiefHandlers({
-      list: (rows) => part.call('chief', () => chief.list(rows)),
+      list: (rows, mode) => part.call('chief', () => chief.list(rows, mode)),
       say: (clip) => {
         let taken: ReturnType<ChiefDesk['begin']> = false
         part.call('chief', () => { taken = chief.begin(clip) })

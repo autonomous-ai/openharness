@@ -363,6 +363,22 @@ describe('what Chief shows', () => {
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
+  it('what Chief would take is on its row, and the mode on each frame, with nothing open too', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug(), open = rows(13).map((row, i) => (i ? row : { ...row, pick: 'Giữ cái cũ' }))
+    desk.list(open, 'advice')
+    await settled()
+    expect(pro.sentOf('chief.list')).toEqual([{ t: 'chief.list', total: 13, at: 0, items: open.slice(0, 12), mode: 'advice' }, { t: 'chief.list', total: 13, at: 12, items: open.slice(12), mode: 'advice' }])
+    desk.list([], 'ask')
+    await settled()
+    expect(pro.frames.at(-1)).toEqual({ t: 'chief.list', total: 0, at: 0, items: [], mode: 'ask' })
+    // One that comes later is told what stands.
+    const other = plug()
+    void other.pro.list()
+    await settled()
+    expect(other.sentOf('chief.list').at(-1)).toMatchObject({ mode: 'ask' })
+  })
+
   // A Pro draws a list once its last page has come.
   it('of two lists on end only the newer is sent to its end', async () => {
     const { desk, plug } = deskOf()
@@ -455,6 +471,19 @@ describe('what the person does', () => {
     pro.control('over', { by: 'tap' })
     await settled()
     expect(lines).toEqual([{ seen: true }, { touch: 'talk' }, { nothing: true }, { touch: 'next', decision: 'd142-k3f' }, { touch: 'stop' }, { over: 'tap' }])
+  })
+
+  it('a tap on the mode is the mode they went to, whatever else is on', async () => {
+    const { deps, desk, lines, plug } = deskOf()
+    const pro = plug()
+    desk.list(rows(2), 'advice')
+    pro.control('mode', { mode: 'auto' })
+    for (const mode of [undefined, 7, 'next', 'Auto']) pro.control('mode', { mode })
+    await settled()
+    expect(lines).toEqual([{ mode: 'auto' }])
+    expect(deps.here).toHaveBeenCalledOnce()
+    // It shows the new one already, and what Chief says next stands.
+    expect(pro.sentOf('chief.list')).toHaveLength(1)
   })
 
   it('a Pro that loops is heard ten times a second', async () => {

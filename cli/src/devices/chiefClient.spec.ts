@@ -45,10 +45,10 @@ describe('the stream', () => {
     const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the label', unsure: ['label'] } }, { heard: { id: 'v3', text: 'Keep the label', ms: 9, unsure: ['label'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
       { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { touch: 'shut' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
-      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }]
+      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { sent: { id: 'h1', ok: true } }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
-      { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
+      { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
     opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7], loud: '-20' } })
@@ -174,6 +174,9 @@ describe('the stream', () => {
     opens[1]!.say(PRO, { touch: 'stop' })
     await settled()
     expect(told).toEqual([{ type: 'chiefList', rows: Array.from({ length: 49 }, () => ROW) }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
+    // The mode with them, as it stands now.
+    await client.list([{ ...ROW, pick: 'Take them' }], 'advice')
+    expect(told.at(-1)).toEqual({ type: 'chiefList', rows: [{ ...ROW, pick: 'Take them' }], mode: 'advice' })
     // How far it has thought, once it has.
     client.wrote('2026-12-29T03:00:00.000Z')
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))

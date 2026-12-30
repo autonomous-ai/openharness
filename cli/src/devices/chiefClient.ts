@@ -4,7 +4,7 @@
  * decisions, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
-import type { ChiefClip, ChiefLine, ChiefRow, Devices } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode } from '../chief/types.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 /** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
@@ -50,7 +50,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, mode, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
@@ -60,6 +60,7 @@ function lineOf(text: string): ChiefLine | null {
   if (typeof locked === 'boolean') return { locked }
   if (touch === 'talk' || touch === 'stop' || touch === 'shut') return { touch }
   if (touch === 'next' && typeof decision === 'string') return { touch, decision }
+  if (MODES.includes(mode as Mode)) return { mode: mode as Mode }
   if (nothing === true) return { nothing }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
   if (object(sent) && typeof sent.id === 'string' && typeof sent.agentId === 'string' && typeof sent.ok === 'boolean') {
@@ -99,7 +100,7 @@ export function createChiefClient(dataDir: string, deps: {
     const again = (): Promise<void> => line = line.then(async () => { if (now) await tell(dataDir, message(now.value)) })
     return { again, say: (value: T): Promise<void> => { now = { value }; return again() } }
   }
-  const listShown = shown((rows: readonly ChiefRow[]) => ({ type: 'chiefList', rows }))
+  const listShown = shown(({ rows, mode }: { rows: readonly ChiefRow[]; mode?: Mode }) => ({ type: 'chiefList', rows, ...(mode && { mode }) }))
   const keysShown = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   const wroteShown = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
   const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
@@ -157,8 +158,8 @@ export function createChiefClient(dataDir: string, deps: {
       }
     },
     // One option too long or too many would cost the whole list.
-    list: (rows) => listShown.say(rows.slice(0, ROWS_MAX).map((row) => row.options
-      ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row)),
+    list: (rows, mode) => listShown.say({ rows: rows.slice(0, ROWS_MAX).map((row) => row.options
+      ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row), mode }),
     keys: (ids) => keysShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     model: (out) => { void modelShown.say(out) },

@@ -8,7 +8,7 @@
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import { DEVICES } from '../chief/standby.js'
-import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Speech } from './chiefSpeech.js'
 import { digestOf, percentOf } from './chiefVolume.js'
@@ -143,6 +143,7 @@ export class ChiefDesk {
   private down = 0
   private stopped = false
   rows: readonly ChiefRow[] = []
+  mode: Mode | undefined
   order: readonly string[] = []
   /** What of Chief is out though its process is there, and since when. */
   private readonly outs = new Set<'voice' | 'model'>()
@@ -197,7 +198,8 @@ export class ChiefDesk {
 
   // ── from Chief ────────────────────────────────────────────────────────────────────────────────────────────────
 
-  list(rows: readonly ChiefRow[]): void {
+  list(rows: readonly ChiefRow[], mode?: Mode): void {
+    this.mode = mode
     this.rows = rows.slice(0, ROWS_MAX).map((row) => ({ ...row, topic: cutToRow(row.topic), agent: cutToRow(row.agent) }))
     if (this.there) for (const pro of this.pros) void pro.list()
   }
@@ -522,13 +524,13 @@ export class ChiefPro {
   }
 
   async list(): Promise<void> {
-    const { rows } = this.desk
+    const { rows, mode } = this.desk
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent }) => ({ id, topic, ...(since && { since }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
-      await this.port.send({ t: 'chief.list', total: rows.length, at, items })
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent, pick }) => ({ id, topic, ...(since && { since }), ...(pick && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
+      await this.port.send({ t: 'chief.list', total: rows.length, at, items, ...(mode && { mode }) })
     }
   }
 
@@ -795,7 +797,7 @@ export class ChiefPro {
     } else if (t === 'chief.control' && this.paced()) this.touched(msg)
   }
 
-  private touched({ op, decision, by }: Frame): void {
+  private touched({ op, decision, mode, by }: Frame): void {
     if (op === 'talk' || op === 'next' || op === 'stop' || op === 'seen') {
       this.here()
       if (this.desk.outSince !== undefined) {
@@ -818,6 +820,11 @@ export class ChiefPro {
         this.cut()
         this.think()
         if (!this.desk.tell({ touch: op, decision })) this.end()
+        return
+      case 'mode':
+        if (!MODES.includes(mode as Mode)) return
+        this.here()
+        this.desk.tell({ mode: mode as Mode })
         return
       case 'nothing':
         if (!this.talk || this.talk.isLed) return
