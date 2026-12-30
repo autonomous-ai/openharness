@@ -14,7 +14,7 @@ import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -40,6 +40,7 @@ export interface AsksBack {
   askWhole(turn: Answering, d?: Decision): Promise<void> | undefined
   /** What they said cannot be put to them: they are asked for all of it. */
   sayNotIn(turn: Answering, d?: Decision): Promise<void>
+  askHeld(turn: Answering, order: { agents: string[]; words: string; decision?: string }, d?: Decision): Promise<void>
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
   /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. [isAll]: whatever the model took it for. */
@@ -134,6 +135,13 @@ export function openAsksBack(talk: Talking): AsksBack {
   const sayNotIn = (turn: Answering, d?: Decision): Promise<void> => {
     turn.code.push('what they said is not in what was put to them: they are asked for all of it, and no yes sends anything')
     return talk.finish(turn, SAID.notIn[talk.tongue], { ...(d && !isIdea(d) && { asks: d.id }) })
+  }
+  /** Their yes was to a question that does not hold what would go: it is asked with that in it. */
+  const askHeld = (turn: Answering, { agents, words, decision }: { agents: string[]; words: string; decision?: string }, d?: Decision): Promise<void> => {
+    turn.code.push('what would go was not in the question they said yes to: nothing goes, and it is asked with that in it')
+    if (d && !words) return talk.finish(turn, d.spoken, { asks: d.id })
+    return agents.length === 1 ? talk.finish(turn, tellSaid(decision ? talk.whoHas(decision) : talk.nameOf(agents[0]!), words, talk.tongue), { offer: { agent: agents[0]!, words, ...(decision && { decision }) } })
+      : talk.finish(turn, crowdSaid(agents.length, words, talk.tongue), { crowd: { agents, message: words, words } })
   }
   const askWhole = (turn: Answering, d?: Decision): Promise<void> | undefined => {
     const said = turn.whole ?? turn.heard
@@ -237,5 +245,5 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords }
 }
