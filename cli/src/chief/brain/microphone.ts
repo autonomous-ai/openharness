@@ -5,10 +5,13 @@
  * On a Mac, CoreAudio's "running somewhere" of the default input, read by osascript: no permission is asked and nothing is
  * opened, 0.11 s a look (measured 2026-12-30: it turns 14 to 25 ms after an app takes or frees it; AVFoundation's
  * isInUseByAnotherApplication stayed false all along). The Pro's microphone is the Pro's: it never shows here.
- * Elsewhere it is not known until it is measured there.
+ * Elsewhere it is not known until it is measured there. End to end, HARNESSD_TEST_MICROPHONE_FILE stands in for the
+ * microphone: "held" in it is an app at it, anything else or no file is none, and the real one is never looked at.
  */
 import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
+import { harnessdEnv } from '../../lib/harnessdEnv.js'
 
 const LOOK_MS = 2_000
 
@@ -38,7 +41,8 @@ const execFileP = promisify(execFile)
 const osascript: Run = async (file, args, { timeout }) => (await execFileP(file, args, { timeout })).stdout
 
 /** True while some app records from the default input. Throws where that is not known: Chief then goes on as it would. */
-export async function isMicHeld({ platform = process.platform, run = osascript }: { platform?: NodeJS.Platform; run?: Run } = {}): Promise<boolean> {
+export async function isMicHeld({ platform = process.platform, run = osascript, file = harnessdEnv().HARNESSD_TEST_MICROPHONE_FILE }: { platform?: NodeJS.Platform; run?: Run; file?: string } = {}): Promise<boolean> {
+  if (file) return (await readFile(file, 'utf8').catch(() => '')).trim() === 'held'
   if (platform !== 'darwin') throw new Error(`not known on ${platform}`)
   const { running } = JSON.parse(await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', SCRIPT], { timeout: LOOK_MS })) as { running?: unknown }
   if (running !== 0 && running !== 1) throw new Error('the microphone gave no answer')

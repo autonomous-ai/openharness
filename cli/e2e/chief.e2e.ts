@@ -230,6 +230,24 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(0)
   })
 
+  it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
+    tellIfFailed()
+    const since = world.pro.heard.length
+    await world.daemon.microphone(true)
+    try {
+      await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      // Long past the twenty seconds after which it would have begun.
+      await new Promise((done) => setTimeout(done, 45_000))
+      expect(world.pro.heard).toHaveLength(since)
+    } finally { await world.daemon.microphone(false) }
+    // It looks again a minute after it last did.
+    const brought = await world.pro.says(since, 120_000, 'what waited')
+    expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    world.tell('Not now')
+    await world.given(site, 'Not now')
+    await world.pro.light(0)
+  })
+
   it('shows three decisions, brings the one that is touched, and each agent gets its own answer', async () => {
     tellIfFailed()
     const [docs, shop] = [await world.agent('docs'), await world.agent('shop')]

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { isMicHeld } from './microphone.js'
 
@@ -18,6 +21,18 @@ describe('whether another app has the computer\'s microphone', () => {
   it('throws where the look gives no answer, so that Chief goes on as it would', async () => {
     await expect(isMicHeld({ platform: 'darwin', run: ran('{"dev":"err 560947818","running":null}').run })).rejects.toThrow()
     await expect(isMicHeld({ platform: 'darwin', run: ran('').run })).rejects.toThrow()
+  })
+
+  it('end to end, as the story sets it, and never the real one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chief-mic-')), file = join(dir, 'microphone'), none = ran('{"dev":89,"running":1}')
+    try {
+      expect(await isMicHeld({ platform: 'darwin', run: none.run, file })).toBe(false)
+      writeFileSync(file, 'held')
+      expect(await isMicHeld({ platform: 'linux', run: none.run, file })).toBe(true)
+      writeFileSync(file, '')
+      expect(await isMicHeld({ platform: 'darwin', run: none.run, file })).toBe(false)
+      expect(none.calls).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('is not known on another system until it is measured there: nothing is run', async () => {
