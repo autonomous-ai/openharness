@@ -23,13 +23,18 @@ export const ACCOUNT_USAGE_WRITE_MS = 5_000
 export const ACCOUNT_CHOICE_READ_MS = 60_000
 /** A dial restarts into its new firmware after the update's last byte: its port closing within this is no disconnect. */
 const UPDATE_RESTART_MS = 120_000
-/** A dial can go a little before the computer sleeps, and be found gone a little after it wakes. */
-const BY_SLEEP_MS = 10_000
+/** A dial can go a little before the computer sleeps, and be found gone a little after it wakes, or once it was silent 20 s from then
+ *  (cableSession.ts SILENCE_MS). */
+const BEFORE_SLEEP_MS = 10_000
+const AFTER_SLEEP_MS = 30_000
 /** How far a start read from a line, the clock less the dial's own time, may be off. */
 const START_OFF_MS = 1_000
+/** A start read this much later than the one before it is another start: the same one is read later only as far as a line is held up. */
+const NEXT_START_MS = 5_000
 
-/** A disconnect counted without its cause yet: whose day has it, and when the dial was last known to run. */
-interface Drop { machineId: string; startDay: string; day: string; dial: string; at: number; ran: number; slept: boolean }
+/** A disconnect counted without its cause yet: whose day has it, when the dial was last known to run, and the start it came
+ *  back with. */
+interface Drop { machineId: string; startDay: string; day: string; dial: string; at: number; ran: number; slept: boolean; started?: number }
 
 /** A dial as the fleet's status names it (cableSession.ts DialStatus). */
 export interface SeenDial { id?: string; mac?: string; board?: string; fw?: string; attached: boolean; updating?: string }
@@ -141,7 +146,14 @@ export class AccountUsageFile implements AccountCounts {
     this.ran.set(id, now)
     const drop = this.drops.get(id)
     if (!drop) return
-    const keptRunning = now - up < drop.ran - START_OFF_MS
+    const started = now - up
+    drop.started ??= started
+    // Another restart since, with its port open, says nothing of this disconnect; nor do times across a clock set back.
+    if (started > drop.started + NEXT_START_MS || now < drop.at) {
+      this.drops.delete(id)
+      return
+    }
+    const keptRunning = started < drop.ran - START_OFF_MS
     if (!keptRunning && !reset) return
     this.drops.delete(id)
     const cause = reset === 'crash' && !keptRunning ? 'crash' : drop.slept ? 'sleep' : keptRunning ? 'link' : reset!
@@ -159,7 +171,7 @@ export class AccountUsageFile implements AccountCounts {
     for (const drop of this.drops.values()) drop.slept ||= this.bySleep(drop.at)
   }
 
-  private bySleep(at: number): boolean { return at >= this.sleep.from - BY_SLEEP_MS && at <= this.sleep.to + BY_SLEEP_MS }
+  private bySleep(at: number): boolean { return at >= this.sleep.from - BEFORE_SLEEP_MS && at <= this.sleep.to + AFTER_SLEEP_MS }
 
   private dropped(id: string, at: number): void {
     const dial = this.add(id, 'disconnects')
@@ -305,6 +317,7 @@ export class AccountUsageFile implements AccountCounts {
     this.onDisk = false
     this.dirty = false
     this.agents.clear()
+    this.drops.clear()
   }
 
   private read(now: number): Accounts | undefined {

@@ -12,6 +12,7 @@ import {
 } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
+import { GENUINE_SLEEP_MS } from '../lib/wsLiveness.js'
 import { askLine, glassLine, type AskKind, type CableSession, type CableHost, type CablePort, type DialStatus, type PortOpener } from './cableSession.js'
 import type { DialLog } from './dialLog.js'
 
@@ -65,8 +66,6 @@ export interface CableFleetOptions {
 const FAULTS_TO_DROP = 5
 /** How long a dropped dial's port is left alone before it is looked at again: from here, doubling to the
  *  most, and back to here once it has stayed up for `DROP_FORGIVEN_MS`. */
-/** A scan this late is the computer's sleep: a loaded one's timers come tens of seconds late (wsLiveness.ts). */
-const SLEPT_MS = 60_000
 const DROP_BACKOFF_MS = 5_000
 const DROP_BACKOFF_MAX_MS = 60_000
 const DROP_FORGIVEN_MS = 300_000
@@ -125,6 +124,8 @@ export class CableFleet {
   private readonly handling = new AsyncLocalStorage<string>()
   private timer?: ReturnType<typeof setInterval>
   private scanTask?: Promise<void>
+  /** When this process was last known to run (awake). */
+  private awakeAt = 0
   private stopped = true
   private readonly arrivals?: CableFleetOptions['arrivals']
   private unwatchArrivals?: () => void
@@ -194,21 +195,25 @@ export class CableFleet {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
-    const everyMs = this.options.intervalMs ?? 2000
-    let last = Date.now()
+    this.awakeAt = Date.now()
     this.timer = setInterval(() => {
-      // The wall clock: Linux's monotonic one stands still in a sleep.
-      const from = last
-      last = Date.now()
-      if (last - from - everyMs >= SLEPT_MS) this.host.onSlept?.(from, last)
+      this.awake()
       void this.scan()
-    }, everyMs)
+    }, this.options.intervalMs ?? 2000)
     try {
       this.unwatchArrivals = this.arrivals?.(() => this.arrived())
     } catch (error) {
       this.host.log(`cable: device arrivals cannot be watched (${errorKind(error)}) — a new dial is found by the next scan`)
     }
     void this.scan()
+  }
+
+  /** A scan late by more than a loaded computer makes one is the computer's sleep. By the wall clock: Linux's monotonic one stands
+   *  still in a sleep. */
+  private awake(): void {
+    const from = this.awakeAt
+    this.awakeAt = Date.now()
+    if (this.awakeAt - from - (this.options.intervalMs ?? 2000) >= GENUINE_SLEEP_MS) this.host.onSlept?.(from, this.awakeAt)
   }
 
   async stop(): Promise<void> {
@@ -408,6 +413,8 @@ export class CableFleet {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
           if (key === 'glassState') return () => this.glass
+          // The dial can be back before the scan that a sleep made late.
+          if (key === 'onDialHeard') this.awake()
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'asked') return (ask: AskKind | undefined, outcome: 'sent' | 'refused') => this.host.log(askLine(ask, outcome))
