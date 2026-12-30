@@ -732,7 +732,7 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
 /** What was answered while they were away to what they had asked for themselves: [says], in the agent's own words, or what it is about. */
 export function answersSaid(all: Array<{ who: string; asked: string; says?: string }>, tongue: Tongue): string {
   const isVi = tongue === 'vi'
-  return all.slice(0, 2).map(({ who, asked, says }) => says ? `${who} ${isVi ? 'báo' : 'says'}: ${says}.` : `${who} ${isVi ? 'đã trả lời việc này' : 'has answered this'}: ${asked}.`).join(' ')
+  return all.slice(0, 2).map(({ who, asked, says }) => says ? `${who} ${isVi ? 'báo' : 'says'}: ${says}.` : `${who} ${isVi ? 'làm xong việc này' : 'is done with this'}: ${asked}.`).join(' ')
 }
 /** What is said when there is no answer to give. */
 export const SAID = {

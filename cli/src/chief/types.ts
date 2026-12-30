@@ -115,6 +115,8 @@ export interface NewSince {
   decided: Decision[]
   /** What they had asked an agent for themselves and it has finished since: their words, and its last. The newest first. */
   finished: Array<{ agent: ChiefAgent; asked: ChiefMessage; said: ChiefMessage }>
+  /** What they had asked for themselves and stopped on an error since, not on a limit of the account. The newest first. */
+  broken: Array<{ agent: ChiefAgent }>
 }
 
 /** One thing the person typed to an agent, in a session of whatever age, and what stood there before it (decide/collect.ts). Keys and tokens are taken

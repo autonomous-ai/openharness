@@ -157,6 +157,8 @@ export interface Stands {
   opens?: string[]
   /** It told what came of an order of theirs, and asked nothing. */
   tells?: true
+  /** It told whose work was done while they were away: they may ask whose, or for the words. */
+  did?: true
   /** What it had come for, where it had to ask something else first: told after that. */
   cameFor?: string[]
   /** It named what waits, these first, and asked which. */

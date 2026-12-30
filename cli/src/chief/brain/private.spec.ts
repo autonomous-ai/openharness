@@ -131,6 +131,18 @@ describe('what can be heard', () => {
     expect(last()).toBe('Shop finished. Want the details?')
     expect(await aloud('Read it to me.')).toContain('Oak Lane')
   })
+  it('tells whose work is done as they come back, and of a private question beside it whose it is alone', async () => {
+    await start()
+    const wentAt = new Date(Date.now() - 25 * 60_000).toISOString(), docs = reader.add('Docs')
+    reader.write(docs, 'person', 'Check the poster.', { state: 'working' }); reader.write(docs, 'agent', 'The poster is ready.', { state: 'idle' })
+    await pass(60_000)
+    row('The draft', { spoken: 'Send the letter to the tenant?' })
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt })
+    await pass(5_000)
+    expect(last()).toBe('Welcome back. Docs is done. ' + question)
+    expect(await aloud('Yes.')).toContain('tenant')
+  })
   it('offers the marked question in a shared room', async () => {
     await start()
     row('The draft', { spoken: 'Send the letter to the tenant?' })
