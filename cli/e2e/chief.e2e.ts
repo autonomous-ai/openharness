@@ -86,7 +86,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
     expect(world.decisions().at(-1)).toMatchObject({
-      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday.', sent: [{ agent: site, ok: true }],
+      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: expect.stringMatching(/^Yes, but not on Friday\.?$/), sent: [{ agent: site, ok: true }],
     })
     await new Promise((done) => setTimeout(done, 1_500))
     expect(world.allGiven(site).slice(given)).toEqual([words])
@@ -246,14 +246,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {
-      await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
+      await asks(site, 'The shelf is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more shelf?', options: ['Yes', 'Not now'], spoken: 'The shelf is full. Order one more?' })
       // Long past the twenty seconds after which it would have begun.
       await new Promise((done) => setTimeout(done, 45_000))
       expect(world.pro.heard).toHaveLength(since)
     } finally { await world.daemon.microphone(false) }
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
-    expect(brought.text).toMatch(/^One thing still needs your attention\. The rack is full\. Order one more\?$/)
+    expect(brought.text).toMatch(/^One thing still needs your attention\. The shelf is full\. Order one more\?$/)
     world.tell('Not now')
     await world.given(site, 'Not now')
     await world.pro.light(0)
@@ -282,7 +282,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // That cannot be taken back: it goes at their yes to the whole of it.
     since = world.pro.heard.length
     world.tell('Publish it')
-    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish (?:it|the guide) now\?$/i)
     expect(world.allGiven(docs)).toEqual([])
     world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)

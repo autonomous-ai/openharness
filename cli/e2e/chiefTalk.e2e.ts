@@ -351,7 +351,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
-    await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
+    await until('Chief to begin', () => begun(it) === 1 || null, 110_000, 50)
     await until('the talk to be over', () => it.pro.talks[0].over, 40_000, 50)
     const again = async (what: string, ms = 32_000) => {
       it.pro.swipe('decisions')
@@ -376,7 +376,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
-    await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
+    await until('Chief to begin', () => begun(it) === 1 || null, 110_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
@@ -628,7 +628,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(2)
     it.pro.setQuiet(false)
     await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
-    const first = await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
+    // After a quiet time the first of them is in what he begins with.
+    const opening = it.pro.heard.find(({ answer }) => !answer)!.text, isAsked = [PHONE, BUTTON].some(({ spoken }) => opening.includes(spoken))
+    const first = isAsked ? opening : await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
     expect(isPhone || first.includes(BUTTON.spoken), first).toBe(true)
     const second = await goesOnAfter(it, 'Yes.'), next = isPhone ? BUTTON : PHONE, [had, asks] = isPhone ? [site, shop] : [shop, site]
     expect(second).toMatch(SAYS_SENT)

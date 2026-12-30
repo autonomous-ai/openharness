@@ -65,7 +65,11 @@ class AutoWorld {
   async answers(agent: string, thing: Asked, words: string): Promise<void> {
     const { pro } = this.world, had = this.given(agent).length
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
+    const since = pro.heard.length
     this.world.tell(words)
+    // What cannot be taken back is read back whole first, and goes at their yes to that.
+    await until('something to come of it', () => this.given(agent).length > had || (pro.heard.slice(since).some(({ text }) => /\bshould I (?:ask|tell)\b[^?]*\?$/i.test(text)) && pro.isListening) || null, 20_000, 20)
+    if (this.given(agent).length === had) this.world.tell('Yes.')
     await until('their answer to be there', () => this.given(agent).length > had || null, 20_000, 20)
     await until('that to be on record', () => this.its(thing)?.how === 'said' || null, 15_000, 20)
     await this.over()
