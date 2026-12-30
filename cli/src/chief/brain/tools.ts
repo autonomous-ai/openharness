@@ -444,6 +444,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     }
     // The model has none for a question (door.ts). Of one that calls one all the same, or a server between that does not hold to it, nothing comes.
     if (session === 'talk' && talk?.turn()?.isPlain) return say(`They only asked something, and nothing is done for that. ${ANSWER_NOW}`, true)
+    const mayAct = tool && talking.includes(tool) ? talk?.turn()?.mayAct : undefined
+    if (mayAct && !await mayAct) return say('Not done: they went on speaking, or had their answer already. Do nothing more for it.', true)
     if (session === 'ideas' && looks-- < 1) return say(isFree ? 'Not yet. Write down your ten ideas first, from the notes alone: nothing is looked up in step one.' : 'That was the last look. Write down what stands by what you have seen.', true)
     if (!tool) return say(`No tool is called that. There are: ${sets[session].map((one) => one.name).join(', ')}.`, true)
     const input = asMeant(tool, params.arguments)

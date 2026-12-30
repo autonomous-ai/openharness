@@ -364,6 +364,8 @@ export interface Turns {
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
   oddsOf(turn: Answering): Promise<number | undefined>
+  /** With all else that tells whose [turn]'s words were: under 0 they are the room's. */
+  weighs(turn: Answering, odds: number): number
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
   /** A new Pro, or a place where others may hear. */
