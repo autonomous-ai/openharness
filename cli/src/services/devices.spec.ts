@@ -14765,9 +14765,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const prompt = () => port.observed(hook('turn-start', { transcriptPath: transcript('claude'), hostHints: {} }))
           readers.listProcesses.mockResolvedValue(table('claude'))
           prompt()
-          await vi.advanceTimersByTimeAsync(TICK_MS)
+          // The dial shows it as it comes, a second before the look that finds it gone.
+          await vi.advanceTimersByTimeAsync(2 * TICK_MS - 1_000)
           await plugged([NEEDS], async () => {
-            await vi.advanceTimersByTimeAsync(TICK_MS - 1_000)
             prompt()
             readers.listProcesses.mockResolvedValue(table('claude', [4242]))
             readers.ended.add(4242)
@@ -14776,7 +14776,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             land(new Map())
             await vi.advanceTimersByTimeAsync(5_000)
           })
-          expect(add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app)_/.test(name))).toEqual([])
+          expect(add.mock.calls.map(([name]) => name).filter((name) => /^dial_(?:hooked|other_app|host|engine)_/.test(name))).toEqual([])
         })
 
         it('its shell gone at a later look closes the row as place', async () => {
