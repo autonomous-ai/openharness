@@ -39,6 +39,23 @@ describe('an agent stopped', () => {
       { id: 'd', kind: 'decision', title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l', 'c'], code: ['x'] }])
     expect(event).toMatchObject({ in: { text: 'Should I open it tonight?' }, thoughts: [{ text: 'Only you can weigh it.', bring: [2, 3] }, { text: 'Another question is about another thing.' }], did: [{ what: 'brought', text: 'The beta is ready. Open it tonight?', agent: 'site' }], quiet: false, judged: 'd' })
   })
+  it('has each vote with its reason, and the options with what Chief would pick and why; a quiet one has neither', () => {
+    const none = { out: '', ms: 900, failed: 'timeout' }, picked = decision({ options: ['Tonight', 'After the sale'], pick: 1, why: 'The old one carried d1-k3f.' })
+    const brings = [message('m', 'a1', 'Should I open it tonight?'), { ...look('l', 'a1', 'm', run(true, 'Only the person can weigh it.'), run(false, 'It could wait.')), runs: [run(true, 'Only the person can weigh it.'), run(true, 'It stopped.'), none] },
+      { id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
+    const [event] = joined(brings, { decisions: [picked] })
+    expect(event!.thoughts[0]!.votes).toEqual([{ yes: true, why: 'Only you can weigh it.' }, { yes: true, why: 'It stopped.' }, { why: '' }])
+    expect(event!.did[0]!.choice).toEqual({ options: ['Tonight', 'After the sale'], pick: 1, why: 'The old one carried “Open the beta tonight?”.' })
+    // A pick that is none of them, and no reason: what is there.
+    expect(joined(brings, { decisions: [decision({ pick: 7 })] })[0]!.did[0]!.choice).toEqual({ options: ['Yes', 'No'] })
+    const [quiet] = joined([message('m', 'a1', 'All is pushed.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])
+    expect(quiet!.thoughts[0]).toEqual({ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] })
+  })
+  it('gives the whole of a reason of 300 letters', () => {
+    const why = `It reports ${'one more finished part and '.repeat(11)}asks nothing.`
+    expect(why.length).toBeGreaterThan(300)
+    expect(joined([message('m', 'a1', 'All is pushed.'), look('l', 'a1', 'm', run(false, why))])[0]!.thoughts[0]!.text).toBe(why)
+  })
   it('says why it was not looked at, and that it is being read, thought about, or got no answer', () => {
     expect(joined([message('m', 'a1', 'Done.', { code: ['Someone wrote to it last, so its end is not looked at: it is news for the page.'] })])[0]!.did[0]!.text).toBe('Nothing: someone had answered it already.')
     expect(joined([message('m', 'a1', 'Done.')])[0]).toMatchObject({ now: 'reading', did: [] })

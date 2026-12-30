@@ -286,6 +286,10 @@ describe('the list', () => {
     writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: now(), rows: [{ id: 'd3', topic: 'Phone prices', agent: 'a1', why: 'a time is near' }, { id: 'gone', topic: 'x', agent: 'a1', why: '' }, { id: 'd2', topic: 'Button edge', agent: 'a1', why: 'newer' }] }))
     const one = await watcher()
     expect(stands(one).waiting.map(({ id, topic }) => [id, topic])).toEqual([['d3', 'Phone prices'], ['d2', 'Button edge'], ['d1', undefined]])
+    // And whose it is, as the strip of the page says it.
+    state(agent())
+    await shown(one)
+    expect(stands(one).waiting.map(({ agent: whose }) => whose)).toEqual(['site', 'site', 'site'])
     writeFileSync(join(folder, 'list.json'), 'not json')
     await shown(one)
     expect(stands(one).waiting.map((each) => each.id)).toEqual(['d1', 'd2', 'd3'])
