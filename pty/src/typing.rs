@@ -45,9 +45,11 @@ pub enum Refused {
     Unconfirmed,
     /// The helper ran out of time before any key: nothing was typed, and the message may be typed again.
     Late,
-    /// Our words, or part of them, stand in Muse's box and no Enter took them: the person may press Enter there. The
-    /// message is never typed again.
+    /// Our words stand whole in Muse's box and no Enter took them: the person may press Enter there. The message is
+    /// never typed again.
     Left,
+    /// Part of our words stands in Muse's box, or may: Enter there would send half a message. It is never typed again.
+    Part,
     /// The words cannot be shown whole in the box, or typed within the time: nothing was typed.
     Long,
     /// The words begin with a sign the agent takes for a command or a list of its own (/ ! @ #): never typed as
@@ -71,6 +73,7 @@ impl Refused {
             Refused::Unconfirmed => "unconfirmed",
             Refused::Late => "late",
             Refused::Left => "left",
+            Refused::Part => "part",
             Refused::Long => "long",
         }
     }
@@ -179,9 +182,15 @@ pub fn same_process(seen: Option<Seen<'_>>, start: &str, exe: &str) -> Result<()
 pub const MARGIN: Duration = Duration::from_millis(500);
 /// No more of our words shown in the box for this long ends the wait for them: the words are left there, no Enter.
 const STALL: Duration = Duration::from_secs(2);
-/// The most letters typed at once: the next go only once these show in the box and Muse and its record still hold,
-/// so that a question opened meanwhile gets few of them.
+/// The most letters typed at once: the next go only once these show in the box and Muse and its record still hold.
 const PIECE: usize = 64;
+/// The letters typed first, once Muse is seen to read.
+const FEW: usize = 4;
+/// How long the letters typed at once may wait to be read, so that few are on their way as something else comes up in
+/// Muse. With every core busy it needs 30 ms and more for each letter.
+const IN_LINE: Duration = Duration::from_millis(100);
+/// How long a key that says nothing, a space or Backspace, is given to show.
+const FIRST: Duration = Duration::from_secs(1);
 /// Kept at the end for after Enter: the box empties or a turn begins.
 const AFTER_ENTER: Duration = Duration::from_secs(2);
 /// The least time Muse takes to show a letter typed (about 6 ms on GitHub's Windows runners; twice that for a slow
@@ -197,6 +206,12 @@ pub trait Console {
     fn write(&mut self, words: &str) -> bool;
     /// Enter.
     fn enter(&mut self) -> bool;
+    /// Backspace, [times] over.
+    fn back(&mut self, times: usize) -> bool;
+    /// Whether its input box holds one space and nothing more, at rest as [Console::input] asks it.
+    fn spaced(&mut self) -> bool;
+    /// Whether keys written to it have not been read yet.
+    fn waiting(&mut self) -> bool;
     /// Whether the process it was opened for still runs, still in that console with its rights: one handle, held
     /// from the first check to the last.
     fn alive(&mut self) -> bool;
@@ -237,23 +252,42 @@ pub fn type_into(
     // Taken first, so that no disk work comes between the last look and the keys. Refused below, it is given back.
     let claimed = claim()?;
     console.fits(words)?;
-    if !console.input()?.trim().is_empty() {
-        return Err(Refused::Busy);
-    }
+    let spaced = match console.input() {
+        Ok(box_) if box_.trim().is_empty() => false,
+        Ok(_) => return Err(Refused::Busy),
+        // Ours, of a try that a turn cut short.
+        Err(Refused::Unread) if console.spaced() => true,
+        Err(why) => return Err(why),
+    };
     let now = Instant::now();
     if now >= until {
         return Err(Refused::Unread);
     }
     let letters = u32::try_from(words.chars().count()).unwrap_or(u32::MAX);
-    if LETTER.saturating_mul(letters) + SETTLE + AFTER_ENTER > until - now {
+    if FIRST + LETTER.saturating_mul(letters) + SETTLE + AFTER_ENTER > until - now {
         return Err(Refused::Long);
     }
     // Both the screen and the record must say the turn is over, the record read right before the keys.
-    console.record_still()?;
-    // Ended after the look, its box may still stand on the screen. Asked last, nearest the key.
-    if !console.alive() {
-        return Err(Refused::Gone);
+    still(console)?;
+    // A space goes first, which Muse leaves out as it sends: seen in the box, Muse reads now, and no letter has to wait
+    // behind it.
+    if spaced {
+        console.back(1);
+        shows(console, until, |console| {
+            console.input() == Ok(String::new())
+        })?;
     }
+    if !console.write(" ") {
+        return Err(Refused::Late);
+    }
+    if let Err(why) = shows(console, until, |console| console.spaced()) {
+        // Taken back only out of a box that surely is Muse's, at rest.
+        if still(console).is_ok() && (console.input() == Ok(String::new()) || console.spaced()) {
+            console.back(1);
+        }
+        return Err(why);
+    }
+    still(console)?;
     let kept = claimed.keep()?;
     // Once keys went and before Enter, a refusal is told as it is only while Muse still runs. Muse has ended: gone, and
     // no Enter.
@@ -262,35 +296,43 @@ pub fn type_into(
     };
     // The agent draws the words over a while, the longer the more; the person may type at that very moment. As long
     // as more of ours shows than before it is waited for, up to the time kept for after Enter. They go in pieces, each
-    // once the last shows whole and Muse and its record still hold.
+    // once the last shows whole and Muse and its record still hold, and no longer than Muse reads within IN_LINE.
     let shown_by = until.checked_sub(AFTER_ENTER).unwrap_or(until);
     let ours: Vec<char> = words.chars().filter(|c| !c.is_whitespace()).collect();
     let letters: Vec<char> = words.chars().collect();
-    let left_or_failed = |most: usize| {
-        if most > 0 {
-            Refused::Left
-        } else {
-            Refused::Failed
-        }
-    };
     let mut most = 0;
     let mut sent = 0;
-    for (at, piece) in letters.chunks(PIECE).enumerate() {
-        if at > 0 {
-            if console.record_still().is_err() {
-                return Err(ended(console, Refused::Left));
-            }
-            if !console.alive() {
-                return Err(Refused::Gone);
-            }
+    let mut gone = 0;
+    let mut many = FEW;
+    while gone < letters.len() {
+        if gone > 0
+            && let Err(why) = still(console)
+        {
+            return Err(if why == Refused::Gone {
+                why
+            } else {
+                ended(console, Refused::Part)
+            });
         }
-        let piece: String = piece.iter().collect();
+        let piece: String = letters[gone..].iter().take(many).collect();
+        let count = piece.chars().count();
         if !console.write(&piece) {
-            return Err(ended(console, left_or_failed(most)));
+            let why = if most > 0 {
+                Refused::Part
+            } else {
+                Refused::Failed
+            };
+            return Err(ended(console, why));
         }
+        gone += count;
         sent += piece.chars().filter(|c| !c.is_whitespace()).count();
-        let mut grew = Instant::now();
+        let went = Instant::now();
+        let mut read = None;
+        let mut grew = went;
         loop {
+            if read.is_none() && !console.waiting() {
+                read = Some(went.elapsed());
+            }
             let seen = console.input();
             if let Ok(box_) = &seen {
                 match shown_of(box_, &ours) {
@@ -305,11 +347,25 @@ pub fn type_into(
             }
             let now = Instant::now();
             if now >= grew + STALL || now + REDRAW >= shown_by {
-                return Err(ended(console, left_or_failed(most)));
+                if most == 0 {
+                    return Err(ended(console, Refused::Failed));
+                }
+                // With the space before them.
+                if taken_back(console, gone + 1, &ours, until) {
+                    kept.give_back();
+                    return Err(Refused::Late);
+                }
+                return Err(ended(console, Refused::Part));
             }
             std::thread::sleep(REDRAW);
         }
+        let read = read.unwrap_or_else(|| went.elapsed()).as_millis().max(1);
+        let fits = count as u128 * IN_LINE.as_millis() / read;
+        many = usize::try_from(fits)
+            .unwrap_or(PIECE)
+            .clamp(1, PIECE.min(many * 4));
     }
+    kept.whole();
     // Muse 1.5.5 takes an Enter within about 100 ms of the letters before it as a line break.
     std::thread::sleep(SETTLE);
     match console.input() {
@@ -349,6 +405,64 @@ pub fn type_into(
         }
         std::thread::sleep(REDRAW);
     }
+}
+
+/// Whether its record says the turn is still over and its process runs, the process asked last, nearest the key.
+fn still(console: &mut dyn Console) -> Result<(), Refused> {
+    console.record_still()?;
+    // Ended after the look, its box may still stand on the screen.
+    if console.alive() {
+        Ok(())
+    } else {
+        Err(Refused::Gone)
+    }
+}
+
+/// Waits up to FIRST for the box to show what [wanted] asks. A turn under way or another's words end it at once; a screen
+/// that cannot be read may be one half drawn.
+fn shows(
+    console: &mut dyn Console,
+    until: Instant,
+    wanted: fn(&mut dyn Console) -> bool,
+) -> Result<(), Refused> {
+    let by = until.min(Instant::now() + FIRST);
+    loop {
+        if wanted(console) {
+            return Ok(());
+        }
+        let why = match console.input() {
+            Err(Refused::Working) => return Err(Refused::Working),
+            Ok(box_) if !box_.trim().is_empty() => return Err(Refused::Busy),
+            Ok(_) => Refused::Late,
+            Err(why) => why,
+        };
+        if Instant::now() + REDRAW >= by {
+            // The space itself, seen by nobody's look but this one, is no screen that cannot be read.
+            return Err(if console.spaced() { Refused::Late } else { why });
+        }
+        std::thread::sleep(REDRAW);
+    }
+}
+
+/// Takes the [many] letters written back out of the box, and sees it empty: only where it surely is Muse's, at rest, with
+/// nothing but [ours] in it and every key read.
+fn taken_back(console: &mut dyn Console, many: usize, ours: &[char], until: Instant) -> bool {
+    let holds_ours = |console: &mut dyn Console| {
+        console
+            .input()
+            .is_ok_and(|box_| shown_of(&box_, ours).is_some())
+    };
+    if console.waiting() || !holds_ours(console) || still(console).is_err() || !console.back(many) {
+        return false;
+    }
+    let by = until.min(Instant::now() + FIRST);
+    while Instant::now() < by {
+        if console.input() == Ok(String::new()) {
+            return true;
+        }
+        std::thread::sleep(REDRAW);
+    }
+    false
 }
 
 /// How many letters of [ours] (spaces out) the box shows, from the first: None where it shows anything else.
@@ -733,6 +847,21 @@ pub fn muse_box(shown: &Shown) -> Result<String, Refused> {
     Ok(text.trim_end().to_string())
 }
 
+/// Whether the box on [shown] holds one space and nothing more: its cursor stands one cell further than in an empty one,
+/// and no letter, a hint's neither, stands there.
+pub fn one_space(shown: &Shown) -> bool {
+    let (row, col) = shown.cursor;
+    let blank = |r: &String| r.chars().skip(2).all(char::is_whitespace);
+    col == 3
+        && shown.rows.get(row).is_some_and(blank)
+        && muse_box(&Shown {
+            columns: shown.columns,
+            rows: shown.rows.clone(),
+            cursor: (row, 2),
+            cursor_shown: shown.cursor_shown,
+        }) == Ok(String::new())
+}
+
 /// The messages typed, one empty file each, named by a hash of the message's id, so that one that comes twice,
 /// also to two helpers at once, is typed once. The newest [KEPT] are kept.
 pub struct Typed {
@@ -746,6 +875,8 @@ pub struct Typed {
 pub struct Progress {
     /// The message taken and not yet kept.
     taken: Mutex<Option<PathBuf>>,
+    /// All of its words were seen in the box.
+    whole: AtomicBool,
     entered: AtomicBool,
 }
 
@@ -759,8 +890,10 @@ impl Progress {
         }
         if self.entered.load(Ordering::SeqCst) {
             Refused::Unconfirmed
-        } else {
+        } else if self.whole.load(Ordering::SeqCst) {
             Refused::Left
+        } else {
+            Refused::Part
         }
     }
 }
@@ -774,10 +907,23 @@ pub struct Claimed {
 
 /// A message kept: its keys may go.
 pub struct Kept {
+    file: Option<PathBuf>,
     progress: Arc<Progress>,
 }
 
 impl Kept {
+    /// All of its words were seen in the box: from here a helper cut short leaves them there whole.
+    fn whole(&self) {
+        self.progress.whole.store(true, Ordering::SeqCst);
+    }
+
+    /// Its words were taken back out of the box: it may be typed later.
+    fn give_back(self) {
+        if let Some(file) = self.file {
+            let _ = fs::remove_file(file);
+        }
+    }
+
     /// Enter goes now: from here a helper cut short says it may have gone.
     pub fn entering(&self) {
         self.progress.entered.store(true, Ordering::SeqCst);
@@ -892,8 +1038,8 @@ impl Claimed {
             Some(_) => {}
         }
         drop(taken);
-        self.file = None;
         Ok(Kept {
+            file: self.file.take(),
             progress: Arc::clone(&self.progress),
         })
     }
@@ -940,18 +1086,18 @@ mod windows {
         AttachConsole, CHAR_INFO, COMMON_LVB_TRAILING_BYTE, CONSOLE_CURSOR_INFO,
         CONSOLE_SCREEN_BUFFER_INFO, COORD, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, FreeConsole,
         GetConsoleCursorInfo, GetConsoleMode, GetConsoleProcessList, GetConsoleScreenBufferInfo,
-        GetConsoleWindow, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD,
-        KEY_EVENT_RECORD_0, ReadConsoleOutputW, SHIFT_PRESSED, SMALL_RECT, SetConsoleCtrlHandler,
-        WriteConsoleInputW,
+        GetConsoleWindow, GetNumberOfConsoleInputEvents, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT,
+        KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputW, SHIFT_PRESSED, SMALL_RECT,
+        SetConsoleCtrlHandler, WriteConsoleInputW,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_PACKET, VK_RETURN, VkKeyScanW,
+        MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_BACK, VK_PACKET, VK_RETURN, VkKeyScanW,
     };
 
     use super::{
-        Console, Refused, Seen, Shown, Typed, muse_box, record_unchanged, room_for, same_process,
-        type_into,
+        Console, Refused, Seen, Shown, Typed, muse_box, one_space, record_unchanged, room_for,
+        same_process, type_into,
     };
 
     /// The most processes one console's list is read for: a longer one is refused, never read in part.
@@ -991,12 +1137,13 @@ mod windows {
         }
     }
 
-    pub(super) fn enter_key() -> Key {
+    /// The key of that code, whatever the keyboard: Enter, Backspace.
+    pub(super) fn key_by(code: u16, unit: u16) -> Key {
         Key {
-            code: VK_RETURN,
-            scan: unsafe { MapVirtualKeyW(u32::from(VK_RETURN), MAPVK_VK_TO_VSC) } as u16,
+            code,
+            scan: unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_VSC) } as u16,
             shift: false,
-            unit: u16::from(b'\r'),
+            unit,
         }
     }
 
@@ -1342,7 +1489,22 @@ mod windows {
         }
 
         fn enter(&mut self) -> bool {
-            self.keys([enter_key()].into_iter())
+            self.keys([key_by(VK_RETURN, 0x0d)].into_iter())
+        }
+
+        fn back(&mut self, times: usize) -> bool {
+            self.keys(std::iter::repeat_n(key_by(VK_BACK, 0x08), times))
+        }
+
+        fn spaced(&mut self) -> bool {
+            !self.reads_lines() && self.shown().is_some_and(|shown| one_space(&shown))
+        }
+
+        fn waiting(&mut self) -> bool {
+            let mut keys = 0u32;
+            unsafe {
+                GetNumberOfConsoleInputEvents(self.input_handle(), &mut keys) != 0 && keys > 0
+            }
         }
 
         fn alive(&mut self) -> bool {
@@ -1517,10 +1679,46 @@ mod tests {
         typed_late: Option<&'static str>,
         /// What the box showed when the last keys went.
         drawn_before: usize,
+        /// The spaces and Backspaces it was given, not shown yet, and how many spaces stand in the box.
+        single: Vec<bool>,
+        spaces: usize,
+        single_at: Option<Instant>,
+        /// How long it takes to show one; never where None.
+        single_shows: Option<Duration>,
+        /// What its box answers once a space went: something else came up at that very moment.
+        else_on_space: Option<Refused>,
+        /// How long it takes to read a letter.
+        reads: Duration,
+        /// How many Backspaces came after the words, and what they leave in the box, if anything.
+        backs: usize,
+        back_leaves: Option<&'static str>,
+    }
+    impl Screen {
+        fn settle(&mut self) {
+            if let (Some(at), Some(shows)) = (self.single_at, self.single_shows)
+                && at.elapsed() >= shows
+            {
+                for space in self.single.drain(..) {
+                    self.spaces = if space {
+                        self.spaces + 1
+                    } else {
+                        self.spaces.saturating_sub(1)
+                    };
+                }
+            }
+        }
     }
     impl Console for Screen {
         fn input(&mut self) -> Result<String, Refused> {
             self.done.push("look");
+            self.settle();
+            if let (Some(why), true) = (self.else_on_space, self.single_at.is_some()) {
+                return Err(why);
+            }
+            // An empty box with its cursor one cell on is not known to be empty.
+            if self.spaces > 0 && self.wrote_at.is_none() {
+                return Err(Refused::Unread);
+            }
             if self.wrote_at.is_some() {
                 self.looked_after.push(Instant::now());
             }
@@ -1537,7 +1735,11 @@ mod tests {
             } else {
                 drawn.saturating_sub(shown)
             };
-            let more = more.min(most).min(self.coming.len());
+            let more = if self.waiting() {
+                0
+            } else {
+                more.min(most).min(self.coming.len())
+            };
             if let Some(box_) = &mut self.box_ {
                 box_.extend(self.coming.drain(..more));
                 if self.coming.is_empty() && self.wrote_at.is_some() && self.whole_at.is_none() {
@@ -1553,7 +1755,35 @@ mod tests {
             }
             self.box_.clone().ok_or(Refused::Unread)
         }
+        fn back(&mut self, times: usize) -> bool {
+            self.done.push("back");
+            if self.wrote_at.is_some() {
+                self.backs = times;
+                self.coming.clear();
+                self.stops_at = None;
+                self.box_ = Some(self.back_leaves.unwrap_or("").to_string());
+                return true;
+            }
+            self.single.push(false);
+            self.single_at = Some(Instant::now());
+            true
+        }
+        fn spaced(&mut self) -> bool {
+            self.settle();
+            self.spaces == 1 && self.else_on_space.is_none() && self.box_.as_deref() == Some("")
+        }
+        fn waiting(&mut self) -> bool {
+            let letters = self.written.last().map_or(0, |w| w.chars().count());
+            self.wrote_at
+                .is_some_and(|at| at.elapsed() < self.reads * letters as u32)
+        }
         fn write(&mut self, words: &str) -> bool {
+            if words == " " && self.wrote_at.is_none() {
+                self.done.push("space");
+                self.single.push(true);
+                self.single_at = Some(Instant::now());
+                return true;
+            }
             self.done.push("keys");
             std::thread::sleep(self.slow_keys);
             self.wrote_at = Some(Instant::now());
@@ -1621,6 +1851,14 @@ mod tests {
             whole_at: None,
             typed_late: None,
             drawn_before: 0,
+            single: vec![],
+            spaces: 0,
+            single_at: None,
+            single_shows: Some(Duration::ZERO),
+            else_on_space: None,
+            reads: Duration::ZERO,
+            backs: 0,
+            back_leaves: None,
         }
     }
     fn place() -> (Typed, PathBuf) {
@@ -1634,7 +1872,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn each_letter_goes_as_the_key_that_types_it() {
-        use super::windows::{Key, enter_key, key_of};
+        use super::windows::{Key, key_by, key_of};
         let unit = |c: char| c.encode_utf16(&mut [0; 2])[0];
         let a = key_of(unit('a'));
         assert!(
@@ -1655,7 +1893,7 @@ mod tests {
                 unit: half
             }
         );
-        let enter = enter_key();
+        let enter = key_by(0x0d, 13);
         assert!(
             enter.code == 0x0d && enter.scan != 0 && enter.unit == 13,
             "{enter:?}"
@@ -1710,8 +1948,13 @@ mod tests {
         assert_eq!(done.get(), 1);
         let keys = it.done.iter().position(|d| *d == "keys").unwrap();
         let enter = it.done.iter().position(|d| *d == "enter").unwrap();
-        // The record first, then the process nearest the key; both again before Enter.
-        assert_eq!(&it.done[..keys + 1], &["look", "record", "alive", "keys"]);
+        // The record first, then the process nearest the key; both again after the space and before Enter.
+        assert_eq!(
+            &it.done[..=keys],
+            &[
+                "look", "record", "alive", "space", "record", "alive", "keys"
+            ]
+        );
         assert_eq!(&it.done[enter - 2..=enter], &["record", "alive", "enter"]);
         // Refused after the claim, the message is given back.
         let mut busy = screen(Some("half a draft"));
@@ -1781,8 +2024,10 @@ mod tests {
         assert_eq!(typed.progress().cut_short(), Refused::Late);
         assert_eq!(claimed.keep().err(), Some(Refused::Failed));
         assert!(typed.claim("m1").is_ok());
-        // Cut short after the keys: the words may stand in the box; the id stays taken.
+        // Cut short after the keys: part of the words may stand in the box, or all of them; the id stays taken.
         let kept = typed.claim("m2").unwrap().keep().unwrap();
+        assert_eq!(typed.progress().cut_short(), Refused::Part);
+        kept.whole();
         assert_eq!(typed.progress().cut_short(), Refused::Left);
         assert_eq!(typed.claim("m2").err(), Some(Refused::Again));
         // Cut short once Enter went: it may have gone.
@@ -1876,21 +2121,42 @@ mod tests {
     }
 
     #[test]
-    fn words_that_stop_showing_are_left_in_the_box_without_enter() {
+    fn words_that_stop_showing_are_taken_back_out_of_a_box_that_surely_is_muses() {
         let (typed, dir) = place();
-        let mut it = Screen {
+        let words = "run the tests now";
+        let stops = || Screen {
             pace: 1,
             stops_at: Some(10),
             ..screen(Some(""))
         };
+        let mut it = stops();
         let began = Instant::now();
         assert_eq!(
-            type_into(&mut it, "run the tests now", || typed.claim("m1"), soon()),
-            Err(Refused::Left)
+            type_into(&mut it, words, || typed.claim("m1"), soon()),
+            Err(Refused::Late)
         );
         // Ended by the standstill, long before the time kept for the whole runs out.
         assert!(!it.entered && began.elapsed() < Duration::from_secs(10));
-        assert_eq!(typed.claim("m1").err(), Some(Refused::Again));
+        // Each letter written and the space before them; nothing is left, and the message may come again.
+        assert_eq!(it.backs, words.chars().count() + 1);
+        assert!(typed.claim("m1").is_ok());
+        // Not at rest any more, or not emptied by it: said so, and never typed again.
+        let mut turn = Screen {
+            record: vec![Ok(()), Ok(()), Ok(()), Err(Refused::Working)],
+            ..stops()
+        };
+        let mut stays = Screen {
+            back_leaves: Some("ru"),
+            ..stops()
+        };
+        for (it, backs, id) in [(&mut turn, 0, "m2"), (&mut stays, 18, "m3")] {
+            assert_eq!(
+                type_into(it, words, || typed.claim(id), soon()),
+                Err(Refused::Part)
+            );
+            assert!(it.backs == backs && !it.entered);
+            assert_eq!(typed.claim(id).err(), Some(Refused::Again));
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1986,14 +2252,123 @@ mod tests {
         }
         // A turn begun after the first piece: nothing more goes, no Enter.
         let mut moved = Screen {
-            record: vec![Ok(()), Err(Refused::Working)],
+            record: vec![Ok(()), Ok(()), Err(Refused::Working)],
             ..screen(Some(""))
         };
         assert_eq!(
             type_into(&mut moved, &words, || typed.claim("m2"), soon()),
-            Err(Refused::Left)
+            Err(Refused::Part)
         );
         assert!(moved.written.len() == 1 && !moved.entered);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The words go only once Muse is seen to read.
+    #[test]
+    fn a_space_goes_first_and_the_words_only_once_it_shows_with_the_record_and_muse_asked_again() {
+        let (typed, dir) = place();
+        let mut it = Screen {
+            single_shows: Some(Duration::from_millis(120)),
+            ..screen(Some(""))
+        };
+        assert_eq!(
+            type_into(&mut it, "run the tests", || typed.claim("m1"), soon()),
+            Ok(())
+        );
+        let at = |what| it.done.iter().position(|d| *d == what).unwrap();
+        assert!(at("space") < at("keys"));
+        assert_eq!(&it.done[at("keys") - 2..at("keys")], &["record", "alive"]);
+        assert_eq!(it.written.concat(), "run the tests");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn once_something_else_comes_up_as_the_space_goes_nothing_more_does_and_the_message_may_come_again()
+     {
+        let (typed, dir) = place();
+        for why in [Refused::Working, Refused::Unread] {
+            let mut it = Screen {
+                else_on_space: Some(why),
+                ..screen(Some(""))
+            };
+            assert_eq!(
+                type_into(&mut it, "run the tests", || typed.claim("m1"), soon()),
+                Err(why)
+            );
+            assert!(it.written.is_empty() && !it.done.contains(&"back") && !it.entered);
+        }
+        // A turn begun meanwhile, told by the record alone.
+        let mut moved = Screen {
+            record: vec![Ok(()), Err(Refused::Working)],
+            ..screen(Some(""))
+        };
+        assert_eq!(
+            type_into(&mut moved, "run the tests", || typed.claim("m1"), soon()),
+            Err(Refused::Working)
+        );
+        assert!(moved.written.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_space_not_shown_in_time_is_taken_back_and_the_message_may_come_again() {
+        let (typed, dir) = place();
+        let mut it = Screen {
+            single_shows: None,
+            ..screen(Some(""))
+        };
+        assert_eq!(
+            type_into(&mut it, "run the tests", || typed.claim("m1"), soon()),
+            Err(Refused::Late)
+        );
+        assert!(it.written.is_empty());
+        assert_eq!(it.done.iter().filter(|d| **d == "back").count(), 1);
+        // A box that holds a space of an earlier try is emptied first.
+        let mut left = Screen {
+            spaces: 1,
+            ..screen(Some(""))
+        };
+        assert_eq!(
+            type_into(&mut left, "run the tests", || typed.claim("m1"), soon()),
+            Ok(())
+        );
+        let singles: Vec<_> = left
+            .done
+            .iter()
+            .filter(|d| ["space", "back"].contains(d))
+            .collect();
+        assert_eq!(singles, [&"back", &"space"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_more_letters_wait_than_muse_reads_in_a_tenth_of_a_second() {
+        let (typed, dir) = place();
+        let words = "y".repeat(90);
+        let sizes = |reads: u64, id: &str| {
+            let mut it = Screen {
+                reads: Duration::from_millis(reads),
+                ..screen(Some(""))
+            };
+            assert_eq!(
+                type_into(&mut it, &words, || typed.claim(id), soon()),
+                Ok(())
+            );
+            assert_eq!(it.written.concat(), words);
+            it.written
+                .iter()
+                .map(|w| w.chars().count())
+                .collect::<Vec<_>>()
+        };
+        // At rest: few at first, whole pieces soon.
+        let fast = sizes(0, "m1");
+        assert!(
+            fast[0] == 4 && fast.len() <= 5 && fast.iter().any(|&n| n > 16),
+            "{fast:?}"
+        );
+        // 30 ms a letter, as with every core busy: never more than would wait 0.12 s.
+        let slow = sizes(30, "m2");
+        assert!(slow.iter().all(|&n| n <= 4), "{slow:?}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2004,7 +2379,7 @@ mod tests {
         let mut stopped = Screen {
             pace: 1,
             stops_at: Some(5),
-            lives: 2,
+            lives: 4,
             ..screen(Some(""))
         };
         assert_eq!(
@@ -2014,7 +2389,7 @@ mod tests {
         // Its screen shows something else.
         let mut other = Screen {
             typed_beside: Some("x"),
-            lives: 2,
+            lives: 3,
             ..screen(Some(""))
         };
         assert_eq!(
@@ -2024,7 +2399,7 @@ mod tests {
         // A turn begun meanwhile, or Enter refused, with Muse still there: left.
         for mut alive in [
             Screen {
-                record: vec![Ok(()), Err(Refused::Working)],
+                record: vec![Ok(()), Ok(()), Ok(()), Err(Refused::Working)],
                 ..screen(Some(""))
             },
             Screen {
@@ -2044,7 +2419,7 @@ mod tests {
         }
         // Ended between the record and Enter.
         let mut late = Screen {
-            lives: 2,
+            lives: 4,
             enter_takes: false,
             ..screen(Some(""))
         };
@@ -2059,7 +2434,7 @@ mod tests {
     fn a_record_moved_after_the_words_keeps_enter_back() {
         let (typed, dir) = place();
         let mut it = Screen {
-            record: vec![Ok(()), Err(Refused::Working)],
+            record: vec![Ok(()), Ok(()), Ok(()), Err(Refused::Working)],
             ..screen(Some(""))
         };
         assert_eq!(
@@ -2105,10 +2480,10 @@ mod tests {
         let (typed, dir) = place();
         // Keys slow to go in: the time kept for after Enter has begun by the time the words stand whole.
         let mut it = Screen {
-            slow_keys: Duration::from_millis(600),
+            slow_keys: Duration::from_millis(750),
             ..screen(Some(""))
         };
-        let until = Instant::now() + AFTER_ENTER + SETTLE + Duration::from_millis(400);
+        let until = Instant::now() + AFTER_ENTER + SETTLE + FIRST + Duration::from_millis(400);
         assert_eq!(
             type_into(&mut it, "run the tests", || typed.claim("m1"), until),
             Err(Refused::Left)
@@ -2126,8 +2501,8 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            (it.written.as_slice(), it.entered),
-            (&["run the tests".to_string()][..], true)
+            (it.written.concat().as_str(), it.entered),
+            ("run the tests", true)
         );
         // The same message again: nothing.
         let mut again = screen(Some(""));
@@ -2235,9 +2610,9 @@ mod tests {
         );
         assert!(before.written.is_empty());
         assert!(typed.claim("m1").is_ok());
-        // Muse has ended: gone, and no Enter.
+        // Muse ended after the first letters: gone, and no Enter.
         let mut after = Screen {
-            lives: 2,
+            lives: 3,
             ..screen(Some(""))
         };
         assert_eq!(
@@ -2334,6 +2709,27 @@ mod tests {
         shown.cursor.0 = (shown.cursor.0 as isize + moved) as usize;
         shown.rows.truncate(30);
         shown
+    }
+
+    #[test]
+    fn one_space_is_told_by_the_cursor_in_a_box_at_rest_with_nothing_else_in_it() {
+        let at = |name: &str, on: usize| {
+            let mut shown = muse(name);
+            shown.cursor.1 += on;
+            one_space(&shown)
+        };
+        assert!(at("windows-idle-empty", 1));
+        // None, two, a hint still there, a draft, a turn, a question.
+        for (name, on) in [
+            ("windows-idle-empty", 0),
+            ("windows-idle-empty", 2),
+            ("windows-hint-after-turn", 1),
+            ("windows-draft-idle", 0),
+            ("windows-turn-running", 1),
+            ("windows-sandbox-question", 3),
+        ] {
+            assert!(!at(name, on), "{name} {on}");
+        }
     }
 
     #[test]

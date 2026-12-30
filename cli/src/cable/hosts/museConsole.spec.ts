@@ -169,6 +169,9 @@ it('says each answer of the helper in fixed words', async () => {
   expect(await says('working')).toEqual(NOT_READY)
   expect(await says('left')).toEqual({ refused: "It's in Muse's box. Press Enter there." })
   expect(isAdapterRefusal("It's in Muse's box. Press Enter there.")).toBe(true)
+  // Half a message: Enter there would send it so.
+  expect(await says('part')).toEqual({ refused: "Part of it is in Muse's box. Clear it there." })
+  expect(isAdapterRefusal("Part of it is in Muse's box. Clear it there.")).toBe(true)
   expect(await says('long')).toEqual({ refused: 'Too long. Say it shorter.' })
   expect(isAdapterRefusal('Too long. Say it shorter.')).toBe(true)
   expect(await says('gone')).toEqual({ refused: 'Muse has ended. Check its terminal.' })

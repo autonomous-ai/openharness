@@ -112,7 +112,7 @@ export function isTabsReason(word: unknown): word is TabsReason {
 export const ADAPTER_REFUSALS = ['Turn on Automation mode in cmux.', 'Bring it to the front of its terminal.',
   'Muse has a draft open. Send or clear it.', "It's in Muse's box, with more. Check it there.", 'It may be in already. Check it in Muse.',
   'Muse takes that as a command. Type it there.', "Muse's screen can't be read. Type it there.", 'Type the next prompt in Muse.',
-  "It's in Muse's box. Press Enter there.", 'Muse has ended. Check its terminal.', 'Too long. Say it shorter.',
+  "It's in Muse's box. Press Enter there.", "Part of it is in Muse's box. Clear it there.", 'Muse has ended. Check its terminal.', 'Too long. Say it shorter.',
   'Muse is not ready. Type it there.', "Muse can't take an emoji here. Say it without.", 'Update Harness to talk to Muse.'] as const
 export type AdapterRefusal = typeof ADAPTER_REFUSALS[number]
 

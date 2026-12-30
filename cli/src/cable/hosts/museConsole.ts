@@ -52,8 +52,9 @@ const ANSWERS: Readonly<Record<string, TypeResult>> = {
   mixed: { refused: "It's in Muse's box, with more. Check it there." },
   command: { refused: AS_COMMAND },
   long: { refused: LONG },
-  // Typed, and no Enter: it never saw them whole.
+  // Typed whole, and no Enter.
   left: { refused: "It's in Muse's box. Press Enter there." },
+  part: { refused: "Part of it is in Muse's box. Clear it there." },
   unread: { refused: UNSEEN },
   console: { refused: UNSEEN },
   // The same message, typed before.
