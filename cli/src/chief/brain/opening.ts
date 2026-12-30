@@ -346,7 +346,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return wait(Math.min(AGAIN_MS, SOON_MS * 2 ** refused++))
     }
     refused = 0
-    if (told.length === ids.length) returned = undefined
+    // Who Chief is came first, by itself: what became of their work meanwhile is still to be told.
+    if (told.length === ids.length && !(returned?.finished && told.some(isFirst))) returned = undefined
     rest()
   }
   // What waited as Chief started and was never brought is brought: to them it is news.
