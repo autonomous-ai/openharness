@@ -5,8 +5,9 @@ Linux. It is named **Harness Device** everywhere a person sees it, since two app
 in Accessibility; its menu opens the desktop app as **Open Tim**. The bundle id, binary, release files and update path never change,
 so installed apps keep updating. It installs the `harness` CLI, keeps the daemon running, shows the dial's state in
 its menu and offers sign-in once. It also exports the logs (`Export logs`), through the CLI. It has no row for Claude
-Code, Codex or Orca: the devices service sets them up. Rust and Tauri 2 in `src-tauri/`; the window's two screens are
-plain TypeScript in `ui/`.
+Code, Codex or Orca: the devices service sets them up. It also offers Chief models,
+where a signed-in person sets their own model for each of Chief's three tasks, through the CLI. Rust and Tauri 2 in
+`src-tauri/`; the window's three screens are plain TypeScript in `ui/`.
 
 ## Toolchain
 
@@ -55,8 +56,15 @@ plain TypeScript in `ui/`.
 - **Thin over the CLI.** The app owns no daemon logic: it runs the `harness` CLI and reads its NDJSON. It also
   fetches its own update manifest (`update.rs`), with nothing from the webview in the request.
 - **Fixed arguments.** The app runs only what is listed here, each with arguments fixed in Rust. Nothing from the
-  webview becomes a command line: it sends one of four action names (`retry`, `sign_in`, `later`, `cancel`).
-  - The CLI it found; `logs export --json` is among its commands.
+  webview becomes a command line: it sends one of four action names (`retry`, `sign_in`, `later`, `cancel`), and
+  Chief models' command (`chief_models`, `chief.rs`) a verb and a mind, each matched to Rust's own list (`read`,
+  `test`, `set`, `clear`; `talk`, `ideas`, `think`) or refused, and for `test` and `set` the fields `url`, `model`
+  and `key` (at most 512, 200 and 1024 bytes, else refused). The fields go to the CLI's stdin as one JSON line, never
+  on a command line or in an environment variable. `chief_held` takes one boolean, whether the page holds what was
+  typed or an ask under way: an update's restart waits while it does (`app.rs` `relaunch_waits`), and closing the
+  window clears it.
+  - The CLI it found; `logs export --json`, `chief model` and `chief model test|set|clear <mind>` are among its
+    commands.
   - The two install lines, `install.sh --host` and `--desktop`, through `/bin/sh -c` (`install.rs`). On Linux the
     `--host` line runs in a terminal the person sees, so `sudo` can ask for a password: the first of
     `x-terminal-emulator -e`, `gnome-terminal --` and `xterm -e` that is there, given `/bin/sh` and the path of
@@ -126,7 +134,9 @@ plain TypeScript in `ui/`.
   cut to 512 characters), each run's result and, after a failure, the lines the screen shows; never the rest of what
   a run prints (`install.rs`). A Linux terminal run logs only its exit code: its lines are the person's.
   An export logs `logs: exported` or `logs: export failed:` and a fixed reason, and the menu's line as `Saved`; never
-  the zip's path.
+  the zip's path. Chief models logs one line an action, `chief models: read|test|set|clear`, with `: timed out`,
+  `: no answer` or `: could not start` after a run that gave no answer, or `chief models: refused`; never the address,
+  the model, the key or the CLI's answer, and its runs write no line of their own (`Cli::run_quiet`).
 - **No other component's path in a string.** `scripts/ci-plan.py` reads a quoted path of another component as a
   read of that folder: join path segments one by one, and name other components only in comments.
 - **`HARNESS_DEVICE_CLI`** (the fake CLI for tests) is read by debug builds only.

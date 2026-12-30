@@ -75,6 +75,35 @@ describe('what they say', () => {
       await tells(site, 'Ship it tonight.')
       expect([last()!.text, green()]).toEqual(['That waits until my prompt is free.', []])
     })
+    // It speaks with their microphone shut: after each of their sentences that was a cut, and what they said right behind was in no recording (chiefLivePro.e2e.ts, 2026-12-30).
+    it('is told once, whatever they say behind it, and again once it has all of that', async () => {
+      let n = 0
+      devices.taking = async () => ({ ok: true, held: true, id: `h${++n}` })
+      const waits = (): number => devices.clips.filter(({ text }) => text === 'That waits until my prompt is free.').length
+      await press(site)
+      await tells(site, 'Ship it tonight.')
+      await hears()
+      await tells(site, 'And the menu.')
+      expect([devices.sends.length, waits(), green()]).toEqual([2, 1, []])
+      // One of the two is there, and one waits still.
+      await take({ sent: { id: 'h1', agentId: site.id, ok: true } })
+      await tells(site, 'And the door.')
+      expect(waits()).toBe(1)
+      for (const id of ['h2', 'h3']) await take({ sent: { id, agentId: site.id, ok: true } })
+      vi.setSystemTime(Date.now() + 5_000)
+      await tells(site, 'One more thing.')
+      expect([devices.sends.length, waits()]).toEqual([4, 2])
+    })
+    it('and again after ten minutes, on another line', async () => {
+      await press(site)
+      await tells(site, 'Ship it tonight.')
+      await heard()
+      vi.setSystemTime(Date.now() + 11 * 60_000)
+      await press(site)
+      await tells(site, 'And the menu.')
+      expect(last()!.text).toBe('That waits until my prompt is free.')
+      expect(devices.clips).toHaveLength(2)
+    })
     it('turns its key green where that is over, and is told with a press', async () => {
       await press(site)
       await says(site, 'Ship it tonight.', true)
@@ -262,6 +291,16 @@ describe('an open line', () => {
   })
 })
 
+// The screen is told first, then how the clip ended, and the end of the line last: its key was green for a minute, and a press said it once more.
+it('what they swipe away from they have heard enough of: its key is black at once', async () => {
+  calls(site, 'Paint the door.')
+  await writesTo(site, 'The door is blue.')
+  await take({ touch: 'next', to: site.id }); await begins()
+  await take({ screen: 'light' })
+  await take({ said: { id: last()!.id, ok: false } })
+  await take({ over: 'tap' })
+  expect(green()).toEqual([])
+})
 describe('a call on the computer, or a dictation', () => {
   let told: ((isHeld: boolean) => void) | undefined, watches: number
   beforeEach(async () => {
@@ -795,13 +834,13 @@ describe('what it needs of them', () => {
     })
     it('is said behind their words, and what they say to that is its answer', async () => {
       await asks(site, 'Which colour?', ['Dark blue', 'Light green'])
-      devices.taking = async () => ({ ok: false, reason: 'It waits for an answer on its screen.' })
+      // They wait behind it, and go by themselves once it has its answer: that needs no word.
+      devices.taking = async () => ({ ok: true, held: true, asks: true, id: 'h1' })
       await tells(site, 'And the gate.')
       await lets()
       expect(last()!.text).toBe('Which colour? Dark blue, or Light green?')
       await hears()
-      expect(last()!.text).toBe('That did not reach me. Something is open on my screen.')
-      await hears()
+      expect(devices.clips).toHaveLength(1)
       devices.taking = async () => ({ ok: true })
       await take({ speaking: true })
       await tells(site, 'The green one.')

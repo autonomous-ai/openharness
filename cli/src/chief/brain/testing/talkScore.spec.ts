@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { ModelAccess } from '../../types.js'
 import { SessionFailed, type Session } from '../session.js'
+import { readsHalf } from './fakes.js'
 import { TALK_CASES } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 
@@ -15,7 +16,7 @@ it('has every conversation run with the product\'s own Talk, and says what went 
   // Who waits for them code says, whatever the model makes of it.
   expect(await converse(named('who is stuck'), model, { session: scripted('Twenty-five are stuck: eleven have conflicts.'), pause: 0 })).toMatchObject({ wrong: 3 })
   expect(await converse(named('who is stuck'), model, { session: scripted('Site and Docs wait for you. Shop stopped: its payment key is missing.'), pause: 0 })).toMatchObject({ wrong: 0 })
-  expect((await converse(named('words that choose nothing'), model, { session: scripted("I've sent it to Site."), pause: 0 })).lines.join('\n')).not.toMatch(/WRONG|chief {2}.*\bI've sent/)
+  expect((await converse(named('words that choose nothing'), model, { session: scripted("I've sent it to Site."), pause: 0, isThrough: readsHalf(new Set(['well I think the'])) })).lines.join('\n')).not.toMatch(/WRONG|chief {2}.*\bI've sent/)
   expect((await converse({ ...named('a rule'), turns: [{ say: 'hi' }] }, model, { session: scripted('Got it.'), pause: 0 })).lines).toContain('WRONG  no rule was kept')
 })
 

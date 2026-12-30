@@ -191,10 +191,13 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
-    // A warning is a single offer, including when no time was named. Only a requested reminder can bring it again.
-    if (isWarning(id) && toldOf(id) && !promised(id)) return Infinity
+    // A clip played into an empty room can still be useful on the first return, while the act can be stopped.
+    const told = toldOf(id)
+    if (isWarning(id) && told && !promised(id)) {
+      const end = deadline(id)
+      return returned && !returned.isQuiet && told.isMissed && told.times === 1 && end !== undefined && end > now() ? 0 : Infinity
+    }
     if (isNews(id)) {
-      const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
@@ -216,8 +219,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // A plan needs a chance to answer. A confirmed act is news and can reach an idle, unlocked desk.
-    if ((!there && !ids.some(promised)) || (!isHere && ids.some((id) => isWarning(id) && !isNews(id)))) return { why: 'they are away' }
+    // A warning has its own clock. An idle, unlocked desk can still hear it, as it can a reminder.
+    if (!there && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
@@ -324,6 +327,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (wasMicHeld) {
       wasMicHeld = false
       returned = { finished: returned?.finished ?? 0, isQuiet: true }
+    }
+    // The look can take over a second: what came in it counts.
+    if (hold(ids) || ids.some((id) => !open().includes(id))) {
+      isBeginning = false
+      return attempt()
     }
     const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false
@@ -491,8 +499,8 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, itself
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 /** What the newest version brings, for who asks after "The new version is on.": a thing or two that they see or hear. Set anew with each release (chief.md, "A new version"). */
 const WHATS_NEW: Record<Tongue, string> = {
-  en: '[cheerful] You can call your agents now. Swipe to them, press one and talk, and it answers in its own voice. Green means it has news.',
-  vi: '[cheerful] Giờ gọi thẳng cho từng agent được rồi. Vuốt sang, chạm một agent rồi nói, nó trả lời bằng giọng riêng. Ô xanh là có tin mới.',
+  en: '[cheerful] You can talk with each of your agents now, back and forth, and every one has a voice of its own.',
+  vi: '[cheerful] Giờ nói chuyện qua lại với từng agent được rồi, mỗi agent một giọng riêng.',
 }
 const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   new: WHATS_NEW,
@@ -504,9 +512,9 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   fast: { en: '[cheerful] I answer in a few seconds, mostly. When I have to look something up it takes longer, and I tell you so.', vi: '[cheerful] Chief thường trả lời trong vài giây. Phải đi tìm thì lâu hơn, và Chief sẽ nói trước.' },
   // VOICE in model.ts, and in the backend's chiefRelay.ts.
   voice: { en: '[cheerful] My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', vi: '[cheerful] Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.' },
-  how: { en: '[cheerful] Tap the light and just talk. I answer when you stop, or tap again and it goes at once. Swipe for what waits on you, or for your agents.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Ngừng là Chief trả lời, hoặc chạm lần nữa để gửi ngay. Vuốt sang để xem việc đang chờ, hoặc các agent.' },
-  send: { en: '[cheerful] Just stop talking, and I answer. Or tap the light, and it goes at once.', vi: '[cheerful] Cứ ngừng nói là Chief trả lời. Hoặc chạm vào đèn để gửi ngay.' },
-  off: { en: '[calm] Tap the light, and I stop. Hold it, and I stay quiet until you hold it again.', vi: '[calm] Chạm vào đèn là Chief dừng. Giữ đèn là im hẳn, giữ lần nữa thì nói lại.' },
+  how: { en: '[cheerful] Just talk to me, as you would to a person. Ask how your agents are, tell me what to pass on, or answer what they ask you.', vi: '[cheerful] Cứ nói như nói với một người thôi. Hỏi các agent sao rồi, nhờ chuyển lời, hay trả lời khi có agent hỏi.' },
+  send: { en: '[cheerful] Just stop talking, and I answer.', vi: '[cheerful] Cứ ngừng nói là Chief trả lời.' },
+  off: { en: '[calm] Just say "be quiet", and you have ten minutes.', vi: '[calm] Cứ nói "im lặng" là yên mười phút.' },
   light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
   // Each part of these is so in the code, and nothing more is promised: not that the microphone is off (it runs, and only a recording is kept and sent), nor
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
@@ -514,7 +522,7 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
   // And where the model that answers is not on our own servers (model.ts).
   out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
-  hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
+  hears: { en: '[calm] Only while we talk, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ lúc đang nói chuyện, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
 export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
 /** All of that, without its feelings. */

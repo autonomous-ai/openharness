@@ -41,7 +41,11 @@ class Live {
   async listens(agent: string, pro = this.pro): Promise<void> { await until('the microphone to be open for it', () => this.isOn(agent, pro) || null, 20_000, 10) }
   /** They are on its line: they press its tile, where they are not. A green one says first what is new. */
   async picksUp(agent: string, pro = this.pro): Promise<void> {
-    if (!this.isOn(agent, pro)) pro.tile(agent)
+    if (!this.isOn(agent, pro)) {
+      // What it says takes a tenth of the time here, so the next press on its tile could come so soon that it is one by habit.
+      await until('the finger to be off that tile', () => !pro.isByHabit(agent) || null, 2_000, 10)
+      pro.tile(agent)
+    }
     await this.listens(agent, pro)
   }
   /** On its line they say it, and [agent] has exactly that, once they are through. How long that took. */
@@ -86,6 +90,7 @@ class Live {
   /** They press its green key: what it says. Then it listens, as they may answer. */
   async presses(agent: string): Promise<Heard> {
     const { pro } = this, since = pro.heard.length
+    await until('the finger to be off that tile', () => !pro.isByHabit(agent) || null, 2_000, 10)
     pro.tile(agent)
     expect(pro.isListening, 'a microphone before a green one has said it').toBe(false)
     const heard = await this.hears(agent, since)
@@ -240,6 +245,22 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(live.given(mill).slice(had)).toEqual(all)
   }, 90_000)
 
+  // Before those in which somebody presses a tile and speaks from far off: how loud they are is learned from who presses.
+  it('a bare yes goes from somebody who is as loud as they are, and from nobody further off', async () => {
+    failure()
+    const press = await world.agent('press')
+    for (const words of ['How many pages are set?', 'Take the thick paper.', 'And the blue ink.']) await live.talks(press, words)
+    // It may say something first, and its answer behind that.
+    await until('its answer to the last of it', () => pro.heard.some(({ text }) => /^answer \d+: And the blue ink/.test(text)) || null, 20_000, 20)
+    await live.listens(press)
+    const had = live.given(press).length, heard = pro.heard.length
+    world.tell('Yes.', pro, 0.12)
+    await sleep(WHOLE_MS + 2_500)
+    expect(live.given(press).slice(had), 'a yes from across the room').toEqual([])
+    expect(saidSince(heard)).toEqual([])
+    await live.says(press, 'Yes.')
+  }, 120_000)
+
   it('others talk beside the Pro once the line is open by itself: it goes to nobody, nobody answers, and the line ends as if nothing had been said', async () => {
     failure()
     await live.talks(harbor, 'Paint the boat white.')
@@ -289,18 +310,6 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       expect(ms).toBeLessThan(HALF_MS + 1_000)
     }
     expect(world.relay.judged.length).toBeGreaterThan(judged)
-  }, 120_000)
-
-  it('a bare yes goes from somebody who is as loud as they are, and from nobody further off', async () => {
-    failure()
-    const press = await world.agent('press')
-    for (const words of ['How many pages are set?', 'Take the thick paper.', 'And the blue ink.']) await live.talks(press, words)
-    const had = live.given(press).length, heard = pro.heard.length
-    world.tell('Yes.', pro, 0.12)
-    await sleep(WHOLE_MS + 2_500)
-    expect(live.given(press).slice(had), 'a yes from across the room').toEqual([])
-    expect(saidSince(heard)).toEqual([])
-    await live.says(press, 'Yes.')
   }, 120_000)
 
   it('a lamp beside the Pro answers every sentence of an agent: its words go to nobody, and the talk goes on', async () => {
@@ -372,6 +381,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.says(harbor, 'Only the blue ones.')
     await live.hears(harbor, heard + 1)
     await live.listens(harbor)
+    // One right behind its last word is a slip of the finger, and shuts nothing.
+    await sleep(1_000)
     const [given, said] = [live.given(harbor).length, pro.heard.length]
     pro.tile(harbor)
     await sleep(4_000)
@@ -638,6 +649,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('one that is at work gets their words too, once, and two things said in a row in their order; what comes of them is heard or green', async () => {
     failure()
     const kiln = await world.agent('kiln'), end = await world.works(kiln), all = ['Use the grey clay.', 'And then the long one.', 'No, the round one.']
+    // What they typed is there before they press: nobody does both in one second.
+    await sleep(1_500)
     // Green or not, they press until they can talk.
     await live.picksUp(kiln)
     const since = pro.heard.length

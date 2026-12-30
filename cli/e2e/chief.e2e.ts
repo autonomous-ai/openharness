@@ -284,7 +284,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(2)
     since = world.pro.heard.length
     world.pro.tap(0)
-    expect((await world.pro.says(since)).text).toBe('The banner is drawn. Red or green?')
+    expect((await world.pro.says(since)).text).toBe('Banner: Red or green?')
     // The next one, without an answer to this.
     since = world.pro.heard.length
     world.tell('Next.')

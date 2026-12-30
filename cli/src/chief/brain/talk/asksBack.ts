@@ -5,13 +5,12 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, content, doubts, isAllDoubted, isLedByAnswer, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
-import { named } from '../names.js'
-import { CHANGE_MS } from '../other.js'
-import { inWords } from '../picking.js'
+import { NAMED, named } from '../names.js'
+import { CHANGE_MS, othersNamed } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
@@ -74,7 +73,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     return all.length === 1 && !offersToAsk(questionsIn(text)) && isItsQuestion(d, questionsIn(text)) && !asksEither(questionsIn(text)) ? { option: all[0], how: 'back' } : undefined
   }
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
-  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question)
+  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question) && saysWhatOf(d, question)
+  /** It says what is to be done, or what tells the options apart. The one word of "The first page, or the last?" stands in "Open the price page tonight?" too, and "Price page." had
+   *  opened it (2026-12-30). */
+  const saysWhatOf = (d: Decision, question: string): boolean => {
+    const options = d.options.map((one) => content(bareOption(one))), isEither = options.every((own) => own.length > 0) && !d.options.some((one) => isYesOrNo(one.split(/[,:–-]/u)[0]!))
+    const acts = [content(questionsIn(d.spoken) || d.question), content(d.question), ...options].flatMap((words) => words.slice(0, 1))
+    const apart = isEither ? options.flatMap((own) => own.filter((word) => !options.every((one) => one.includes(word)))) : []
+    return content(question).some((word) => acts.includes(word) || apart.includes(word))
+  }
   const wordsOf = (d: Decision): string => `${d.spoken} ${d.question} ${d.options.join(' ')}`
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
@@ -246,6 +253,8 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
    *  asked again; else that with its options. */
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
+    // An order, or words for another agent, that did not go are no answer to what is before them: offered to the one that asked, a yes had sent them to the wrong one.
+    if (asked && !isLedByAnswer(heard) && (isOrder(heard) || othersNamed(heard, asked, talk.reader.agents()).some(({ agent, score }) => score >= NAMED && agent.id !== asked.agent))) return await talk.finish(turn, SAID.unsent[talk.tongue], { heardBySession: true })
     if (!asked) {
       if (leavesAsIs(turn.whole ?? heard, false, questionsIn(turn.before))) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }

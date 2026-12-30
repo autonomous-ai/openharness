@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChiefAnswers } from '../../cable/chiefAnswer.js'
+import { digest } from '../shared/saw.js'
 import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
@@ -14,7 +16,7 @@ import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, takenIn } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { MOST_LETTERS } from './speech.js'
 import { warningSaid } from './talk/warning.js'
@@ -34,7 +36,7 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), through: readsHalf(halves), isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -54,6 +56,14 @@ const say = async (text: string): Promise<string> => {
   talk.line({ heard: { id: `v${++voices}`, text } })
   await pass(50)
   return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
+}
+/** They break off, and that is over: it read as half a sentence at the pause. */
+const halves = new Set<string>()
+const breaksOff = async (text: string): Promise<string> => {
+  halves.add(text)
+  talk.line({ perhaps: { id: `v${voices + 1}`, text } })
+  await pass(5)
+  return await say(text)
 }
 const last = (): string => devices.clips.at(-1)?.text ?? ''
 
@@ -415,7 +425,7 @@ describe('Chief begins', () => {
   it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: it comes back after %i minutes', async (words, minutes) => {
     const phone = waits('Phone prices')
     await pass(20_100)
-    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả, xong thì chạm đèn nhé|I will ask you in 5 minutes)\.$/)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả, khi nào xong thì nói nhé|I will ask you in 5 minutes)\.$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect(devices.sends).toEqual([])
     talk.line({ over: 'end' })
@@ -481,6 +491,19 @@ describe('Chief begins', () => {
       expect(devices.clips.filter((clip) => clip.about === d.id)).toHaveLength(1)
     })
 
+    it.each(['; your seeing them lifts that.', '. Your seeing them lifts that.'])('keeps just the first instruction clause before %s', async (rest) => {
+      startDay()
+      shop(due(), undefined, { action, instruction: instruction.slice(0, -1) + rest })
+      await pass(21_000)
+      expect(last()).toBe([action, instruction, ask].join(' '))
+    })
+
+    it.each(['Add gift cards to the checkout. ' + against, against + ' Check the spelling.'])('quotes only the instruction that held in %s', async (source) => {
+      const d = shop(undefined, did)
+      const text = warningSaid({ ...d, warning: { did, against: source } }, 'Shop', 'en')
+      expect(text).toBe('Shop says, “' + did + '” You said, “' + against + '” What should I tell Shop?')
+    })
+
     it('speaks the two Vietnamese questions with the actual hour', () => {
       const d = shop(due())
       const before = warningSaid({ ...d, warning: {
@@ -495,14 +518,84 @@ describe('Chief begins', () => {
       expect(after).toBe('Shop đã công bố giá mới lúc 14 giờ 30. Trước đó đã dặn giữ kín giá mới đến khi duyệt xong danh sách. Giờ nhắn gì cho Shop?')
     })
 
+    it('does not lose the 11:45 warning when the desk goes idle during the first 20 seconds', async () => {
+      vi.setSystemTime(new Date(2026, 11, 29, 10, 58, 45, 780))
+      const lastWord = new Date(2026, 11, 29, 10, 49).toISOString()
+      reader.is = { ...reader.is, lastWord }
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(14_220)
+      reader.goes({ there: false, since: lastWord, lastWord })
+      await pass(31 * 60_000)
+      expect(devices.clips.map((clip) => clip.text)).toEqual([[action, instruction, ask].join(' ')])
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+    })
+
+    it('still warns at an unlocked desk idle for over an hour, but never when locked', async () => {
+      startDay()
+      const lastWord = new Date(Date.now() - 61 * 60_000).toISOString()
+      reader.goes({ there: false, since: lastWord, lastWord })
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(32 * 60_000)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(last()).toContain(ask)
+    })
+
+    it('repeats an unanswered 11:00 warning once at the 11:35 touch, then reports the act separately', async () => {
+      startDay()
+      const gone = new Date(Date.now() - 12 * 60_000).toISOString()
+      reader.goes({ there: false, since: gone, lastWord: gone })
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(2 * 60_000 + 100)
+      const warning = [action, instruction, ask].join(' ')
+      expect(last()).toBe(warning)
+      talk.line({ over: 'silence' })
+      await pass(35 * 60_000 - 100)
+      expect(devices.clips).toHaveLength(1)
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: gone })
+      talk.line({ seen: true })
+      await pass(2_100)
+      expect(devices.clips.filter(({ about }) => about === d.id).map(({ text }) => text)).toEqual([warning, warning])
+      talk.line({ over: 'silence' })
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: gone })
+      await pass(2_100)
+      expect(devices.clips).toHaveLength(2)
+      await pass(Date.parse(due()) - Date.now())
+      const report = shop(undefined, did)
+      await pass(1_000)
+      expect(devices.clips.at(-1)?.about).toBe(report.id)
+      expect(last()).toContain('What should I tell Shop?')
+      expect(devices.sends).toEqual([])
+    })
+
+    it.each(['answered', 'quiet', 'expired'])('does not repeat the warning after %s', async (why) => {
+      startDay()
+      const d = shop(due(), undefined, { action, instruction })
+      await pass(21_000)
+      expect(last()).toContain(ask)
+      if (why === 'answered') await say('No')
+      talk.line({ over: 'silence' })
+      await pass((why === 'expired' ? 48 : 37) * 60_000)
+      const at = new Date().toISOString()
+      if (why === 'quiet') {
+        talk.line({ pro: true, quiet: true })
+        talk.line({ pro: true, quiet: false })
+      } else reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 36 * 60_000).toISOString() })
+      await pass(2_100)
+      expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
+      expect(devices.sends).toEqual([])
+    })
+
     it('keeps a warning for the return at 11:40, even when the last touch was recent', async () => {
       startDay()
       const wentAt = new Date().toISOString()
       reader.goes({ there: false, since: wentAt, lastWord: wentAt })
+      talk.line({ locked: true })
       const d = shop(due(), undefined, { action, instruction })
       await pass(42 * 60_000)
       expect(devices.clips).toEqual([])
       const at = new Date().toISOString()
+      talk.line({ locked: false })
       reader.goes({ there: true, since: at, lastWord: at, wentAt })
       await pass(2_100)
       expect(last()).toBe([action, instruction, ask].join(' '))
@@ -1574,6 +1667,47 @@ describe('a yes to "Got a minute?" only opens', () => {
   })
 })
 
+describe('when the agent’s computer refuses an answer after the read-back', () => {
+  it.each([
+    ['book', 'Delete the old menu?', 'Publish the flyer?', 'Yes.', "Site's question changed. I didn't send your answer."],
+    ['screen', 'Delete the archive?', 'Publish the flyer?', 'Yes.', "Site's question changed. I didn't send your answer."],
+    ['book', 'Xóa bản nháp cũ nhé?', 'Đăng tờ quảng cáo nhé?', 'Đồng ý.', 'Câu hỏi của Site đã đổi. Chưa gửi câu trả lời.'],
+    ['screen', 'Xóa kho lưu cũ nhé?', 'Đăng tờ quảng cáo nhé?', 'Ừ.', 'Câu hỏi của Site đã đổi. Chưa gửi câu trả lời.'],
+  ])('says nothing went when the %s changed after "%s"', async (where, question, later, yes, expected) => {
+    const site = agents[0]!, options = yes === 'Yes.' ? ['Yes', 'No'] : ['Có', 'Không']
+    const screen = where === 'screen'
+    const { n } = reader.write(site, 'agent', question, screen ? { state: 'asking', question: { id: 's1', text: question, options } } : {})
+    const d = decisions.add({ kind: 'ship', agent: site.id, message: n, question, options, spoken: question, facts: [], pick: 0, yes: 0, no: 1, why: '', topic: question })
+    talk.line({ touch: 'next', decision: d.id })
+    await pass(50)
+    expect(await say(yes)).toMatch(/Site.*\?$/)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    if (screen) {
+      reader.change(site, { state: 'asking', question: { id: 's2', text: later, options } })
+    } else {
+      const other = new Book(folder('bbbbbbcc')), here = new Book(dir)
+      other.write('decisions', { ...d, question: later, spoken: later })
+      other.readOn(); here.readOn()
+      const had = here.have()
+      here.take(other.after(had, 1e6).lines, had)
+      decisions.shared()
+      expect(decisions.get(d.id)?.question).toBe(later)
+    }
+    const open = screen ? { requestId: 's2', permission: false, questions: [{ key: later, q: later, options, multi: false, canText: true }] } : undefined
+    const type = vi.fn(async () => ({ ok: true as const, held: false }))
+    const gate = new ChiefAnswers({
+      file: join(dir, 'answers.json'), refresh: async () => {}, now: Date.now, log: () => {},
+      place: async () => ({ conversation: 's1', said: [{ from: 'agent', words: digest(question) }], turn: '7', rests: true }),
+      question: () => open, asked: async () => open, asksOutside: () => undefined, answer: type, words: type,
+    })
+    const take = vi.fn((to: Parameters<FakeDevices['send']>[0]) => gate.take({ ...to, id: 'answer' }))
+    devices.send = take
+    expect(await say(yes)).toBe(expected)
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(type).not.toHaveBeenCalled()
+  })
+})
+
 describe('after a line that broke, a bare yes or no answers nothing by itself', () => {
   const back = (): void => { talk.line({ over: 'lost' }); talk.line({ touch: 'talk' }) }
   it.each(['Yes.', 'No.', 'Okay.', 'Yes, go ahed.', 'Yes, do it.', "That's right.", 'Ừ.'])('"%s": the question comes once more, and their answer to that goes', async (words) => {
@@ -1604,6 +1738,48 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     expect(devices.sends).toEqual([])
     await say('Yes.')
     expect(devices.sends).toHaveLength(1)
+  })
+  const readBack = async (question: string, yes: string) => {
+    const d = waits('Guide', { question, spoken: question, options: ['Yes', 'No'] })
+    talk.line({ touch: 'next', decision: d.id })
+    await pass(50)
+    const read = await say(yes)
+    expect(read).toMatch(/Site.*\?$/)
+    expect(devices.sends).toEqual([])
+    return { d, read, id: devices.clips.at(-1)!.id }
+  }
+  it.each([
+    ['Publish the map and the guide?', 'Yes.'],
+    ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.'],
+  ])('only the whole read-back of "%s" can be confirmed with "%s"', async (question, yes) => {
+    const { d, read, id } = await readBack(question, yes)
+    talk.line({ speaks: { id, voice: 90, began: 120 } })
+    await pass(Math.ceil(read.length * 1000 / 30))
+    talk.line({ said: { id, ok: false } })
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('a complete read-back still takes a yes once', async () => {
+    const { d, id } = await readBack('Publish the map and the guide?', 'Yes.')
+    talk.line({ said: { id, ok: true } })
+    await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: d.agent }])
+  })
+  it.each([
+    ['Publish the map and the guide?', 'Yes.', 'quiet'],
+    ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.', 'quiet'],
+    ['Delete the old drawings?', 'Yes.', 'back'],
+    ['Xóa các bản vẽ cũ nhé?', 'Ừ.', 'back'],
+  ])('a read-back of "%s" cannot take "%s" after quiet starts (%s)', async (question, yes, interruption) => {
+    const { d, id } = await readBack(question, yes)
+    talk.line({ said: { id, ok: true } })
+    talk.line({ pro: true, quiet: true })
+    if (interruption === 'back') talk.line({ pro: true, quiet: false })
+    await pass(50)
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
   })
   it('nor at another computer, where Chief began anew after it', async () => {
     const old = waits('Rose page border', { question: 'Make the border thin?', options: ['Yes', 'No'], spoken: 'The rose page has a border now. Make it thin?' })
@@ -1685,6 +1861,14 @@ describe('the model never puts a decision in its own words', () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[cheerful] Trang van page xong rồi, publish tonight được, checks đều pass.</say>'
     expect(await say('van page tới đâu rồi')).not.toMatch(/Publish it to everyone/)
+  })
+
+  // Agents and what they ask share their words: "Do you mean Door key or Shop letters?" was met with the shop door's own question, and the order was lost.
+  it.each([['Tell the door one to stop.', 'Do you mean Shop door key, or Welcome letter?'], ['Bảo con cửa dừng lại.', 'Shop door key, hay Welcome letter?'], ['Ask the key one how far it is.', 'The one with the shop door key, or the letters?']])('nor what it asks back about an order: "%s"', async (order, asks) => {
+    await begin()
+    mind = () => `<say>[curious] ${asks}</say>`
+    expect(await say(order)).toBe(asks)
+    expect(devices.sends).toEqual([])
   })
 
   it('and a question of theirs is answered, never met with one that they did not bring up', async () => {
@@ -2166,7 +2350,7 @@ describe('the talk', () => {
   it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[happy] Three to one, by its last word.</say>'
-    const hears = async (...parts: string[]): Promise<string> => { let said = ''; for (const part of parts) said = await say(part); return said }
+    const hears = async (...parts: string[]): Promise<string> => { for (const part of parts.slice(0, -1)) expect(await breaksOff(part)).toBe(''); return await say(parts.at(-1)!) }
     expect(await hears('What is the state of', 'the print shop')).toBe('Three to one, by its last word.')
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('They said: "What is the state of the print shop"')
@@ -2177,12 +2361,13 @@ describe('the talk', () => {
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait until tomorrow\./) }])
     // An order that stops at the name is half of one too, with the transcriber's full stop as well.
     expect(await hears('Tell Docs.', 'to stop at noon')).toMatch(/Docs: stop at noon\?$/)
-    expect(await hears('no', 'bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
+    await say('no')
+    expect(await hears('bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
     await say('thôi')
     devices.sends.length = 1
     // Nothing is done on the half of it, and with nothing after it nothing is said; the first of them begins their time anew, and no other does.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
-    for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
+    for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await breaksOff(words), words).toBe(''); await pass(13_000) }
     expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 4, 0])
     expect(devices.sends).toHaveLength(1)
     // What takes it back is that, and not its end.
@@ -2192,7 +2377,7 @@ describe('the talk', () => {
 
   // "Sure. Just", and "And just?" nine seconds later, which nobody could answer (the owner's first day, 2026-12-30).
   describe('of an answer that they broke off', () => {
-    const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await say(words)).toBe('') }
+    const begins = async (words: string): Promise<void> => { const [phone] = await there('Phone prices', 'Button edges'); talk.line({ touch: 'next', decision: phone.id }); await pass(50); expect(await breaksOff(words)).toBe('') }
     const later = async (ms: number): Promise<string> => { const from = devices.clips.length; await pass(ms); return devices.clips.slice(from).map(({ text }) => text).join(' ') }
     it.each(['sure. Just', 'yes, but', 'okay, and', 'yes, but only', 'yeah, maybe', 'no, because', 'yes, I', 'okay, so', 'ừ, mà', 'được, chỉ'])('"%s": with nothing behind it that is not lost, and is said back after some seconds', async (words) => {
       await begins(words)
@@ -2512,24 +2697,24 @@ describe('half a sentence, and what they say after it', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
   beforeEach(() => { talk.line({ touch: 'talk' }) })
   it.each(['tell Shop to stop until tomorrow', 'ask Shop to stop until tomorrow'])('an order of its own is no rest of it: "tell Docs to" ... "%s"', async (next) => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     await say(next)
     expect(sent()).toEqual([expect.stringMatching(/^Shop: stop until tomorrow/i)])
   })
   it.each(['hello yes this is Robert', 'how is Site', 'who took my coffee'])('nor is a question, or the room: "tell Docs to" ... "%s"', async (next) => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     await say(next)
     expect(sent()).toEqual([])
   })
   it('its rest goes with their yes, as it was put together from two recordings', async () => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     expect(await say('stop until tomorrow')).toMatch(/Docs.*\?$/)
     expect(sent()).toEqual([])
     await say('yes')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: stop until tomorrow/i)])
   })
   it('and it is forgotten with the next thing they say, also where Chief had thought about that at a pause', async () => {
-    await say('tell Docs to')
+    await breaksOff('tell Docs to')
     talk.line({ perhaps: { id: 'p', text: 'how is Site' } })
     await pass(50)
     talk.line({ heard: { id: 'p', text: 'how is Site' } })
@@ -3250,7 +3435,7 @@ describe('they have had enough, in the middle of what waits', () => {
     asked = []
     return all
   }
-  it.each([...EN.map((words) => [words, 'Three more wait on your screen.']), ...VI.map((words) => [words, 'Còn ba việc trên màn hình.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
+  it.each([...EN.map((words) => [words, 'Three more wait for you.']), ...VI.map((words) => [words, 'Còn ba việc đang chờ.'])])('"%s": the talk is over, and none of them is answered or put off', async (words, said) => {
     const all = await first()
     expect(await say(words)).toBe(said)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
@@ -3273,34 +3458,34 @@ describe('they have had enough, in the middle of what waits', () => {
   })
   it('the one before them alone is on the screen as well, and with none they part', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
-    expect(await say('Enough for now.')).toBe('It waits on your screen.')
+    expect(await say('Enough for now.')).toBe('It waits for you.')
     talk.line({ over: 'end' })
     decisions.close(d!.id, 'moved_on', {}, 'x')
     talk.line({ touch: 'talk' }); await say('how is Site')
-    expect(await say('Enough for now.')).toBe('Just tap the light when you need me.')
+    expect(await say('Enough for now.')).toBe('I\'m here when you need me.')
     expect(devices.sends).toEqual([])
   })
   it.each(['Stop.', 'no, stop', 'dừng lại'])('"%s", right after something went, may be to that', async (words) => {
     await first()
     await say('Yes.')
-    expect(await say(words)).not.toMatch(/on your screen|màn hình/)
-    expect(await say("Let's stop here.")).toMatch(/on your screen/)
+    expect(await say(words)).not.toMatch(/waits? for you\.|đang chờ/)
+    expect(await say("Let's stop here.")).toMatch(/waits? for you\./)
   })
   it('nor is there silence where nothing was asked', async () => {
     await there('Beta'); talk.line({ touch: 'talk' }); await say('how is Site')
-    expect(await say("Yes, and that's enough for now.")).toBe('One more waits on your screen.')
+    expect(await say("Yes, and that's enough for now.")).toBe('One more waits for you.')
   })
   it('a question of Chief\'s own is dropped with it', async () => {
     await first()
     expect(await say('tell Mail to scrap the whole project')).toMatch(/\?$/)
     const from = devices.sends.length
-    expect(await say('Enough for now.')).toBe('Then nothing is sent. Three more wait on your screen.')
+    expect(await say('Enough for now.')).toBe('Then nothing is sent. Three more wait for you.')
     await say('Yes.')
     expect(devices.sends).toHaveLength(from)
   })
   it.each([['Yes. Enough for now.', 0], ["No. That's enough for today.", 1], ['Yes, and that\'s enough for now.', 0], ['Yes, do it. I have to go.', 0], ['Có. Đủ rồi.', 0]])('"%s": the answer goes, and the next one does not come', async (words, call) => {
     const all = await first()
-    expect(await say(words)).toMatch(/(?:Two more wait on your screen|Còn hai việc trên màn hình)\.$/)
+    expect(await say(words)).toMatch(/(?:Two more wait for you|Còn hai việc đang chờ)\.$/)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
     expect(decisions.get(all[0]!.id)).toMatchObject({ call, how: 'said' })
     expect([devices.sends.length, asked]).toEqual([1, []])
@@ -3308,17 +3493,17 @@ describe('they have had enough, in the middle of what waits', () => {
   it.each(['two are enough', "that's enough tests, ship it", 'stop the old one', "it's not enough", 'stop it', 'go', 'is that enough?', 'I have to go through it first', 'leave the rest out', "that's enough of a gap"])('"%s" is not the end of it', async (words) => {
     await first()
     await say(words)
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/waits? for you\./)
     expect(devices.clips.at(-1)?.ends).not.toBe(true)
   })
   it('nor where the question is just that', async () => {
     const d = waits('Lamps', { question: 'Is one lamp enough, or a second one?', options: ['One is enough', 'A second one'], spoken: 'The hall is bright. Is one lamp enough?', topic: 'Hall lamps' }), stop = waits('Pump', { question: 'Go on with the pump, or stop here?', options: ['Go on', 'Stop here'], spoken: 'The pump is loud. Go on, or stop here?', topic: 'Pump' })
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     await say("That's enough.")
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/waits? for you\./)
     talk.line({ touch: 'next', decision: stop.id }); await pass(50)
     await say('Stop here.')
-    expect(last()).not.toMatch(/on your screen/)
+    expect(last()).not.toMatch(/waits? for you\./)
   })
 })
 describe('what they were asked a minute for, one after the other', () => {

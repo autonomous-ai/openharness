@@ -166,6 +166,8 @@ export function openSelf(talk: Talking): Self {
     own() {
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
       const rows = back || version || isFirst() || owesRest() ? talk.waits() : [], ids = rows.map(({ id }) => id)
+      // At the deadline the plan drops out of the clock before the agent's report arrives. A count must not fill that gap.
+      if ((isFirst() || owesRest()) && ids.some((id) => talk.decisions.get(id)?.warning && !talk.toldOf(id))) return undefined
       if (owesRest()) return { id: REST, text: restOfFirst(ids.length, isBehind(talk.behind()), talk.tongue), stands: { tells: true }, ids, isFirst: true }
       if (isFirst()) {
         // To somebody new no version is news.

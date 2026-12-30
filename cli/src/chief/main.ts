@@ -9,6 +9,7 @@ import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '..
 import { chiefFolder } from './folder.js'
 import { Book, holding } from './shared/book.js'
 import type { ChiefAgent, ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
+import { openOpened } from './opened.js'
 import { openTrace, tellRunning } from './watch/store.js'
 
 /** How often it looks for what it waits on: a sign-in, the model's key, another account here. A small file's read each. */
@@ -86,7 +87,8 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
   const trace = openTrace(folder, log)
   try {
     const brain = await parts.openBrain({ book, reader, devices: parts.devices, model, log, trace })
-    const stream = parts.openChief((line) => { reader.line(line); brain.line(line) })
+    const opened = openOpened({ folder, reader, log })
+    const stream = parts.openChief((line) => { reader.line(line); opened.line(line); if (!('opened' in line)) brain.line(line) })
     const unfollow = followOrder(reader, parts.keys)
     tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
@@ -95,6 +97,7 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
     } finally {
       unfollow()
       stream.close()
+      opened.close()
       await brain.close()
     }
   } finally {

@@ -301,6 +301,8 @@ export class ChiefPro {
     }
   }
   private tiled = { agentId: '', at: 0 }
+  /** A press on that tile now would be the second of two quick ones, and is taken for one. */
+  isByHabit(agentId: string): boolean { return this.tiled.agentId === agentId && Date.now() - this.tiled.at < TILE_TWICE_MS }
   /** A press on the tile of [agentId] on LIVE. They are on its line then, and the microphone is open, also where that one speaks, or is about to; a green one says first
    *  what is new. On the line that is on already it sends what they have said, at once, and that was it. Any other that was on is left: what they had said there goes. */
   tile(agentId: string): void {
@@ -308,8 +310,8 @@ export class ChiefPro {
     if (this.screen !== 'live') this.swipe('live')
     if (this.wishes()) return
     if (!this.hasLines) throw new Error('no lines here: a press on a tile records a note')
-    const now = Date.now(), isTwice = this.tiled.agentId === agentId && now - this.tiled.at < TILE_TWICE_MS
-    if (isTwice) return
+    const now = Date.now()
+    if (this.isByHabit(agentId)) return
     this.tiled = { agentId, at: now }
     this.seen()
     const isOn = this.line === agentId
