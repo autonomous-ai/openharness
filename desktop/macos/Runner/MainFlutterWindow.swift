@@ -284,8 +284,10 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     // Before the engine exists, so a move never interrupts the first-run setup.
     MoveToApplications.offerIfNeeded()
     // Before the engine exists: its first frame already draws from the
-    // back-buffer cache this patches (flutter/flutter#185394).
+    // back-buffer cache the first one patches (flutter/flutter#185394), and
+    // text was seen garbled from the first frames, which the second one mends.
     SurfaceCacheGuard.install()
+    FrameGuard.install()
     let flutterViewController = HarnessFlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
