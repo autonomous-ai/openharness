@@ -19,6 +19,11 @@ bool pro_rec_init(void);
 // the recorder is unavailable, a previous utterance is still being finalised or `reply_id` is past 15 B. `reply_id`: the
 // card a Reply answers, sent in this utterance's voice.begin alone; NULL or "" for a plain message. `to`: whose line it is on, likewise.
 bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id, const char *reply_id, const char *to);
+// On a line of Live they talk on while what they have said is sent: from now on it is another utterance, `upload_id`, for the same agent. The
+// microphone stays open, and no sample is lost between the two or in both of them: this one's voice.end goes after its last sample, and the
+// next one's voice.begin right behind. False: nothing is recorded just now, or the one before has not gone over yet.
+bool pro_rec_next(const char *upload_id);
+bool pro_rec_turns(void);       // ... and the capture task has not come to it: what is heard is still the last one's
 // Finish normally: stop capturing, drain the ring, send voice.end.
 void pro_rec_stop(void);
 // Discard it. quiet=true: the cable is dead, send nothing (otherwise voice.abort goes out).
