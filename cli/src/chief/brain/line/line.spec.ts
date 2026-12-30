@@ -572,6 +572,31 @@ describe('what is news', () => {
     await take({ touch: 'next', to: docs.id })
     expect(last()!.text).toBe('It is painted.')
   })
+  it.each([['as it wrote it', true, 'The fence stands. Blue, or red?'], ['as Chief has it, where that was not read by then', false, 'The fence stands. Shall I paint it blue, or red?']])('what it asks them is said %s, and not what it wrote of its work since', async (_, isRead, said) => {
+    reader.write(docs, 'other', 'Another agent asks this.')
+    const { n, at } = reader.write(docs, 'agent', 'The fence stands. Blue, or red?'), work = (): unknown => reader.write(docs, 'agent', 'Both brushes are clean. On to the gate.', { state: 'working' })
+    if (!isRead) work()
+    open = [{ id: 'd1-aaa', agent: docs.id, message: n, t: new Date().toISOString(), saw: { at, text: 'x' }, options: ['Blue', 'Red'], spoken: 'The fence stands. Shall I paint it blue, or red?' } as Decision]
+    line.shared()
+    await pass()
+    expect(devices.green.at(-1)).toEqual([docs.id])
+    if (isRead) work()
+    await pass()
+    await take({ touch: 'next', to: docs.id })
+    expect(last()!.text).toBe(said)
+    await heard()
+    expect(devices.green.at(-1)).toEqual([])
+  })
+  it('what it asked is no news once they wrote to it since, whatever it writes at its work', async () => {
+    const { n, at } = reader.write(docs, 'agent', 'Blue, or red?')
+    open = [{ id: 'd1-aaa', agent: docs.id, message: n, t: new Date().toISOString(), saw: { at, text: 'x' }, options: ['Blue', 'Red'], spoken: 'Blue, or red?' } as Decision]
+    await vi.advanceTimersByTimeAsync(5_000)
+    has(docs, 'Do the gate first.')
+    await vi.advanceTimersByTimeAsync(5_000)
+    reader.write(docs, 'agent', 'Both brushes are clean. On to the gate.', { state: 'working' })
+    await pass()
+    expect(devices.green.at(-1) ?? []).toEqual([])
+  })
   it('one at work is read anew for a few seconds, as they may have written to it since', async () => {
     has(docs, 'Paint it.')
     await writesTo(docs, 'It is painted.')
