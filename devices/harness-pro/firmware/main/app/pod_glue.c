@@ -658,16 +658,6 @@ static void no(pod_ui_t *u, const char *row, uint32_t now)
     if (c->gone) say(u, "seen", "");
 }
 
-enum { TILE_HOLD_MS = 500 };
-static void tile_hold(pod_ui_t *u)   // a closer look, and it comes up on the computer
-{
-    const pod_agent_t *a = pod_model_find(&u->model, u->hit.id);
-    if (!a || a->state == POD_OFFLINE) return;
-    set_id(u->nav.agent, a->id);
-    pod_model_unread_read(&u->model, a->id);
-    put(u, POD_FX_AGENT_OPEN, a->id, "");
-}
-
 static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
 {
     struct pod_chief *c = &u->model.chief;
@@ -692,7 +682,12 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
     case POD_A_FOLLOW: {
         const pod_agent_t *a = pod_model_find(&u->model, h->id);
         if (!a) break;
-        if (now - u->down_ms < TILE_HOLD_MS) tile_tap(u, a, now);
+        if (now - u->down_ms < 500) tile_tap(u, a, now);
+        else if (!u->nav.agent[0] && a->state != POD_OFFLINE) {   // held: a closer look, and it comes up on the computer
+            set_id(u->nav.agent, a->id);
+            pod_model_unread_read(&u->model, a->id);
+            put(u, POD_FX_AGENT_OPEN, a->id, "");
+        }
         break;
     }
     case POD_A_OPEN_TAB:
@@ -762,19 +757,12 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     }
     if (strcmp(u->nav.agent, u->down_agent)) contact_drop(u);   // the closer look closed under the finger: the rest is for nobody
     const bool note = c->recording && c->direct[0];
-    // A hold, on the light or on a tile, counts as soon as it settles; the lift after it is nothing more.
+    // A hold on the light counts as soon as it settles; the lift after it is nothing more.
     if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && c->ready && !note &&
         now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
         u->cancelled = *changed = true;
         light_hold(u, now_ms);
-        return;
-    }
-    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_FOLLOW && live_grid(u) && !note &&
-        now_ms - u->down_ms >= TILE_HOLD_MS && still(u, x, y)) {
-        u->down = down;
-        u->cancelled = *changed = true;
-        tile_hold(u);
         return;
     }
     if (u->down && !u->cancelled && !note && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&
@@ -800,7 +788,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->tap_ms = 0;
         *changed = true;
         const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
-        if (looks(u) && right) u->nav.agent[0] = 0;   // to Live; the other way, as from Live, to the light
+        if (looks(u)) u->nav.agent[0] = 0;
         else if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
         else if (!right && u->nav.screen > POD_DECISIONS) show(u, u->nav.screen - 1);
         return;

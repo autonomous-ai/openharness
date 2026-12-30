@@ -197,12 +197,11 @@ terminal to see.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
-- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Its colour says
-  whose turn it is: orange, the person's, whose microphone is open as Chief ends; violet, with a white light that runs round it, Chief
-  thinks; blue, he speaks. It moves with the voice that is heard. A pause in their words has the white light run already, but stays
-  orange until the recording is over. With nobody speaking the orange sinks over the last nine of their twenty seconds to a step above
-  the light's rest, and turns to that blue as the microphone shuts: an open one never looks like one that is shut. Green is for "Sent"
-  alone. That something waits never shows here.
+- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Bright blue
+  it moves with the voice of whoever talks, Chief or the person, whose microphone is open as Chief ends: one light for both (the
+  owner, 2026-12-29; from firmware 0.1.6425, before it was wide and green for the person). With nobody speaking it sinks over the last
+  nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
+  that is shut. A white light runs round it: Chief thinks. Green is for "Sent" alone. That something waits never shows here.
 - A hold of the light sets Chief quiet, and the next ends that. Chief says which, at once, as the light alone told nobody what the hold
   had done or how to undo it: "I'm quiet now. Hold again and I'll speak up." and "I'll speak up again." (`holdSaid` in
   `cable/chiefPro.ts`; the sound is kept on the computer and no model is asked). These two are not Chief beginning a talk: no microphone
@@ -218,9 +217,8 @@ terminal to see.
   its row has just been read, with the topic before it where the question names nothing ("The new price page: Put it up tonight?");
   the rest of it comes on "tell me more", and an idea is said whole. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
-- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. A hold of
-  half a second opens a closer look at it, under the finger; there a tap talks to it as on its tile, a swipe to the left is back at LIVE
-  and one to the right at the light. The names over them run on to the edge of the glass, and travel under a finger.
+- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
+  names over them run on to the edge of the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
