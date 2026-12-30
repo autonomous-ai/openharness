@@ -6,7 +6,7 @@
  * wait, okay?" was a question. It is taken off once, before anything reads it.
  * What was said is kept as it was said.
  */
-import { isHum, isNoise, plain, stopsShort, wantsQuiet } from './heard.js'
+import { isHum, isNoise, isYesOrNo, plain, stopsShort, wantsQuiet } from './heard.js'
 
 /** They say nothing by themselves, with or without a comma. */
 const SOUNDS = 'u+h*m+|u+h+|e+r+m*|h+m+|a+h+|o+h+|hey there|hey|hi there|hi|and so|and then|and|then|well then|well|ok(?:ay)? so|al(?:l )?right so|so then|à|ừm+|ờm*|ơ|ủa|thì|mà|này|nè|(?:em|chief) ơi'
@@ -50,10 +50,18 @@ const ENDS = new RegExp([
 ].map((one) => `(?:${one})`).join('|'), 'iu')
 /** Words that are nothing without what came after them. */
 const HANGS = /^(?:many|so|well|and|but|or|hey|hi|hello|good|what|how|why|the|a|yes|yeah|no|ok|okay|rồi|dạ|vâng|ừ)$/u
+/** "Không em.", "làm đi em.", "được chưa em?": whom they say it to, as "Chief" is, and nothing that they say. */
+const TO_EM = /^(.*[^\s,])\s*,?\s+em(?:\s+(?:ơi|à|ạ|nhé|nha))*(\s*[.!?…]*)\s*$/isu
+/** Only behind a yes or a no, or behind what ends a sentence: "hỏi em", "của em" and "tuỳ em" have it in them. */
+const BEFORE_EM = /^(?:thôi|(?:thôi )?khỏi|khoan)$|\S (?:nhé|nha|đi|rồi|luôn|đâu|chứ|đã|ạ|thôi|vậy|hả|không|chưa|nào|đó|đấy|gì|sao|nữa)$/u
+/** And this asks somebody to speak, who has come to the desk: no yes to anything. */
+const SPEAK_UP = /(?:^| )(?:nói|hỏi|kể) đi$/u
 /** Their words without that end; the same where nothing else is left, or a word that has its sense from it: "well then", "yes please". */
 export function withoutEnd(words: string): string {
   let rest = words
-  for (let n = 0; n < 3; n++) {
+  for (let n = 0; n < 4; n++) {
+    const em = TO_EM.exec(rest)
+    if (em && !SPEAK_UP.test(plain(em[1]!)) && (isYesOrNo(em[1]!) || BEFORE_EM.test(plain(em[1]!)))) { rest = `${em[1]}${em[2]!.trim()}`; continue }
     const at = ENDS.exec(rest)
     if (!at) break
     const next = rest.slice(0, at.index), left = plain(next)
@@ -71,3 +79,5 @@ export const asSaid = ({ heard, whole }: { heard: string; whole?: string }): str
 const calls = (words: string): number => plain(words).match(/(?:^| )chief(?= |$)/g)?.length ?? 0
 /** They said "Chief" to it, in what was taken off: that is for nobody else. */
 export const callsChief = (heard: string, whole?: string): boolean => whole !== undefined && calls(whole) > calls(heard)
+/** They said it to "em", in what was taken off: Chief, or somebody younger in the room. */
+export const callsEm = (heard: string, whole?: string): boolean => whole !== undefined && TO_EM.test(whole) && !TO_EM.test(heard)

@@ -2384,3 +2384,46 @@ describe('"No, okay?" is the no', () => {
     expect(devices.sends).toEqual([])
   })
 })
+
+// The way a no is said to somebody younger: "không em." got "Sẽ nhắc giúp sau.", and the no reached nobody (2026-12-30).
+describe('a yes and a no with "em" behind it', () => {
+  it.each([['Ừ em.', 0], ['Ừ em nhé.', 0], ['Có em.', 0], ['Được em.', 0], ['Được rồi em.', 0], ['Được chứ em.', 0], ['Đồng ý em.', 0], ['Làm đi em.', 0], ['Duyệt đi em.', 0], ['Chốt luôn em.', 0], ['Ừ, làm đi em.', 0], ['Đúng rồi em.', 0], ['Được chứ.', 0],
+    ['Không em.', 1], ['Không em ơi.', 1], ['Không nhé em.', 1], ['Không đâu em.', 1], ['Chưa em.', 1], ['Chưa nhé em.', 1], ['Chưa được em.', 1], ['Đừng em.', 1], ['Không đâu.', 1], ['Chưa đâu.', 1], ['Chưa được đâu em.', 1]])('"%s" is that', async (words, call) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say(words as string)
+    expect([decisions.get(d!.id)!.call, devices.sends.length, asked]).toEqual([call, 1, []])
+  })
+  // It is how people speak to somebody younger, and Chief is not the only one there: "Nói đi em." had ended a project.
+  it.each([['Ừ em.', 0], ['Được em.', 0], ['Làm đi em.', 0], ['Không em.', 1], ['Chưa nhé em.', 1]])('"%s" may be to somebody in the room: whose it is is asked, where the same without it is plain', async (words, call) => {
+    let times = 0, odds = 3
+    whom = async () => { times++; return odds }
+    const says = async (said: string, of: number): Promise<unknown[]> => {
+      odds = 3
+      const [d] = await there('Beta')
+      talk.line({ touch: 'talk' }); await pass(50); await say('how is Docs')
+      talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+      const from = devices.sends.length
+      ;[times, odds] = [0, of]
+      await say(said)
+      return [times, devices.sends.length - from, decisions.get(d!.id)!.call]
+    }
+    expect(await says(words as string, -7)).toEqual([1, 0, undefined])
+    expect(await says(words as string, 3)).toEqual([1, 1, call])
+    expect(await says((words as string).replace(/ (?:nhé )?em/u, ''), -7)).toEqual([0, 1, call])
+  })
+  it.each(['Nói đi em.', 'Cứ nói đi em.', 'Hỏi đi em.', 'Kể đi em.'])('"%s" asks somebody to speak, and is no yes to what Chief would pass on', async (words) => {
+    await start(); talk.line({ touch: 'talk' }); await pass(50)
+    mind = () => '<say>[calm] I have not seen anything about that.</say>'
+    await say('how is Docs')
+    expect(last()).toMatch(/Shall I ask Docs\?$/)
+    mind = () => '<say></say>'
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Có em Lan rồi.', 'Không em nào làm.', 'Tuỳ em.', 'Không sao đâu em.', 'Không vội đâu em.', 'Không biết em.', 'Được em nào giúp?', 'Không em?'])('"%s" is none: code sends nothing', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    mind = () => '<say></say>'
+    await say(words)
+    expect([devices.sends, decisions.get(d!.id)!.how]).toEqual([[], undefined])
+  })
+})
