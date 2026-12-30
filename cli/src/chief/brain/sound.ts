@@ -131,10 +131,12 @@ export const theirTongue = (said: string[]): Tongue | undefined => said.filter((
 const STAYS = /^(?:(?:so|and|then),? )?(?:(?:should|shall|can|may) (?:i|we|it|they) )?(?:hold|leave|skip|postpone|delay)\b|^(?:khoan|bỏ qua|để đó|hoãn)(?=\s)/iu
 export const asksToLeave = (spoken: string): boolean => !namesTwoWays(spoken) && STAYS.test(questionOf(spoken))
 /** How many ways a question names: "Here only, or wider?" stood for three (2026-12-30). */
-const waysOf = (question: string): number => {
+const waysOf = (question: string, options: string[]): number => {
   // "For the fair, here or further?" names two, "For staff, guests, or press?" and "Free, 5, or 10 dollars?" three. In "bài này hay" nothing is chosen from.
   const bare = question.replace(/^[^,:]*:\s*/u, '').replace(/^(?:so|well|and|okay|ok|vậy|thế)\b,? /iu, ''), or = / (?:or|hay|hoặc)(?! (?:quá|lắm))(?= )/iu
-  const asks = /, (?:or|hay|hoặc) /iu.test(bare) ? bare : bare.replace(/^(?:for|in|at|on|with|to) (?:the|this|that|our|your|my) [^,]*, /iu, '')
+  // "For Anna," is no way, and "On the door, the wall or the gate?" begins with one: the options tell.
+  const lead = /, (?:or|hay|hoặc) /iu.test(bare) ? undefined : /^(?:for|in|at|on|with|to|cho|với|về|ở) ([^,]*), /iu.exec(bare), its = plain(options.join(' ')).split(' ')
+  const asks = lead && !plain(lead[1]!).split(' ').some((word) => !/^(?:the|this|that|our|your|my|a|an)$/u.test(word) && its.includes(word)) ? bare.slice(lead[0].length) : bare
   return namesTwoWays(question) && or.test(` ${asks}`) ? asks.split(/,(?: (?:or|hay|hoặc|and|và)(?= ))?| (?:or|hay|hoặc|and|và)(?= )/iu).filter((way) => /[\p{L}\p{N}]/u.test(way)).length : 1
 }
 /** Why nobody would say it so, or undefined when a person would. */
@@ -149,7 +151,7 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
   if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
   if (TESTS.test(spoken)) return 'it tells of tests'
-  const ways = waysOf(questionOf(spoken))
+  const ways = waysOf(questionOf(spoken), options)
   if (ways > 1 && ways < options.length && !options.some((o) => /^(?:yes|no|có|không)(?=\s*[,.:;–-]|$)/iu.test(o))) return `it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`
   if (asksToLeave(spoken)) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
