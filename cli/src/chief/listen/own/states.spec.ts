@@ -113,6 +113,42 @@ describe('a row', () => {
     expect(row(shed)!.state).toBe('idle')
   })
 
+  it('is never done of a turn that failed, though the list was asked for just before', async () => {
+    const [shed, door] = [computer.agent('shed', { activity: { state: 'working' } }), computer.agent('door', { activity: { state: 'working' } })]
+    for (let i = 0; i < 100; i++) computer.agent(`a${i}`)
+    await start()
+    const before = lists()
+    end(shed, { lastTurn: 'failed' })
+    await pass(100)
+    end(door, { lastTurn: 'failed' })
+    await pass(600)
+    expect([told(shed), told(door), lists()]).toEqual([['working', 'failed'], ['working', 'failed'], before + 1])
+  })
+
+  it('is done after 1 s where nobody says how its turn went, and at once at work again', async () => {
+    const [shed, door] = [computer.agent('shed', { activity: { state: 'working' } }), computer.agent('door', { activity: { state: 'working' } })], { answer } = computer
+    await start()
+    computer.answer = async (type, payload) => (type === 'agents_list' ? new Promise(() => {}) : answer.call(computer, type, payload))
+    for (const agent of [shed, door]) end(agent)
+    await pass(900)
+    stand(door, 'working')
+    door.row.name = 'Door 2'
+    expect([told(shed), told(door)]).toEqual([['working'], ['working']])
+    await pass(200)
+    expect([told(shed), told(door)]).toEqual([['working', 'idle'], ['working']])
+  })
+
+  it('is told no more often for a clock that is set back', async () => {
+    const agent = computer.agent('shed')
+    await start()
+    stand(agent, 'working')
+    await pass()
+    const before = news.length
+    vi.setSystemTime(NOW - 2 * HOUR)
+    for (let i = 0; i < 3; i++) { own.tell(agent.id); registry.changed(); await pass(1_000) }
+    expect(news).toHaveLength(before)
+  })
+
   it('has the commands a turn left, looked for 3 s after it and each minute while there are some', async () => {
     const agent = computer.agent('shed')
     await start()
@@ -261,6 +297,37 @@ describe('a question', () => {
     expect(JSON.stringify([news, states!.rows()])).not.toContain('rm -rf')
   })
 
+  it.each([['Yes', 'Yes, always for rm -rf ./made-up', 'No'], ['Run', 'Skip & tell the agent what to do instead'], ['Deny', 'Allow once']])('is leave too by its choices alone, where the daemon does not say so: %s', async (...options) => {
+    const agent = computer.agent('shed')
+    await start()
+    askOnScreen(agent, 'p1', { questions: [{ key: 'go', q: 'Do you want to proceed?\n$ rm -rf ./made-up', options }] })
+    await pass()
+    expect(row(agent)!.question).toEqual({ id: 'p1', text: LEAVE, options: [], isLeave: true })
+    expect(JSON.stringify([news, own.added])).not.toContain('rm -rf')
+    // Not what its conversation asks: that is no command.
+    stand(agent, 'working')
+    own.standing.set(agent.id, { id: 'q1', asked: { words: 'Paint it?', options: ['Yes', 'No'], text: 'Paint it?\n- Yes\n- No' } })
+    askOnScreen(agent, 'r1', { questions: [{ key: 'go', q: 'Paint it?', options: ['Yes', 'No'] }] })
+    const before = own.added.length
+    await pass()
+    expect(row(agent)!.question).toEqual({ id: 'q1', text: 'Paint it?', options: ['Yes', 'No'] })
+    expect(own.added).toHaveLength(before)
+  })
+
+  it('that was open before and whose words are not told at first has them with a later try', async () => {
+    const agent = computer.agent('shed', { activity: { state: 'unknown' } }), { open } = computer
+    computer.questions.set(agent.id, { requestId: 'r1', ...COLOUR })
+    let opened = 0
+    computer.open = function (asked) { opened++; return opened === 1 || opened > 3 ? open.call(this, asked) : Promise.reject(new Error('busy: SECRET')) }
+    await start()
+    expect(row(agent)!.state).toBe('working')
+    await pass(3_100)
+    expect(row(agent)).toMatchObject({ state: 'asking', question: { id: 'r1', text: 'Which colour?' } })
+    expect(logged.filter((line) => line.includes('was not read'))).toHaveLength(1)
+    await pass(10 * MINUTE)
+    expect(opened).toBe(4)
+  })
+
   it('that nobody can read is not to be answered from afar', async () => {
     const agent = computer.agent('shed')
     await start()
@@ -286,6 +353,105 @@ describe('a question', () => {
     await pass(5_000)
     expect([row(shed)!.state, row(door)!.state]).toEqual(['idle', 'asking'])
     expect(logged.filter((line) => line.includes('out of reach'))).toHaveLength(1)
+  })
+})
+
+describe('a question left without an answer', () => {
+  const COLOUR_ASKED = { words: 'Which colour?', options: [], text: 'Which colour?' }
+
+  it.each<[string, (agent: FakeAgent) => Promise<unknown>]>([
+    ['its turn ended', (agent) => { end(agent); return pass() }],
+    ['the list says its turn is over', async (agent) => { agent.row.activity = { state: 'idle' }; registry.changed(); await pass(500) }],
+    ['it stopped', async (agent) => { computer.stop(agent); computer.push(agent, 'agent_deleted'); await pass(500); agent.row.status = 'active'; registry.changed(); await pass(500) }],
+  ])('is over for good once %s', async (_, leave) => {
+    const agent = computer.agent('shed', { activity: { state: 'working' } })
+    await start()
+    own.standing.set(agent.id, { id: 'q1', asked: COLOUR_ASKED })
+    own.tell(agent.id)
+    expect(row(agent)!.state).toBe('asking')
+    await leave(agent)
+    computer.push(agent, 'user_message')
+    stand(agent, 'working')
+    await pass()
+    expect(row(agent)!.state).toBe('working')
+    own.standing.set(agent.id, { id: 'q2', asked: { ...COLOUR_ASKED, words: 'And which wall?' } })
+    own.tell(agent.id)
+    expect(row(agent)!.question!.id).toBe('q2')
+  })
+
+  it('is so too where it is read only after its turn, or its agent was at rest as it was met', async () => {
+    const [shed, door] = [computer.agent('shed', { activity: { state: 'working' } }), computer.agent('door')]
+    own.standing.set(door.id, { id: 'q1', asked: COLOUR_ASKED })
+    await start()
+    end(shed)
+    own.standing.set(shed.id, { id: 'q1', asked: COLOUR_ASKED })
+    await pass(500)
+    expect(states!.rows().map(({ state }) => state)).toEqual(['idle', 'idle'])
+    for (const agent of [shed, door]) { computer.push(agent, 'user_message'); stand(agent, 'working') }
+    await pass()
+    expect(states!.rows().map(({ state }) => state)).toEqual(['working', 'working'])
+  })
+})
+
+describe('a question that is queued while its agent works', () => {
+  it('stands until it is closed, whatever its turn does', async () => {
+    const agent = computer.agent('shed', { engine: 'codex', activity: { state: 'working' } })
+    await start()
+    askOnScreen(agent, 'r1', { ...COLOUR, queued: true })
+    // Before its words are here too.
+    stand(agent, 'working')
+    await pass()
+    expect(row(agent)).toMatchObject({ state: 'asking', question: { id: 'r1', text: 'Which colour?' } })
+    for (const act of [() => stand(agent, 'working'), () => end(agent), () => { computer.push(agent, 'user_message'); stand(agent, 'working') }]) {
+      act()
+      await pass(2_000)
+      expect(row(agent)!.state).toBe('asking')
+    }
+    // Its conversation has it, and has its answer at once.
+    expect(own.added).toEqual([])
+    closeOnScreen(agent, 'r1')
+    await pass()
+    expect(row(agent)!.state).toBe('working')
+  })
+
+  it('is gone where the words told later are without it', async () => {
+    const [agent, other] = [computer.agent('shed', { activity: { state: 'working' } }), computer.agent('door')]
+    await start()
+    askOnScreen(agent, 'r1', { ...COLOUR, queued: true })
+    await pass()
+    computer.questions.delete(agent.id)
+    askOnScreen(other, 'r2', COLOUR)
+    await pass()
+    expect([row(agent)!.state, row(other)!.state]).toEqual(['working', 'asking'])
+  })
+})
+
+describe('a cloud agent\'s question', () => {
+  const cloud = (state: string): FakeAgent => computer.agent('shed', { location: 'cloud', sessionId: undefined, engine: 'jules', cloud: { state }, activity: undefined })
+
+  it('has its words also where it is asked later, and is over as the list says so', async () => {
+    const agent = cloud('working')
+    await start()
+    const opened = computer.asked('agents_watch').length
+    agent.row.cloud = { state: 'needs_input' }
+    computer.questions.set(agent.id, { requestId: 'cloud_q_1', ...COLOUR })
+    await pass(30_100)
+    expect(row(agent)).toMatchObject({ state: 'asking', question: { id: 'cloud_q_1', text: 'Which colour?' } })
+    // Asked for once.
+    await pass(90_000)
+    expect(computer.asked('agents_watch').filter(({ agentIds }) => !(agentIds as string[]).length).length).toBe(opened + 1)
+    agent.row.cloud = { state: 'working' }
+    computer.questions.delete(agent.id)
+    await pass(30_100)
+    expect(row(agent)!.state).toBe('working')
+    expect(row(agent)).not.toHaveProperty('question')
+  })
+
+  it('has its words where it is open at the start, and nobody else is there', async () => {
+    const agent = cloud('needs_input')
+    computer.questions.set(agent.id, { requestId: 'cloud_q_1', ...COLOUR })
+    await start()
+    expect(row(agent)).toMatchObject({ state: 'asking', question: { id: 'cloud_q_1' } })
   })
 })
 
@@ -580,6 +746,33 @@ describe('the list', () => {
     expect(computer.asked('agents_watch')[0]).toEqual({ agentIds: [agent.id], turnsOnly: true })
   })
 
+  it('that was asked for before a turn began says nothing of how the one before it went, or what that left', async () => {
+    const agent = computer.agent('shed', { lastTurn: 'failed', background: { count: 2 } })
+    await start()
+    expect(row(agent)).toMatchObject({ state: 'failed', background: { count: 2 } })
+    const go = slow()
+    registry.changed()
+    await pass(500)
+    stand(agent, 'working')
+    go()
+    await pass()
+    stand(agent, 'idle')
+    await pass()
+    expect(row(agent)!.state).toBe('idle')
+    expect(row(agent)).not.toHaveProperty('background')
+  })
+
+  it('is asked for twice as a line opens, and after that no more than its pace', async () => {
+    const all = Array.from({ length: 100 }, (_, i) => computer.agent(`a${i}`)), { answer } = computer
+    computer.answer = async (type, payload) => { const reply = await answer.call(computer, type, payload); if (type === 'agents_list' && lists() < 9) computer.push(all[1], 'agent_synced'); return reply }
+    await start()
+    expect(lists()).toBe(2)
+    await pass(9_000)
+    expect(lists()).toBe(2)
+    await pass(2_000)
+    expect(lists()).toBe(3)
+  })
+
   it('is no more than 20 KB a second, and 130 agents are heard on two lines', async () => {
     const all = Array.from({ length: 130 }, (_, i) => computer.agent(`a${i}`))
     await start()
@@ -661,6 +854,44 @@ it('at rest nothing is asked, read or told', async () => {
   expect(logged).toEqual(['[chief] listen: this computer\'s agents are told of as they change'])
 })
 
+it('a line that opens too late is closed, and so is one that opens after the end', async () => {
+  computer.agent('shed')
+  let go = (): void => {}
+  computer.door = new Promise((done) => { go = done })
+  await start()
+  await pass(20_500)
+  // The first came too late, and the next is not open yet.
+  await pass(1_000)
+  states!.close()
+  expect(vi.getTimerCount()).toBe(0)
+  go()
+  await pass()
+  expect(computer.lines.size).toBe(0)
+})
+
+it('a line that is asked for a question\'s words ends with the rest', async () => {
+  const agent = computer.agent('shed'), { answer } = computer
+  await start()
+  computer.answer = async (type, payload) => (type === 'agents_watch' && !(payload.agentIds as string[]).length ? new Promise(() => {}) : answer.call(computer, type, payload))
+  askOnScreen(agent, 'r1', COLOUR)
+  await pass()
+  expect(computer.lines.size).toBe(2)
+  states!.close()
+  expect(computer.lines.size).toBe(0)
+})
+
+it('what a turn left is not asked for once the next has begun', async () => {
+  const agent = computer.agent('shed', { activity: { state: 'working' } })
+  await start()
+  end(agent)
+  await pass(1_000)
+  stand(agent, 'working')
+  await pass()
+  const before = computer.requests.length
+  await pass(10_000)
+  expect(computer.requests).toHaveLength(before)
+})
+
 it('a line that falls is opened again after 1 s and twice as long each time, up to a minute', async () => {
   const agent = computer.agent('shed')
   await start()
@@ -694,6 +925,18 @@ describe('whose agents', () => {
     await start()
     expect(states!.rows().map(({ id }) => id)).toEqual([mine.id])
     expect(news.every((one) => 'row' in one && one.row.id === mine.id)).toBe(true)
+  })
+
+  it('never one that was a guest\'s, though the registry has it no more', async () => {
+    const mine = computer.agent('shed'), guest = computer.agent('door')
+    registry.guests.add(guest.id)
+    await start()
+    computer.stop(guest)
+    registry.guests.clear()
+    registry.changed()
+    computer.drop()
+    await pass(2_000)
+    expect(states!.rows().map(({ id }) => id)).toEqual([mine.id])
   })
 
   it('one that the registry does not name yet once it does', async () => {
@@ -731,6 +974,39 @@ describe('whose agents', () => {
     registry.changed()
     await pass(500)
     expect(states!.rows()).toEqual([expect.objectContaining({ id: child.id, startedBy: 'shed' })])
+  })
+
+  it('one that had stopped, or stopped just now, goes too once it is deleted', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    computer.stop(shed)
+    await start()
+    computer.stop(door)
+    computer.push(door, 'agent_deleted')
+    await pass(500)
+    // The core tells a watch once that an agent went.
+    const watched = computer.asked('agents_watch').filter(({ agentIds }) => (agentIds as string[]).length)
+    expect(watched.length).toBeGreaterThan(1)
+    expect(watched.at(-1)!.agentIds).toEqual([shed.id, door.id])
+    for (const agent of [shed, door]) { computer.agents.delete(agent.id); computer.push(agent, 'agent_deleted') }
+    await pass(2 * MINUTE)
+    expect(own.forgot).toEqual([shed.id, door.id])
+    expect(states!.rows()).toEqual([])
+  })
+
+  it('one that stopped a day ago is told of no more, and keeps its words', async () => {
+    // However long it was at rest before.
+    const [shed, door] = [computer.agent('shed', { updatedAt: new Date(NOW - 48 * HOUR).toISOString() }), computer.agent('door')]
+    await start()
+    computer.stop(shed)
+    computer.push(shed, 'agent_deleted')
+    await pass(23 * HOUR)
+    registry.changed()
+    await pass(500)
+    expect(states!.rows()).toHaveLength(2)
+    await pass(2 * HOUR)
+    registry.changed()
+    await pass(500)
+    expect([states!.rows().map(({ id }) => id), own.forgot]).toEqual([[door.id], []])
   })
 
   it('one that waits to be started again stays, and nothing is asked for that', async () => {
