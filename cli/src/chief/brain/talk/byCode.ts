@@ -35,7 +35,7 @@ import { BYES } from '../../standby.js'
 import { hasAll, insteadSaid, letGoSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
-import { asksChief, quietWish } from '../quiet.js'
+import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
@@ -455,19 +455,21 @@ export function openByCode(talk: Talking): ByCode {
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
     if (talk.hushed && !talk.hushed.isTold && talk.isQuiet()) {
       turn.hush ??= talk.hushed.until
-      turn.isOwed ??= !isQuestion(heard) && (isOrder(heard) || order(heard, talk.reader.agents()) !== undefined)
+      // "Send it.", once more of what is on its way, is none.
+      turn.isOwed ??= content(order(heard, talk.reader.agents())?.message ?? '').length > 1
     }
     const hush = turn.hush !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
-      const { rest, until } = hush, goes = rest !== '' && !isQuestion(rest) && !asksChief(rest) && !isHum(rest)
-      turn.isOwed = goes && (asked !== undefined || questionsIn(turn.before) !== '' || isOrder(rest) || order(rest, talk.reader.agents()) !== undefined)
+      const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
+      const isOrder_ = isOrder(rest) || order(rest, talk.reader.agents()) !== undefined || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
+      turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
       // From here on finish and speak (says.ts) let nothing through but what became of their word, and the quiet.
       turn.hush = until
       talk.hushed = { until }
       turn.code.push(`they want quiet, or somebody is there: the talk is over, and Chief begins none for ${Math.round((until - talk.now()) / 60_000)} minutes`)
       if (goes) {
-        Object.assign(turn, { whole: turn.whole ?? heard, isLast: true, heard: rest }, talk.looksLike(rest, asked, undefined))
+        Object.assign(turn, { whole: turn.whole ?? heard, isLast: true, heard: rest }, talk.looksLike(rest, asked, undefined), { forRoom: undefined })
         return await byCode(turn)
       }
       return did(rest ? 'what else they said waits: it is no answer, and no order' : 'nothing else is said', () => talk.finish(turn, ''))

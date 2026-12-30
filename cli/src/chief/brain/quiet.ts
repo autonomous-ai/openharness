@@ -42,13 +42,16 @@ const NOT_ALONE = new RegExp(`^${LED}(?:${THERE})(?: ${GOES_ON})*(?: ${TIME})?$`
 const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|someone|boss|manager|team|family|friends?|quiet|silent|silence|sounds?|noise|talk\p{L}*|speak\p{L}*|say|read\p{L}*|interrupt\p{L}*|disturb\p{L}*|khách|sếp|người|im lặng|yên lặng|nói|đọc)(?= |$)/gu
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
 /** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." */
-const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|(?:i m|i am|we re|we are) with the .+|we (?:have|ve got|have got) (?:company|guests|visitors)|(?:đang )?có (?:khách|người)(?: rồi)?|không nói (?:gì )?nữa)$/u
+const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa)$/u
+/** "I'm with the boss." chooses only where the boss was one of the ways. */
+const WITH_THEM = /^(?:(?:i m|i am|we re|we are) with the .+|we (?:have|ve got|have got) (?:company|guests|visitors)|(?:đang )?có (?:khách|người)(?: rồi)?)$/u
+const stem = (word: string): string => word.trim().replace(/(?:s|ing)$/u, '')
 /** What is no yes or no. To "Shall we take them?" "I'm with the boss." is no answer. */
 const OPEN = /(?:^| )(?:what|which|who|whom|whose|where|when|how|why|or|ai|gì|nào|đâu|hay|sao|mấy)(?= |$)/u
 const isOfWork = (said: string, before: string, isAlone: boolean): boolean => {
   const asked = plain(before)
-  if (isAlone && OPEN.test(asked) && BARE.test(said)) return true
-  return asked !== '' && !OF_THEMSELVES.test(said) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(one!.trim().replace(/(?:s|ing)$/u, '')))
+  if (isAlone && (WITH_THEM.test(said) ? [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(stem(one!))) : OPEN.test(asked) && BARE.test(said))) return true
+  return asked !== '' && !OF_THEMSELVES.test(said) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(stem(one!)))
 }
 
 const BREAK = /[.!?;…]+(?:\s+|$)|,\s+|\s+(?=(?:and(?! a half)|but|và|nhưng)\s)/giu, JOINS = /^(?:and|but|và|nhưng)\s+/iu
@@ -85,7 +88,7 @@ function untilWhen(words: string, now: number): number {
   return Math.max(now + HOUR, ends === undefined ? 0 : at_(now, ends))
 }
 
-const CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
+const OKAY = /^(?:ok|okay|được|rồi)$/u, CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
 export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true }
 /** Undefined where they want none. [before]: what they were asked, which their words may answer. */
 export function quietWish(heard: string, now: number, before = ''): QuietWish | undefined {
@@ -94,7 +97,7 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
   for (const piece of all) {
     const said = plain(piece.text.replace(JOINS, ''))
     // "Chief, …": that is to whom.
-    if (CALLS.test(said)) { calls.add(piece); continue }
+    if (CALLS.test(said) && !(before.trim() && OKAY.test(said))) { calls.add(piece); continue }
     const isQuestion = piece.behind.includes('?'), is = !isQuestion && NOT_ALONE.test(said)
     if (!is && !WANTS.test(said)) continue
     isOurs ||= !isOfWork(said, before, all.length === 1)
@@ -120,7 +123,10 @@ export function hushSaid(until: number, now: number, tongue: Tongue): string {
 /** It may say that somebody is there, in words that nothing here knows: what the model writes is read to its end, as it may tell so by its tool. */
 export const mayNotBeAlone = (words: string): boolean => /(?:^| )(?:here|room|next to|beside|behind me|sits?|sitting|came|come|coming|walk\p{L}*|arriv\p{L}*|asleep|sleep\p{L}*|hears?|listen\p{L}*|over my shoulder|alone|ở đây|trong phòng|cạnh|ngồi|vừa|mới (?:tới|đến|vào)|đang (?:ngủ|nghe))(?= |$)/u.test(plain(words))
 /** They ask Chief to tell them something: no order for an agent. */
-const ASKS_CHIEF = /^(?:(?:and|so|now|please|chief) )*(?:(?:tell|show|give|read) me|let me (?:hear|know)|(?:nói|kể|đọc|cho) (?:anh|chị|tôi|mình))(?= |$)/u
+const ASKS_CHIEF = /^(?:(?:and|so|now|please|chief) )*(?:(?:tell|show|read) me|give me (?:an? |the )?(?:quick |short )?(?:update|status|news|overview|summary)|let me (?:hear|know)|(?:nói|kể|đọc) (?:anh|chị|tôi|mình)|cho (?:anh|chị|tôi|mình) (?:biết|nghe))(?= |$)/u
+/** They take something back: that it stands all the same is told. */
+const TAKES_BACK = /^(?:(?:no|please|actually|and|ừ|à|em) )*(?:never ?mind|forget|cancel|don t|do not|stop|scrap|undo|drop|leave it|skip|thôi|đừng|huỷ|hủy|bỏ|khỏi)(?= |$)/u
+export const takesBack = (words: string): boolean => TAKES_BACK.test(plain(words))
 export const asksChief = (words: string): boolean => ASKS_CHIEF.test(plain(words))
 /** What they said beside it was an answer or an order, and none of it, or not all, is done: to send it, or to take one back, Chief would have had to
  * ask first. */

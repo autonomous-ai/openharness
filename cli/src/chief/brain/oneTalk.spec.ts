@@ -385,6 +385,28 @@ describe('with somebody there, nothing but what became of their word and the qui
       expect(devices.sends).toHaveLength(1)
     })
   })
+  it.each(['Okay. I have a client here.', 'Ok, be quiet for an hour.', "Yes. I'm with the boss."])('"%s" is a yes, and goes', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say(words)).toMatch(/Sent to|It is with|it is with/)
+    expect(devices.sends).toMatchObject([{ agentId: d!.agent }])
+  })
+  it.each(['Give me the second one. I have a client here.', "Don't tell Docs. The boss is here.", 'Đừng gửi nữa. Có khách rồi.', 'Thôi khỏi. Có khách rồi.'])('"%s": they are told where that is not done', async (words) => {
+    devices.taking = async () => ({ ok: true, held: true, id: 'h1' })
+    talk.line({ touch: 'talk' }); await say(words.startsWith('Give') ? 'How is Docs?' : 'Tell Docs to add the logo.')
+    if (words.startsWith('Give')) { const d = waits('Border', { question: 'Which one?', options: ['The thin one', 'The wide one'], spoken: 'Which border?' }); talk.line({ touch: 'next', decision: d.id }); await pass(50) }
+    const from = devices.sends.length, said = await say(words)
+    expect(said).toMatch(/(?:Quiet for an hour|Im lặng trong một tiếng)\.$/)
+    if (devices.sends.length === from && !devices.dropped.length) expect(said).toMatch(/isn't done yet|chưa làm/)
+  })
+  it('"Send it." while their yes is on its way is not called undone', async () => {
+    const [d] = await there('Beta')
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 5_000) }); return { ok: true } }
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    void say('Yes. I have a client here.'); await pass(1_000)
+    void say('Send it.'); await pass(20_000)
+    expect(devices.felt.join(' ')).not.toContain('done yet')
+    expect(devices.sends).toHaveLength(1)
+  })
   it('one that they put off is not called unsent', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     expect(await say('Remind me at two. I have a client here.')).toBe('Quiet for an hour.')
@@ -481,6 +503,7 @@ describe.each([['Please stay quiet for the next hour. I have a client here.', 'e
     if (tongue === 'en') expect(await say('Tell me how far the menu is.')).toBe('The menu is done.')
     mind = () => (tongue === 'vi' ? '<say>[calm] Mail báo bên thanh toán trừ hai lần, 480 đô.</say>' : '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>')
     if (tongue === 'en') {
+      decisions.close(waits('Salary of Anna').id, 'typed')
       mind = () => '<say>[calm] The salary of Anna is 4,500 a month.</say>'
       expect(await say('What is the salary of Anna?')).toMatch(/^Not out loud now\./)
       mind = () => '<say>[calm] Mail says the payment firm charged you twice, 480 dollars.</say>'

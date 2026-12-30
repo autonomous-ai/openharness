@@ -228,10 +228,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
       expect(world.pro.heard).toHaveLength(since)
       world.pro.pick(world.pro.rows[0]!.id)
       expect((await world.pro.says(since)).text).toBe('Rack: Order one more?')
+      world.tell('Not now')
+      await world.given(site, 'Not now')
+      await world.pro.light(0)
     } finally { world.pro.setQuiet(false) }
-    world.tell('Not now')
-    await world.given(site, 'Not now')
-    await world.pro.light(0)
   })
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
