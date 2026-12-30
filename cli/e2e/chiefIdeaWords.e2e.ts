@@ -130,8 +130,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         await world.daemon.start()
         await world.reconnect()
         let since = pro.heard.length
-        world.later(11 * 60_000)
-        pro.swipe('light')
+        await world.back(11 * 60_000)
         const opening = (await pro.says(since, 140_000, 'Chief to ask for a minute')).text
         if (opening.includes('is slow')) wrong.push(`“${words}”: it was told before they gave it a minute: “${opening}”`)
         await until('it to listen', () => pro.isListening || null, 10_000, 20)
