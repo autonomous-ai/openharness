@@ -653,7 +653,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(0, 5_000)
   })
 
-  // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "Shall I tell radio to wait with it?": that was the one before
+  // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "I've already sent it to radio. Should I ask radio to stop?": that was the one before
   // (chiefFirst.e2e.ts).
   for (const words of ['Not yet.', 'No.', 'Not now.', 'Wait with that.']) story(`a no right after “Sent!” and the next question is to that question: ${words}`, async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]

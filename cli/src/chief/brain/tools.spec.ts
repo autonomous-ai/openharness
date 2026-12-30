@@ -186,7 +186,7 @@ describe('who may use what', () => {
 })
 
 describe('looking things up for one answer', () => {
-  const NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
+  const NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and offer to ask the agent that would know, with the mark; where none would, ask which one they mean.'
 
   it('ends with the second look, and a third is told the same (the owner asked for the token limit, and it searched 45 times)', async () => {
     reader.write(site, 'agent', 'The limit of the letters is 2,000 people.')

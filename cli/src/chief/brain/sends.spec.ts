@@ -439,7 +439,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   })
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
-    expect(await say("don't tell Docs to deploy")).toBe('Then nothing is sent.')
+    expect(await say("don't tell Docs to deploy")).toBe('Nothing sent.')
     expect(devices.sends).toEqual([])
     beta()
     await tap()
@@ -470,7 +470,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('and where only a model could tell, what sounds as if it was done is not said', async () => {
     claims = 'Docs will use the three pictures only.'
-    expect(await say('for the docs page, use the three pictures from Friday')).toBe('That is not sent yet. Say it once more?')
+    expect(await say('for the docs page, use the three pictures from Friday')).toBe(`I didn't send "for the docs page, use the three pictures from Friday". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
     expect(asked).toBe(2)
   })
@@ -628,7 +628,7 @@ describe('a word that the recognizer itself doubts', () => {
   it('nor by saying the very same twice: "tell Docs to wait until tomorrow"', async () => {
     const words = 'tell Docs to wait until tomorrow'
     expect(await doubt(words, ...words.split(' '))).toBe('Shall I tell Docs: wait until tomorrow?')
-    expect(await doubt(words, ...words.split(' '))).toMatch(/^That is not sent yet\. Say it once more/)
+    expect(await doubt(words, ...words.split(' '))).toMatch(/^I didn't send "[^"]+"\. Could you say the whole message again/)
     expect(devices.sends).toEqual([])
   })
   it.each(['Yes.', 'Right.', 'Do it.'])('nor on a yes to a question of Chief\'s own that a model would send: "%s"', async (words) => {
@@ -680,7 +680,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe("I won't send that to Docs. Remove the old photos, or keep them for now?")
+    expect(await say('no')).toBe("Nothing sent. Remove the old photos, or keep them for now?")
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -754,7 +754,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe("I won't send that to Docs. Open it to the testers tonight?")
+    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
@@ -768,9 +768,9 @@ describe('a change of mind just after it was sent, with the next question before
   it.each([['tell Docs to stop', 'cancel that'], ['tell Docs to stop', 'wait, no'], ['bảo Docs dừng', 'đổi ý rồi']])('of an order too: "%s", "%s"', async (order, words) => {
     await say(order)
     expect(devices.sends).toHaveLength(1)
-    expect(await say(words)).toMatch(/^(?:Shall I tell Docs to wait with it|Nhắn Docs khoan làm nhé)\?$/)
+    expect(await say(words)).toMatch(/^(?:I've already sent it to Docs\. Should I ask Docs to stop|Đã gửi cho Docs rồi\. Nhắn Docs dừng lại nhé)\?$/)
     await say(order.startsWith('bảo') ? 'ừ' : 'yes')
-    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please wait with that|Khoan làm việc vừa rồi)/) }])
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please stop that|Dừng việc vừa rồi)/) }])
   })
 
   it.each([['no wait yes', 'open it, yes?'], ['yes. wait. no.', 'Keep it closed, yes?']])('"%s" is asked about, and not sent as it is', async (words, back) => {

@@ -18,11 +18,13 @@ const WANTED: Array<[string, string]> = [
 ]
 /** Chief is talked to and never used like a device: no sentence of its asks for one of these. */
 const DEVICE = /\b(?:tap|press|swipe|touch|hold|button|screen|key)\b/i
+/** Chief offers to tell [to], in either tongue. */
+const OFFERS = (to: string): RegExp => new RegExp(`(?:tell|Bảo) ${to}(?!\\p{L})`, 'u')
 const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
 describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const story = new StoryMind(), ids = new Map<string, string>()
-  let world: ChiefWorld, offered: { to: string; words: string } | undefined
+  let world: ChiefWorld
   beforeAll(async () => {
     world = await ChiefWorld.start({ clock: true })
     world.relay.mind = story.mind
@@ -32,15 +34,12 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     world.relay.whom = (heard) => (OTHERS.includes(heard) ? 0.02 : 0.97)
     // What it can make nothing of it asks about, and what they want done it offers to pass on.
     story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; 
-      // It says what it would pass on: a yes to "shall I tell docs about that" sends nothing, as nobody has heard what.
-      if (to) { offered = { to, words }; return [`Shall I tell ${to}: ${words.replace(/\.$/, '')}?`] }
+      // It hands over what it would pass on (brain/offerMark.ts), with the code of this talk: code asks them that, and keeps it for their yes.
+      if (to) return [`<say></say><offer code="${/an offer in this talk: (\w+)/.exec(look.asked)?.[1]}" to="${to}">${words}</offer>`]
       const [, agent, first, rest] = /^Tell (docs|site) to (.)(.*)$/.exec(words) ?? []
       if (agent) return [{ use: 'tell', input: { agents: [agent], message: `${first!.toUpperCase()}${rest}`, words } }, 'All right.']
       if (/^Tell the one /.test(words)) return ['Docs, or site?']
       if (words === 'Docs.') return [{ use: 'tell', input: { agents: ['docs'], message: 'Wait until Friday.', words } }, 'All right.']
-      // Their yes to what it has just offered.
-      if (offered && /^yes/i.test(words)) { const { to: agent, words: message } = offered; offered = undefined; return [{ use: 'tell', input: { agents: [agent], message, words } }, 'All right.'] }
-      offered = undefined
       return ['Which one do you mean?']
     } })
   }, 200_000)
@@ -69,12 +68,12 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     for (const [words, to] of WANTED) {
       await isLoud()
       const heard = await says(words, isShut)
-      if (!heard.includes(`tell ${to}`)) lost.push(`“${words}”: heard “${heard}”`)
+      if (!OFFERS(to).test(heard)) lost.push(`“${words}”: heard “${heard}”`)
       else {
         const before = given()
         let sent = await says('Yes.')
         // In a room of many the code says back once more itself what would go.
-        if (/^Shall I tell /.test(sent)) sent = await says('Yes.')
+        if (/^(?:Shall|Should) I (?:tell|ask) /.test(sent)) sent = await says('Yes.')
         if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${sent}”`)
       }
       world.pro.hangUp()
@@ -106,7 +105,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     for (const [words, to] of WANTED.slice(0, 4)) {
       await isLoud()
       const first = await says(UNCLEAR[0]!), heard = await says(words)
-      if (!heard.includes(`tell ${to}`)) lost.push(`“${UNCLEAR[0]}” “${first}” “${words}”: heard “${heard}”`)
+      if (!OFFERS(to).test(heard)) lost.push(`“${UNCLEAR[0]}” “${first}” “${words}”: heard “${heard}”`)
       world.pro.hangUp()
       await sleep(400)
     }

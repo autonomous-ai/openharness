@@ -120,7 +120,7 @@ export interface Since {
   who: string
   state: ChiefState
   /** What became of the last words to it. Left out: none were sent. */
-  sent?: { ok: boolean; held?: boolean; asks?: true; unwanted?: true }
+  sent?: { ok: boolean; unknown?: true; held?: boolean; asks?: true; unwanted?: true }
   /** The last thing it wrote since. */
   wrote?: string
 }
@@ -140,7 +140,7 @@ export function sinceSaid(all: readonly Since[], tongue: Tongue, isDid = false):
   return [...same.values()].map((some) => {
     const [{ sent, state, wrote }] = some, names = some.map(({ who }) => who), who = join(names), isOne = names.length === 1
     if (!sent) return isVi ? `Chưa nhắn gì cho ${who}. ${IS[state].vi}` : `${who} ${isOne ? 'wasn\'t' : 'weren\'t'} told. ${isOne ? IS[state].en : IS[state].en.replace(/^It is/, 'They are').replace(/^It asks/, 'They ask').replace(/^It/, 'They')}`
-    if (!sent.ok || sent.held) return arrivedSaid({ who: names, how: sent.unwanted ? 'unknown' : !sent.ok ? 'not' : sent.asks ? 'asks' : 'held' }, tongue)
+    if (!sent.ok || sent.held) return arrivedSaid({ who: names, how: sent.unwanted || sent.unknown ? 'unknown' : !sent.ok ? 'not' : sent.asks ? 'asks' : 'held' }, tongue)
     const first = sentences(sayable(wrote ?? '', 400))[0] ?? '', short = first.length <= WROTE ? first : `${first.slice(0, WROTE - 1).replace(/\s+\S*$/, '')}…`
     const has = isVi ? `${who} nhận rồi` : `${who} ${isOne ? 'has' : 'have'} it`
     if (short) return `${has}, ${isVi ? 'và viết' : 'and wrote'}: ${/[.!?…]$/.test(short) ? short : `${short}.`}`

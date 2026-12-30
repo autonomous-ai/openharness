@@ -40,7 +40,7 @@ export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name
   const first = /^(?:ok|okay|sure|go ahead|al(?:l )?right|fine|exactly|so|well|and|please|hey|chief|được|rồi)$/iu.test(before) ? '' : before || (/,? and (yes|no)[.!]?$/iu.exec(all)?.[1] ?? '')
   const words = all.split(/(?<=[.!?]) |,? and (?=(?:tell|ask|is|are|did|what|how|yes|no)(?: |[.!]?$))/u)[0]!, rest = words.replace(/^\S+ (?:the )?/iu, '')
   const called = agents.flatMap(({ name }) => name.split(' ').map((_, i, parts) => ({ name, who: parts.slice(i).join(' ') })).filter(({ who }) => who === name || who.includes(' ')))
-  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
+  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,:]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
   const whom: typeof called = []
   let left = rest
   // "Site, Docs and Shop".
@@ -49,7 +49,7 @@ export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name
     left = left.replace(next, '').slice(one.who.length).trim()
     whom.push(one)
   }
-  const own = whom.length && !/^(?:as well|too)[.!]?$/iu.test(left) && left.replace(/^(?:(?:one|agent) )?(?:(?:to|that|là) )?/iu, '')
+  const own = whom.length && !/^(?:as well|too)[.!]?$/iu.test(left) && left.replace(/^(?:: |(?:one|agent) )?(?:(?:to|that|là) )?/iu, '')
   return own ? { first, agents: whom.map(({ name }) => name), who: whom.map(({ who }) => who).join(' and '), message: `${own[0]!.toUpperCase()}${own.slice(1).replace(/[.!?…]*$/u, '')}${/^(?:how|what|when|who|where)(?= )/iu.test(own) ? '?' : '.'}`, words } : undefined
 }
 /** Talk's model does what it is there for with such an order, and with an answer before it, and [ask] all else. For specs in which an order is only how they got where they
@@ -229,6 +229,11 @@ export class FakeDevices implements Devices {
   }
   private wake(): void { for (const done of this.waiting.splice(0)) done() }
 }
+
+/** What the model wrote, an offer in it (`<offer to="Shop">…</offer>`) with the code that this talk gave it at the end of [asked]. */
+export const coded = (wrote: string, asked: string): string => wrote.replace('<offer to=', `<offer code="${/an offer in this talk: (\w+)/.exec(asked)?.[1] ?? ''}" to=`)
+/** [text] as it is to be heard, and what it offers behind it. */
+export const written = (text: string, asked: string): string => { const at = text.indexOf('<offer '), end = at < 0 ? text.length : at; return coded(`<say>${text.slice(0, end)}</say>${text.slice(end)}`, asked) }
 
 /** Marks of a page that took in all [reader] has, each project on it of no agent: where nothing is newer than the page (fresh.ts). */
 export const takenIn = (reader: Reader, page: string): PageMarks =>

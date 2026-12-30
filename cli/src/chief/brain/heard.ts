@@ -1012,6 +1012,22 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   }
   return undefined
 }
+const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  'what (?:exactly )?(?:(?:did|have) (?:you|i|we)|you) (?:just )?(?:tell|told|say|said|send|sent|ask|asked|pass|passed|write|written|wrote)(?: on)?(?: to)? (?:it|them|him|her)(?: (?:to do|just now|exactly|earlier|then|before))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+].join('|')})$`, 'u')
+/** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
+export function asksTold(text: string, names: string[]): { of?: string } | undefined {
+  const said = plain(text)
+  if (WHAT_TOLD.test(said)) return {}
+  for (const name of names) {
+    const its = ` ${plain(name)} `
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' it ').trim())) return { of: name }
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' nó ').trim())) return { of: name }
+  }
+  return undefined
+}
 const STATUS = [
   /(?:^| )(?:update|status|progress|news|latest|report|summary|overview|rundown) (?:on|of|about|for|with|from) \p{L}/u, /^(?:so |and )?how(?: s| is| are) (?!you)\p{L}.*$/u, /^(?:so |and )?where (?:are|do) we (?:at |stand |be )?(?:with|on) /u,
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,

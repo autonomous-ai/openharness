@@ -10,7 +10,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { SAID } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let devices: FakeDevices, decisions: Decisions, talk: Talk, mind: string, odds: number, voices: number
 
@@ -22,7 +22,7 @@ beforeEach(async () => {
   mind = '<say>[calm] I see.</say>'
   odds = 5
   voices = 0
-  const session: Session = { ask: async () => ({ text: mind, tokens: 1 }), close: async () => {} }
+  const session: Session = { ask: async (text) => ({ text: coded(mind, text), tokens: 1 }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds })
   talk.line({ touch: 'talk' })
 })
@@ -77,29 +77,31 @@ describe('what makes no sense to Chief', () => {
     expect(await heard('the round one')).toEqual({ said: isLoud, ends: true })
   })
   it.each([
-    ['Someone should check the door.', 'Should I ask Shelf to check the door?'],
-    ['It needs to be checked.', 'Should I ask Shelf to check it?'],
-    ['It has to be checked.', 'Should I ask Shelf to check it?'],
-    ['Someone ought to check the door.', 'Should I ask Shelf to check the door?'],
-    ['Cần kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
-    ['Nên kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
-    ['Phải kiểm tra lại cửa.', 'Hỏi Shelf kiểm tra lại cửa nhé?'],
-  ])('keeps the offer to ask about a wish: "%s"', async (words, back) => {
-    mind = `<say>[curious] ${back}</say>`
+    ['Someone should check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
+    ['It needs to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
+    ['It has to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
+    ['Someone ought to check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
+    ['Cần kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
+    ['Nên kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
+    ['Phải kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
+  ])('keeps the offer to ask about a wish: "%s"', async (words, back, order) => {
+    mind = `<say></say><offer to="Shelf">${order}</offer>`
     expect((await heard(words)).said).toContain(back)
     expect(devices.sends).toEqual([])
   })
   it.each([
-    ['The front page looks too dark.', 'Shall I tell Site about that?'], ['The site still has the old price.', 'Want me to tell Site to change it?'],
-    ['Someone should look at the shelf again.', 'Should I ask Shelf to look at it?'], ['It needs the new logo by Friday.', 'Which one do you mean, Site or Shelf?'],
-  ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back) => {
+    ['The front page looks too dark.', 'Should I tell Site, ‘the front page looks too dark’?', '<say>[curious] Shall I tell Site about that?</say>'],
+    ['The site still has the old price.', 'Should I tell Site to change the price?', '<say></say><offer to="Site">Change the price.</offer>'],
+    ['Someone should look at the shelf again.', 'Should I tell Shelf to look at it again?', '<say></say><offer to="Shelf">Look at it again.</offer>'],
+    ['It needs the new logo by Friday.', 'Which one do you mean, Site or Shelf?', '<say>[curious] Which one do you mean, Site or Shelf?</say>'],
+  ])('and what it offers to do, or which agent they mean, is no such question: "%s"', async (words, back, wrote) => {
     await isFull()
-    mind = `<say>[curious] ${back}</say>`
+    mind = wrote
     talk.line({ touch: 'shut' })
     expect(await heard(words)).toEqual({ said: expect.stringContaining(back), ends: false })
     mind = WHICH
     await heard('okay, I mean, something green')
-    mind = `<say>[curious] ${back}</say>`
+    mind = wrote
     expect(await heard(words)).toEqual({ said: expect.stringContaining(back), ends: false })
   })
   it('but an order that names nobody is, as it would be lost', async () => {

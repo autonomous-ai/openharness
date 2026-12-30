@@ -45,6 +45,7 @@ it.each<[string, string]>([["I'm with the client.", 'The client wants blue. Shal
 it.each<[string, string]>([["I'm with the client.", 'Are you with the client or the boss?'], ["I'm with the boss.", 'Are you with the client or the boss?']])('"%s" to "%s" is an answer', (heard, before) => { expect(quietWish(heard, now, before)).toBeUndefined() })
 it.each<[string, string, string]>([
   ['Be quiet for an hour and a half.', 'Quiet for an hour and a half.', 'Im lặng trong một tiếng rưỡi.'], ['Stay quiet for two and a half hours.', 'Quiet for 2 and a half hours.', 'Im lặng trong 2 tiếng rưỡi.'],
+  ['Be quiet until ten minutes to six.', 'Quiet until today at 5:50.', 'Im lặng tới 5 giờ 50 chiều nay.'], ['Be quiet until ten to six.', 'Quiet until today at 5:50.', 'Im lặng tới 5 giờ 50 chiều nay.'],
   ['Stay quiet for a few hours.', 'Quiet for 3 hours.', 'Im lặng trong 3 tiếng.'], ['Be quiet for the rest of the day.', 'Quiet for the rest of the day.', 'Im lặng tới hết ngày.'],
   ['Be quiet until ten past six.', 'Quiet until tonight at 6:10.', 'Im lặng tới 6 giờ 10 tối nay.'],
 ])('"%s" is said back as "%s"', (heard, en, vi) => { const { until } = quietWish(heard, now)!; expect([hushSaid(until, now, 'en'), hushSaid(until, now, 'vi')]).toEqual([en, vi]) })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { isLimitAlone, against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -330,6 +330,12 @@ it('they do not know what a thing in it is, or is for', () => all(asksWhatFor,
 
 it('they ask what they can choose from', () => all(asksOptions, ['what are my options', 'what can I choose?', 'read me the options', 'có những lựa chọn nào', 'phương án nào'], ['what do you think', 'which one', 'yes', 'what are you talking about', 'chọn cái đầu']))
 
+it('knows a question about what an agent was told, and takes no order or other question for one', () => {
+  const names = ['Site']
+  for (const text of ['what did you tell Site?', 'So what exactly did you send to Site just now?', 'what did I ask Site to do?', 'what did you say to Site', 'em nói gì với Site rồi?', 'nhắn gì cho Site rồi', 'bảo Site làm gì rồi?', 'đã nhắn Site những gì vậy?']) expect(asksTold(text, names), text).toEqual({ of: 'Site' })
+  for (const text of ['what did you tell them?', 'what did you send it', 'em nói gì với nó vậy?']) expect(asksTold(text, names), text).toEqual({})
+  for (const text of ['what did Site tell you?', 'what did Site say?', 'what did you do?', 'tell Site what you think', 'what should I tell Site?', 'what did you tell the client', 'bảo Site làm gì đó đi', 'Site nói gì?', 'bảo Site dừng lại', 'did you send it to Site?']) expect(asksTold(text, names), text).toBeUndefined()
+})
 it('whether their word arrived is one question, however they ask it', () => {
   const names = ['Site', 'Price page']
   for (const text of ['did you send it?', 'did you send it yet', 'did it get it', 'did they get my answer', 'has it been sent', 'was it delivered', 'is it sent', 'did it go through', 'have you told them', 'đã gửi chưa', 'gửi chưa', 'gửi rồi chưa', 'nó nhận được chưa', 'em gửi chưa']) expect(asksSent(text, names), text).toEqual({})
