@@ -238,10 +238,12 @@ describe('"Which one?" to an order for one of two that are called the same', () 
   })
   const told = (from: number): boolean => asked.slice(from).some((text) => text.includes('about this order of theirs'))
   const ONE = 'Tell one of them to wait until tomorrow.'
-  it.each([
+  it.each<readonly [string, string, string]>([
     [ONE, 'Do you mean Docs?', "Docs can't."], [ONE, 'Which?', "Docs can't."], [ONE, 'Which session?', "Docs can't."], [ONE, 'What agent?', 'Docs is fine.'], [ONE, 'Which project should wait?', "Docs can't."], [ONE, 'Should Docs wait?', "Docs can't."],
     ['Tell one of them to update the docs.', 'Which one should do that?', "Site can't."], ['Tell it to stop.', 'Which one?', "Docs can't."],
-    [ONE, 'Which one should wait?', 'Let me see the docs.'], [ONE, 'Which one should wait?', 'I want the docs.'], [ONE, 'Which one should wait?', 'Yes, I want to shop.'],
+    ...['them', 'whoever is free', 'the right one', 'two of them', 'just one of them', 'the other one', 'that agent', 'my agent', 'the team', 'someone'].map((whom) => [`Tell ${whom} to update the docs.`, 'Which one should do that?', "Site can't."] as const),
+    ...['I want one of them to update the docs.', 'One of them should update the docs.', 'Have one update the docs.', 'Send one of them this: update the docs.', 'Please, tell one of the agents to update the docs.'].map((order) => [order, 'Which one should do that?', "Site can't."] as const),
+    [ONE, 'Which one should wait?', "It's for the docs."], [ONE, 'Which one should wait?', 'Docs and nobody.'], [ONE, 'Which one should wait?', 'Docs and cancel.'], [ONE, 'Which one should wait?', 'Let me see the docs.'], [ONE, 'Which one should wait?', 'I want the docs.'], [ONE, 'Which one should wait?', 'Yes, I want to shop.'],
   ])('however it asked: "%s" "%s" "%s" sends nothing', async (order, asks, words) => {
     up = asks
     await taps()
@@ -250,7 +252,8 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     await say(words)
     expect([devices.sends, told(from)]).toEqual([[], false])
   })
-  it.each([['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.']])('of an agent called "%s", "%s" is no name', async (name, words) => {
+  it.each<readonly [string, string]>([['Cancel button', 'Cancel.'], ['No ads build', 'No.'], ['Later', 'Later.'], ['Never', 'Never.'], ['Skip', 'Skip.'], ['Sorry', 'Sorry.'],
+    ...['Undo', 'Leave', 'Drop', 'Pause', 'Hold', 'Wrong', 'Not', 'Forget', 'Quit', 'Abort', 'Back', 'Done', 'Delete', 'Different', 'Right', 'Good', 'Enough', 'Maybe', 'Mute', 'Nevermind', 'Yes'].map((word) => [`${word} page`, `${word}.`] as const)])('of an agent called "%s", "%s" is no name', async (name, words) => {
     reader.add(name, { state: 'working' })
     up = 'Which one should wait?'
     await taps()
@@ -263,7 +266,8 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     reader.add('Skip', { state: 'working' })
     expect(await goesOn(ONE, 'Which one should wait?', 'The skip one.')).toBe(true)
   })
-  it.each([['Tell it to use the other picture.', 'Which one?', 'The blue one.'], ['Ask it to send the invitation.', 'Who should get it?', 'Anna.'], ['Tell it to use the other page.', 'Which page?', 'The docs page.']])('what is asked of a thing is not of an agent: "%s" "%s" "%s" goes on', async (order, asks, words) => { expect(await goesOn(order, asks, words)).toBe(true) })
+  it.each([['Tell it to use the other picture.', 'Which one?', 'The blue one.'], ['Ask it to send the invitation.', 'Who should get it?', 'Anna.'], ['Tell it to use the other page.', 'Which page?', 'The docs page.'],
+    ['Tell it to put up a sign.', 'What should it say?', 'That the shop is open.'], ['Tell it to move the button.', 'Where should it go?', 'To the top of the shop.'], ['Tell it to use the other picture.', 'Do you mean the blue one?', 'No, the one from the shop.']])('what is asked of a thing is not of an agent: "%s" "%s" "%s" goes on', async (order, asks, words) => { expect(await goesOn(order, asks, words)).toBe(true) })
   it.each([['Docs then.'], ['Docs, thank you.'], ['Hmm, Docs.']])('"%s" says it plainly too', async (words) => { expect(await goesOn(ONE, 'Which one should wait?', words)).toBe(true) })
   describe('with a question of an agent before them', () => {
     let print: Decision
@@ -289,6 +293,24 @@ describe('"Which one?" to an order for one of two that are called the same', () 
       await say('Docs.')
       expect([devices.sends, told(from)]).toEqual([[], false])
     })
+  })
+  it.each([[ONE, 'Which one should wait?', 'Docs.'], ['Tell it to use the other picture.', 'Which one?', 'The blue one.']])('called off, "%s" waits no longer, and they hear that nothing is sent', async (order, asks, name) => {
+    for (const words of ['Never mind.', 'Forget it.', 'Cancel that.', 'Cancel.', 'Actually, never mind.', 'Never mind, thanks.', 'Drop it.', 'Skip it.']) {
+      up = asks
+      await taps()
+      await say(order)
+      expect([words, await say(words)]).toEqual([words, 'Then nothing is sent.'])
+      const from = asked.length
+      await say(name)
+      expect([words, devices.sends, told(from)]).toEqual([words, [], false])
+      talk.line({ over: 'silence' }); await pass(50)
+    }
+  })
+  it('where Chief asked of one alone, the others are named too when it asks once more', async () => {
+    up = 'Do you mean Docs?'
+    await taps()
+    await say(ONE)
+    expect(await say("Docs can't.")).toMatch(/^Which one, .*Docs.* or another\?$/)
   })
   it('"Louder." is for Chief: it is louder, and asks what it had asked', async () => {
     up = 'Which one should wait?'

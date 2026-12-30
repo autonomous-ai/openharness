@@ -329,9 +329,9 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** Once more with the names; the second time the order is dropped, and they hear that. */
   const askWhom = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
-    const { heard, asked } = turn, { which } = turn.stands, agents = talk.reader.agents(), named = new Set(mentioned(agents, heard).map(({ agent }) => agent.id))
-    if (turn.unnamed!.isAgain || (!named.size && (isNo(heard) || NONE.test(plain(heard)) || drops(plain(heard))))) return did('no word of theirs plainly says which agent: the order is dropped, and they hear that', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked?.id }))
-    const some = turn.unnamed!.agents.length ? turn.unnamed!.agents : agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').sort((a, b) => Number(named.has(b.id)) - Number(named.has(a.id)) || (a.at < b.at ? 1 : -1)).map(({ id }) => id)
+    const { heard, asked } = turn, { which } = turn.stands, agents = talk.reader.agents(), named = new Set([...turn.unnamed!.agents, ...mentioned(agents, heard).map(({ agent }) => agent.id)])
+    if (turn.unnamed!.isAgain || (!namesAny(turn) && (isNo(heard) || NONE.test(plain(heard)) || drops(plain(heard))))) return did('no word of theirs plainly says which agent: the order is dropped, and they hear that', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked?.id }))
+    const some = turn.unnamed!.agents.length > 1 ? turn.unnamed!.agents : agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').sort((a, b) => Number(named.has(b.id)) - Number(named.has(a.id)) || (a.at < b.at ? 1 : -1)).map(({ id }) => id)
     return did('what they say does not plainly say which agent: they are asked once more, with the names, and nothing is sent', () => talk.finish(turn, whichAgainSaid(some.map(talk.nameOf), talk.tongue), which ? { which: { ...which, isAgain: true as const } } : { whom: { agents: some.length > 3 ? [] : some } }))
   }
   /** Busy now, or in so many minutes. A no is one, and a time alone ("tomorrow") may be the answer. */
@@ -1511,12 +1511,14 @@ export function openByCode(talk: Talking): ByCode {
       turn.spoken = true
       return did('they want it said again', () => talk.speak({ ...talk.before, text: said_, answers: turn.id, from: [turn.step] }))
     }
-    if (short === 'nothing') {
+    if (short === 'nothing' || (turn.earlier !== undefined && drops(plain(heard)))) {
       // "Thôi." to what was just asked is a no. It may be to all of it, so that no is said back.
       const isNever = asked !== undefined && isAt(turn, asked) === 'said' && /^(?:thôi|bỏ đi|cancel(?: that)?)$/u.test(plain(heard)), never = isNever ? understood(asked, 'no', turn.put, turn.before, turn.isBack) : undefined
       if (asked && typeof never === 'object') return did('that is a no to what was just asked, or to all of it: the no is said back', () => talk.sayBack(turn, asked, { ...never, sure: false }))
       // Of two colours no such thing is a no: it met silence, and the question stood there.
       if (isNever && !turn.put) return did('they want nothing of what was just asked: they are asked whether it is still needed', () => talk.askNeeded(turn, asked!))
+      // An order waited for whom it is, or for what: in silence it waited on, and the next name they said sent it.
+      if (turn.earlier !== undefined || turn.unnamed) return did('they call off the order that Chief had asked back about: they hear that nothing is sent', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked?.id }))
       turn.spoken = true
       return did('they want nothing: nothing is said', () => talk.listenOn(true))
     }

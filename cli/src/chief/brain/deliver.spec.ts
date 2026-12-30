@@ -575,11 +575,14 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       await delivery.choose(turn('yes', { table: line.id }), 0)
       expect(devices.abouts.at(-1)!.screen).toEqual({ words: shows_ })
     })
-    it('each of two that ask the same is looked at by its own message', async () => {
+    it('of two that ask the same, one of them on its screen by now, each is asked by itself, and then takes its own', async () => {
       const also = reader.write(docs, 'agent', `${roof}\n- Yes\n- No`), d = open(site, 'Is that one to be used?', ['Yes', 'No'], [{ agent: docs.id, message: also.n }])
-      reader.write(site, 'tool', 'Bash: ls')
       reader.change(docs, { state: 'asking', question: { id: 'q7', text: roof, options: ['Yes', 'No'] } })
-      await delivery.choose(turn('yes', { table: d.id }), 0)
+      expect(await delivery.choose(turn('yes', { table: d.id }), 0)).toMatchObject({ ok: false, over: 'changed' })
+      expect(devices.sends).toEqual([])
+      const each = decisions.open().filter(({ question }) => question === d.question)
+      expect(each.map(({ agent, also }) => [agent, also ?? []])).toEqual([[site.id, []], [docs.id, []]])
+      for (const one of each) await delivery.choose(turn('yes', { table: one.id }), 0)
       expect(devices.sends.map((one, i) => [one.agentId, devices.abouts[i]?.option])).toEqual([[site.id, undefined], [docs.id, 'Yes']])
     })
   })

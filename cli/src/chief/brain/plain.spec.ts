@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { handles } from './names.js'
-import { asksDone, order, sinceSaid, type SentTo, type Since, whetherDone } from './plain.js'
+import { asksDone, order, saysWhom, sinceSaid, type SentTo, type Since, whetherDone, whomAsked } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Studio', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
 const TEAM = ['Site', 'Docs', 'Mail', 'Cleaner', 'Pumps', 'Shop planner', 'Low mountain bakery business model', 'chief-cable', 'Desk plants', 'Painter 2B'].map((name) => agent(name))
@@ -313,5 +313,19 @@ describe('what became of it', () => {
     const said = sinceSaid([one({ wrote: `I looked at ${'every page of it and '.repeat(40)} that is all` })], 'en')
     expect(said.length).toBeLessThan(180)
     expect(said).toMatch(/…$/)
+  })
+})
+
+describe('which agent an order is for, asked back about', () => {
+  const agents = [agent('Docs'), agent('Site'), agent('Shop')]
+  it.each([
+    ['Tell Shop to add a link.', 'To Docs or to Site?', 'To the docs, at the top.'], ['Tell it to add a link.', 'To the docs or the site?', 'To both pages.'], ['Tell Site to start the backup.', 'When should it start?', 'When Docs is done.'],
+    ['Tell Shop to add a link.', 'Which one?', 'The docs one.'], ['Update the docs page.', 'Which part?', 'The shop part.'],
+  ])('"%s" "%s" "%s" is no answer to that', (order, asks, words) => { expect(whomAsked(agents, order, asks, words)).toBeUndefined() })
+  it.each([
+    ['Tell Shop to wait.', 'Do you mean Docs or Site?', "Docs can't.", ['Docs', 'Site']], ['Tell them the docs are out.', 'Which one should know?', "Site can't.", []], ['Bảo tụi nó sửa Docs.', 'Con nào?', 'Site được đó.', []], ['Tell it to stop.', 'Do you mean Docs?', "Docs can't.", ['Docs']],
+  ])('"%s" "%s" "%s" is one', (order, asks, words, among) => { expect(whomAsked(agents, order, asks, words)).toEqual(among) })
+  it.each([['Docs.', true], ['For Docs.', true], ['For the docs one.', true], ["It's for the docs.", false], ['Yes, for the shop.', false], ['Docs and Site and Shop.', true], ['Docs and stop.', false], ['Undo.', false]])('"%s" says it plainly: %s', (words, isPlain) => {
+    expect(saysWhom([...agents, agent('Stop button'), agent('Undo history')], words)).toBe(isPlain)
   })
 })

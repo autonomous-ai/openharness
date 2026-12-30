@@ -373,27 +373,49 @@ const isName = (agents: ChiefAgent[], one: string): boolean => (!byPlace(one) &&
  *  they were asked about. "Docs can't" and "Docs is fine" sent the order to it, ten times of ten (2026-12-30). */
 export function saysWhom(agents: ChiefAgent[], heard: string, among: string[] = []): boolean {
   const said = plain(heard.replace(LET_ME, ' ')).replace(SAYS_IT, ' ').replace(/ +/g, ' ').trim()
-  if (said === '' || TURNS_DOWN.test(said) || isNo(said) || drops(said) || letsItBe(said)) return false
-  return (whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || said.split(/ (?:and|và|với) /u).every((one) => isName(agents, one))
+  const each = said.split(/ (?:and|và|với) /u), isNone = (one: string): boolean => TURNS_DOWN.test(one) || isNo(one) || drops(one) || letsItBe(one)
+  // "It's for the docs" says what the order is for.
+  if (said === '' || isNone(said) || each.some(isNone) || FOR_THING.test(plain(heard))) return false
+  return (whichOf(agents, among, said) !== undefined && (byPlace(said) || onlyNames(agents, among, said))) || each.every((one) => isName(agents, one))
 }
 /** They think aloud: "Let me see, Docs." "Let me see the docs" asks for something. */
 const LET_ME = /\blet me (?:see|think)\s*[,.;:…–-]/giu
+const FOR_THING = /(?:^| )for the (?!.*(?:^| )(?:one|agent)(?= |$))/u
 /** These by themselves are no name, though an agent is called "Cancel button", or "Skip": "the skip one" is. */
-const TURNS_DOWN = /^(?:cancel|later|never|skip|sorry|stop|wait|nothing|none|neither|nobody|nope|no|not now|thôi|bỏ|không|để sau|khoan)$/u
-const TELL_TO = '(?:(?:please|chief|ok|okay|so|and|then|now|can you|could you|will you|would you) )*(?:tell|ask|have|get|let|make|remind|order|message|bảo|nhắn|nói với|kêu|nhờ|dặn|yêu cầu) '
-/** "Tell one of them to update the docs" is for nobody that it names, and "tell it to use the other one" for the one the talk is of. */
-const TO_ANY = new RegExp(`^${TELL_TO}(?:one|any|either|some|someone|somebody|anyone|anybody|another|an? agent|một|ai|con nào|đứa nào)(?= |$)`, 'u')
-const TO_IT = new RegExp(`^${TELL_TO}(?:it|him|her|nó)(?= |$)`, 'u')
+const TURNS_DOWN = new RegExp(`^(?:${[
+  'cancel later never nevermind skip sorry stop wait nothing none neither nobody nope nah no not undo leave drop pause hold quit abort forget delete remove clear reset close exit end kill enough back done over off out away',
+  'yes sure maybe perhaps right wrong true false good great fine nice bad same different other else another again more less next new old now today tonight tomorrow soon here there that this what why how when',
+  'hello hi hey bye help mute quiet silence louder continue go start keep save change check look listen think repeat thôi bỏ không khoan dừng huỷ hủy đúng sai được tốt lại nữa khác',
+].join(' ').split(' ').join('|')}|not now|go on|go back|để sau)$`, 'u')
+const PLEASE = '(?:(?:please|chief|ok|okay|so|and|then|now|well|can you|could you|will you|would you) )*'
+/** Whom an order is for: "Tell the docs one to wait." "I want one of them to wait." "One of them should wait." */
+const TELL = new RegExp(`^${PLEASE}(?:(?:tell|ask|have|get|let|make|remind|order|message|send|give|i (?:want|need|d like|would like)|bảo|nhắn|nói với|kêu|nhờ|dặn|yêu cầu) )(.+)$`, 'u')
+const SHOULD_DO = new RegExp(`^${PLEASE}(.+?) (?:should|must|has to|have to|needs to|need to|phải|nên) `, 'u')
+/** "Tell one of them to update the docs" is for nobody that it names. */
+const ANY_ONE = new RegExp(`^${PLEASE}(?:just |only )?(?:one|two|three|any|either|some|someone|somebody|anyone|anybody|another|whoever|them|they|an? agent|một|ai|con nào|đứa nào|chúng nó|tụi nó)(?= |$)`, 'u')
+/** "Tell it to use the other one": the one that the talk is of. */
+const OF_IT = /^(?:it|him|her|nó)(?= |$)/u
+const addressOf = (order: string): string => {
+  const said = plain(order.replace(/:/g, ' that ')), rest = TELL.exec(said)?.[1], who = rest === undefined ? SHOULD_DO.exec(said)?.[1] ?? said : rest
+  if (ANY_ONE.test(who)) return ''
+  // Without a "to" it is in the first words: "have the docs one stop".
+  return rest === undefined ? who : /^(.+?) (?:to|that|this|about|if|whether|not|when|rằng|là)(?= |$)/u.exec(rest)?.[1] ?? rest.split(' ').slice(0, 3).join(' ')
+}
 const WHO = /(?:^| )(?:who|whom|whose|(?:which|what) (?:one|agent|session|project|of (?:them|those|these))|which (?:do|did|should)|which$|ai|(?:agent|con|đứa|thằng|bên|cái) nào)(?= |$)/u
 /** "Which page?" is of a thing, and "the docs page" its answer. */
 const OF_THING = /(?:^| )(?:which|what) (?!(?:one|ones|agent|session|project|of|do|did|should|is|are|was)(?= |$))\p{L}/u
+/** "To Docs or to Site?" is of a place. */
+const OF_PLACE = /^(?:to|on|in|into|onto|from|at|under|above) /u
 /** Chief's [question] asks which agent an order of theirs is for: those that it names, none where it names nobody. An agent that [heard] names is an
- *  answer to that however it was asked: "Do you mean Docs?" "Docs can't." sent it the order. Undefined: it asks something else. */
+ *  answer to that where the question names one too, or asks who, or where the order is for nobody yet: "Do you mean Docs?" "Docs can't." sent it the
+ *  order. "What should it say?" "That the shop is open." is none. Undefined: it asks something else. */
 export function whomAsked(agents: ChiefAgent[], order: string, question: string, heard: string): string[] | undefined {
-  const among = namedIn(agents, question).map(({ id }) => id), said = plain(order), asks = plain(question), isToAny = TO_ANY.test(said)
+  const among = namedIn(agents, question).map(({ id }) => id), asks = plain(question), to = addressOf(order), isIt = OF_IT.test(to), isNamed = !isIt && names(agents, to)
+  if ((isIt || isNamed) && OF_PLACE.test(asks)) return undefined
   if (among.length > 1) return among
-  if (!isToAny && (names(agents, order) || OF_THING.test(asks))) return undefined
-  return names(agents, heard) || (WHO.test(asks) && !TO_IT.test(said)) ? among : undefined
+  if (isNamed || (isIt && OF_THING.test(asks))) return undefined
+  if (WHO.test(asks)) return names(agents, heard) || !isIt ? among : undefined
+  return names(agents, heard) && (among.length > 0 || !isIt) ? among : undefined
 }
 /** Asked back about an order, they ask something of their own. It is a question, or what they want to
  *  hear of an agent: "The blue one?" and "the news" are answers, "How is Docs?" and "the news on Docs" are not. Which agent: `saysWhom`. */
