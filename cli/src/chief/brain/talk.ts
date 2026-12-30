@@ -387,12 +387,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // order, and so was every word that the room said after that (2026-12-29).
       if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
       said.unshift(one.heard)
-      if (isOrder(one.heard)) return said.join(' … ')
+      if (one.isOrder || isOrder(one.heard)) return said.join(' … ')
       // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
       if (isOwnAsk(one.heard, talk.past[talk.past.indexOf(one) - 1])) return undefined
       from = at
     }
     return undefined
+  }
+
+  /** To "Which one?" a name alone is all of it: "cho Docs" reads as half of something. */
+  const isPickAlone = (heard: string): boolean => {
+    const its = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), known = new Set(its.flatMap(({ agent, heard: word }) => content(`${word} ${agent.name}`)))
+    return its.length > 0 && content(heard).every((word) => known.has(word)) && unfinished() !== undefined
   }
 
   /** Whether a word of what they had begun may have been heard wrong. */
@@ -1448,7 +1454,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
-        const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !talk.talking?.isSent
+        const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !talk.talking?.isSent && !isPickAlone(heard)
         // What was thought about since they paused is what they said, and all of it. Else nothing of that is left.
         const isStill = heard !== '' && !stops && !isAnother && talk.isGuessed(line.heard.id, whole)
         if (!isStill) talk.drop()

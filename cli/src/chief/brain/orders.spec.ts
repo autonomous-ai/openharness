@@ -125,4 +125,14 @@ describe('in the talk', () => {
     await say(heard)
     expect(judged).toEqual([])
   })
+  // "One of the agents should sweep" is on no list of orders: "Which one?" "Otter." had it read back once more, and "Otter can't" was no answer to anything.
+  it.each([['Otter.', 'Otter'], ['Ribbon, please.', 'Ribbon']])('an order found so is still open as they answer "Which one?" with "%s": it goes at once', async (answer, to) => {
+    says = ['Which one should sweep the yard?']
+    talk.line({ touch: 'talk' })
+    await say('One of the agents should sweep the yard.')
+    verdict = async () => false; asks = 1; says = ['']; tells = { agents: [to], message: 'Sweep the yard.' }
+    await say(answer)
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0]!.text).toContain('One of the agents should sweep the yard.')
+  })
 })

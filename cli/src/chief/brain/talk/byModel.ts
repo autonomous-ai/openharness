@@ -185,6 +185,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!(is ?? isNamed)) return
       maybe = strict = isOwnWish = turn.maybe = true
       isFact = false
+      if (is) turn.isFound = true
       code.push(is ? 'an order for an agent is in it: what sounds as if it was done is not said, unless a tool did it' : 'nobody could say whether an order is in it, and it names an agent: what sounds as if it was done is not said')
     }
     const reading = isRead ? undefined : talk.orders!({ agents: talk.reader.agents().map(({ id }) => talk.nameOf(id)), heard }, signal).catch(() => undefined).then(takeFor)
