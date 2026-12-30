@@ -419,6 +419,11 @@ export function leaveSaid(who: string[], machine: string | undefined, tongue: To
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
  *  what they were to say yes to (2026-12-29). */
+/** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
+export function partOf(words: string, who: string): string {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
+  return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
+}
 function goesOut(words: string, tongue: Tongue): string {
   const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
   if (all.length <= 90) return all
@@ -427,7 +432,7 @@ function goesOut(words: string, tongue: Tongue): string {
   return `${part}, ${tongue === 'vi' ? 'và phần còn lại như vừa nói' : 'and the rest as you said it'}`
 }
 /** Whether they want that told to [who], in their own words. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(words, tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = goesOut(partOf(words, who), tongue); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
@@ -458,8 +463,8 @@ const TELLS_WHOM = /(?:\b(?:(?:shall|should|can|could|may) I|(?:do you )?want me
 /** [question] has an agent do something. Where it does not say what ("shall I ask Docs to send it?"), no words of theirs from before stand for that. */
 export const hasThemDo = (question: string): boolean => /\bask (?:\S+ ){1,4}to \S/iu.test(question)
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
- *  Undefined where it does not say what ("add it now"), or names more than one, or nobody. */
-export function tellAsked(question: string, names: string[]): { name: string; words: string } | undefined {
+ *  [isPointing]: it says so only by what was spoken of ("add it now"). Undefined where it names more than one, or nobody. */
+export function tellAsked(question: string, names: string[]): { name: string; words: string; isPointing?: true } | undefined {
   const rest = TELLS_WHOM.exec(question.trim())?.[1]
   if (rest === undefined) return undefined
   const name = names.filter((one) => rest.toLowerCase().startsWith(`${one.toLowerCase()} `) || rest.toLowerCase().startsWith(`${one.toLowerCase()}:`)).sort((a, b) => b.length - a.length)[0]
@@ -468,8 +473,8 @@ export function tellAsked(question: string, names: string[]): { name: string; wo
   // "Shall I ask Mail about the demo?" asks something of it, in their words (offersToAsk).
   if (!isVi && !/^(?: to |: ?)/u.test(after)) return undefined
   const words = after.replace(/^(?: to |: ?| )/u, '').replace(/,? (?:(?:được|đúng|phải) không|luôn nhé|nhé|nha|không|chứ|hả)$/iu, '').trim()
-  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words) || /(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words)) return undefined
-  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) }
+  if (words.split(' ').length < 2 || /^(?:and|or|và|hay|hoặc|với) /iu.test(words)) return undefined
+  return { name, words: words.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), ...(/(?:^| )(?:it|that|this|them|those|these|nó|đó|này|kia|ấy)(?= |$)/iu.test(words) && { isPointing: true as const }) }
 }
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
 const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?:that|it)|(?:say|tell me) (?:it|that) (?:again|once more))\b|(?:^|[^\p{L}])(?:(?:cái|bên|con|người) nào|ý (?:là|bạn|anh|chị|em)|nói lại|(?:chưa|không) (?:nghe|rõ|hiểu)|nghe (?:chưa|không))(?=$|[^\p{L}])/iu

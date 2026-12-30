@@ -1114,8 +1114,9 @@ export function openByCode(talk: Talking): ByCode {
     // Not later: "no, wait with it" had been sent for that no.
     if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
     if (crowd && agrees_(heard)) {
-      const { agents, message, words } = crowd
-      turn.earlier = words
+      const { agents, message } = crowd
+      // What the question said goes, and not what they had said around it.
+      turn.earlier = message
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return sentThen(turn, `they said yes to all ${agents.length}: it goes to each`, undefined, did)
       if (turn.asking) return await asks()
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))

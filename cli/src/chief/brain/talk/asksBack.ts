@@ -5,13 +5,14 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import { saidFor } from '../plain.js'
+import { CHANGE_MS } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
@@ -32,7 +33,7 @@ export interface AsksBack {
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
   isItsQuestion(d: Decision, question: string): boolean
   /** The agent that what Chief says ends in offering to ask. */
-  offerIn(text: string, words: string): Stands['offer']
+  offerIn(text: string, words: string, asked?: Decision): Stands['offer']
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   unseen(heard: string, words?: string): { text: string; offer?: Stands['offer'] }
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
@@ -80,10 +81,17 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
   /** The agent that what Chief says ends in offering to ask. */
-  const offerIn = (text: string, words: string): Stands['offer'] => {
+  const offerIn = (text: string, words: string, asked?: Decision): Stands['offer'] => {
     const question = questionsIn(text), agents = talk.reader.agents(), told = tellAsked(question, agents.map(({ id }) => talk.nameOf(id)))
+    const to = told && agents.find(({ id }) => talk.nameOf(id) === told.name)!.id
     // What it says goes with their yes, and nothing else does: it is said back already, in whole.
-    if (told) return { agent: agents.find(({ id }) => talk.nameOf(id) === told.name)!.id, words: `${told.words}.`, isSaid: true }
+    if (told && to !== undefined) {
+      if (!told.isPointing) return { agent: to, words: `${told.words}.`, isSaid: true }
+      // "Cancel it": the agent that waits for an answer, or has just got something of theirs, knows what that is. To any other it says nothing.
+      if (asked && !isIdea(asked) && !asked.how && asked.agent === to) return { agent: to, words: `${told.words}.`, isSaid: true, decision: asked.id }
+      const last = talk.past.findLast((one) => one.sent?.some((its) => its.ok))
+      return last && talk.now() - Date.parse(last.t) < CHANGE_MS && last.sent!.some((one) => one.ok && one.agent === to) ? { agent: to, words: `${told.words}.`, isSaid: true } : undefined
+    }
     if (!offersToAsk(question) || hasThemDo(question)) return undefined
     const { one, either } = named(agents, question)
     return one.length === 1 && !either.length ? { agent: one[0].agent.id, words } : undefined
@@ -250,6 +258,7 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     const { asked, heard } = turn
     if (await askOwed(turn)) return
     if (!asked) {
+      if (leavesAsIs(turn.whole ?? heard)) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
