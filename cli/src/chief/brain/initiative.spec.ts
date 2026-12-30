@@ -535,7 +535,7 @@ describe('a no in words that code does not know is asked back, also with a model
 // "Yes, in spring" and "sounds good but wait" got "Do it, yes?" (chief-brain.md, 2026-12-30). It is the 30th of December here.
 describe('a season is another time', () => {
   it.each([
-    ['Yes, in spring.', 'March 1'], ['Yes, in the spring.', 'March 1'], ['Yes, next spring.', 'March 1'], ['Yes, but only in spring.', 'March 1'], ['Good idea, but not before the summer.', 'June 1'], ['Yes, this summer.', 'June 1'], ['In autumn.', 'September 1'], ['Sure, in the fall.', 'September 1'],
+    ['Yes, in spring.', 'March 1'], ['Yes, next month.', 'Friday at 9'], ['Next year.', 'Friday at 9'], ['In March.', 'March 1'], ['Yes, in two months.', 'February 28'], ['No, on the 15th.', 'January 15'], ['Yes, in the spring.', 'March 1'], ['Yes, next spring.', 'March 1'], ['Yes, but only in spring.', 'March 1'], ['Good idea, but not before the summer.', 'June 1'], ['Yes, this summer.', 'June 1'], ['In autumn.', 'September 1'], ['Sure, in the fall.', 'September 1'],
     ['Yes, after the summer.', 'September 1'], ['Do it in spring.', 'March 1'], ['Maybe in the summer.', 'June 1'], ['No, in spring.', 'March 1'], ['Not before spring.', 'March 1'], ['Yes, next winter.', 'December 1'], ['Yes, after the winter.', 'March 1'],
     ['Ừ, mùa xuân.', '1 tháng 3'], ['Ừ, để sang mùa hè.', '1 tháng 6'], ['Để mùa thu đi em.', '1 tháng 9'], ['Ừ, qua hè.', '1 tháng 9'],
   ])('"%s" puts it off until then, and nothing goes', async (words, day) => {

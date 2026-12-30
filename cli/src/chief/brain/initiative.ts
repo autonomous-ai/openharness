@@ -9,7 +9,7 @@ import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
 import { hasNoTime, isWait } from './opening.js'
 import { backSaid, questionsIn } from './speech.js'
-import { whenSaid } from './when.js'
+import { dateIn, onlyDate, whenSaid } from './when.js'
 import { holdsBack, led } from './words.js'
 
 /** What thinks them up. */
@@ -121,12 +121,12 @@ const LIMITS = /^(?:but )?(?:only|except)(?= )(?! if you) (?:for|on|in|at|the|du
 export function saysOfIdea(words: string): 'yes' | 'no' | 'later' | undefined {
   const said = plain(words), [first = '', ...more] = words.split(/[,.;!?…–]+\s+|\s+(?=(?:but|nhưng|though)\s)/iu), rest = more.join(', ')
   const isLate = (some: string): boolean => ANOTHER_TIME.test(plain(some)) || holdsBack(plain(some)) || saysWhen(some) || (!isNo(some) && hasNoTime(some))
-  if (seasonIn(words, Date.now()) !== undefined) return 'later'
+  if (seasonIn(words, Date.now()) !== undefined || (!isQuestion(words) && onlyDate(words, Date.now()))) return 'later'
   // "Yes, tonight", "do it tonight": a yes, and when.
   const isTimed = yesAndWhen(words) || (saysWhen(words) && WITH_A_TIME.test(said) && !NOT_THEN.test(said))
   if (isQuestion(words) && said !== 'why not') return undefined
   // An agent that gets the job does it now: what is weeks away is asked about again by then.
-  if (isTimed) return FAR_OFF.test(said) ? 'later' : 'yes'
+  if (isTimed) return FAR_OFF.test(said) || (dateIn(words, Date.now())?.day.getTime() ?? 0) > Date.now() + 6 * 24 * 60 * 60_000 ? 'later' : 'yes'
   if (waitBehind(words) !== undefined) return 'later'
   if (declines(words)) return 'no'
   if (LIMITS.test(said) && !NO_LIMIT.test(said)) return 'yes'

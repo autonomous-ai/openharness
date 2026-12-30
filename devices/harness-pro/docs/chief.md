@@ -169,8 +169,8 @@ biggest feature"). `brain/opening.ts`:
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
 - Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
-  "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself. Of several that
-  they gave a minute for, "later" is to the one before them, and the next comes with it.
+  "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes back by itself.
+  Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
 - "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
