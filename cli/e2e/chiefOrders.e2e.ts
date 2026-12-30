@@ -9,7 +9,7 @@ import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
 /** What cannot be taken back, read back whole. */
-const READ_BACK = /should I ask the price page to delete the old banner \d+\?$/i
+const READ_BACK = /should I ask price page to delete the old banner \d+\?$/i
 const AGENTS = ['sort the photo albums', 'kitchen', 'price page', 'menu'] as const
 
 describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {

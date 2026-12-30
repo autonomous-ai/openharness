@@ -1,9 +1,9 @@
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Answers, News, Watched } from './protocol.js'
-import { createWatchDesk, findChief, watchElsewhere, whereOf, type Elsewhere } from './remote.js'
+import { createWatchDesk, dropElsewhere, findChief, watchElsewhere, whereOf, type Elsewhere } from './remote.js'
 import { openTrace, tellRunning } from './store.js'
 import { makeSteps, type Made } from './testing/madeSteps.js'
 
@@ -74,4 +74,30 @@ it('finds the computer whose Chief wrote last, past one that is off, old or with
   expect((await whereOf(made.folder)).wrote).toBeGreaterThan(0)
   tellRunning(made.folder, null)
   expect(await whereOf(made.folder)).toEqual({ runs: false, wrote: 0 })
+})
+
+it('is found with no steps kept, by its last look, and keeps them from then on, at each computer that is asked; off ends it and deletes them', async () => {
+  const steps = join(made.folder, 'steps')
+  rmSync(steps, { recursive: true })
+  writeFileSync(join(made.folder, 'looks.json'), '{}')
+  const found = await desk.heard({ find: true })
+  expect(found).toMatchObject({ ok: true, runs: true })
+  expect(found.wrote).toBeGreaterThan(0)
+  expect(existsSync(steps)).toBe(true)
+  expect(await desk.heard({ off: true })).toEqual({ ok: true })
+  expect(existsSync(steps)).toBe(false)
+  // A page that is open there asks on, and brings back nothing.
+  expect(await desk.heard({ ask: { get: 'marks' } })).toMatchObject({ ok: true })
+  expect(existsSync(steps)).toBe(false)
+})
+
+it('off is said to each computer of theirs, and tells which did not hear it', async () => {
+  const closed: string[] = [], asked: unknown[] = []
+  const answers: Record<string, () => Promise<Record<string, unknown>>> = { one: async () => ({ ok: true }), old: async () => ({ ok: false, error: 'BAD_REQUEST' }), breaks: async () => { throw new Error('off') } }
+  const found = {
+    computers: async () => [...Object.keys(answers), 'away'].map((id) => ({ id, name: id })),
+    open: async (id: string) => { if (id === 'away') throw new Error('away'); return { ask: async (payload: unknown) => { asked.push(payload); return answers[id]!() }, close: () => { closed.push(id) } } },
+  }
+  expect(await dropElsewhere(found)).toEqual(['old', 'breaks', 'away'])
+  expect([asked, closed.sort()]).toEqual([Array(3).fill({ chief: { watch: { off: true } } }), ['breaks', 'old', 'one']])
 })

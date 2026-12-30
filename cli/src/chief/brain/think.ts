@@ -314,7 +314,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const look = looks.get(keyOf(d.agent, d.message))
       const message = look?.about
       const hold = look && would(look).find((a) => a.need === 'forbidden')
-      const warning = hold && { against: hold.forbidden_by }
+      const warning = hold && {
+        against: hold.forbidden_by, plan: message && (plan(message.text) ?? message.text),
+        action: hold.action, instruction: hold.instruction,
+      }
       const at = message && (deadline(message) ?? (hold ? namedTime(message, plan(message.text)) : undefined))
       return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
@@ -613,7 +616,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
    *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought,
    *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. One from before that was
    *  written down is read anew: where it still waits, a second look brings it again. */
-  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
+  const isOthers = (d: Decision): boolean => isOpen(d) && d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
   /** It was read anew. A single look that would still bring it is enough for it to stay. */
   const readAnew = (l: Looked): void => {
     const d = decisions.get(l.open!)
@@ -819,15 +822,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
-      const warning = { against: a.forbidden_by, did: a.did! }
+      const warning = { against: a.forbidden_by, did: a.did!, action: a.action, instruction: a.instruction }
       const old = decisions.all().find((d) => d.agent === agent.id && d.message === l.message && d.warning?.did)
       if (old) return
-      // A report of something already done cannot take a reply. Keep it with the other outcomes.
+      // A report of something already done cannot be approved. Keep it with the other outcomes.
       const d = decisions.add({
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
         topic: a.topic, spoken: a.did!, warning, brought: ask.by,
       })
-      if (!d.how) decisions.close(d.id, 'moved_on')
       trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })
       return
     }

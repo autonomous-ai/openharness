@@ -286,6 +286,13 @@ describe('what Chief sends', () => {
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
   })
 
+  it('an order that waits behind a question is told as that, and dropped by its id', async () => {
+    expect(await sent({ ok: true, held: true, asks: true, id: 'w1' }).result).toEqual({ ok: true, held: true, asks: true, id: 'w1' })
+    const asked: unknown[] = [], drop = (answer: Awaited<ReturnType<typeof askDevices>>) => createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).drop('w1')
+    expect([await drop({ ok: true }), await drop({ ok: false }), await drop(null), await drop(404)]).toEqual([true, false, undefined, undefined])
+    expect(asked[0]).toEqual({ type: 'chiefDrop', id: 'w1' })
+  })
+
   it('never says sent without their word, and says why in plain words', async () => {
     const failed = 'Harness could not send it from this computer.'
     expect(await sent(429).result).toEqual({ ok: false, reason: 'Too many messages at once. Try again in a moment.' })

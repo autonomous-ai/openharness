@@ -330,6 +330,30 @@ describe('Chief begins a talk', () => {
     expect(said.filter(({ back }) => back?.isQuiet)).toHaveLength(1)
   })
 
+  it('not where they set it quiet, begin to talk or answer it while the look is taken, which can be over a second', async () => {
+    micHeld = () => new Promise((done) => setTimeout(() => done(false), 1_600))
+    opens('a')
+    await pass(20_500)
+    expect(looks).toBe(1)
+    around.quiet = true
+    opening.poke()
+    await pass(HOUR)
+    expect([said, looks]).toEqual([[], 1])
+    around.quiet = false
+    opening.poke()
+    while (looks < 2) await pass(100)
+    around.isTalking = true
+    await pass(2_000)
+    expect(said).toEqual([])
+    around = { ...around, isTalking: false, endedAt: Date.now() }
+    opens('b')
+    opening.poke()
+    while (looks < 3) await pass(100)
+    open = ['b']
+    await pass(5_000)
+    expect(said.map(({ ids }) => ids)).toEqual([['b']])
+  })
+
   it('as today where the look fails', async () => {
     micHeld = async () => { throw new Error('no answer') }
     opens('a')
@@ -816,7 +840,12 @@ describe('the words it begins with', () => {
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
     expect(openingSaid(two, { times: 0, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things came up. Got a minute?')
-    expect(openingSaid([], { times: 0, finished: 2, isBack: true, tongue: 'en' })).toBe('Welcome back. You have two answers. Want to hear?')
+    // Whose answers they are, never only how many.
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'en' })).toBe('Welcome back. Docs and App have answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs'], tongue: 'en' })).toBe('Docs has answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'en' })).toBe('Docs, App and two more have answered. Want to hear?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App'], isBack: true, tongue: 'vi' })).toBe('Về rồi à! Docs và App đã trả lời. Nghe không?')
+    expect(openingSaid([], { times: 0, answered: ['Docs', 'App', 'Mail', 'Shop'], tongue: 'vi' })).toBe('Docs, App và hai agent khác đã trả lời. Nghe không?')
     expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Phone prices.')
     for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
       const said = openingSaid(all, { times, isBack, tongue })

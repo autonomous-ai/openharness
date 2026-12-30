@@ -154,7 +154,7 @@ function acts() {
     list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), over: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
+    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
   }
@@ -286,6 +286,12 @@ describe('Chief\'s messages', () => {
     expect([await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa' }), await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd2-bbb' })]).toEqual([{ ok: true }, { ok: false }])
     for (const id of ['', '../x', 7, 'd'.repeat(41)]) expect(handle(handlers.chiefTake, { type: 'chiefTake', id })).toBe(REFUSED)
     expect(did.take).toHaveBeenCalledTimes(2)
+  })
+
+  it('an order that waits is dropped by its id, and says whether it still waited, where that is known', async () => {
+    const { handlers } = acts()
+    expect(await Promise.all(['w1', 'w2', 'w3'].map((id) => handle(handlers.chiefDrop, { type: 'chiefDrop', id })))).toEqual([{ ok: true }, { ok: false }, {}])
+    for (const id of ['', 7, 'w'.repeat(65)]) expect(handle(handlers.chiefDrop, { type: 'chiefDrop', id })).toBe(REFUSED)
   })
 
   it('forget is answered once it is done, with who could not be told yet', async () => {

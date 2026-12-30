@@ -500,6 +500,17 @@ describe('a note to Chief with far more speech in it than words', () => {
     return { ...all, transcribe, heard: noted(all.lines)[0]! }
   }
 
+  it('hears the whole sentence of who speaks at the tap in a loud room, with no quiet in it', async () => {
+    const all = await streamed(), words = 'How many orders came in?'
+    await all.sound(Buffer.concat(heardClip()))
+    all.say({ type: 'partial', text: words, final: true, start: 0, end: 0.4 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'last', id: 0, by: 'tap' })
+    all.over()
+    all.say({ type: 'done', text: words })
+    await vi.waitFor(() => expect(all.notes()).toEqual([words]))
+  })
+
   it('does not take a long order as final at the pause or at the end of a short sound', async () => {
     const all = await streamed(), words = 'Send the whole batch to the people who asked for it before the meeting.'
     await all.sound(yes)
@@ -760,6 +771,7 @@ describe('a note to Chief that is only the room', () => {
     all.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.logged.join('\n')).not.toContain('customers')
+    expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {

@@ -5,12 +5,14 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, content, doubts, isAllDoubted, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isOrder, isQuestion, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, stopsShort, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
+import { saidFor } from '../plain.js'
+import { CHANGE_MS } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
@@ -31,7 +33,7 @@ export interface AsksBack {
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
   isItsQuestion(d: Decision, question: string): boolean
   /** The agent that what Chief says ends in offering to ask. */
-  offerIn(text: string, words: string): Stands['offer']
+  offerIn(text: string, words: string, asked?: Decision): Stands['offer']
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   unseen(heard: string, words?: string): { text: string; offer?: Stands['offer'] }
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
@@ -58,6 +60,7 @@ export interface AsksBack {
    *  their own: the same once more would get the same. It is the model's then, which has all of the talk: "Shall I tell Site?" came twice
    *  in a row (2026-12-29). */
   isTwice(turn: Answering, agent: string, words: string): boolean
+  askOwed(turn: Answering): Promise<boolean>
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
@@ -78,10 +81,17 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** It asks for the contrary of what [d] asks. */
   const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
   /** The agent that what Chief says ends in offering to ask. */
-  const offerIn = (text: string, words: string): Stands['offer'] => {
+  const offerIn = (text: string, words: string, asked?: Decision): Stands['offer'] => {
     const question = questionsIn(text), agents = talk.reader.agents(), told = tellAsked(question, agents.map(({ id }) => talk.nameOf(id)))
+    const to = told && agents.find(({ id }) => talk.nameOf(id) === told.name)!.id
     // What it says goes with their yes, and nothing else does: it is said back already, in whole.
-    if (told) return { agent: agents.find(({ id }) => talk.nameOf(id) === told.name)!.id, words: `${told.words}.`, isSaid: true }
+    if (told && to !== undefined) {
+      if (!told.isPointing) return { agent: to, words: `${told.words}.`, isSaid: true }
+      // "Cancel it": the agent that waits for an answer, or has just got something of theirs, knows what that is. To any other it says nothing.
+      if (asked && !isIdea(asked) && !asked.how && asked.agent === to) return { agent: to, words: `${told.words}.`, isSaid: true, decision: asked.id }
+      const last = talk.past.findLast((one) => one.sent?.some((its) => its.ok))
+      return last && talk.now() - Date.parse(last.t) < CHANGE_MS && last.sent!.some((one) => one.ok && one.agent === to) ? { agent: to, words: `${told.words}.`, isSaid: true } : undefined
+    }
     if (!offersToAsk(question) || hasThemDo(question)) return undefined
     const { one, either } = named(agents, question)
     return one.length === 1 && !either.length ? { agent: one[0].agent.id, words } : undefined
@@ -232,11 +242,23 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     await talk.finish(turn, text ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
   }
 
+  /** An order for an agent that nothing was done with is said back in their own words, and goes with their yes. False: there is none, or that was just asked. */
+  const askOwed = async (turn: Answering): Promise<boolean> => {
+    const { heard } = turn, its = saidFor(heard, talk.reader.agents()), [only] = its?.agents ?? []
+    if (!its || turn.mayBeCall || forbidden(heard) || stopsShort(heard) || breaksOff(heard) !== undefined || doubts(heard) || (its.agents.length === 1 && isTwice(turn, only!, its.message))) return false
+    turn.code.push('nothing was done with an order of theirs: it is said back in their own words, and nothing is sent')
+    const { agents, message } = its
+    await talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(only!), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: only!, words: message } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
+    return true
+  }
+
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
+    if (await askOwed(turn)) return
     if (!asked) {
+      if (leavesAsIs(turn.whole ?? heard, false, questionsIn(turn.before))) return await talk.finish(turn, SAID.okay[talk.tongue], { heardBySession: true })
       const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[talk.tongue], offer: undefined }
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
@@ -265,5 +287,5 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, askOwed, inOwnWords }
 }
