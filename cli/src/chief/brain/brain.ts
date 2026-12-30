@@ -90,7 +90,9 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }) })
+  /** What the talk asks for one word: whom words were for, whether they are through, what they answer. None of it asks [model] itself. */
+  const word = { ...model, ...model.minds?.word }
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -187,12 +189,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
-    whom: (asked, signal) => toWhom(asked, model, signal),
-    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
-    aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
-    reads: (asked, signal) => readsAs(asked, model, signal),
+    whom: (asked, signal) => toWhom(asked, word, signal),
+    through: (asked, signal) => through(asked, word, signal),
+    aside: (asked, signal) => whose(asked, word, signal),
+    reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
-    claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
+    claims: (asked, signal) => unclaimed(asked, word, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),
@@ -206,7 +208,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
     tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
-    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal), whose: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
+    through: (asked, signal) => through(asked, word, signal), whose: (asked, signal) => whose(asked, word, signal),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined

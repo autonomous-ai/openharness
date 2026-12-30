@@ -481,7 +481,7 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
-   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. [isOurs]: one Harness
+   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it: with it nothing of the talk asks this one. A mind that is left out runs on this one. [isOurs]: one Harness
    *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
    *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
   minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>

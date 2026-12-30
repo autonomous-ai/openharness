@@ -32,7 +32,7 @@ export const KEY_COMMAND = '__chief-key'
 const MODEL = 'qwen/qwen4-35b-a3b'
 /**
  * Two of Chief's minds run on DeepSeek's models, where the relay has them (2026-12-30). The talk: of 20 questions about a real morning it answered
- * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. And the ideas: of 16 that ours thought of on a real
+ * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. So are its small questions of one word (`word`): nothing of a talk asks ours. And the ideas: of 16 that ours thought of on a real
  * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
  */
 const DEEPSEEK = '/deepseek', AS_MESSAGES = `${DEEPSEEK}/anthropic`, RELAY_MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }

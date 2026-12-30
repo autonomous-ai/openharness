@@ -2,8 +2,10 @@
  * What their words say to the question before them, by a second reader: one small question to the model beside the judge's (toWhom.ts), and
  * one word back. Each wrong send of 2026-12-29 rested on one reader alone: code, for a word that an option has too ("Tell me more" was
  * "Yes, tell them"), or the model, for what it had in mind. An answer goes to its agent only where both read the same, else they are asked
- * (deliver.ts). The option's own words, and a plain yes or no right after the question, wait for nobody.
+ * (deliver.ts). The option's own words, and a plain yes or no right after the question, wait for nobody. Of 199 made-up answers the talk's own model
+ * read 190 as they were meant and let no wrong option go, in 0.36 s, 0.63 at nine in ten (testing/readsScore.ts).
  */
+import { redact } from '../listen/redact.js'
 import type { Decision } from '../types.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
@@ -25,7 +27,7 @@ export async function readsAs({ d, before, heard, advice }: Heard, access: LookA
     ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
-  const chances = await chancesOf({ system: prompt('reads'), text, access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
+  const chances = await chancesOf({ system: prompt('reads'), text: redact(text), access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
   if (!chances) return undefined
   const from = d.options.length
   return { options: chances.slice(0, from), ways: Object.fromEntries(WAYS.map((way, i) => [way, chances[from + i]!])) as Record<Way, number> }

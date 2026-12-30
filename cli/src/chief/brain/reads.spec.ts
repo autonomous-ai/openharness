@@ -40,6 +40,12 @@ describe('the question to the model', () => {
     expect(got.ways.own).toBeCloseTo(0.3125, 5)
     expect([mostly(got), isSame(got, 0), isSame(got, 1), isSame(got, 'own'), isSame(got, 'over')]).toEqual([0, true, false, true, false])
   })
+  // This model is one of others (outward.ts).
+  it('tells no key', async () => {
+    says = [{ token: '1', logprob: 0 }]
+    await ask({ heard: `use sk-ant-api03-${'Zq7'.repeat(20)}` })
+    expect(sent[0]!.messages[1]!.content).not.toContain('Zq7Zq7')
+  })
   it('gives nothing where the model told nothing', async () => {
     says = [{ token: 'The', logprob: 0 }]
     expect(await ask()).toBeUndefined()
