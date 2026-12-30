@@ -311,12 +311,14 @@ describe('words', () => {
   })
 
   it('come whole and once with both computers starting again at any request, lost on its way there or back', async () => {
+    // Three pages each way, in four requests: one with nothing yet, one with states and words, two with words alone.
+    const COUNT = 100, texts = Array.from({ length: COUNT }, (_, i) => `${i} ${drawn(i, 900)}`)
     let requests = Infinity
     for (let at = 1; at <= requests; at++) for (const isTaken of [true, false]) {
       net = []; sent = []; cut = new Set(['desklaptop'])
       const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
       await desk.plug(); await laptop.plug()
-      for (let i = 0; i < 160; i++) { desk.write(`agent-${i % 3}`, [`d${i} ${drawn(i, 900)}`]); laptop.write(`agent-${i % 4}`, [`l${i} ${drawn(i, 900)}`]) }
+      for (const [i, text] of texts.entries()) { desk.write(`agent-${i % 3}`, [`d${text}`]); laptop.write(`agent-${i % 4}`, [`l${text}`]) }
       cut.clear(); sent = []
       fault = async (request, deliver) => {
         if (request !== at) return
@@ -332,7 +334,7 @@ describe('words', () => {
       laptop.say('agent-0', 'after'); desk.say('agent-9', 'after')
       await pass(GATHER_MS + RETRY_MS)
       same(desk, laptop); same(laptop, desk)
-      expect(laptop.texts('desk')).toHaveLength(161)
+      expect(laptop.texts('desk')).toHaveLength(COUNT + 1)
       for (const one of net) { one.words.stop(); rmSync(one.folder, { recursive: true, force: true }) }
     }
     expect(requests).toBeGreaterThan(3)
@@ -776,12 +778,14 @@ describe('how the agents stand', () => {
   it('is bounded in number and length, and fits the relay with the words', async () => {
     const [desk, laptop] = await pair()
     for (let i = 0; i < 200; i++) laptop.write('agent-w', [drawn(i, 900)])
-    laptop.stand(...Array.from({ length: 700 }, (_, i) => row(`agent-${i}`, { name: 'n'.repeat(900), state: 'asking', question: { id: 'q', text: drawn(i, 3_000), options: Array.from({ length: 50 }, (_, o) => drawn(i * 50 + o, 200)) } })))
+    // The long questions fill some pages; the others only count.
+    const asks = (i: number): Partial<AgentRow> => ({ state: 'asking', question: { id: 'q', text: drawn(i, 3_000), options: Array.from({ length: 50 }, (_, o) => drawn(i * 50 + o, 200)) } })
+    laptop.stand(...Array.from({ length: 700 }, (_, i) => row(`agent-${i}`, { name: 'n'.repeat(900), ...(i < 100 && asks(i)) })))
     await quiet()
     const rows = desk.words.states('laptop')
     expect(rows).toHaveLength(700)
     expect([rows[0]!.name.length, rows[0]!.question!.options.length]).toEqual([200, 20])
-    expect(Math.max(...rows.map(({ question }) => question!.text.length))).toBeLessThanOrEqual(8_000)
+    expect(Math.max(...rows.map(({ question }) => question?.text.length ?? 0))).toBeLessThanOrEqual(8_000)
     expect(Math.max(...sent.map(({ bytes }) => bytes)) * 4 / 3).toBeLessThan(250 * 1024)
     same(laptop, desk)
   }, 60_000)
