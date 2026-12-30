@@ -84,6 +84,8 @@ class Computer {
   async restart(): Promise<void> { this.share.stop(); this.share = this.start(); await this.plug() }
   /** Whether a talk is on at another computer, as its Chief was last told. */
   get talks(): boolean | undefined { return this.told.findLast((line): line is { talks: boolean } => 'talks' in line)?.talks }
+  /** Whether a Pro is plugged in at any of the computers, as its Chief was last told. */
+  get plugged(): boolean | undefined { return this.told.findLast((line): line is { plugged: boolean } => 'plugged' in line)?.plugged }
   get thinks(): boolean | undefined { return this.told.findLast((line): line is { thinks: boolean } => 'thinks' in line)?.thinks }
 }
 
@@ -468,7 +470,7 @@ describe('the one that thinks', () => {
     desk.share.proCame(); desk.run()
     await quiet()
     // What came into its files while it opened them is told of first.
-    expect(desk.told).toEqual([{ shared: true }, { talks: false }, { thinks: true }])
+    expect(desk.told).toEqual([{ shared: true }, { talks: false }, { plugged: true }, { thinks: true }])
   })
 
   it('is the one whose Pro came last, from where the one before had thought to, and back again', async () => {
@@ -789,6 +791,48 @@ describe('where they are', () => {
     laptop.isStarting = false
     await pass(FIRST_MS / 2)
     expect(where()).toEqual(['air'])
+  })
+})
+
+describe('a Pro that is plugged in', () => {
+  it('is known to the Chief of every computer, wherever it is, and so is that the last one went', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    laptop.share.proWent()
+    await quiet()
+    // The one that thinks has no Pro of its own any more: there is still one at the desk.
+    expect([laptop.thinks, desk.plugged, laptop.plugged]).toEqual([true, true, true])
+    desk.share.proWent()
+    await quiet()
+    expect([desk.plugged, laptop.plugged]).toEqual([false, false])
+    desk.share.proCame()
+    await quiet()
+    expect([desk.plugged, laptop.plugged]).toEqual([true, true])
+  })
+
+  it('counts no more once its computer is out of reach, and Chief is told only as it changes', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await laptop.plug()
+    laptop.share.proWent()
+    await quiet()
+    desk.isOn = false
+    laptop.share.gone('desk')
+    await pass(10 * 60_000)
+    expect(laptop.told.filter((line) => 'plugged' in line)).toEqual([{ plugged: true }, { plugged: false }])
+  })
+
+  it('is told to a Chief that starts while none is', async () => {
+    const desk = new Computer('desk')
+    await desk.plug()
+    desk.share.proWent()
+    desk.share.chiefWent()
+    desk.told.length = 0
+    desk.run()
+    await quiet()
+    expect(desk.plugged).toBe(false)
   })
 })
 

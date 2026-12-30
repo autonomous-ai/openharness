@@ -9,10 +9,12 @@ import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
+import type { Heard } from '../shared/ownModel.js'
 
 /** Where the model is, and the key that is good now. [refused]: one that no longer is. [isTheirs]: a model the person chose ("Your own model",
  *  model.ts), which gives no odds and is told no key of an agent's. */
-export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true }
+/** [isTheirs]: the person's own model (part 9). [heard]: told how each call to it went; what watches ours (whenAsked) is not. */
+export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void }
 
 /** Calls at once, over all that make one. */
 export const AT_ONCE = 24
@@ -187,6 +189,21 @@ const whileAsked = <T>(asked: Promise<T>, signal: AbortSignal): Promise<T> => ne
 })
 /** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
 async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
+  if (!access.isTheirs) return await sent(access, path, body, signal)
+  try {
+    const response = await sent(access, path, body, signal)
+    access.heard?.('took')
+    return response
+  } catch (error) {
+    // Stopped by whoever asked, or no key here yet: nothing of how the model does.
+    const how = error instanceof LookFailed ? (error.kind === 'refused' ? 'key' : 'down')
+      : signal.aborted ? (signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'down' : undefined)
+        : error instanceof TypeError ? 'down' : undefined
+    if (how) access.heard?.(how)
+    throw error
+  }
+}
+async function sent(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
   const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
@@ -207,10 +224,10 @@ async function send(access: LookAccess, path: string, body: object, signal: Abor
   }
   if (!response.ok) {
     await response.body?.cancel()
-    if (response.status === 401 || response.status === 403) for (const told of asked) told(false)
+    if (!access.isTheirs && (response.status === 401 || response.status === 403)) for (const told of asked) told(false)
     throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
   }
-  for (const told of asked) told(true)
+  if (!access.isTheirs) for (const told of asked) told(true)
   return response
 }
 /** What goes to a model of theirs, with no key of an agent's in it: what it is told, and how it is told to answer. Ours is on our own servers. */

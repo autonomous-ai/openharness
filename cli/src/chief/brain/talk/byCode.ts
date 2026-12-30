@@ -4,7 +4,7 @@
  */
 import type { Decision } from '../../types.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { callsSaid, changeOf, isForNext, lastOf } from '../change.js'
+import { asksChanged, callsSaid, changeOf, isForNext, lastOf } from '../change.js'
 import { isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
@@ -1178,7 +1178,7 @@ export function openByCode(talk: Talking): ByCode {
       if (given.ok) return sentThen(turn, 'an order with a clear name: it goes in their own words', ordered.besides, did)
       turn.isRefused = false
     }
-    if (asksDecided(heard)) {
+    if (asksDecided(heard) || asksChanged(heard)) {
       const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past()], talk.tongue)
       if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
     }

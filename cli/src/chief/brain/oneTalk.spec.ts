@@ -571,6 +571,21 @@ describe('Chief begins', () => {
     expect(last()).toMatch(/phone prices/i)
   })
 
+  // Part 5: they see it in its own window; it comes as they leave it.
+  it('brings nothing of the agent they are talking with, and begins as they write to another', async () => {
+    reader.is = { there: true, since: new Date(Date.now() - 1_000).toISOString(), lastWord: new Date().toISOString() }
+    const phone = waits('Phone prices')
+    const own = agents.find((one) => one.id === phone.agent)!, other = agents.find((one) => one.id !== phone.agent)!
+    reader.write(own, 'person', 'Use the new price list.')
+    await pass(2 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(0)
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they are talking with its agent: it waits until they leave it'] })
+    reader.is = { ...reader.is, lastWord: new Date().toISOString() }
+    reader.write(other, 'person', 'Run the tests again.')
+    await pass(2_100)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
   it('and when nobody answers it comes again: as they come back, else after an hour, and after two', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
@@ -585,7 +600,7 @@ describe('Chief begins', () => {
     // They work on something else at their desk.
     reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
     await pass(2 * 60 * 60_000 + 60_000)
-    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do (part 13a).
+    // With no sign of them for ten minutes a minute's quiet is no pause: it waits for the next thing they do, two minutes at most (part 13a).
     expect(devices.clips).toHaveLength(2)
     const now = new Date().toISOString()
     reader.goes({ there: true, since: now, lastWord: now })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { PITCHES, spoken, TAPS, unspoken, type Family, type Tap } from './__fixtures__/voiceClips.js'
-import { isTooFew, VoiceLevel } from './voiceLevel.js'
+import { isTooFew, isTooMany, lettersOf, VoiceLevel } from './voiceLevel.js'
 
 const pcm = (...samples: number[]) => {
   const b = Buffer.alloc(samples.length * 2)
@@ -237,6 +237,27 @@ describe('VoiceLevel speech', () => {
     expect(speech(tone(ms, 0))).toBe(false)
     // Over the bar's 300, under the gate's mean of 600.
     for (const fan of [500, 700]) expect(speech(unspoken(ms, fan)), `a fan of ${fan}`).toBe(false)
+  })
+})
+
+describe('more words than the loud speech can hold', () => {
+  it.each([
+    [13, 780, false], [11, 540, false], [19, 840, false], [4, 100, false],
+    [32, 320, true], [48, 220, true], [10, 0, false], [11, 0, true],
+    [26, 320, false], [27, 320, true], [21, 220, false], [22, 220, true],
+  ])('counts %i letters in %i ms, too many is %s', (letters, ms, tooMany) => {
+    expect(isTooMany('a'.repeat(letters), ms)).toBe(tooMany)
+  })
+
+  it.each(['Yes.', 'Yeah.', 'No.', 'Ừ.', 'Được.', 'Vâng.'])('keeps a short answer even when the meter misses it', (text) => {
+    expect(isTooMany(text, 0)).toBe(false)
+  })
+
+  it('counts spoken letters, not punctuation or combining marks', () => {
+    const text = 'Được rồi, gửi đi nhé.'
+    const ms = (lettersOf(text) - 10) * 20
+    expect(isTooMany(text.normalize('NFD'), ms)).toBe(false)
+    expect(isTooMany(text, ms - 20)).toBe(true)
   })
 })
 

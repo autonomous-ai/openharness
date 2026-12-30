@@ -14,7 +14,7 @@
 import { errorKind } from '../../lib/log.js'
 import { newSince } from '../listen/presence.js'
 import { redact } from '../listen/redact.js'
-import type { ChiefLine, Decision, Trace } from '../types.js'
+import type { ChiefAgent, ChiefLine, Decision, Trace } from '../types.js'
 import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.js'
 import { halts } from './change.js'
 import { isIdea, isOpen } from './check.js'
@@ -55,7 +55,7 @@ import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { openLate } from './talk/late.js'
-import { wasNow, type Was } from './whereWas.js'
+import { sentByChief, wasNow, type Was } from './whereWas.js'
 
 export { LIMITS, type Limits } from './talk/talking.js'
 
@@ -734,6 +734,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { there, lastWord } = talk.reader.presence()
     return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
   }
+  /** Part 5: the agent they are talking with: the one they wrote to last, while they have been here since. Another prompt, going
+   *  away, a talk with Chief or its closing is leaving it. What Chief typed for them is their word to Chief, not to the agent. */
+  const talkingWith = (): string | undefined => {
+    const { there, since } = talk.reader.presence()
+    if (!there || talk.isLocked) return undefined
+    const last = talk.reader.agents().reduce<ChiefAgent | undefined>((one, other) => Date.parse(other.personAt) > (one ? Date.parse(one.personAt) : 0) ? other : one, undefined)
+    const wrote = last ? Date.parse(last.personAt) : 0, talked = talk.past.at(-1)
+    if (!last || last.state === 'gone' || wrote < Date.parse(since) || (talked && Date.parse(talked.t) >= wrote)) return undefined
+    return sentByChief(talk.past, last.id, wrote) ? undefined : last.id
+  }
+  const isWith = (id: string): boolean => {
+    const agent = talkingWith()
+    if (agent === undefined) return false
+    const d = talk.decisions.get(id)
+    return d ? [d, ...d.also ?? []].some((side) => side.agent === agent) : talk.reports.rows().some((one) => one.id === id && one.agent === agent)
+  }
   talk.late = openLate(talk)
   const isLate = (id: string): boolean => id.startsWith('deadline:')
   talk.opening = openOpening({
@@ -742,7 +758,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.late.check()
       return [...talk.late.questions(), ...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits(), ...(talk.waits().length ? [] : talk.ideaRows())]
     },
-    now: talk.now, isIdea: isAnIdea, isStill, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
       // They heard the introduction and are waiting for the count.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
