@@ -1197,8 +1197,8 @@ export const CHIEF_SAY_MS = 12_000
 export const CHIEF_SEND_MS = 45_000
 /** Forgetting: Chief's process ends (5 s at most), a gigabyte is deleted, and each other computer does the same (15 s). */
 export const CHIEF_FORGET_MS = 60_000
-/** A page of what they answered before: past what another computer has for it (chief/decide/pages.ts). */
-export const CHIEF_PAST_MS = 20_000
+/** A page of what they answered before: past how long it is waited for (chief/decide/pages.ts WAIT_MS, and one question more). */
+export const CHIEF_PAST_MS = 80_000
 export const CHIEF_PAST_LIMIT = 500
 /** The decisions a Pro holds, and the longest a topic or a name may come. */
 export const CHIEF_ROWS_MAX = 49

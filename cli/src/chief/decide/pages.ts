@@ -10,6 +10,8 @@ import type { Collect, PastPage } from './collect.js'
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
 const ASK_MS = 15_000
+/** It is asked for again so long while it is still being read: a computer with a year of sessions needs that for its first page. */
+const WAIT_MS = 60_000
 const LIMIT_MAX = 500
 const OPEN_BYTES = 16 * 1024 * 1024
 
@@ -32,21 +34,33 @@ function pageIn(value: unknown): PastPage | null {
 }
 
 export interface Pages {
-  /** Null: that computer does not answer now, or still reads. */
+  /** Null: that computer does not answer now, or reads for longer than anybody waits. */
   page(machine: string, ask: Ask): Promise<PastPage | null>
   /** Another computer's question. */
   heard(ask: unknown): Promise<Json>
   close(): void
 }
 
-export function openPages({ collect, self, ask }: { collect: Collect; self(): string; ask(machine: string, payload: Json, timeoutMs: number): Promise<Json> }): Pages {
+export function openPages({ collect, self, ask, waitMs = WAIT_MS }: {
+  collect: Collect
+  self(): string
+  ask(machine: string, payload: Json, timeoutMs: number): Promise<Json>
+  waitMs?: number
+}): Pages {
+  const there = async (machine: string, its: Ask): Promise<PastPage | 'reads' | null> => {
+    try {
+      const { ok, gz } = await ask(machine, { chief: { past: its } }, ASK_MS)
+      if (typeof gz !== 'string') return ok === true && gz === undefined ? 'reads' : null
+      return pageIn(JSON.parse((await unpack(Buffer.from(gz, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
+    } catch { return null }
+  }
   return {
     async page(machine, its) {
-      if (machine === self()) return collect.page(its)
-      try {
-        const { gz } = await ask(machine, { chief: { past: its } }, ASK_MS)
-        return typeof gz === 'string' ? pageIn(JSON.parse((await unpack(Buffer.from(gz, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8'))) : null
-      } catch { return null }
+      for (const until = performance.now() + waitMs; ;) {
+        const page = machine === self() ? await collect.page(its) ?? 'reads' : await there(machine, its)
+        if (page !== 'reads') return page
+        if (performance.now() > until) return null
+      }
     },
     async heard(past) {
       const its = askIn(past)

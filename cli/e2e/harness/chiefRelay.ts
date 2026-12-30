@@ -97,6 +97,8 @@ export class ChiefRelay {
   /** Which of the options the person would choose, by what they chose before, where Chief asks the model for its letter once for each order of
    *  them (decide/recall.ts). Without it the server has no such question, as before. */
   recalls?: (options: string[]) => string
+  /** The one word it says to what Chief asks with [system], as reading an old answer does (decide/read.ts). Left out, or undefined: as below. */
+  says?: (system: string, told: string) => string | undefined
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
@@ -147,6 +149,10 @@ export class ChiefRelay {
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
+    if (path.endsWith('/chat/completions') && this.says) {
+      const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, word = this.says(messages[0]!.content, messages.at(-1)!.content)
+      if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)
+    }
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)

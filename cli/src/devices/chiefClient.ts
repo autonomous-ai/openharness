@@ -21,7 +21,7 @@ export const SAY_WAIT_MS = 15_000
  *  TAKE_MS), and no more. */
 export const TAKE_WAIT_MS = 1_000
 /** Past the devices' own bound on a page of old answers (services/devicesListener.ts CHIEF_PAST_MS), and what one may come to. */
-export const PAST_WAIT_MS = 25_000
+export const PAST_WAIT_MS = 85_000
 export const PAST_BYTES = 8 * 1024 * 1024
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
