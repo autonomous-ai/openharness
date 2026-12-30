@@ -31,6 +31,11 @@ describe('the question to the model', () => {
     await ask({ before: { text: 'Site is live.', ago: 9_000 } })
     expect(sent[1]!.body.messages[1]!.content).toBe('Chief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"')
   })
+  it.each(["Hey, got a minute? It's about the poster.", 'Rảnh một phút không? Có bốn việc, tấm áp phích trước.'])('says that it asked them also where it went on after its question: "%s"', async (text) => {
+    says = [{ token: 'chief', logprob: -0.1 }]
+    await ask({ before: { text, ago: 4_000 } })
+    expect(sent[0]!.body.messages[1]!.content).toContain('It asked them that, and waits for an answer.')
+  })
   it('tells what others said in the last minute, and only then that two talks go on', async () => {
     says = [{ token: 'room', logprob: -0.1 }]
     await ask({ before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open', 'until six'] })
