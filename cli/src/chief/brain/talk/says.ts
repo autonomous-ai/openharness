@@ -236,7 +236,7 @@ export function openSays(talk: Talking): Says {
   /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => ({
-    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }),
+    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
     ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, unknown, held, asks, id, text: words, decision }) => ({ agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }) })) }),
   })
 

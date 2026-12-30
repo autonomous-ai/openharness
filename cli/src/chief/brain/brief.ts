@@ -66,6 +66,8 @@ export interface Exchange {
   table?: string
   /** One of their words may have been heard wrong. */
   isDoubted?: true
+  /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
+  isOrder?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
   sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
@@ -126,6 +128,7 @@ export interface Stands {
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
+    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote

@@ -196,6 +196,8 @@ export interface Answering extends Turn {
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */
   left?: string
+  /** Another reader found an order in these words, which alone do not show it (orders.ts). */
+  isFound?: true
   /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
   acting: boolean
   maybe: boolean

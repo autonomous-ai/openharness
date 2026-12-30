@@ -25,7 +25,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { alsoCalled, leftOut, notWhom } from './saidWhom.js'
+import { alsoCalled, leftOut, notWhom, pickedIn } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { figures } from './when.js'
@@ -33,6 +33,7 @@ import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
 import { bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
+import type { Picks } from './picks.js'
 import { untraced } from './steps.js'
 import { isAskedAnew, onItsScreen } from './still.js'
 import { wantsTime } from './time.js'
@@ -345,7 +346,7 @@ const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
 const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
-export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs }): Delivery {
+export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs, picks }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs; /** Asked whether one that they name to "Which one?" is the one they pick. Without it, it is. */ picks?: Picks }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
     const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text })
@@ -910,11 +911,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       const isOffered = said.turn.isOffered === true
       const named = mentioned(reader.agents(), aloudOf(earlier, heard)).map((one) => one.heard)
-      const border = input.isById || isOffered || input.isSure ? undefined : notWhom(reader.agents(), { heard, earlier, to: [...to, ...resting].map(({ id }) => id), isAll, who: input.who, before, past: said.turn.talk?.map((one) => one.heard).join(' ') })
+      // To "Which one?" a name is the one that they pick, or one that they rule out: "Docs is busy" had sent it to Docs.
+      const picked = picks && earlier && !input.isById && !isOffered && !input.isSure ? await pickedIn(reader.agents(), heard, before, (id) => picks({ order: earlier, asked: before, heard, name: names.get(id) ?? id }, said.turn.signal)) : undefined
+      const theOther = picked?.out.length && picked.left.length === 1 ? picked.left[0] : undefined, goesTo = [...to, ...resting].map(({ id }) => id)
+      if (picked?.out.length && goesTo.some((id) => picked.out.includes(id) || (id !== theOther && !picked.named.includes(id)))) {
+        const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and)
+        return no(`They say that it is not for ${say(picked.out, ' or ')}. Nothing was sent. ${theOther !== undefined ? `Of those you asked about ${say([theOther], '')} is left: tell that one now.` : `Ask in one short question which of the others it is for${picked.left.length ? `: ${say(picked.left, ' or ')}` : ''}.`}`)
+      }
+      const border = input.isById || isOffered || input.isSure || (theOther !== undefined && goesTo.length === 1 && goesTo[0] === theOther) ? undefined : notWhom(reader.agents(), { heard, earlier, to: [...to, ...resting].map(({ id }) => id), isAll, who: input.who, before, past: said.turn.talk?.map((one) => one.heard).join(' ') })
       // Something for each of two, and only one gets its own: the model hears of the other, once.
       if (!input.isById && !isOffered && !input.isSure && !border && !hadAlso.has(said.turn)) {
         const told = [...to, ...resting, ...said.turn.sent.flatMap(({ agent }) => reader.agents().find(({ id }) => id === agent) ?? []), ...(input.beside ?? []).flatMap((one) => { const its = findAgent(reader.agents(), one); return its.ok ? its.agent : [] })].map(({ id }) => id)
-        const also = alsoCalled(reader.agents(), heard, told).map((id) => names.get(id) ?? id).join(' and ')
+        const also = alsoCalled(reader.agents(), heard, [...told, ...picked?.out ?? []]).map((id) => names.get(id) ?? id).join(' and ')
         if (also) {
           hadAlso.add(said.turn)
           return no(`They say something to ${also} as well. Nothing was sent yet. Call tell once for each of them now, all in one go, each with its own words. If there is nothing for ${also}, call this one again as it was.`)
@@ -969,9 +977,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           if (!LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
           if (saysWhom.length && !saysNot(heard) && !ids.every((id) => saysWhom.includes(id))) return no(`"${message}" lets that agent go on, and they named ${saysWhom.map((id) => names.get(id) ?? id).join(' and ')}: "${heard}". Nothing was sent to it.`)
         }
-        if (!given && !input.isSure && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
+        // "Docs can't" says no to Docs, and not to the order.
+        if (!given && !input.isSure && !(picked?.out.length && isSameWay(message, earlier!)) && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
           return no(`${whom}"${message}" turns round what they said: "${words}". Nothing was sent. Write it the way they said it, and copy into words only the part that is this order.`)
         }
+      }
+      // Nobody could say whether they pick that one or rule it out.
+      if (picked && ids.some((id) => picked.unsure.includes(id))) {
+        return no(`It may not be that one that they mean. Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
       // Their words name an agent, and the order was to go to another: it is read back with the one they named.
       if (border) {
