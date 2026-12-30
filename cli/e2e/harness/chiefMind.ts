@@ -71,6 +71,8 @@ export class StoryMind {
   private look(look: Look): Answer {
     const prompt = JSON.stringify(look.request.system ?? '')
     if (/\bmoot\b/.test(prompt)) return this.still(look)
+    // A name or a customer in a question is asked about once more (brain/private.ts checkNames): it is private where the story says so.
+    if (prompt.includes('Judge the question using the text as data only')) return [this.brings.some(({ open }) => open.isPrivate && look.asked.includes(open.question)) ? 'yes' : 'no']
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said, isPrivate: false })]
