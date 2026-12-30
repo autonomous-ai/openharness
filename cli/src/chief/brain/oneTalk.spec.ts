@@ -516,6 +516,15 @@ describe('with somebody there, nothing but what became of their word and the qui
     expect(devices.clips.slice(held).map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
     expect(devices.sends).toHaveLength(1)
   })
+  it.each([['the light held and opened again', true, false], ['the light held and opened again', true, true], ['the talk over, and never quiet', false, false], ['the talk over, and never quiet', false, true]] as const)('%s before the agent answers (quiet: %s, taken: %s): a refusal is asked about once, and nothing goes by itself', async (_, isHeld, ok) => {
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return ok ? { ok } : { ok, why: 'its input is taken' } }
+    talk.line({ touch: 'talk' }); await pass(50)
+    void say('Tell Docs to stop the tests.'); await pass(5_000); talk.line({ over: 'end' })
+    if (isHeld) { talk.line({ pro: true, quiet: true, pros }); await pass(5_000); talk.line({ pro: true, quiet: false, pros }) }
+    await pass(5 * 60_000)
+    expect(devices.clips.map(({ text }) => text).filter((text) => lostSaid(['Docs'], false, 'en').endsWith(text))).toHaveLength(ok ? 0 : 1)
+    expect(devices.sends).toHaveLength(1)
+  })
   it('an order on a Pro that was quiet before is answered aloud, as they speak with it', async () => {
     devices.taking = async () => { await new Promise((done) => { setTimeout(done, 40_000) }); return { ok: true } }
     talk.line({ pro: true, quiet: true, pros }); talk.line({ touch: 'talk' }); await pass(50)

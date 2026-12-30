@@ -747,8 +747,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         void Promise.allSettled(turn.done.values()).then(() => { if (!turn.spoken && turn.sent.length) talk.keep(talk.exchange(turn, talk.feelings.words(talk.outcome(turn))), false) })
       }
       if (turn.done.size) void Promise.allSettled(turn.done.values()).then(() => talk.took(turn.sent, turn.since))
-      // Cut off by the quiet, asked for in it or by the light: after what is written of it, which says that they were just asked.
-      if (!turn.spoken) void Promise.allSettled(turn.done.values()).then(() => { if (turn.hush !== undefined || talk.isQuiet()) talk.keepsMissed(turn) })
+      // Cut off by the quiet, asked for in it or by the light, or the talk is over: nobody told them. After what is written of it, which says that they were just asked.
+      if (!turn.spoken) void Promise.allSettled(turn.done.values()).then(() => { if (turn.hush !== undefined || talk.isQuiet() || !talk.talking) talk.keepsMissed(turn) })
       if (talk.current === turn) talk.current = undefined
       for (const release of turn.release) release()
       talk.turnOver()
