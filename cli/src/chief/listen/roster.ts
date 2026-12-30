@@ -1,9 +1,10 @@
 /** What of this computer's agents only its own files say, read as they change: an agent that is new, one a guest of this
  *  computer started, one a program owns, one a guest may control. Read only, and nothing is asked of the daemon. */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { watchReplaced } from '../../lib/replacedFile.js'
+import { KEPT_DAYS } from './kept.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most. */
 const AGAIN_MS = 1_000
@@ -23,16 +24,25 @@ export interface Roster {
  *  (lib/stoppedAgents.ts): a file each, by its id. */
 const STOPPED = 'stopped-agents', ASIDE = 'superseded'
 
+/** A registry that the daemon could not load, set aside under this name before it starts an empty one (lib/registry.ts). */
+const BROKEN = 'registry.json.corrupt-'
+
 /** Every agent the daemon in [dataDir] still has, running or stopped: by its file's name alone, as one that can't be read is lost
- *  and not deleted. Null where that is not known for all of them. */
+ *  and not deleted. So is one of a registry set aside, which may still run. Null where that is not known for all of them. */
 export function remainsIn(dataDir: string): Set<string> | null {
   const folder = join(dataDir, STOPPED), namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
+  const idsIn = (name: string): string[] => {
+    const rows = JSON.parse(readFileSync(join(dataDir, name), 'utf8')) as unknown
+    if (!Array.isArray(rows)) throw new Error('no list')
+    return rows.map((row: { agentId?: unknown } | null) => String(row?.agentId))
+  }
   try {
-    const rows = JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8')) as unknown
-    if (!Array.isArray(rows)) return null
-    // After the registry: one that stops is kept there before it leaves that.
-    const stopped = namesIn(folder), aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
-    return new Set([...rows.map((row: { agentId?: unknown } | null) => String(row?.agentId)), ...stopped, ...aside])
+    const running = idsIn('registry.json')
+    // One set aside before any word that is kept was said says nothing of them.
+    const broken = readdirSync(dataDir).filter((name) => name.startsWith(BROKEN) && Date.now() - statSync(join(dataDir, name)).mtimeMs < KEPT_DAYS * 86_400_000).flatMap(idsIn)
+    // After the registry: one that stops is kept there before it leaves that. None ever stopped where there is no folder.
+    const stopped = existsSync(folder) ? namesIn(folder) : [], aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
+    return new Set([...running, ...broken, ...stopped, ...aside])
   } catch { return null }
 }
 

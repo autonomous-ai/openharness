@@ -542,7 +542,8 @@ export function openStates({ open, own, roster: openRoster, remains, starterOf, 
   }
   const isDeleted = async ({ id, frame }: Followed, its: Daemon): Promise<boolean> => {
     for (const session of [id, frame.sessionId]) if (session && (await its.request('session_get', { sessionId: session, limit: 1 }, pace.answer)).error !== 'NOT_FOUND') return false
-    return true
+    // It says so of one whose record it can't read, too.
+    return remains()?.has(id) === false
   }
   /** Takes the words of those that were deleted while Listen was off, or long after they stopped: two whole lists so long apart are
    *  without them, and so is every file of the daemon's. [frames]: such a list. Where one of all this can't be told, none are. */
