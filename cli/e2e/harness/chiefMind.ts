@@ -93,7 +93,9 @@ export class StoryMind {
       const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => holds(text, when))
       if (message) return question && !look.asked.includes(question) ? open : [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
     }
-    const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text))
+    // Chief says with their words which question they were to: another one of the same agent's is still open.
+    const isElsewhere = (text: string): boolean => { const to = /That is my answer to "([^"]*)"/.exec(text)?.[1]; return to !== undefined && !this.brings.some(({ open: { question, spoken } }) => look.asked.includes(question) && to.includes(spoken)) }
+    const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text) && !isElsewhere(text))
     return plain ? [JSON.stringify({ is: 'answered', message: plain.n, option: null, why: 'They said so.' })] : open
   }
 

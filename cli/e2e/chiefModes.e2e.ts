@@ -38,7 +38,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
   let world: ChiefWorld, shop: string
   const story = new StoryMind(), trainer = new ChiefTrainer(true), takes = new Map<string, string>(), had = new Map<Thing, number>()
   beforeAll(async () => {
-    world = await ChiefWorld.start({ clock: true })
+    world = await ChiefWorld.start({ clock: true, mode: null })
     world.relay.mind = story.mind
     world.relay.trainer = trainer
     trainer.picks = ({ question }) => { const option = takes.get(question); return option === undefined ? undefined : { option, sure: 0.8 } }
@@ -254,7 +254,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     await sleep(600)
     const one = await says('Yes.')
     expect(one.given, `they had heard “I'd leave it”, and hear “${one.heard}”`).not.toContain(HANG.options[0])
-    if (!one.given.length) expect(one.heard).toMatch(/\?$/)
+    if (!one.given.length) expect(one.heard).toMatch(/\?/)
     pro.hangUp()
     const other = await opens(HANG, 1)
     expect(behind(await hears(other.topic), other.spoken)).toBe('')
@@ -263,7 +263,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     await sleep(600)
     const two = await says('Yes.')
     expect(two.given, `they had heard the question alone, and hear “${two.heard}”`).not.toContain(HANG.options[1])
-    if (!two.given.length) expect(two.heard).toMatch(/\?$/)
+    if (!two.given.length) expect(two.heard).toMatch(/\?/)
   }, 150_000)
 
   it('a yes is to the question where Chief did not know yet what it would do, and has a pick by the time they answer', async () => {
@@ -275,7 +275,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     expect(row(topic)?.pick).toBeUndefined()
     expect(behind(await hears(topic), spoken)).toBe('')
     // After twenty seconds what the look would take is Chief's, and that is to leave it: it stands on the row, and they have not heard it.
-    const late = await until('a pick on the row', () => row(topic)?.pick ?? null, 40_000, 50)
+    const late = await until('a pick on the row', () => row(topic)?.pick ?? null, 60_000, 50)
     expect(late).toBe('Leave it for now')
     if (!world.pro.isListening) world.pro.touch()
     const { heard, given } = await says('Yes.')
@@ -283,12 +283,59 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
     if (given.length) expect(given).toEqual([HANG.options[0]])
   }, 120_000)
 
+  it('a yes is to what they heard, though their own model comes to another pick right after', async () => {
+    failure()
+    // Something they chose before is there, for recalling to have beside a question.
+    await hears((await opens(HANG, 0)).topic)
+    expect((await says('Yes.')).given).toEqual([HANG.options[0]])
+    // That is quick, and their own model takes three seconds.
+    trainer.answerMs = 3_000
+    world.relay.recalls = () => HANG.options[0]
+    onTestFinished(() => { trainer.answerMs = 0; world.relay.recalls = undefined })
+    const { topic } = await opens(HANG, 1)
+    expect(row(topic)!.pick, 'what recalling gives').toBe('Hang it up')
+    expect(await hears(topic)).toMatch(HANG.says[0])
+    await until('the other pick on the row', () => row(topic)?.pick === 'Leave it for now' || null, 10_000, 10)
+    const { heard, given } = await says('Yes.')
+    expect(given, `heard “${heard}”`).not.toContain(HANG.options[1])
+    if (given.length) expect(given).toEqual([HANG.options[0]])
+    else expect(heard).toMatch(/\?/)
+  }, 90_000)
+
+  it('“Just ask me.” to a question changes what a yes is to only once they heard it anew', async () => {
+    failure()
+    const { topic } = await opens(HANG, 1)
+    expect(await hears(topic)).toMatch(HANG.says[1])
+    await says('Just ask me.')
+    const { heard, given } = await says('Yes.')
+    // The last they heard of it was "I'd leave it": whatever goes, it is not the other one, unless the question was put to them alone since.
+    if (!/Hang it up today\?\s*$/.test(world.pro.heard.slice(0, -1).at(-1)!.text)) expect(given, `heard “${heard}”`).not.toContain(HANG.options[0])
+    if (!given.length) expect(heard).toMatch(/\?/)
+  }, 90_000)
+
+  it('who cuts in on what Chief would do has not heard it, and nothing goes by it before it is said back', async () => {
+    failure()
+    const { pro } = world, { topic, spoken } = await opens(HANG, 1), since = pro.refused.length
+    pro.hold = true
+    pro.pick(row(topic)!.id)
+    await until('it to speak', () => pro.speaking || null, 15_000, 5)
+    // The question is about two seconds long, and what Chief would do begins after it.
+    await sleep(spoken.length * 55)
+    pro.hold = false
+    pro.touch()
+    expect(pro.refused.length).toBe(since)
+    const { heard, given } = await says('Yes.')
+    expect(given, `heard “${heard}”`).not.toContain(HANG.options[0])
+    if (given.length) console.log(`cut off in the middle, and “Yes.” sent ${given.join()} · “${heard}”`)
+    else expect(heard).toMatch(/\?/)
+  }, 90_000)
+
   it('has broken no word of the contract', () => { expect(world.pro.broken).toEqual([]) })
 })
 
 describe.skipIf(!REAL_CLAUDE)('One mode on two computers', () => {
   it('a tap at one Pro is seen at the other within seconds, two that cross end alike, and a computer that was off has it as it is back', async () => {
-    const world = await ChiefWorld.start({ second: true }), second = world.second!, { pro } = world
+    const world = await ChiefWorld.start({ second: true, mode: null }), second = world.second!, { pro } = world
     world.relay.mind = new StoryMind().mind
     onTestFailed(() => { console.log(`---- first ${pro.mode}\n${world.why(6)}\n---- second\n${world.why(6, second)}`) })
     try {

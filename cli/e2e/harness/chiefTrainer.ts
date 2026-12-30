@@ -20,6 +20,8 @@ export class ChiefTrainer {
   /** How long a night takes, whether the model that came of it is better than recalling, and from how sure on one like it may be decided alone. */
   nightMs = 1_000
   isBetter = true
+  /** How long one letter of it takes. */
+  answerMs = 0
   alone: number | null = 0.93
   /** Out of reach: every connection is cut. Or it answers so. */
   isDown = false
@@ -58,7 +60,8 @@ export class ChiefTrainer {
       this.asked.push(asked)
       const its = this.picks(asked), rest = (1 - (its?.sure ?? 0)) / Math.max(1, laid.length - (its ? 1 : 0))
       const top = laid.map(({ letter, option }) => ({ token: letter, logprob: Math.log(Math.max(option === its?.option ? its.sure : rest, 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
-      return say(200, { object: 'chat.completion', model: 'own', alone: this.alone, choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: top[0]?.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] })
+      const letters = { object: 'chat.completion', model: 'own', alone: this.alone, choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: top[0]?.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }
+      return void setTimeout(() => say(200, letters), this.answerMs)
     }
     say(404, { error: 'not here' })
   }
