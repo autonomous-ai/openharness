@@ -107,7 +107,7 @@ export interface ChiefPort {
 
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
-  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
+  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean; pros?: string[] }): void; tell(line: ChiefLine): boolean }
   /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
   volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
@@ -354,7 +354,7 @@ export class ChiefDesk {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
     // The record, never what a Pro shows: one held quiet when it was ended at another shows quiet still. It is the person's, so Chief
     // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet() })
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(awake.length && { pros: awake.map(pro => pro.its) }) })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
@@ -557,13 +557,22 @@ export class ChiefPro {
     return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 
+  /** Only this Pro shows the topic, until the talk ends or a minute has passed. */
+  private reveal?: { id: string; timer: NodeJS.Timeout }
+  private cover(): void {
+    if (!this.reveal) return
+    clearTimeout(this.reveal.timer)
+    this.reveal = undefined
+    void this.list()
+  }
+
   async list(): Promise<void> {
     const { rows } = this.desk
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent }) => ({ id, topic, ...(since && { since }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent, cover }) => ({ id, topic: id === this.reveal?.id ? topic : cover ?? topic, ...(since && { since }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
       await this.port.send({ t: 'chief.list', total: rows.length, at, items })
     }
   }
@@ -610,6 +619,7 @@ export class ChiefPro {
     const { talk } = this
     if (!talk) return
     this.talk = undefined
+    this.cover()
     clearTimeout(talk.still)
     this.port.log(`chief: talk over · ${talk.began} began · ${talk.turns} turns · ${by} · ${Math.round((performance.now() - talk.at) / 1_000)}s`)
     this.desk.tell({ over: by })
@@ -850,6 +860,11 @@ export class ChiefPro {
       case 'next':
         if (!isDecision(decision)) return
         this.goes('they').about = decision
+        this.cover()
+        if (this.desk.rows.some(row => row.id === decision && row.cover)) {
+          this.reveal = { id: decision, timer: setTimeout(() => this.cover(), 60_000) }
+          void this.list()
+        }
         this.desk.deps.soon()
         this.cut()
         this.think()
@@ -990,11 +1005,13 @@ export class ChiefPro {
     return true
   }
 
-  private takes({ answers }: ChiefClip, own: Clip['own']): boolean {
+  private takes({ answers, taps }: ChiefClip, own: Clip['own']): boolean {
     if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
     if (answers !== undefined) return answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
+    // Their tap was a yes, and the microphone it opened waits for nothing: what came of it had been turned down there (2026-12-30).
+    if (taps) return this.talk !== undefined
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.
     const talking = this.port.talking()

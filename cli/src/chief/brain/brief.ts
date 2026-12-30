@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { Quote } from './ownOffer.js'
 import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
 import type { Theirs } from './toldChief.js'
@@ -105,7 +106,10 @@ export interface Stands {
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
-    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true; /** An agent wrote much the same, or another question stood beside it: code reads it back before it goes. */ isUnsure?: true;
+    /** The question said no word of what goes ("Shall I pass that on to Shop?"): their own words are read back first. */ isLoose?: true }
+  /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
+  quote?: Quote
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
