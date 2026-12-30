@@ -5564,6 +5564,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return taken
       },
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
+      over: () => part.call('chief', () => chief.ends()),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       volume: (level) => {
         let now: number | undefined

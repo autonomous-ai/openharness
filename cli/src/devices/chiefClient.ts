@@ -182,6 +182,7 @@ export function createChiefClient(dataDir: string, deps: {
     async end(renews, answers) {
       await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }), ...(answers !== undefined && { answers }) })
     },
+    async over() { await tell(dataDir, { type: 'chiefEnd', over: true }) },
     async volume(level) {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined

@@ -106,6 +106,8 @@ export interface Opening {
   changed(): void
   /** They came back, and so many things they had asked for were finished while they were away. */
   back(finished: number): void
+  /** Another app took the microphone, which ended the talk: once it is free, what waits comes as after quiet. */
+  taken(): void
   /** Something that stood in the way may not any more. */
   poke(): void
   close(): void
@@ -324,6 +326,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     changed() { working = new Map(); void attempt() },
     back(finished) {
       returned = { finished }
+      wait(BACK_MS)
+    },
+    taken() {
+      returned = { finished: 0, isQuiet: true }
       wait(BACK_MS)
     },
     poke() {
