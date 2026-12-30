@@ -23,6 +23,8 @@ export interface Glass {
   dark: boolean; mic: boolean; talk: boolean; light: 'listens' | 'thinks' | 'speaks' | 'rests'; page: string; note: string; lit: string; volume: number
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
   rows: Array<{ id: string; y: number; green: boolean }>
+  /** The agent whose line of Live they are on, '' none, and the green tiles. */
+  line: string; news: string[]
 }
 /** A clip of Chief's on this Pro. [began]: when the light first spoke it, 0 never. [ended], [ok]: when the Pro said what came of it, and whether it was heard whole. */
 export interface Clip { id: number; text: string; began: number; ended: number; ok: boolean }
@@ -39,7 +41,7 @@ export class RealPro {
   readonly heard: Clip[] = []
   readonly frames: Array<{ at: number; from: 'pro' | 'computer'; m: Message }> = []
   readonly log: string[] = []
-  screen: Glass = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', volume: 0, hits: [], rows: [] }
+  screen: Glass = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', volume: 0, hits: [], rows: [], line: '', news: [] }
   private readonly from = Date.now()
   private zero = Date.now()   // when this start of its firmware was
   private t = 0
@@ -213,7 +215,7 @@ export class RealPro {
 
   note(line: string): void { this.log.push(`${((Date.now() - this.from) / 1_000).toFixed(2).padStart(7)} ${line}`) }
   private sees(now: Glass): void {
-    const was = this.screen, tell = (s: Glass): string => [s.page, s.light, s.mic && (s.note ? `note to ${s.note}` : 'mic'), s.talk && 'talk', s.lit && `lit ${s.lit}`, s.dark && 'dark'].filter(Boolean).join(' ')
+    const was = this.screen, tell = (s: Glass): string => [s.page, s.light, s.mic && (s.note ? `note to ${s.note}` : 'mic'), s.talk && 'talk', s.line && `line ${s.line}`, s.news?.length && `${s.news.length} green`, s.lit && `lit ${s.lit}`, s.dark && 'dark'].filter(Boolean).join(' ')
     this.screen = now
     if (now.light === 'speaks' && !now.dark) {
       const last = [...this.clips.values()].at(-1)?.clip

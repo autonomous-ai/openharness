@@ -366,9 +366,9 @@ export class ChiefWorld {
   /** What Chief did last on [desk] and why, as whoever watches it reads that: a line for each step that code had a say in. */
   why(last = 14, desk = this.desk): string {
     try {
-      const steps = new Map<string, { title?: string; code?: string[] }>()
+      const steps = new Map<string, { title?: string; code?: string[]; t?: string; at?: string }>()
       for (const { path, text } of this.files(desk)) if (/\/steps\/[^/]*\.jsonl$/.test(path)) for (const line of text.split('\n')) if (line) { const step = JSON.parse(line); steps.set(step.id, { ...steps.get(step.id), ...step }) }
-      return [...steps.values()].filter(({ code }) => code?.length).slice(-last).map(({ title, code }) => `${title}\n${code!.map((line) => `    ${line}`).join('\n')}`).join('\n')
+      return [...steps.values()].filter(({ code }) => code?.length).slice(-last).map(({ title, code, t, at }) => `${(t ?? at ?? '').slice(14, 23)} ${title}\n${code!.map((line) => `    ${line}`).join('\n')}`).join('\n')
     } catch (error) { return `not known: ${(error as Error).message}` }
   }
 

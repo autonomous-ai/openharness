@@ -26,6 +26,8 @@ export interface Screen {
   dark: boolean; mic: boolean; talk: boolean; light: string; page: string; note: string; lit: string
   /** The agent whose line of Live they are on. */
   line: string
+  /** The green tiles. */
+  news: string[]
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; id: string }>
   /** What is drawn, in its order; words have a text. */
   runs: Array<{ text?: string }>
@@ -97,7 +99,7 @@ export class World {
   private pro = new Firmware(this.starts)
   private zero = 0   // when this Pro started, on the world's clock
   t = 0
-  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '', hits: [], runs: [] }
+  screen: Screen = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', line: '', lit: '', news: [], hits: [], runs: [] }
   readonly log: string[] = []
   readonly counts: Record<string, number> = {}
   private todo: Array<{ at: number; n: number; go: () => void }> = []
@@ -128,6 +130,8 @@ export class World {
   /** Clips that were taken, and not told yet what came of them. */
   readonly taken = new Set<number>()
   readonly atAgents: Array<{ agentId: string; text: string }> = []
+  /** The agents whose pane came up on the computer. */
+  readonly focused: string[] = []
 
   // The person
   private finger: Array<[down: number, x: number, y: number, at: number]> = []
@@ -231,7 +235,7 @@ export class World {
       localMachine: () => ({ id: 'm1', name: 'Mac' }), listMachines: async () => ({ machines: [], source: 'backend' as const }), selectedMachine: () => 'm1', selectMachine: async () => ({ ok: true as const }),
       listSwarms: () => ({ selected: '', swarms: [], tiles: [] }), selectSwarm: nothing, listUnread: () => [], appName: () => 'harness', voiceLang: () => 'en', agentTotal: () => 3, activeSwarm: () => '',
       listAgents: async () => ['a1', 'a2', 'a3'].map((id) => ({ id, name: `agent ${id}`, engine: 'claude' })), describe: () => undefined, stopTurn: nothing, scrolled: nothing, answer: nothing,
-      focus: nothing, openAgent: nothing, updateAgent: nothing, listModels: async () => [], recentSummaries: async () => [], forkAgent: async () => ({ ok: false as const, error: 'no' }), route: nothing,
+      focus: (agentId: string) => { this.focused.push(agentId) }, openAgent: nothing, updateAgent: nothing, listModels: async () => [], recentSummaries: async () => [], forkAgent: async () => ({ ok: false as const, error: 'no' }), route: nothing,
       routeInWindow: nothing, appFocus: nothing, voiceEnded: nothing, spoke: nothing, voiceRefusal: nothing, isKnownPro: () => true, glassState: () => this.isLocked ? 'sleep' : 'wake', chief: this.desk,
       onFault: (error: unknown) => { this.note(`  FAULT ${String(error)}`); throw error }, log: (line: string) => { this.note(`  log ${line.slice(0, 170)}`) },
       sendTurn: (agentId: string, text: string) => { this.note(`    agent ${agentId} gets "${text}"`); this.atAgents.push({ agentId, text }) },
@@ -333,6 +337,11 @@ export class World {
     this.note(`> they swipe ${isLeft ? 'left' : 'right'}`)
     const [from, to] = isLeft ? [610, 110] : [110, 610]
     this.touch(1, from, 330, 0); this.touch(1, 360, 330, 80); this.touch(0, to, 330, 160)
+  }
+  /** Up over the glass from where they are, in a fifth of a second. */
+  stroke(x: number, y: number): void {
+    this.note(`> they stroke up from ${x}, ${y}`)
+    this.touch(1, x, y, 0); this.touch(1, x, Math.max(0, y - 90), 80); this.touch(0, x, Math.max(0, y - 220), 180)
   }
   /** What can be touched, by what it does. */
   of(action: string): Array<{ x: number; y: number; id: string }> {

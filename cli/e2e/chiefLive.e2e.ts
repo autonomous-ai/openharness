@@ -290,7 +290,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     failure()
     const [bar, gate] = await Promise.all([world.agent('bar'), world.agent('gate')])
     world.desk.window.send('message', { agentId: bar, content: '!ask' })
-    await until('it to be green', () => pro.news.includes(bar) || null, 45_000, 20)
+    await live.green(bar)
     const since = pro.heard.length, before = world.desk.window.frames.length
     pro.tile(bar)
     expect((await live.hears(bar, since)).text).toMatch(/tea.*coffee/i)
