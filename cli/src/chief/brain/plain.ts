@@ -6,8 +6,8 @@
  * a sentence, a condition that only they can know, a thought, what they told already or do not want told.
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
-import { content, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, named, namesOf, SURE } from './names.js'
+import { content, isForChief, isQuestion, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
+import { mentioned, NAMED, named, namesOf, SURE, whichOf } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -302,11 +302,20 @@ export function asksReady(heard: string): 'one' | 'many' | undefined {
   return /(?:^| )(?:they|them|all|tụi nó|bọn nó)(?= |$)/u.test(one) ? 'many' : 'one'
 }
 
-const ASKS_TO_HEAR = new RegExp(`^(?:(?:and|so|ok|okay|hey|chief|well|but|please|can you|vậy|thế|à|ờ|rồi) )*(?:(?:tell|show|read|remind|let|update) (?:me|us)|(?:i|we) (?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe))(?= |$)|(?:^| )(?:status|news|tình hình)$`, 'u')
-const AND_THAT = /^(?:(?:ok|okay|well|oh|thế|vậy|à|ờ|ừ|rồi)[\s,]+)*(?:(?:and|but|so)\s.*\?\s*$|còn\s)|,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu
-/** They ask something of their own, and answer nothing that Chief had asked back: "How is the bakery?", "And the bakery?", "Tell me about the bakery",
- *  "done yet". A name with its mark alone, "Docs?", says which. */
-export const asksOwn = (heard: string): boolean => isQuestion(heard.replace(/[?\s]+$/u, '')) || asksReady(heard) !== undefined || ASKS_TO_HEAR.test(plain(heard)) || AND_THAT.test(heard)
+/** What stands around a name and changes nothing of it: "Docs, I think", "no, wait, Docs", "Docs đúng không". */
+const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|no|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi|em|chief)(?= |$)/gu
+const aroundOff = (heard: string): string => plain(heard).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
+const WANTS_NEWS = /^(?:i|we) (?:(?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|wonder)(?= |$)|(?:^| )(?:status|news|latest|update|tình hình|cập nhật|muốn biết|(?:ra )?sao(?: rồi)?|thế nào(?: rồi)?)(?= |$)/u
+const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
+/** Asked back about an order, they ask something of their own. [ofAgents]: what Chief asked is which agent, and then whatever is no name is that. Else it
+ *  is a question, or what they want to hear of an agent: "The blue one?" and "the news" are answers, "How is Docs?" and "the news on Docs" are not. */
+export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean): boolean {
+  const said = aroundOff(heard), isAnd = AND_THAT.test(said) && (/\?\s*$/.test(heard) || /^(?:thế |vậy )?còn /u.test(said)), isTag = /,\s*(?:is|was) (?:it|that)\s*\?\s*$/iu.test(heard)
+  if (isQuestion(said) || asksReady(heard)) return true
+  // "Yes." is to what Chief asked since.
+  if (ofAgents && said) return isAnd || isTag || !said.split(/ (?:and|và|với) /u).every((one) => whichOf(agents, agents.map(({ id }) => id), one) !== undefined)
+  return mentioned(agents, said).some((one) => one.score >= NAMED) && (isAnd || isTag || isForChief(said) || WANTS_NEWS.test(said))
+}
 
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
  *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */

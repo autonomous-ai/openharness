@@ -162,7 +162,7 @@ describe('"Is it ready?" with nobody named', () => {
 })
 
 /** None has the form of a question. */
-const ASKS = ['Okay, and the bakery?', 'So the bakery?', 'But the bakery?', 'còn bakery', 'Tell me how the bakery is.', 'Tell me about the bakery.', 'Show me the bakery.', 'Check on the bakery.', 'I want to know how the bakery is doing.', 'the bakery status', 'the bakery running?', 'cho anh nghe về bakery', 'làm xong chưa em', 'done yet']
+const ASKS = ['Okay, and the bakery?', 'So the bakery?', 'But the bakery?', 'còn bakery', 'Tell me how the bakery is.', 'Tell me about the bakery.', 'Show me the bakery.', 'Check on the bakery.', 'I want to know how the bakery is doing.', 'the bakery status', 'the bakery running?', 'I wonder how the bakery is.', 'The latest on the bakery.', 'An update on the bakery, please.', 'Wait, tell me about the bakery.', 'Actually, show me the bakery.', 'Sorry, how is the bakery?', 'Then the bakery?', 'Or the bakery?', 'tình hình bakery', 'bakery ra sao rồi', 'cập nhật bakery', 'cho anh nghe về bakery', 'làm xong chưa em', 'done yet']
 describe('"Which one?" to an order for one of two that are called the same', () => {
   beforeEach(() => { for (const at of ['shop', 'bakery']) reader.add('web', { id: `web-${at}-0000`, folder: `/w/${at}` }) })
   it.each(['How is the bakery?', 'How is the web in the bakery?', 'What is the bakery one?', 'Is it the bakery?', 'Web bakery sao rồi?', 'Bakery xong chưa?', 'And the bakery?', 'Còn bakery?', 'the bakery one, is it?', ...ASKS])('"%s" is no answer to it: the order goes to nobody', async (words) => {
@@ -184,14 +184,22 @@ describe('"Which one?" to an order for one of two that are called the same', () 
     await say(words)
     expect([devices.sends, asked.filter((text) => text.includes('about this order of theirs'))]).toEqual([[], []])
   })
-  it.each([['Docs?', 'Yes.'], ['Docs', undefined], ['the docs one I think', undefined], ['Say it again?', 'Docs.']])('what the model asked back about goes on: "%s", "%s"', async (words, then) => {
-    up = 'Which one do you mean, Docs or Site?'
+  const goesOn = async (order: string, asks: string, words: string, then?: string): Promise<boolean> => {
+    up = asks
     await taps()
-    await say('Tell it to stop.')
+    await say(order)
     await say(words)
     if (then) await say(then)
-    expect(asked.slice(1).join('\n')).toContain('about this order of theirs')
-  })
+    return asked.slice(1).some((text) => text.includes('about this order of theirs'))
+  }
+  it.each([
+    ['Docs', undefined], ['Docs?', 'Yes.'], ['the docs one I think', undefined], ['Say it again?', 'Docs.'], ['Let me see, Docs.', undefined], ['Docs, right?', 'Yes.'], ['Maybe Docs?', 'Yes.'], ['Docs and Site?', 'Yes.'], ['No, wait, Docs.', undefined],
+  ])('which agent the model asked, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, then)).toBe(true) })
+  it.each(['How is Docs?', 'Check on Docs.', 'Give me an update on Docs.', 'Tell me about Docs.', 'And Docs?', 'I wonder how Docs is.', 'What is new?'])('but "%s" ends it', async (words) => { expect(await goesOn('Tell it to stop.', 'Which one do you mean, Docs or Site?', words, 'Yes.')).toBe(false) })
+  it.each([
+    ['The blue one.', undefined], ['The blue one?', 'Yes.'], ['the second one, please', undefined], ['The news.', undefined], ['the one with the news', undefined], ['the status', undefined], ['I want to see the blue one.', undefined], ['by Friday', undefined], ['Friday?', 'Yes.'],
+  ])('which page, and "%s", "%s" says it: the order goes on', async (words, then) => { expect(await goesOn('Tell it to use the other page.', 'Which page?', words, then)).toBe(true) })
+  it.each(['How is Site?', 'Tell me about Site.', 'the news on Site', 'What time is it?', 'And Site?'])('but "%s" ends that too', async (words) => { expect(await goesOn('Tell it to use the other page.', 'Which page?', words, 'Yes.')).toBe(false) })
   it.each(['the bakery one', 'The bakery one?', 'bakery'])('"%s" is', async (words) => {
     await taps()
     await say('tell web to stop')

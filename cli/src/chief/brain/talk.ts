@@ -25,7 +25,7 @@ import { handsTo } from './hands.js'
 import { asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
-import { EXACT, handles, mentioned, NAMED, named, namedIn, whichOf } from './names.js'
+import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { isBusy, isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
@@ -278,11 +278,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const names = mentioned(talk.reader.agents(), heard).map((one) => one.heard)
     return { acting, maybe: ((names.length > 0 || wantsTopic(talk.waits(), heard) !== undefined) && ordersIt(heard, names)) || talk.saidOfOne(heard, asked) !== undefined }
   }
-  /** Asked back after [last], they ask something of their own: of what has a "?" only a name is an answer, "Docs?". Where nothing but the agent
-   *  was missing, whatever is for Chief to do is that too: "check on the bakery". */
+  /** To what Chief asked back with [last]: "Which one, Docs or Site?" is of agents, whoever asked it. */
   const isOwnAsk = (heard: string, last: Exchange | undefined): boolean => {
     const agents = talk.reader.agents()
-    return asksOwn(heard) || (isQuestion(heard) && whichOf(agents, agents.map(({ id }) => id), heard) === undefined) || (last?.stands?.which !== undefined && isForChief(heard))
+    return asksOwn(agents, heard, last?.stands?.which !== undefined || namedIn(agents, questionsIn(last?.said ?? '')).length > 1)
   }
   /** Their order that Chief asked back about, when these words answer that. */
   const unfinished = (): string | undefined => {
