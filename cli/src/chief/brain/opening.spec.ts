@@ -867,7 +867,7 @@ describe('the words it begins with', () => {
   })
 
   it('as quiet ends, are how many still need them, leave to run a command by its own sentence, and the first question itself', () => {
-    const LEAVE = 'On your MacBook, review the command Docs wants to run.', ASK = 'Should Shop delay the release?'
+    const LEAVE = "Docs needs permission to run a command on your MacBook. I can't approve it by voice.", ASK = 'Should Shop delay the release?'
     expect(quietOverSaid({ asks: 2, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`Two things still need your attention. ${ASK}`)
     expect(quietOverSaid({ asks: 1, first: ASK, leave: '', leaves: 0, tongue: 'en' })).toBe(`One thing still needs your attention. ${ASK}`)
     expect(quietOverSaid({ asks: 1, first: ASK, leave: LEAVE, leaves: 1, tongue: 'en' })).toBe(`Two things still need your attention. ${LEAVE} ${ASK}`)

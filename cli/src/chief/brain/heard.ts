@@ -769,6 +769,7 @@ export function onlyAnswers(words: string, asks: string): boolean {
 const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
+export const startsWithAction = (text: string): boolean => DOES_WITH.has(plain(text).split(' ')[0]!)
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
   if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
@@ -793,6 +794,18 @@ export function isOwnAnswer(words: string, about: string): boolean {
   if (yesAndWhen(words)) return true
   if (readsAsAnswer(words, '') !== 'plain') return false
   return LIMITS.test(`${said.join(' ')} `) || (BEGINS.has(said[0]) && !isForChief(words) && !isOrder(words) && !/^(?:skip|play|send|give|say)$/.test(said[0]) && (LIMITED.test(said.join(' ')) || (saysNot(words) && shares(words, about))))
+}
+const ALONE = /^(?:(?:well|so|and|but|then|nhưng|mà|thì) )*(?:(?:until|till|unless|except|without|by|before|after|once|if|when|not(?= (?:in|on|for|at|before|until|till|after|to|with|by) )|as long as|đến|tới|cho đến|trừ|ngoại trừ|miễn(?: là)?|sau|trước|nếu|khi|không(?= (?:ở|cho|trong|trước|sau|vào) )|chỉ(?= (?:cho|ở|trong|từ|đến|tới|với|vào|trước|sau|mấy|một|hai|ba|những|các|cái|phần|bên|buổi|\d)))|(only|just)) (.+)$/u
+/** "By the way", "after all", "if you like", "once more": none is a limit. */
+const NONE_ALONE = /^(?:(?:well|so|and|but|then) )*(?:by (?:the way|all means|any chance)|after (?:all|you)|once (?:more|again)|without (?:a |any )?(?:doubt|question|problem)|(?:if|when|as long as) you(?= |$)|not (?:at all|to worry|for me)|(?:only|just) (?:a (?:moment|second|minute|sec)|now|yes|no)|khi nào|trước (?:mắt|hết)|nếu (?:được|cần))/u
+/** "Draft the letter", "archive them": what is to be done, in a verb that no list has. "For the kitchen" is none. */
+const DOES_IT = /^(?!(?:for|on|in|at|with|to|from|by|of|during|between|until|till|after|before|if|when|the|all|both|half) )\p{L}+ (?:the|a|an|my|our|your|it|them|this|that|these|those)(?= |$)/u
+/** Only a limit, with no yes to what it limits and nothing to do: "until six", "only for the shop", "not in Europe". "Only open it for the shop" and
+ *  "if it rains, close it" say what is to be done. */
+export function isLimitAlone(words: string): boolean {
+  const [, ...its] = ALONE.exec(plain(words)) ?? [], [only, rest] = its
+  if (rest === undefined || isQuestion(words) || isForChief(words) || words.split(/[,;.!]+\s*/u).some((one) => isYesOrNo(one)) || NONE_ALONE.test(plain(words)) || (only !== undefined && (DOES_WITH.has(rest.split(' ')[0]!) || DOES_IT.test(rest)))) return false
+  return !words.split(/[,;.!]+\s|(?<= )(?:then|thì) /u).slice(1).some((one) => DOES_WITH.has(plain(one).replace(/^(?:then|and|please|thì|và) /u, '').split(' ')[0]!))
 }
 /** "That one still waits": the verb of an option, of the thing itself. It tells how it stands, and chooses nothing. */
 export const saysHowItStands = (words: string, options: string[]): boolean => {
@@ -997,6 +1010,22 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   for (const name of names) {
     const its = ` ${plain(name)} `
     if (its.trim() && ['it', 'nó'].some((it) => SENT.test(` ${said} `.replace(its, ` ${it} `).replace(/ (?:the|to|cho) (it|nó) /, ' $1 ').trim()))) return { of: name }
+  }
+  return undefined
+}
+const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  'what (?:exactly )?(?:(?:did|have) (?:you|i|we)|you) (?:just )?(?:tell|told|say|said|send|sent|ask|asked|pass|passed|write|written|wrote)(?: on)?(?: to)? (?:it|them|him|her)(?: (?:to do|just now|exactly|earlier|then|before))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+].join('|')})$`, 'u')
+/** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
+export function asksTold(text: string, names: string[]): { of?: string } | undefined {
+  const said = plain(text)
+  if (WHAT_TOLD.test(said)) return {}
+  for (const name of names) {
+    const its = ` ${plain(name)} `
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' it ').trim())) return { of: name }
+    if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' nó ').trim())) return { of: name }
   }
   return undefined
 }

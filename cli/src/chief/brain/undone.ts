@@ -1,6 +1,6 @@
 /**
- * What they ordered and an agent has not done is Chief's own open work, and nobody's failure. They heard it as "the critical issue": the
- * agent "never contacted" whom they had named (2026-12-29). It stands on no page, and in an answer they are asked once whether that
+ * What they ordered and an agent has not done is Chief's own open work, and nobody's failure. They heard it as an
+ * agent's grave fault, that it had not written to whom they had named (2026-12-29). It stands on no page, and in an answer they are asked once whether that
  * agent is told again.
  */
 import { content, plain, saysNot, type Tongue } from './heard.js'

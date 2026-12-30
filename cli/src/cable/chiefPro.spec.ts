@@ -160,14 +160,13 @@ class FakePro {
 function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const lines: ChiefLine[] = []
   const states: Array<{ pro: boolean; quiet: boolean }> = []
-  const ears: string[][] = []
   const heard = { open: true }
   const stopped = vi.fn()
   const levels = new Map<string, number>()
   /** The record of quiet that every computer of the person's shares (chief/shared/share.ts), as this one holds it. */
   const quiet = { is: false }
   const deps = {
-    lines: { isOpen: () => heard.open, pro: ({ pro, quiet, pros }: { pro: boolean; quiet: boolean; pros?: string[] }) => { states.push({ pro, quiet }); ears.push(pros ?? []) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
+    lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
@@ -195,7 +194,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   }
   /** As another computer set it, or ended it. */
   const setQuiet = (is: boolean): void => { quiet.is = is; desk.quieted() }
-  return { desk, deps, lines, states, ears, heard, stopped, plug, setQuiet, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
+  return { desk, deps, lines, states, heard, stopped, plug, setQuiet, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
 }
 const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', ...over })
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
@@ -334,7 +333,7 @@ describe('a Pro that says hello', () => {
   })
 
   it('Chief hears whether one is awake, and whether it is to be quiet', () => {
-    const { states, ears, plug, setQuiet } = deskOf()
+    const { states, plug, setQuiet } = deskOf()
     const one = plug()
     const two = plug()
     setQuiet(true)
@@ -343,8 +342,6 @@ describe('a Pro that says hello', () => {
     two.pro.sleep(false)
     setQuiet(false)
     two.pro.close()
-    expect(ears.map(value => value.length)).toEqual([1, 2, 2, 1, 0, 1, 1, 0])
-    expect(ears[0]).toEqual([one.pro.its])
     expect(states).toEqual([
       { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
       { pro: false, quiet: true }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
@@ -2299,7 +2296,7 @@ describe('a word made out while they speak', () => {
 
 // The Pro's own ear hears a voice all the time there, so a sentence never ended: they waited 12 s in silence (2026-12-29). The words
 // end it, as the recognizer says how far it has listened.
-// They were cut off again and again (2026-12-30): a second without a word ended whatever they were saying, and half a question was answered. No length of
+// They were cut off in the middle of what they said (2026-12-30): a second without a word ended whatever they were saying, and half a question was answered. No length of
 // silence tells whether somebody is through. Their words do, and Chief's model reads in them how likely it is.
 describe('how long they are waited for as they stop', () => {
   const HALF = 'Did the shop put the new photo on the page so'
@@ -2730,6 +2727,48 @@ describe('others are heard farther off', () => {
     pro.isNear = true
     adds(pro, 'ready?', 2_600)
     expect([asidesIn(lines), perhapsIn(lines).at(-1)!.text]).toEqual([[], 'Is the page ready?'])
+  })
+})
+
+// They asked an agent something, a colleague talked on at the next desk, and no answer was heard on the open line (2026-12-31).
+describe('a recording in which nobody comes near', () => {
+  const behind = async () => {
+    const all = deskOf(), pro = all.plug(), says = (text: string, listenedMs: number, loud: number) => { pro.loud = loud; pro.words = { text, behindMs: 200, listenedMs, isFinal: false, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('Is the boat painted?', 1_500, -20)
+    pro.pro.recorded(true)
+    pro.talks = undefined
+    pro.pro.heard('Is the boat painted?', 100)
+    all.desk.end(true, all.lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1))
+    pro.talks = 'chief'
+    pro.pro.begun()
+    pro.told.length = 0
+    const perhaps = () => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1)
+    return { ...all, pro, says, perhaps }
+  }
+  it('is the room\'s: the Pro is told of no word, and it is not held open', async () => {
+    const { desk, pro, says, perhaps } = await behind()
+    says('He plays the trombone', 900, -33)
+    says('He plays the trombone every night.', 1_800, -33)
+    expect(perhaps()).toMatchObject({ text: 'He plays the trombone every night.', late: true })
+    desk.through(perhaps()!.id, { room: true })
+    await pass(3_000)
+    expect(pro.told.map(([, what]) => what)).toEqual(['over'])
+  })
+  it('or theirs in a low voice, where Chief does not say otherwise: the Pro hears of it, and they are waited for', async () => {
+    const { pro, says, perhaps } = await behind()
+    says('And the oars.', 900, -33)
+    expect([pro.told, perhaps()!.text]).toEqual([[], 'And the oars.'])
+    await pass(750)
+    expect(pro.told[0]![1]).toBe('word')
+  })
+  it('and as they speak up themselves it is as ever', async () => {
+    const { pro, says } = await behind()
+    says('He plays the trombone', 900, -33)
+    says('He plays the trombone Paint the oars', 1_900, -20)
+    expect(pro.told.map(([, what]) => what)).toEqual(['word'])
   })
 })
 

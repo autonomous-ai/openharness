@@ -404,7 +404,7 @@ describe('an order for an agent that asks something on its screen', () => {
     const LATE = 2_000
     for (const [sent, is, isAfter, end] of [
       [{ ok: true, held: false }, false, undefined, { ok: true }], [{ ok: true, held: true }, undefined, undefined, undefined],
-      [{ ok: true, held: true, asks: true, id: 'x' }, true, true, undefined], [{ ok: false, reason: 'Words already wait in its prompt.' }, true, true, undefined],
+      [{ ok: true, held: true, asks: true, id: 'x' }, true, true, undefined], [{ ok: false, reason: 'It already has an unsent draft, which was left alone.' }, true, true, undefined],
       [{ ok: false, reason: LOST.unknown, unknown: true }, undefined, undefined, undefined],
     ] as const) {
       for (const isLate of [false, true]) {
@@ -491,7 +491,7 @@ describe('an order for an agent that asks something on its screen', () => {
   })
   it.each<[string, (s: ReturnType<typeof setup>) => void, string]>([
     ['its agent is stopped', ({ agent }) => { agent.state = 'stopped' }, LOST.stopped], ['its agent is closed', ({ agent }) => { agent.state = 'gone' }, LOST.gone],
-    ['it is refused', ({ agent, send }) => { agent.state = 'rests'; send.mockResolvedValueOnce({ ok: false, reason: 'Words already wait in its prompt.' }) }, 'Words already wait in its prompt.'],
+    ['it is refused', ({ agent, send }) => { agent.state = 'rests'; send.mockResolvedValueOnce({ ok: false, reason: 'It already has an unsent draft, which was left alone.' }) }, 'It already has an unsent draft, which was left alone.'],
   ])('is told as lost where %s', async (_name, comes, reason) => {
     const all = setup()
     all.agent.state = 'waits'

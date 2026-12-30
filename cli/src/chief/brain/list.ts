@@ -97,13 +97,14 @@ function coverOf(d: Decision, now: number): string {
 /** Those that wait, which are in their order already, as rows, each with what Chief would choose, as it is said behind the question. [why]: why each stands
  *  where it does, for whoever watches. [mayBeHeard]: others may be there. */
 export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number, mode: Mode = 'ask', mayBeHeard = false): Array<ChiefRow & { why: string }> {
-  const names = handles(reader.agents())
+  const agents = reader.agents()
+  const names = handles(agents)
   const agentOf: AgentOf = (id) => reader.agent(id)
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? '', pick = pickOf(d, mode, now)
-    const cover = mayBeHeard && privateRow(d) ? coverOf(d, now) : undefined
+    const cover = mayBeHeard && privateRow(d, agents) ? coverOf(d, now) : undefined
     return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(cover && { cover }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

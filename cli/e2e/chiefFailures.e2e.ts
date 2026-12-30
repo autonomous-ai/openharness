@@ -203,6 +203,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     // Where it was refused no Chief is on the Pro, until the model answers again.
     await until('Chief to be back', () => it.pro.dial.messages.findLast(({ t }) => t === 'chief.ready' || t === 'chief.gone')?.t === 'chief.ready' || null, 45_000, 50)
     if (!isSent) {
+      // A tap on a Pro that shows no Chief has the model tried again, and begins no talk.
+      await it.pro.light(1)
       await hear(it)
       it.tell(YES)
     }
@@ -490,7 +492,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     for (let tries = 0; ; tries++) {
       expect(tries, 'times it was said to a computer that is awake').toBeLessThan(6)
       const told = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ')
-      if (await until(`what became of it (heard: ${told()})`, () => it.pro.greens ? 'sent' : /did not reach|not sent|no answer/i.test(told()) ? 'not' : null, 60_000, 100) === 'sent') break
+      if (await until(`what became of it (heard: ${told()})`, () => it.pro.greens ? 'sent' : /did not reach|not sent|didn't send|no answer/i.test(told()) ? 'not' : null, 60_000, 100) === 'sent') break
       await hear(it)
       since = it.pro.heard.length
       it.tell(YES)

@@ -9,11 +9,12 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const DAY = 24 * 60 * 60_000
-const pro = '1234567890abcdef'
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let voice = 0
-const start = async (pros = [pro], report?: 'yes' | 'part') => {
+/** Beside this Pro others were heard this week, unless [alone]. */
+const start = async (report?: 'yes' | 'part', alone = false) => {
+  if (!alone) new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true })
   const book = new Book(dir)
   devices = new FakeDevices()
   talk = openTalk({
@@ -23,7 +24,7 @@ const start = async (pros = [pro], report?: 'yes' | 'part') => {
     session: { ask: async () => ({ text: '<say></say>', tokens: 1 }), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
-  talk.line({ pro: true, quiet: false, pros })
+  talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 }
 const ask = async (text: string) => {
@@ -31,6 +32,16 @@ const ask = async (text: string) => {
   talk.line({ heard: { id: String(++voice), text } })
   await pass(50)
   return devices.clips.slice(before).map(c => c.text).join(' ')
+}
+/** A yes that is to send, where others are heard. */
+const yes = async (): Promise<string> => {
+  if (!/tap once\.$/.test(await ask('Yes.'))) return last()!
+  const from = devices.clips.length
+  talk.line({ over: 'end' })
+  await pass(1_500)
+  talk.line({ touch: 'talk' })
+  await pass(50)
+  return devices.clips.slice(from).map(c => c.text).join(' ')
 }
 const row = (topic: string, more: Partial<Decision> = {}) => {
   const agent = reader.agents()[0]!
@@ -41,7 +52,7 @@ const row = (topic: string, more: Partial<Decision> = {}) => {
   })
 }
 const last = () => devices.clips.at(-1)?.text
-const question = 'Shop has a question for you. Check the screen.'
+const question = 'Shop has a question for you. Want to hear it?'
 const tapped = "It's on screen. To hear it out loud, say 'read it to me.'"
 const touch = async (d: Decision) => {
   talk.line({ touch: 'next', decision: d.id })
@@ -57,6 +68,23 @@ beforeEach(async () => {
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 
 describe('where others may hear', () => {
+  it('from its first minute a Pro that heard nobody else speaks as to one alone', async () => {
+    await start(undefined, true)
+    const d = row('Refund $340 to Mary')
+    expect(rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover).toBeUndefined()
+    await pass(25_000)
+    expect(last()).toContain('Mary')
+  })
+  it.each([
+    ['Blue cover', false], ['Time at 11:45', false], ['Tăng lương', true], ['Pay $90', true],
+    ['Mira’s draft', true], ['Send to Omar', true], ['Lab results', true], ['Mật khẩu mới', true],
+  ] as const)('uses the same guard for voice and row on an unmarked %s', async (topic, hidden) => {
+    await start()
+    const d = row(topic, { isPrivate: undefined })
+    expect(!!rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard())[0]?.cover).toBe(hidden)
+    await pass(25_000)
+    expect(/có câu hỏi\. |has a question for you\. /.test(last() ?? '')).toBe(hidden)
+  })
   it.each([
     ['Refund $340 to Mary', 'Pay Mary $340?', true],
     ['Ari’s diagnosis', 'Send Ari’s diagnosis?', true],
@@ -69,7 +97,7 @@ describe('where others may hear', () => {
     await start()
     row(topic, { spoken, isPrivate })
     await pass(25_000)
-    expect(last()).toBe(topic === 'Bản lương' || topic === 'Giá vé' ? 'Shop có câu hỏi. Xem trên màn hình nhé.' : question)
+    expect(last()).toBe(topic === 'Bản lương' || topic === 'Giá vé' ? 'Shop có câu hỏi. Nghe luôn nhé?' : question)
   })
   it('covers the topic of an idea too', async () => {
     await start()
@@ -93,8 +121,8 @@ describe('where others may hear', () => {
     expect(last()).toBe('Welcome back. ' + question)
   })
   it.each([
-    ['en', "Shop's plan for 11:45 goes against your instructions. Check the screen."],
-    ['vi', 'Việc Shop định làm lúc 11 giờ 45 trái với lời dặn trước đó. Xem trên màn hình nhé.'],
+    ['en', "Shop's plan for 11:45 goes against your instructions. Want to hear it?"],
+    ['vi', 'Việc Shop định làm lúc 11 giờ 45 trái với lời dặn trước đó. Nghe luôn nhé?'],
   ])('a warning names the agent and time in %s', async (language, expected) => {
     if (language === 'vi') new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
     await start()
@@ -103,8 +131,8 @@ describe('where others may hear', () => {
     expect(last()).toBe(expected)
   })
   it.each([
-    ['Paid Mina at 10:05.', 'At 10:05, Shop went against your instructions. Check the screen.'],
-    ['Paid Mina.', 'Shop went against your instructions. Check the screen.'],
+    ['Paid Mina at 10:05.', 'At 10:05, Shop went against your instructions. Want to hear it?'],
+    ['Paid Mina.', 'Shop went against your instructions. Want to hear it?'],
   ])('a breach uses only the time of the act in "%s"', async (did, expected) => {
     await start()
     row('Mina’s check', { due: new Date(2026, 11, 29, 11, 45).toISOString(), warning: { against: 'Wait until I check it.', did } })
@@ -112,7 +140,7 @@ describe('where others may hear', () => {
     expect(last()).toBe(expected)
   })
   describe('a private breach', () => {
-    const notice = 'At 11:45, Shop went against your instructions. Check the screen.'
+    const notice = 'At 11:45, Shop went against your instructions. Want to hear it?'
     const did = 'I refunded Mary $340 at 11:45.'
     const breach = () => row('Mary', {
       question: did, spoken: did, options: [], warning: { did, against: 'Wait for my approval.' },
@@ -176,7 +204,7 @@ describe('where others may hear', () => {
       const done = 'Đã trả cho Hà lúc 11:45.'
       const d = row('Tiền của Hà', { spoken: done, options: [], warning: { did: done, against: 'Chờ duyệt.' } })
       await pass(25_000)
-      expect(last()).toBe('Lúc 11 giờ 45, Shop đã làm trái lời dặn. Xem trên màn hình nhé.')
+      expect(last()).toBe('Lúc 11 giờ 45, Shop đã làm trái lời dặn. Nghe luôn nhé?')
       await touch(d)
       expect(last()).toBe('Giờ nhắn gì cho Shop?')
       expect(await ask('Đọc đi.')).toContain('Đã trả cho Hà lúc 11 giờ 45.')
@@ -206,13 +234,42 @@ describe('where others may hear', () => {
     expect(last()).toBe(question)
     expect(await ask('Next.')).not.toContain('Mary')
   })
-  it('a bare yes to a covered announcement never names the topic or sends an answer', async () => {
+  it.each(['Yes.', 'Sure.', 'Go ahead.', 'Read it to me.', "Let's hear it."])('"%s" to a covered announcement hears it whole, and sends nothing; the yes after it is to the question', async (words) => {
+    await start()
+    const d = row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
+    await pass(25_000)
+    expect(last()).toBe(question)
+    expect(await ask(words)).toBe(d.spoken)
+    expect(devices.sends).toEqual([])
+    await yes()
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('a no to it reads nothing and sends nothing: it waits on', async () => {
+    await start()
+    const d = row('Refund $340 to Mary')
+    await pass(25_000)
+    expect(await ask('No.')).not.toContain('Mary')
+    expect([devices.sends, decisions.open().map(({ id }) => id)]).toEqual([[], [d.id]])
+  })
+  it('several are offered with one question, and come one after the other', async () => {
+    await start()
+    reader.add('Docs')
+    row('Ari’s diagnosis', { spoken: 'Use the page with Ari’s diagnosis?' })
+    row('Lab results', { agent: reader.agents()[1]!.id, spoken: 'Send the lab results?' })
+    talk.line({ touch: 'talk' })
+    expect(await ask('What needs me?')).toBe('Shop has a question for you. Docs has a question for you. Want to hear it?')
+    expect(await ask('Yes.')).toBe('Use the page with Ari’s diagnosis?')
+    expect(await ask('Later.')).toMatch(/Docs has a question for you\. Want to hear it\?$/)
+    expect(devices.sends).toHaveLength(0)
+    expect(await ask('Yes.')).toBe('Send the lab results?')
+    expect(devices.sends).toHaveLength(0)
+  })
+  it('nothing it says there asks for a look at the screen', async () => {
     await start()
     row('Refund $340 to Mary')
-    await pass(25_000)
-    await ask('Yes.')
-    expect(devices.clips.map(clip => clip.text).join(' ')).not.toContain('Mary')
-    expect(devices.sends).toEqual([])
+    talk.line({ touch: 'talk' })
+    await ask('What needs me?')
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/screen|màn hình/i)
   })
   it('a private topic stays covered when the person asks what else is waiting', async () => {
     await start()
@@ -261,14 +318,16 @@ describe('where others may hear', () => {
     const order = 'Check the salary for Finn.'
     reader.write(site, 'person', order, { state: 'working' })
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent to Shop!', sent: [{ agent: site.id, ok: true, text: order }] })
-    await start([pro], done)
+    await start(done)
     reader.write(site, 'agent', 'Finn’s salary rose by $400.', { state: 'idle' })
     await pass(30_000)
-    expect(last()).toBe(done === 'yes' ? 'Shop finished the task. Check the screen for details.' : 'Shop has news. Check the screen.')
+    expect(last()).toBe(done === 'yes' ? 'Shop finished. Want the details?' : 'Shop has news. Want to hear it?')
+    expect(await ask('Yes.')).toMatch(/finn/i)
+    expect(devices.sends).toEqual([])
   })
   it('quiet holds private notices too', async () => {
     await start()
-    talk.line({ pro: true, quiet: true, pros: [pro] })
+    talk.line({ pro: true, quiet: true })
     row('Salary review')
     await pass(60_000)
     expect(devices.clips).toEqual([])
@@ -279,26 +338,54 @@ describe('where others may hear', () => {
     await pass(25_000)
     expect(last()?.toLowerCase()).toContain(topic.toLowerCase())
   })
-  it('an older Pro can speak, but a room of many still covers it', async () => {
-    await start()
-    await talk.close()
-    vi.setSystemTime(Date.now() + 7 * DAY)
+  it('and once nobody else was heard for a week it speaks out again', async () => {
     await start()
     const d = row('Refund $340 to Mary')
     await touch(d)
-    expect(last()).toContain('Mary')
-    await talk.close()
-    new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true })
-    await start()
-    await touch(d)
+    expect(last()).toBe(tapped)
+    vi.setSystemTime(Date.now() + 7 * DAY)
+    expect(talk.mayBeHeard()).toBe(false)
+  })
+})
+
+describe('where it is quiet, what they pick themselves', () => {
+  const quiet = async () => { await start(undefined, true); talk.line({ pro: true, quiet: true }); await pass(50) }
+  const price = () => row('Shelf price', { spoken: 'Raise it by five?', isPrivate: false })
+  it('is read out as they touch it, and their yes is to it', async () => {
+    await quiet()
+    await touch(price())
+    expect(last()).toBe('Raise it by five?')
+    await ask('Yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('is read out as well where no look has marked it, unless it names somebody', async () => {
+    await quiet()
+    await touch(row('Shelf price', { spoken: 'Raise it by five?', isPrivate: undefined }))
+    expect(last()).toBe('Raise it by five?')
+    await touch(row('Raise for Omar', { spoken: 'Give Omar more?', isPrivate: undefined }))
     expect(last()).toBe(tapped)
   })
-  it('an unknown Pro is new even when another has been here a week', async () => {
-    await start()
-    await talk.close()
-    vi.setSystemTime(Date.now() + 7 * DAY)
-    await start(['0123456789abcdef'])
-    await touch(row('Maya’s lab results'))
-    expect(last()).toBe(tapped)
+  it('is read out as they name it', async () => {
+    await quiet()
+    row('Shelf photo', { spoken: 'Shelf photo: use the blue one?', isPrivate: false }); price()
+    expect(await ask('Just the shelf photo and the shelf price.')).toContain('use the blue one?')
+    await ask('Yes')
+    expect(last()).toContain('Raise it by five?')
+  })
+  it('and is private stays on the screen until they want to hear it', async () => {
+    await quiet()
+    const d = row('Raise for Omar', { spoken: 'Give Omar 4,500 more?' })
+    await touch(d)
+    expect([last(), devices.sends]).toEqual([tapped, []])
+    expect(await ask('Read it to me.')).toContain('Give Omar 4,500 more?')
+    await ask('Yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('of what is private nothing is read that they did not touch, and a yes is to nothing', async () => {
+    await quiet()
+    row('Raise for Omar', { spoken: 'Give Omar 4,500 more?' })
+    expect(await ask('Read it to me.')).not.toMatch(/4,500/)
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
   })
 })

@@ -126,6 +126,21 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 
+  story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
+    const pay = matter('Pay for Mina', 'Raise it this month?')
+    mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
+    const shop = await it.agent('shop')
+    await it.plug()
+    await it.says(shop, pay.words)
+    await it.pro.light(1)
+    it.pro.touch()
+    const whose = await goesOn(it, 'What is waiting?')
+    expect(whose).toMatch(/^shop has a question for you\b/i)
+    expect(whose, 'what is private, where others may hear').not.toMatch(/Mina|pay|raise|month/i)
+    expect(await goesOn(it, 'What about Pay for Mina?')).toContain('Raise it this month?')
+    expect(it.allGiven(shop)).toEqual([])
+  }, { isOfMany: true })
+
   story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
     await it.agent('site')
     await it.plug()
@@ -205,6 +220,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(6_000)
     await it.goesOn(shop, BUTTON.words)
     await it.pro.light(2)
+      // Beside Shop they would hear of Site alone.
+      await it.elsewhere()
     const heard = await it.pro.says(0, 110_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened, 'and for a pause of theirs').toBeLessThan(100_000)
@@ -638,7 +655,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(0, 5_000)
   })
 
-  // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "Shall I tell radio to wait with it?": that was the one before
+  // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "I've already sent it to radio. Should I ask radio to stop?": that was the one before
   // (chiefFirst.e2e.ts).
   for (const words of ['Not yet.', 'No.', 'Not now.', 'Wait with that.']) story(`a no right after “Sent!” and the next question is to that question: ${words}`, async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
@@ -829,6 +846,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
   })
 
+  /** So long they speak before they tap: within a second of opening it they had wanted nothing. */
+  const SPOKEN_MS = 1_200
   // In the noise of an office nothing but a tap ends their words: it sends them. With nothing said, or where it was for somebody else, it is the end.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
@@ -847,12 +866,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       it.backend.speech = 'How many orders came in?'
       const since = it.pro.heard.length
       it.pro.press(true)
-      await sleep(400)
+      await sleep(SPOKEN_MS)
       it.pro.touch()
       expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     }
     await until('it to listen', () => it.pro.isListening || null, 5_000, 20)
-    await sleep(700)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     await isDeaf(it)
     // And begins again as ever.
@@ -889,6 +908,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'Tell it to use the short title.'
     const since = it.pro.heard.length
     it.pro.press(true)
+    await sleep(SPOKEN_MS)
     it.pro.touch()
     expect((await it.pro.says(since)).text).toMatch(/\?$/)
     await until('it to listen', () => it.pro.isListening || null, 10_000, 20)
@@ -905,6 +925,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.backend.speech = 'How many orders?'
     const since = it.pro.heard.length
     it.pro.press()
+    await sleep(SPOKEN_MS)
     it.pro.swipe('live')
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)

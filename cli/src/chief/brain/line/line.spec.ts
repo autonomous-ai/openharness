@@ -1,5 +1,6 @@
 /** LIVE as a desk phone (devices/harness-pro/docs/live-talk.md): what goes to whom, what is spoken when, and which tiles are green. Made-up work only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BLOCKED } from '../../blocked.js'
 import { Book, type Line as Written, none } from '../../shared/book.js'
 import { askedDigest, sawOf } from '../../shared/saw.js'
 import type { ChiefAgent, ChiefClip, ChiefLine, Decision } from '../../types.js'
@@ -181,7 +182,9 @@ describe('what they say', () => {
     expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
   })
   it.each([
-    ['It is not running.', "That did not reach me. I'm offline."], ['It is asking for permission on its screen. That is answered at the keyboard.', 'I need your permission first. That waits at the computer.'], ['Words already wait in its prompt. They have to be sent or cleared first.', 'That did not reach me. Words already wait in my prompt.'], ['It did not take them. Try again.', 'That did not reach me. Say it once more?'],
+    ['It is not running.', "That did not reach me. I'm offline."], ['It is asking for permission on its screen. That is answered at the keyboard.', 'I need your permission first. That waits at the computer.'], ['Words already wait in its prompt. They have to be sent or cleared first.', 'That did not reach me. Words already wait in my prompt.'],
+    [BLOCKED.permission.reason, 'I need your permission first. That waits at the computer.'], [BLOCKED.question.reason, 'What I ask on my screen is answered at the computer.'], [BLOCKED.screen.reason, 'That did not reach me. Something is open on my screen.'], [BLOCKED.draft.reason, 'That did not reach me. Words already wait in my prompt.'],
+    ['It did not take them. Try again.', 'That did not reach me. Say it once more?'],
   ])('of an agent that does not get them: it says why at once on its open line, and else its key turns green and a press says it: %s', async (reason, said) => {
     devices.taking = async () => ({ ok: false, reason })
     await press(site)

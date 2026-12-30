@@ -1,6 +1,6 @@
 /**
  * A new question that looks like one they settled. At three they had given one of their agents a key; at half past four it asked for
- * another one, for something else, and they took it for the first: "I settled that hours ago" (2026-12-29). So what is different is
+ * another one, for something else, and they took it for the first, long settled (2026-12-29). So what is different is
  * said first, by what Chief says and by what it is called on the list. One of an agent's own that brings nothing new is not brought.
  */
 import type { Decision } from '../types.js'

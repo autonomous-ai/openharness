@@ -8,7 +8,8 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery, type Delivery } from './deliver.js'
+import { plain } from './heard.js'
+import { isOnlyLimit, openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
@@ -263,7 +264,7 @@ it('answers a question with a fact and what they were asked, when the model did 
 
 describe('sends at once, with no question back', () => {
   it.each([
-    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
+    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only open it for the US', 'yes, only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
   ])('"%s", to "Open it to the testers tonight?"', async (words) => {
@@ -284,6 +285,25 @@ describe('sends at once, with no question back', () => {
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(agents)
     for (const { text } of devices.sends) expect(text).toContain(message)
   })
+})
+
+// "Until six" to a question that wants a yes or a no: whether that is a yes, nobody has said.
+it.each(['only for the US', 'until six', 'by Friday', 'not in Europe', 'except for Europe', 'if Docs agrees', 'chỉ cho Mỹ thôi', 'đến sáu giờ', 'trừ châu Âu'])('a limit alone is read back, whatever a model makes of it, and goes with their yes: "%s"', async (words) => {
+  const d = beta()
+  await tap()
+  tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
+  expect(plain(await say(words))).toContain(plain(words))
+  expect(devices.sends).toEqual([])
+  tries = async () => {}
+  await say('yes')
+  expect(devices.sends).toMatchObject([{ agentId: site.id, text: expect.stringMatching(new RegExp(`^${words}`, 'i')) }])
+})
+
+it('to "until when?" it is an answer, and what an option says itself is that option', () => {
+  const d = beta()
+  expect(isOnlyLimit(d, 'until six')).toBe(true)
+  expect(isOnlyLimit({ ...d, spoken: 'The beta is open. Until when shall it stay so?' }, 'until six')).toBe(false)
+  expect(isOnlyLimit({ ...d, options: ['Only for the testers', 'For everybody'] }, 'only for the testers')).toBe(false)
 })
 
 describe('an order for many', () => {
@@ -419,7 +439,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   })
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
-    expect(await say("don't tell Docs to deploy")).toBe('Then nothing is sent.')
+    expect(await say("don't tell Docs to deploy")).toBe('Nothing sent.')
     expect(devices.sends).toEqual([])
     beta()
     await tap()
@@ -450,7 +470,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('and where only a model could tell, what sounds as if it was done is not said', async () => {
     claims = 'Docs will use the three pictures only.'
-    expect(await say('for the docs page, use the three pictures from Friday')).toBe('That is not sent yet. Say it once more?')
+    expect(await say('for the docs page, use the three pictures from Friday')).toBe(`I didn't send "for the docs page, use the three pictures from Friday". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
     expect(asked).toBe(2)
   })
@@ -608,7 +628,7 @@ describe('a word that the recognizer itself doubts', () => {
   it('nor by saying the very same twice: "tell Docs to wait until tomorrow"', async () => {
     const words = 'tell Docs to wait until tomorrow'
     expect(await doubt(words, ...words.split(' '))).toBe('Shall I tell Docs: wait until tomorrow?')
-    expect(await doubt(words, ...words.split(' '))).toMatch(/^That is not sent yet\. Say it once more/)
+    expect(await doubt(words, ...words.split(' '))).toMatch(/^I didn't send "[^"]+"\. Could you say the whole message again/)
     expect(devices.sends).toEqual([])
   })
   it.each(['Yes.', 'Right.', 'Do it.'])('nor on a yes to a question of Chief\'s own that a model would send: "%s"', async (words) => {
@@ -624,7 +644,7 @@ describe('a word that the recognizer itself doubts', () => {
     const d = beta()
     await tap()
     const asked = [await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.')]
-    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's loud here. I'm around when you want to talk."])
+    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's too noisy for me to hear clearly. I'll pause here."])
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
 
@@ -660,7 +680,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe("I won't send that to Docs. Remove the old photos, or keep them for now?")
+    expect(await say('no')).toBe("Nothing sent. Remove the old photos, or keep them for now?")
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -734,7 +754,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe("I won't send that to Docs. Open it to the testers tonight?")
+    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
@@ -748,9 +768,9 @@ describe('a change of mind just after it was sent, with the next question before
   it.each([['tell Docs to stop', 'cancel that'], ['tell Docs to stop', 'wait, no'], ['bảo Docs dừng', 'đổi ý rồi']])('of an order too: "%s", "%s"', async (order, words) => {
     await say(order)
     expect(devices.sends).toHaveLength(1)
-    expect(await say(words)).toMatch(/^(?:Shall I tell Docs to wait with it|Nhắn Docs khoan làm nhé)\?$/)
+    expect(await say(words)).toMatch(/^(?:I've already sent it to Docs\. Should I ask Docs to stop|Đã gửi cho Docs rồi\. Nhắn Docs dừng lại nhé)\?$/)
     await say(order.startsWith('bảo') ? 'ừ' : 'yes')
-    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please wait with that|Khoan làm việc vừa rồi)/) }])
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please stop that|Dừng việc vừa rồi)/) }])
   })
 
   it.each([['no wait yes', 'open it, yes?'], ['yes. wait. no.', 'Keep it closed, yes?']])('"%s" is asked about, and not sent as it is', async (words, back) => {
@@ -812,7 +832,7 @@ describe('a yes with a limit behind it', () => {
     await offers()
     for (let i = 0; i < 2; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
     // A third time what waits stays on the screen, as with words that are doubted.
-    expect([await say(words), devices.sends]).toEqual(["It's loud here. I'm around when you want to talk.", []])
+    expect([await say(words), devices.sends]).toEqual(["It's too noisy for me to hear clearly. I'll pause here.", []])
   })
   it('is one too where its words are part of the order: "not" may be what is missing', async () => {
     const from = devices.clips.length, words = 'tell Docs to print the menu and the map'

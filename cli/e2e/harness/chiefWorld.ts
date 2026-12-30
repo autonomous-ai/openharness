@@ -19,7 +19,7 @@ import { Book } from '../../src/chief/shared/book.js'
 import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
-import { ChiefPro } from './chiefPro.js'
+import { ChiefPro, MACS } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
 import { ChiefTrainer } from './chiefTrainer.js'
 import { LocalClient, type Frame } from './client.js'
@@ -66,6 +66,8 @@ export interface WorldOptions {
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
+  /** Others were heard here this week: what is private is only offered (brain/private.ts). */
+  isOfMany?: true
 }
 
 /** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
@@ -76,6 +78,13 @@ function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: 
   const book = new Book(folder)
   if (mode !== null) book.write('settings', { mode })
   if (!isNew) book.write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
+}
+
+/** Somebody else was heard beside this Pro two days ago. */
+function heardOthers({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+  const folder = chiefFolder(machineId, daemon.dataDir)!
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: '', said: '', over: true, many: true })
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
@@ -163,6 +172,7 @@ export class ChiefWorld {
       }
       // Chief starts once a Pro is there.
       for (const desk of desks) knowsChief(desk, options)
+      if (options.isOfMany) desks.forEach(heardOthers)
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
@@ -199,7 +209,7 @@ export class ChiefWorld {
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
-    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d', backend: this.backend })
+    const pro = await ChiefPro.open({ mac: MACS.another, backend: this.backend })
     this.more.push(pro)
     return pro
   }
@@ -270,6 +280,11 @@ export class ChiefWorld {
     let notes = this.aside.get(desk)
     if (!notes) this.aside.set(desk, notes = await this.agent('notes', desk))
     await this.says(notes, 'Noted.', desk)
+  }
+  /** The same once Chief has opened a decision on each of [topics]: only what they do after that is a pause it may begin at. */
+  async leaves(...topics: string[]): Promise<void> {
+    await until(`${topics.join(', ')} to be open`, () => topics.every((topic) => this.decisions().some((d) => d.topic === topic && !d.how)) || null, 30_000, 50)
+    await this.elsewhere()
   }
   /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
   async writes(agentId: string, text: string): Promise<void> {

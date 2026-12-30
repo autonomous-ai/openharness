@@ -16,6 +16,7 @@ import { isUntold, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
+import { checkNames } from './private.js'
 
 /** The same choice in other words. */
 const SAME = 0.6
@@ -26,7 +27,7 @@ const WORKS_ON = 'Does it wait for this? When it asked, it worked on with the re
 /** How long after its answer a question that comes again is that question, and not a new one like it. */
 const ANSWERED_MS = 60 * 60_000
 
-export interface Desk { reader: Reader; decisions: Decisions; now(): number }
+export interface Desk { reader: Reader; decisions: Decisions; now(): number; ordinary?: (question: string) => Promise<string> }
 /** What came of it, and the rules that led there, for whoever watches. */
 export interface Brought { decision?: Decision; code: string[] }
 /** The agent's own message that needs the person, and what the looks at it said. */
@@ -223,9 +224,13 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         // Of one that they only hear to be waiting that says nothing.
         const first = unlike?.first && !other && !isUntold(bare) && !unspeakable(`${unlike.first} ${bare.spoken}`) ? unlike.first : undefined
         const said = other && { spoken: other.spoken, topic: other.topic, ...(other.yes !== undefined && { yes: other.yes }), ...(other.no !== undefined && { no: other.no }) }
-        const opened = decisions.add({ ...(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
+        const choice = { ...(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
-          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), isShown: shown !== undefined, ...(seen.brought && { brought: seen.brought }) })
+          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), isShown: shown !== undefined, ...(seen.brought && { brought: seen.brought }) }
+        const marks = new Set(seen.answers.filter(a => a.bring).map(a => a.isPrivate))
+        const privacy = await checkNames(choice, reader.agents(), desk.ordinary, marks.has(true) && marks.has(false))
+        if ((reader.agent(agent.id)?.answered ?? Infinity) > read) return { code: [...code, 'Someone answered while the choice was being checked.'] }
+        const opened = decisions.add({ ...choice, ...privacy })
         if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)

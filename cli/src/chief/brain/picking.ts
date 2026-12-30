@@ -117,7 +117,7 @@ const WAITING = whole([
   `(?:(?:em|chief|cả đội|cả nhóm|tụi nó|mấy đứa|(?:các |mấy )?agent) )?(?:(?:đang|còn) )*cần (?:${YOU}) (?:(?:quyết định|quyết|duyệt|làm|trả lời) )?(?:gì|cái gì|việc gì)(?: (?:vậy|thế|không|nữa|bây giờ|hôm nay))*`,
 ].join('|'))
 const isWhatWaits = (said: string): boolean => shortOf(said) === 'needs' || WAITING.test(plain(said).replace(/(?<=^| )(\S+)(?: \1)+(?= |$)/gu, '$1').replace(/^(?:(?:hey|hi|ok|okay|chief|em ơi|chief ơi|so|well|um|uh) )+/u, '').replace(/(?: (?:please|chief|ạ|nhỉ|em|nhé))+$/u, ''))
-/** They ask what waits for them, once or in two ways: "What what do you need me? What does the team need me for?" (2026-12-30). */
+/** They ask what waits for them, once, or in two ways in one breath, with a word said twice (2026-12-30). */
 export const asksWhatWaits = (said: string): boolean => { const all = said.split(/(?<=[.!?…])\s+/u).filter((one) => plain(one) !== ''); return all.length > 0 && all.every(isWhatWaits) }
 
 // ── Naming ────────────────────────────────────────────────────────────────────────────────────────────
@@ -465,15 +465,15 @@ export function stuckSaid(names: readonly string[], isAll: boolean, tongue: Tong
   return `${who} ${names.length === 1 ? 'waits' : 'wait'} for your word.${isAll ? ' Nobody else is stuck.' : ''}`
 }
 
-/** Of more they were asked a minute for so many, and those are done with. [left]: how many wait still. */
+/** Of more they were asked a minute for so many, and those are done with. [left]: how many wait still, and the next is offered. */
 export function thoseSaid(some: number, left: number, tongue: Tongue): string {
-  if (tongue === 'vi') return `Hết ${countSaid(some, 'vi')} việc rồi.${left ? ` Còn ${countSaid(left, 'vi')} việc đang chờ.` : ''}`
-  return `That's the ${countSaid(some, 'en')}.${left ? ` ${upper(countSaid(left, 'en'))} more ${left === 1 ? 'waits' : 'wait'} for you.` : ''}`
+  if (tongue === 'vi') return `Đã nói xong ${countSaid(some, 'vi')} việc đó.${left ? ` Còn ${countSaid(left, 'vi')} việc nữa. Nghe tiếp nhé?` : ''}`
+  return `That covers those ${countSaid(some, 'en')}.${left ? ` ${upper(countSaid(left, 'en'))} more ${left === 1 ? 'is' : 'are'} waiting. Want the next one?` : ''}`
 }
 /** What is left as it is, where they have had enough. [isIt]: the one that was before them, alone. */
 export function leftSaid(n: number, isIt: boolean, tongue: Tongue): string {
-  if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn đang chờ.' : 'It waits for you.'
-  return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc đang chờ.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'waits' : 'wait'} for you.`
+  if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn để ngỏ nhé.' : "I'll keep that one open."
+  return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc đang chờ.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'is' : 'are'} waiting.`
 }
 
 /** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put

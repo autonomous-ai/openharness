@@ -229,14 +229,15 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Like a phone call', () =>
         await pro.says('How many boats came in this morning?')
         const end = Date.now()
         await until('its answer', () => clips().slice(heard).some(({ began }) => began > end) || null, 25_000, 10)
-        await until('that to be over', () => (pro.screen.light !== 'speaks' && clips().slice(heard).every(({ ended }) => ended > 0)) || null, 30_000, 5)
-        const answered = clips().length, last = clips().at(-1)!.ended
+        await until('that to be over', () => (pro.screen.light !== 'speaks' && clips().slice(heard).every(({ began, ended }) => !began || ended > 0)) || null, 30_000, 5)
+        // One that was offered and never begun was heard by nobody.
+        const spoken = (): Clip[] => clips().filter(({ began }) => began > 0), answered = spoken().length, last = spoken().at(-1)!.ended
         await until('the talk to be over', () => !pro.screen.talk || null, 75_000, 5).catch(() => {})
         const over = pro.screen.talk ? null : Date.now() - last
         await sleep(1_500)
-        const all = reached(screen).slice(had).join(' '), others = compared(wordsOf('How many boats came in this morning?'), wordsOf(all)).twice.length, more = clips().length - answered
+        const all = reached(screen).slice(had).join(' '), others = compared(wordsOf('How many boats came in this morning?'), wordsOf(all)).twice.length, more = spoken().length - answered
         const isAmiss = over === null || over < 19_500 || over > (id === 'desk' ? 26_500 : 22_500) || more > 0 || others > 0
-        return { row: { over, wait: clips()[heard]!.began - end, voices: more, others }, ...(isAmiss && { amiss: `over after ${over} ms, ${more} voices more, ${others} words of the room's reached somebody: “${all}”` }) }
+        return { row: { over, wait: clips().slice(heard).find(({ began }) => began > end)!.began - end, voices: more, others }, ...(isAmiss && { amiss: `over after ${over} ms, ${more} voices more, ${others} words of the room's reached somebody: “${all}”` }) }
       }
       const from = Date.now(), all: string[] = []
       let over: number | null = null

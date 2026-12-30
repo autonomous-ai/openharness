@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { BLOCKED } from '../blocked.js'
+import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -58,14 +59,18 @@ describe('what an agent took is said by code alone', () => {
     expect([outcomeSaid(waits, 'en', 0, true), outcomeSaid(waits, 'en'), outcomeSaid(both, 'en', 0, true)]).toEqual(["I'll pass your message to Site once this question closes.", "Site has a question open. I'll pass your message along when it closes.", "Site and Docs each have a question open. I'll pass your message along as each closes."])
     expect([outcomeSaid(waits, 'vi', 0, true), outcomeSaid(waits, 'vi'), outcomeSaid(both, 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi này đóng lại.', 'Site đang có câu hỏi mở. Khi câu hỏi đóng lại sẽ chuyển lời.', 'Site và Docs đều đang có câu hỏi mở. Câu nào đóng lại thì chuyển lời cho bên đó.'])
     // What is said ahead of it says that there is a message, and maybe that one's.
-    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid([], tongue, ['Docs'])
-    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell if Docs got your message. I'll pass it to Site when its question closes."])
+    const lost = { who: 'Docs', ok: false, unknown: true as const }, off = (tongue: 'en' | 'vi'): string => canceledSaid(['Docs'], [], tongue)
+    expect([outcomeSaid(waits, 'en', 0, false, off('en')), outcomeSaid([lost, ...waits], 'en')]).toEqual(["I'll pass your message to Site when its question closes.", "[concerned] I can't tell whether Docs got your message. I'll pass it to Site when its question closes."])
     expect([outcomeSaid(waits, 'vi', 0, false, off('vi')), outcomeSaid([lost, ...waits], 'vi')]).toEqual(['Sẽ chuyển lời cho Site khi câu hỏi bên đó đóng lại.', '[concerned] Không rõ Docs đã nhận lời nhắn chưa. Sẽ chuyển cho Site khi câu hỏi bên đó đóng lại.'])
     for (const tongue of ['en', 'vi'] as const) for (const [all, before] of [[waits, ''], [waits, off(tongue)], [both, ''], [[lost, ...waits], '']] as const) {
       const said = `${before} ${outcomeSaid([...all], tongue, 0, false, before)} What else?`.trim()
       expect([said, saysWaits(said, 'Site'), waitsYet(said, ['Site', 'Docs'], tongue), /open|mở|closes|đóng/.test(waitsYet(said, [], tongue))]).toEqual([said, true, said, false])
     }
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
+    // What stands in the way is said, and nothing to do at its screen.
+    const held = (reason: keyof typeof BLOCKED, tongue: 'en' | 'vi'): string => outcomeSaid([{ who: 'Site', ok: false, reason: BLOCKED[reason].reason }], tongue).replace('[sorry] ', '')
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'en'))).toEqual(["Site needs permission to run a command. I can't approve it by voice.", "Site can't take a message right now. Nothing sent.", "Site can't take a message right now. Nothing sent.", 'Site already has an unsent draft. I left it alone.'])
+    expect((['permission', 'screen', 'question', 'draft'] as const).map((why) => held(why, 'vi'))).toEqual(['Site cần quyền chạy một lệnh. Không thể duyệt bằng giọng nói.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Lúc này Site chưa nhận được tin nhắn. Chưa gửi gì cả.', 'Site đang có lời nhắn viết dở. Chief vẫn để nguyên.'])
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
     expect(outcomeSaid([{ who: 'Site', ok: false, resting: true }], 'en')).toBe('[sorry] Site is not running, so nothing reached it.')
@@ -169,24 +174,16 @@ it('a reason of its own is said once, with nothing beside it, and never a second
 
 // A promise after a clause is one too: no model sends (design part 5, rule 3).
 describe('a promise to tell an agent', () => {
-  it.each([
-    ["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", 'it', 'Leave the 2022 ones alone', 'Cleaner is deleting them.'],
-    ["I'll tell Docs to keep the old video.", 'Docs', 'Keep the old video', ''],
-    ['The demo moved, and we will let Shop know that it is Friday now.', 'Shop', 'It is Friday now', 'The demo moved.'],
-  ])('"%s" is to %s', (text, who, words, before) => {
-    expect(tellPromised(text)).toMatchObject({ who, words, before })
-    expect(withoutClaims(text).claimed).toBe(true)
-  })
-  it.each(["Shall I tell Docs to keep it?", "I'll tell you when it is done.", 'Docs told me it is done.', 'Cleaner is deleting them, nên em sẽ báo nó.'])('"%s" is no promise to read', (text) => {
-    expect(tellPromised(text)).toBeUndefined()
-  })
-  it('nor said, in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
+  it.each(["Cleaner is deleting them, so I'll tell it to leave the 2022 ones alone.", "I'll tell Docs to keep the old video.", 'The demo moved, and we will let Shop know that it is Friday now.'])('"%s" is never so', (text) => expect(withoutClaims(text).claimed).toBe(true))
+  it('nor in Vietnamese', () => expect(withoutClaims('Cleaner đang xoá ảnh, nên em sẽ báo nó giữ lại.').claimed).toBe(true))
 })
 
 // An agent whose computer is no longer known is no reason to say "your another computer".
 it('says leave to run a command on a computer it no longer knows as on another one', () => {
-  expect(leaveSaid(['Shop'], undefined, 'en')).toBe("On another computer, review Shop's request to run a command.")
-  expect(leaveSaid(['Shop', 'Docs'], undefined, 'en')).toBe('On another computer, review the commands Shop and Docs want to run.')
+  expect(leaveSaid([{ who: ['Shop'], machine: 'MacBook' }], 'vi')).toBe('Shop cần quyền chạy một lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop', 'Docs'], machine: 'MacBook' }], 'vi')).toBe('Shop và Docs đều cần quyền chạy lệnh trên MacBook. Không thể duyệt bằng giọng nói.')
+  expect(leaveSaid([{ who: ['Shop'] }], 'en')).toBe("Shop needs permission to run a command. I can't approve it by voice.")
+  expect(leaveSaid([{ who: ['Shop', 'Docs'] }], 'en')).toBe("Shop and Docs each need permission to run a command. I can't approve those by voice.")
 })
 
 it('says of those alone that they wait which do by now', () => {
@@ -201,4 +198,8 @@ describe('whether a question offers to pass on what they had said', () => {
     'Em chuyển chuyện đó cho Shop nhé?', 'Em báo Shop nhé?', 'Có cần em nhắn lại cho Shop không?', 'Em nói chuyện này với Shop nhé?', 'Chuyện đó dành cho Shop hả?', 'Có muốn em báo cho Shop biết chuyện đó không?'])('"%s" does', (question) => expect(passesOn(question, 'Shop')).toBe(true))
   it.each(['Shall I tell Shop to pass that on?', 'Shall I pass that on to Shop and Docs?', 'Shall I tell Shop: the page is dark?', 'Shall I ask Shop about that?', 'Did you tell Shop that?', 'Shall I send the menu to Shop?', 'Is that what Shop said?', 'Shall I pass that on to Docs?', 'Should I delete that for Shop?', 'Is Shop done with that?', 'Shall I tell Shop that you are away?',
     'Shop báo chuyện đó rồi hả?', 'Em bảo Shop xoá chuyện đó nhé?', 'Em gửi thực đơn cho Shop nhé?', 'Shop biết chuyện đó chưa?'])('"%s" does not', (question) => expect(passesOn(question, 'Shop')).toBe(false))
+})
+describe('a question that has its question word behind a small one is as open', () => {
+  it.each(['Until when shall it stay open?', 'For how long do we keep them?', 'At what time do we open?', 'By when do you need it?', 'To whom does it go?'])('"%s" takes no yes', (question) => expect(takesYes(question)).toBe(false))
+  it.each(['Shall I wait until they know when?', 'For now, shall we keep them?', 'In the menu too?', 'At noon?'])('"%s" takes one', (question) => expect(takesYes(question)).toBe(true))
 })

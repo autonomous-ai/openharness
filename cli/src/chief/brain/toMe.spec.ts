@@ -405,7 +405,8 @@ describe('an order for another is no part of an answer', () => {
         // One that is refused: what it would send turns round what they said.
         mind = async () => { tried.push(does); if (does === 'refused') await delivery.tell(talk.turn()!, { agents: ['Shelf'], message: 'Lau bàn.', words: talk.turn()!.heard }); return '<say></say>' }
         await say(words)
-        expect(last(), does).not.toMatch(/Van/)
+        // Their own words, as what did not go, are no offer.
+        expect(last().replace(`"${words}"`, ''), does).not.toMatch(/Van/)
         expect(devices.sends).toEqual([])
       }
       expect(new Set(tried).size, 'the model was asked').toBe(2)

@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, GOT, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { OF_ITSELF_SAID } from './opening.js'
@@ -159,7 +159,7 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
  *  of one: always, or beside one that was heard before, as a person may say the same ("Loud and clear."). A word or two never does. */
 const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.replace(/\[\w+\] ?/g, '')), ...OF_ITSELF_SAID.flatMap(sentences)].map((one) => {
   const words = plain(one).split(' ').length
-  return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
+  return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) || saysThere(one) ? 'beside one' : 'always'] as const
 }))
 const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
 /** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */

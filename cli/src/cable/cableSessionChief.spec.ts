@@ -56,7 +56,7 @@ class LoopbackPort implements CablePort {
 }
 
 const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
-const awake = { pro: true, quiet: false, pros: [digestOf(PRO.mac)] }
+const awake = { pro: true, quiet: false }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -66,7 +66,7 @@ const sentence = () => spoken('a sentence with pauses', { rms: 2_400, room: 270 
 /** Chief's desk with everything but the cable faked: what it was told, and what it says with. */
 function deskOf() {
   const lines: ChiefLine[] = []
-  const states: Array<{ pro: boolean; quiet: boolean; pros?: string[] }> = []
+  const states: Array<{ pro: boolean; quiet: boolean }> = []
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))

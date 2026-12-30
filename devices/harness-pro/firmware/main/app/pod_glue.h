@@ -201,6 +201,8 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
+// It closes for what is said to them now. On a line the words that were made out in it go to the computer, as a turn: they may have been theirs, though nobody near was heard.
+void pod_ui_gives_way(pod_ui_t *, uint32_t now_ms);
 // Live's grid rests at its top: only there its keys may change places by themselves.
 bool pod_ui_at_top(const pod_ui_t *);
 // The microphone opens for Chief, or on the line.

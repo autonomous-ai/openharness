@@ -209,10 +209,10 @@ describe('that yes is fresh, and to just that', () => {
     await say('Yes.')
     expect(sent()).toHaveLength(2)
   })
-  it('what is too long to follow by ear is looked at on the computer, and no yes sends it', async () => {
+  it('what is too long to follow by ear is asked for in fewer words, and no yes sends it', async () => {
     await ask('Publish the guide?')
     const limit = Array.from({ length: 12 }, (_, at) => `not page ${at + 1} of the winter list`).join(' and ')
-    expect(await say(`Yes, but ${limit}.`)).toBe('There is more in that than I can say aloud. It waits at your computer.')
+    expect(await say(`Yes, but ${limit}.`)).toBe('I can\'t read all of that back. Nothing sent. Could you shorten it?')
     await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -358,7 +358,7 @@ describe('what has gone when all of it is said', () => {
   })
   it('its contrary is not put behind a limit', async () => {
     await ask('Publish the guide?'); await say('Yes, but without the video.')
-    expect(await say('No, with the video.')).toBe("I won't send that to Docs. What should I say instead?")
+    expect(await say('No, with the video.')).toBe("Nothing sent. What should I say instead?")
     expect(await played(['Yes.'])).toEqual([])
   })
   it('letting go of it on its screen never picks what deletes', async () => {
@@ -595,7 +595,7 @@ describe('a yes sends only what the question itself said', () => {
   })
   it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
     await say('Docs could wait with the pictures')
-    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("I won't send that to Docs. What should I say instead?")
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("Nothing sent. What should I say instead?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })

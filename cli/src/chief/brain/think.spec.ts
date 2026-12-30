@@ -248,7 +248,7 @@ describe('a look', () => {
     await turn(0)
     await turn(1)
     expect(looked).toEqual([])
-    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "On your MacBook, review shop's request to run a command." })])
+    expect(made).toEqual([expect.objectContaining({ kind: 'access', agent: 'shop', options: [], isAtKeyboard: true, spoken: "shop needs permission to run a command on your MacBook. I can't approve it by voice." })])
     expect(JSON.stringify(made)).not.toContain('git push')
   })
 
@@ -821,7 +821,7 @@ describe('a question that nobody answered', () => {
   const works = (from: number, first: number): Said[] => Array.from({ length: 60 }, (_, i): Said => [from + i, i % 3 ? 'tool' : 'agent', i % 3 ? `Bash: step ${first + i}` : `Step ${first + i} is done.`])
   const waits = (made: Decision[]) => made.filter((d) => d.how === undefined).map((d) => d.message)
 
-  // The owner's case of 2026-12-29: "Nothing is waiting", with this question an hour old.
+  // A case of 2026-12-29: they heard that nothing waits, with this question an hour old.
   it('stays open when they write about other things and it works on for an hour, whichever comes first', async () => {
     const other: Said[] = [[3, 'person', 'What is the volume set to?'], [4, 'agent', 'It is 60.'], [6, 'person', 'Look at why the light flickers too.']]
     const lead = kept({ lead: [[-9, 'person', 'Write the rule'], [0, 'agent', ask], ...other, ...works(7, 1)] })
