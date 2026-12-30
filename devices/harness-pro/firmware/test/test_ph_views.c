@@ -301,7 +301,7 @@ static void live_keeps_to_its_keys(void)
                     for (int j = 0; j < F.hit_count; j++) {
                         const pod_hit_t *h = &F.hits[j];
                         if (h->y < POD_LIVE_TOP || cx < h->x || cx >= h->x + h->w || r->y < h->y || r->y >= h->y + h->h) continue;
-                        CHECK(w <= 186 && r->x >= h->x + 23 && r->x + w <= h->x + h->w - 23 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
+                        CHECK(w <= 188 && r->x >= h->x + 22 && r->x + w <= h->x + h->w - 22 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
                         named += j != first;
                         first = j;
                     }
@@ -453,7 +453,7 @@ static void a_long_name_has_two_rows(void)
         {"docs", "docs", ""}, {" x", "x", ""}, {"  ", "", ""}, {"firmware-pro", "firmware-pro", ""},
         {"checkout-flow redesign", "checkout-flow", "redesign"}, {"payments-integration", "payments-", "integration"}, {"Weekly report for finance", "Weekly report", "for finance"},
         {"Investigate the flaky payment", "Investigate the", "flaky payment"}, {"Shop monitor requests", "Shop monitor", "requests"}, {"docs_of_the_whole_api/v2", "docs_of_the_", "whole_api/v2"},
-        {"mobile-release-candidate-build-forty-two", "mobile-release-", "candidate"}, {"Internationalisationsgesetz of all", "Internationalisat", "of all"},
+        {"mobile-release-candidate-build-forty-two", "mobile-release-", "candidate"}, {"Internationalisationsgesetz of all", "Internationalisa", "of all"},
         {"Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i trang ch\xe1\xbb\xa7", "Thi\xe1\xba\xbft k\xe1\xba\xbf l\xe1\xba\xa1i", "trang ch\xe1\xbb\xa7"}, {"l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien et plus", "l\xe2\x80\x99\xc3\xa9t\xc3\xa9 indien", "et plus"}};
     const char *row[2];
     for (size_t i = 0; i < sizeof NAMES2 / sizeof NAMES2[0]; i++) {
@@ -461,7 +461,7 @@ static void a_long_name_has_two_rows(void)
         if (strcmp(row[0], NAMES2[i].up) || strcmp(row[1], NAMES2[i].low)) fprintf(stderr, "\"%s\": \"%s\" / \"%s\"\n", NAMES2[i].name, row[0], row[1]);
         CHECK(!strcmp(row[0], NAMES2[i].up) && !strcmp(row[1], NAMES2[i].low));
     }
-    CHECK(ht_pro_width(&ph_sb_24, "Internationalisat") <= 186 && ht_pro_width(&ph_sb_24, "Internationalisati") > 186);   // to its last whole letter that fits
+    CHECK(ht_pro_width(&ph_sb_24, "Internationalisa") <= 188 && ht_pro_width(&ph_sb_24, "Internationalisat") > 188);   // to its last whole letter that fits
     srand(24);
     for (int round = 0; round < 3000; round++) {   // whatever they are called: whole words in their order, no wider than the glass, and all of it where that is possible
         static const char *const PARTS[] = {"a", "of", "shop", "Weekly", "integration", "checkout", "international", "WWWWWWWWWW", "\xc4\x91\xc6\xb0\xe1\xbb\x9dng", "v2"};
@@ -471,7 +471,7 @@ static void a_long_name_has_two_rows(void)
             snprintf(name + n, sizeof name - n, "%s%c", PARTS[rand() % 10], " -./_  "[rand() % 7]);
         }
         const int n = name_rows(name, row);
-        CHECK(n >= 1 && ht_pro_width(&ph_sb_24, row[0]) <= 186 && ht_pro_width(&ph_sb_24, row[1]) <= 186);
+        CHECK(n >= 1 && ht_pro_width(&ph_sb_24, row[0]) <= 188 && ht_pro_width(&ph_sb_24, row[1]) <= 188);
         const char *at = name + strspn(name, " ");
         CHECK(!strncmp(at, row[0], strlen(row[0])));
         if (n < 2) continue;

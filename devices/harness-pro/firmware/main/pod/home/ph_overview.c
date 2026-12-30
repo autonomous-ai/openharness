@@ -74,7 +74,7 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, uint32_t now)
 // ---- its name ------------------------------------------------------------------------------------------------
 
 enum { INK = 0xEFEFEF, OTHER_INK = 0xA9A9A9, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617 };   // GLASS: a black key under its name
-enum { ROW = 186 };   // what a row of a key takes
+enum { ROW = 188 };   // what a row of a key takes: 186, and the empty point that the letters have on each side
 
 static bool breaks(const char *n, size_t i) { return n[i] && strchr(" -./_", n[i - 1]) && !strchr(" -./_", n[i]); }   // a row may begin at i
 static void piece(char *to, const char *from, size_t n)   // without the spaces around it
