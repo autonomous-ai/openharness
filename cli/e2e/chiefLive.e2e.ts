@@ -240,6 +240,19 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(live.given(mill).slice(had)).toEqual(all)
   }, 90_000)
 
+  // Before those in which somebody presses a tile and speaks from far off: how loud they are is learned from who presses.
+  it('a bare yes goes from somebody who is as loud as they are, and from nobody further off', async () => {
+    failure()
+    const press = await world.agent('press')
+    for (const words of ['How many pages are set?', 'Take the thick paper.', 'And the blue ink.']) await live.talks(press, words)
+    const had = live.given(press).length, heard = pro.heard.length
+    world.tell('Yes.', pro, 0.12)
+    await sleep(WHOLE_MS + 2_500)
+    expect(live.given(press).slice(had), 'a yes from across the room').toEqual([])
+    expect(saidSince(heard)).toEqual([])
+    await live.says(press, 'Yes.')
+  }, 120_000)
+
   it('others talk beside the Pro once the line is open by itself: it goes to nobody, nobody answers, and the line ends as if nothing had been said', async () => {
     failure()
     await live.talks(harbor, 'Paint the boat white.')
@@ -289,18 +302,6 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
       expect(ms).toBeLessThan(HALF_MS + 1_000)
     }
     expect(world.relay.judged.length).toBeGreaterThan(judged)
-  }, 120_000)
-
-  it('a bare yes goes from somebody who is as loud as they are, and from nobody further off', async () => {
-    failure()
-    const press = await world.agent('press')
-    for (const words of ['How many pages are set?', 'Take the thick paper.', 'And the blue ink.']) await live.talks(press, words)
-    const had = live.given(press).length, heard = pro.heard.length
-    world.tell('Yes.', pro, 0.12)
-    await sleep(WHOLE_MS + 2_500)
-    expect(live.given(press).slice(had), 'a yes from across the room').toEqual([])
-    expect(saidSince(heard)).toEqual([])
-    await live.says(press, 'Yes.')
   }, 120_000)
 
   it('a lamp beside the Pro answers every sentence of an agent: its words go to nobody, and the talk goes on', async () => {
@@ -372,6 +373,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.says(harbor, 'Only the blue ones.')
     await live.hears(harbor, heard + 1)
     await live.listens(harbor)
+    // One right behind its last word is a slip of the finger, and shuts nothing.
+    await sleep(1_000)
     const [given, said] = [live.given(harbor).length, pro.heard.length]
     pro.tile(harbor)
     await sleep(4_000)

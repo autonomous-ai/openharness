@@ -5,6 +5,7 @@
  *
  * `PRO_SIM`, or `sim`, names the program. Another version of the firmware is another program: with a `version` it takes an image over the
  * cable, and starts again with the one of [images] by that version, as after an update.
+ * `PRO_SENDS`: what the last of a recording takes to go out, in ms, as on the board.
  */
 import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -84,7 +85,7 @@ export class RealPro {
 
   /** Its firmware starts, and knows nothing of before. */
   private start(): void {
-    this.proc = spawn(this.sim, [`random=${++this.starts * 0x1000}`, ...(this.version ? [`version=${this.version}`] : []), ...(this.isNew ? ['updated'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] })
+    this.proc = spawn(this.sim, [`random=${++this.starts * 0x1000}`, ...(process.env.PRO_SENDS ? [`sends=${process.env.PRO_SENDS}`] : []), ...(this.version ? [`version=${this.version}`] : []), ...(this.isNew ? ['updated'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] })
     this.isNew = false
     // What was asked of the one before is that one's to answer.
     const waits: Array<(answer: Answer) => void> = this.waits = []
