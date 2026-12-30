@@ -304,7 +304,7 @@ describe('where others may hear', () => {
     await start(undefined, false, { ordinary: async () => hidden ? 'yes' : 'no' })
     const d = row(topic, { isPrivate: undefined })
     await pass(0)
-    expect(!!rowsOf([d], reader, Date.now(), talk.mayBeHeard(), talk.covered)[0]?.cover).toBe(hidden)
+    expect(!!rowsOf([d], reader, Date.now(), 'ask', talk.mayBeHeard(), talk.covered)[0]?.cover).toBe(hidden)
     await pass(25_000)
     expect(/có câu hỏi\. |has a question for you\. /.test(last() ?? '')).toBe(hidden)
   })
