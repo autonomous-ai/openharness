@@ -1003,7 +1003,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
         talk.pro = { pro: line.pro, quiet: line.quiet }
-        if ((!line.pro || line.quiet) && talk.before?.offer?.fact !== undefined) talk.before = undefined
+        if (!line.pro || line.quiet) {
+          // A tap or a yes after quiet cannot confirm what was read back before it.
+          if (talk.before?.second || talk.before?.offer?.fact !== undefined) talk.before = undefined
+          talk.tap = talk.tapped = undefined
+        }
         talk.opening.poke()
       } else if ('seen' in line) {
         // They touched a Pro that shows no Chief: it is tried now.

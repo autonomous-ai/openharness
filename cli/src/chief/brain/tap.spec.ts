@@ -78,6 +78,16 @@ describe('in a place with people a tap is the yes', () => {
     ends(1_000); tap()
     expect([sent(), open_()]).toEqual([[], [d.id]])
   })
+  it('quiet cancels a pending tap even if it ends before the tap', async () => {
+    await people(); const d = await ask('Use the short title?')
+    expect(await say('Yes.')).toBe(PLAIN)
+    ends(1_500)
+    talk.line({ pro: true, quiet: true })
+    talk.line({ pro: true, quiet: false })
+    tap()
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
   it.each(['silence', 'tap', 'lost', 'elsewhere'] as const)('nor does one after a talk that ended by %s', async (how) => {
     await people(); await ask('Use the short title?'); await say('Yes.')
     talk.line({ over: how }); clock += 1_500; tap()
@@ -143,6 +153,15 @@ describe('what others say there is not read back all day', () => {
 })
 
 describe('what cannot be taken back needs the tap and a yes there', () => {
+  it('quiet between the tap and the yes cancels the read-back', async () => {
+    await people(); const d = await ask('Publish the guide?')
+    expect(await say('Yes.')).toBe(TAP)
+    ends(1_500); tap()
+    talk.line({ pro: true, quiet: true })
+    talk.line({ pro: true, quiet: false })
+    await say('Yes.')
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
   it('is read back once; the tap alone sends nothing, and a yes to it does', async () => {
     await people(); const d = await ask('Publish the guide?')
     expect(await say('Yes.')).toBe(TAP)

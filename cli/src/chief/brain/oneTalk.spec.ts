@@ -1757,6 +1757,21 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
   })
+  it.each([
+    ['Publish the map and the guide?', 'Yes.', 'quiet'],
+    ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.', 'quiet'],
+    ['Delete the old drawings?', 'Yes.', 'back'],
+    ['Xóa các bản vẽ cũ nhé?', 'Ừ.', 'back'],
+  ])('a read-back of "%s" cannot take "%s" after quiet starts (%s)', async (question, yes, interruption) => {
+    const { d, id } = await readBack(question, yes)
+    talk.line({ said: { id, ok: true } })
+    talk.line({ pro: true, quiet: true })
+    if (interruption === 'back') talk.line({ pro: true, quiet: false })
+    await pass(50)
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
   it('nor at another computer, where Chief began anew after it', async () => {
     const old = waits('Rose page border', { question: 'Make the border thin?', options: ['Yes', 'No'], spoken: 'The rose page has a border now. Make it thin?' })
     const other = new Book(folder('bbbbbbcc')), here = new Book(dir), t = (ago: number): string => new Date(Date.now() - ago).toISOString()
