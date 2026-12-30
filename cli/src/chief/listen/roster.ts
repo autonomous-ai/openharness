@@ -1,6 +1,6 @@
 /** What of this computer's agents only its own files say, read as they change: an agent that is new, one a guest of this
  *  computer started, one a program owns, one a guest may control. Read only, and nothing is asked of the daemon. */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ProgramRecords } from '../../agentClient/program.js'
 import { watchReplaced } from '../../lib/replacedFile.js'
@@ -17,6 +17,23 @@ export interface Roster {
    *  is only when what was typed there would close a decision (computer.ts `settleGuests`). Null: that file cannot be read. */
   controlled(agentId: string): boolean | null
   close(): void
+}
+
+/** The daemon's folder of the agents that stopped, and in it that of those set aside, as another has their conversation now
+ *  (lib/stoppedAgents.ts): a file each, by its id. */
+const STOPPED = 'stopped-agents', ASIDE = 'superseded'
+
+/** Every agent the daemon in [dataDir] still has, running or stopped: by its file's name alone, as one that can't be read is lost
+ *  and not deleted. Null where that is not known for all of them. */
+export function remainsIn(dataDir: string): Set<string> | null {
+  const folder = join(dataDir, STOPPED), namesIn = (path: string): string[] => readdirSync(path).map((name) => name.split('.')[0]!)
+  try {
+    const rows = JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8')) as unknown
+    if (!Array.isArray(rows)) return null
+    // After the registry: one that stops is kept there before it leaves that.
+    const stopped = namesIn(folder), aside = stopped.includes(ASIDE) ? namesIn(join(folder, ASIDE)) : []
+    return new Set([...rows.map((row: { agentId?: unknown } | null) => String(row?.agentId)), ...stopped, ...aside])
+  } catch { return null }
 }
 
 /** Share's invitations (sharing/grants.ts), one an invitation a row, a removed one too. */

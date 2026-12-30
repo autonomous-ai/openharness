@@ -54,6 +54,8 @@ export interface Own {
   add(agent: string, lines: readonly Added[]): boolean
   /** Takes its words. What it said until now is not written once this returns, read already or not. */
   forget(agent: string): void
+  /** Every agent there are words of here, also one that is long gone. */
+  kept(): string[]
   /** Resolves once all that the source has is read to its end. */
   settled(): Promise<void>
   close(): Promise<void>
@@ -502,7 +504,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       one.at = ''
       readWritten(one, agentsOf(one), ({ p }) => p?.s === one.talk, one.anew.at)
     }
-    void readUp(one, files.caughtUp(one.key)).catch((error: unknown) => unread(one, error))
+    void readUp(one, files.readNow(one.key)).catch((error: unknown) => unread(one, error))
   }
 
   const fromStore = (one: Reading, { rows, standing }: StoreNews): void => {
@@ -646,7 +648,6 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
         leave(one)
       }
     }
-    for (const agent of [...stood.keys()]) if (!wanted.has(agent)) stood.delete(agent)
     remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
@@ -712,8 +713,9 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       pass(agent, to, timeBefore(0))
       kept.forget(machine, agent)
       const read = readings.get(agent)
-      if (read && isTimeless(read)) void passOver(read, files.caughtUp(read.key)).catch((error: unknown) => unread(read, error))
+      if (read && isTimeless(read)) void passOver(read, files.readNow(read.key)).catch((error: unknown) => unread(read, error))
     },
+    kept: () => kept.files().flatMap((file) => (file.machine === machine ? [file.agent] : [])),
     stands: readNow,
     add,
     settled,

@@ -100,6 +100,10 @@ interface Followed extends FileConversation {
   asked: number
   /** Cursor's lines up to here are from before its reading: its file is read whole each time. */
   told: number
+  /** It could not be opened as it was last read. */
+  isShut: boolean
+  /** Those who wait for it to be read, or for its last try. */
+  waiting: Array<() => void>
 }
 
 const isAsItWas = (now: BigIntStats, then: BigIntStats | undefined): boolean => now.size === then?.size && now.mtimeNs === then.mtimeNs && now.ino === then.ino
@@ -215,7 +219,7 @@ export class Files {
     // The follower has one tail a file: the one that comes later takes it over.
     const before = this.byPath.get(conversation.path)
     if (before) this.leave(before.key)
-    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, hotTo: 0, gathersTo: -Infinity, asked: 0, tries: 0, told: 0 }
+    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, hotTo: 0, gathersTo: -Infinity, asked: 0, tries: 0, told: 0, isShut: false, waiting: [] }
     this.byKey.set(one.key, one)
     this.byId.set(one.id, one)
     this.byPath.set(one.path, one)
@@ -233,15 +237,15 @@ export class Files {
   }
 
   /** Reads it now, whatever is gathered, and looks at it once more a moment later. Resolves once all that is in its file by
-   *  now is told. */
+   *  now is told; where that can't be opened, as it can or is tried no more. */
   async readNow(key: string): Promise<void> {
     const one = this.byKey.get(key)
     if (!one) return
     await this.read(one)
+    if (this.byKey.get(key) !== one) return
     this.lookIn(one, AFTER_MS)
+    if (one.isShut) await new Promise<void>((done) => { one.waiting.push(done) })
   }
-
-  caughtUp(key: string): Promise<void> { return this.readNow(key) }
 
   /** Tells nothing more of it, nor what is gathered: whoever leaves a conversation that goes on being kept reads it first
    *  (`readNow`). */
@@ -252,11 +256,15 @@ export class Files {
     this.byId.delete(one.id)
     this.byPath.delete(one.path)
     this.arm()
+    this.release(one)
     void this.watcher.removeSession(one.id)
   }
 
+  private release(one: Followed): void { for (const done of one.waiting.splice(0)) done() }
+
   async close(): Promise<void> {
     this.stopLooking()
+    for (const one of this.byKey.values()) this.release(one)
     this.byKey.clear()
     this.arm()
     this.byId.clear()
@@ -308,6 +316,7 @@ export class Files {
     const one = this.byPath.get(path)
     if (!one) return openTranscript(path)
     try { return await this.openOne(one) } catch (error) {
+      one.isShut = true
       this.lookIn(one, AGAIN_MS)
       throw error
     }
@@ -320,7 +329,7 @@ export class Files {
     handle.close = () => {
       if (one.reading === handle) one.reading = undefined
       // What a file cut short holds the follower tells only once it is closed.
-      return close().finally(() => setImmediate(() => one.asked--))
+      return close().finally(() => setImmediate(() => { one.asked--; if (!one.isShut) this.release(one) }))
     }
     one.reading = handle
     const now = performance.now()
@@ -330,6 +339,7 @@ export class Files {
       await handle.close().catch(() => {})
       throw error
     }
+    one.isShut = false
     one.gathersTo = one.stands === 'work' ? onTick(now + GATHER_MS) : -Infinity
     this.lookIn(one, one.gathersTo > now ? one.gathersTo - now : this.followBySize ? TICK_MS : SOON_MS)
     return handle
@@ -348,7 +358,7 @@ export class Files {
     let next = Infinity
     for (const one of this.byKey.values()) next = Math.min(next, one.due)
     if (next === Infinity) return
-    this.timer = setTimeout(() => this.tick(), Math.max(next, this.notBefore) - performance.now())
+    this.timer = setTimeout(() => this.tick(), Math.max(0, Math.max(next, this.notBefore) - performance.now()))
     this.timer.unref()
   }
 
@@ -427,6 +437,7 @@ export class Files {
     // What this one would find may have come after the other one looked.
     if (one.isLooked || one.reading) { this.lookSoon(one); return }
     one.isLooked = true
+    let isTried = false
     try {
       const before = one.seen, info = await transcriptStat(one.path, process.platform, { bigint: true }).catch(() => null), { seen } = one
       if (!info || this.byKey.get(one.key) !== one) return
@@ -443,11 +454,13 @@ export class Files {
         // Written between the follower's look at its size and its opening. With nothing more than was read, nothing is opened.
         if (one.engine !== 'cursor' && Number(info.size) > (one.known?.at ?? 0)) {
           one.tries++
+          isTried = true
           await this.read(one)
         }
         return
       }
       one.tries++
+      isTried = true
       // Where files are looked at by their size none is counted on to be heard, and what is gathered was not listened to.
       const isUnheard = why !== 'rewritten' && !this.followBySize && performance.now() - one.gathersTo > HEARD_MS && info.size > (seen?.size ?? 0n) && Date.now() - Number(info.mtimeMs) > HEARD_MS
       if (isUnheard) {
@@ -468,6 +481,10 @@ export class Files {
     } catch (error) {
       this.lookIn(one, AGAIN_MS)
       this.sayOnce(`[chief] listen: a conversation of ${one.engine} could not be read · ${errorKind(error)}`)
-    } finally { one.isLooked = false }
+    } finally {
+      one.isLooked = false
+      // There is no more to try for now.
+      if (!isTried) this.release(one)
+    }
   }
 }

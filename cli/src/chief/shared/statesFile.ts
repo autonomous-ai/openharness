@@ -56,7 +56,7 @@ export function keepStates(states: Pick<States, 'rows' | 'follow' | 'met'>, { fo
     }
   }
   const stop = states.follow((news) => {
-    if ('row' in news) { timer ??= setTimeout(write, writtenAt + NEXT_MS - performance.now()); return }
+    if ('row' in news) { timer ??= setTimeout(write, Math.max(0, writtenAt + NEXT_MS - performance.now())); return }
     purged = [...purged.filter((id) => id !== news.purged), news.purged].slice(-PURGED_MOST)
     // At once: were this to end before it is written, nobody else would hear of it.
     write()
