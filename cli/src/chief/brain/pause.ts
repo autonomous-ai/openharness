@@ -4,7 +4,9 @@
  * said last (cable/chiefPro.ts). Whatever else is begun at a pause (talk/early.ts) goes on beside it.
  */
 import type { Devices } from '../types.js'
-import { plain } from './heard.js'
+import { isHum, isNoise, plain } from './heard.js'
+import { type HeardThere, isTheirAside } from './line/whose.js'
+import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
 
 /** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. [isOnLine]: they say it to one of their agents, on its line of
@@ -14,6 +16,8 @@ export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 
 export interface Pause {
   /** They paused in what `perhaps` [id] told, [silentMs] ago. The same words at another pause are the same silence still. */
   at(id: string, asked: Omit<Paused, 'silentMs'>, silentMs?: number): void
+  /** In that pause [text] was heard, softer than they mostly are: whether it is theirs is told for [n]. */
+  aside(aside: { id: string; n: number; text: string }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
   /** What they said last was more likely the half of something than all of it, as it read when they had just stopped. After twelve seconds the model lets go of
@@ -28,8 +32,8 @@ export const SILENCES = [500, 1_500, 3_000, 5_000, 8_000, 12_000] as const
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
-export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>, devices: Pick<Devices, 'through'>): Pause {
-  let now: { said: string; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
+export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined): Pause {
+  let now: { said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
   /** How the last words read at the first silence that was read. */
   let first: { said: string; at: number; chance: number } | undefined
   const over = (): void => {
@@ -59,8 +63,17 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       }
       over()
       first = undefined
-      now = { said: asked.said, id, stop: new AbortController(), since: performance.now() - silentMs }
+      now = { said: asked.said, before: asked.talk.before?.text, id, stop: new AbortController(), since: performance.now() - silentMs }
       reads(now, asked, 0)
+    },
+    aside({ id, n, text }) {
+      const its = now, words = withoutMachines(text.trim())
+      if (!its) return
+      // A lamp that answers, or a hum of somebody's.
+      if (!words || isHum(words) || isNoise(words)) return void devices.aside(id, n, false)
+      whose({ heard: words, behind: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
+        if (odds !== undefined && now === its) void devices.aside(id, n, isTheirAside(odds))
+      }, () => { /* the devices know what to do where nobody tells */ })
     },
     isHalf: (said) => first !== undefined && first.chance < EVEN && plain(first.said) === plain(said),
   }

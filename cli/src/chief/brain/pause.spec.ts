@@ -5,6 +5,7 @@ import type { Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import type { HeardThere } from './line/whose.js'
 import type { Paused } from './pause.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -13,6 +14,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
 let asked: Array<Paused & { signal: AbortSignal; is: (chance: number | undefined) => void; fails: () => void }>
 let isOut: boolean, answers: number
+/** Who an aside is taken for, and what was asked of each. */
+let odds: number | undefined, asides: HeardThere[]
 /** What the model was given each time. */
 let heard: string[]
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
@@ -23,6 +26,8 @@ beforeEach(async () => {
   devices = new FakeDevices()
   reader.add('Site')
   asked = []
+  asides = []
+  odds = undefined
   isOut = false
   answers = 0
   heard = []
@@ -30,6 +35,7 @@ beforeEach(async () => {
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut,
     session: { ask: async (text) => { answers++; heard.push(text); return { text: '<say>It is live.</say>', tokens: 1, run: { out: '<say>It is live.</say>', ms: 1 } } }, close: async () => {} },
+    aside: async (one) => { asides.push(one); return odds },
     through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is, fails: () => failed(new Error('no answer')) }) }),
   })
 })
@@ -231,6 +237,29 @@ describe('it is read again as the silence grows', () => {
     talk.line({ heard: { id: 'v1', text: 'Tell Site to' } })
     expect(await devices.says()).toMatchObject({ text: 'Tell Site to… what?' })
     expect(devices.sends).toEqual([])
+  })
+})
+
+describe('something softer in their pause', () => {
+  const hears = async (n: number, text: string): Promise<void> => { talk.line({ aside: { id: 'v1', n, text } }); await settle() }
+  it('is theirs by the model\'s word, which hears what they had said before it', async () => {
+    talk.line({ perhaps: { id: 'v1', text: 'Tell Site that' } })
+    odds = 2
+    await hears(1, 'it can wait')
+    odds = -2
+    await hears(2, 'who wants coffee')
+    expect(asides).toMatchObject([{ heard: 'it can wait', behind: 'Tell Site that' }, { heard: 'who wants coffee', behind: 'Tell Site that' }])
+    expect(devices.asides).toEqual([['v1', 1, true], ['v1', 2, false]])
+  })
+  it('a hum is not, and nothing is told where the model tells nothing, or the pause is over', async () => {
+    talk.line({ perhaps: { id: 'v1', text: 'Tell Site that' } })
+    await hears(1, 'uh')
+    odds = undefined
+    await hears(2, 'it can wait')
+    talk.line({ speaking: true })
+    odds = 2
+    await hears(3, 'it can wait')
+    expect(devices.asides).toEqual([['v1', 1, false]])
   })
 })
 

@@ -33,6 +33,7 @@ import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ideas } from '../initiative.js'
+import type { HeardThere } from '../line/whose.js'
 import type { Paused } from '../pause.js'
 import type { Overheard } from '../toWhom.js'
 
@@ -206,6 +207,8 @@ export interface TalkOptions {
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** How likely it is, from 0 to 1, that they were through as they paused (through.ts). Left out, nobody has an idea. */
   through?: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>
+  /** The log of the odds that something softer behind their words is theirs (line/whose.ts). Left out, nobody has an idea. */
+  aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */

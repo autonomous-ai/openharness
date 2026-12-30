@@ -190,7 +190,9 @@ export type ChiefLine =
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
    *  whose own hold. [to]: they say it on the line of that agent, and it goes there once it is over (docs/live-talk.md). */
-  | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number; to?: string; late?: true } }
+  | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number; to?: string; late?: true; /** So long after their last sound. */ silentMs?: number } }
+  /** In the pause that `perhaps` [id] told something was heard softer than they are: the number [n] of it is told with whose it is. */
+  | { aside: { id: string; n: number; text: string; to?: string } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
@@ -282,6 +284,8 @@ export interface Devices {
   ready(id: string, isPlain?: true): Promise<void>
   /** What a late `perhaps` [id] told is somebody else's in the room: nothing holds the talk any more. */
   room(id: string): Promise<void>
+  /** Whether aside [n] in the pause of [id] was theirs: then it joins what they said. */
+  aside(id: string, n: number, isTheirs: boolean): Promise<void>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
   end(renews?: true, answers?: string): Promise<void>
