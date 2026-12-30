@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
+import { nearer, onLine, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 describe('the question to the model', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -36,6 +36,15 @@ describe('the question to the model', () => {
     expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3), 5)
     says = [{ token: 'room', logprob: 0 }]
     expect(await ask()).toBe(-6)
+  })
+  it('is another one on a line of LIVE: between them and the agent they pressed', async () => {
+    says = [{ token: 'agent', logprob: Math.log(0.6) }, { token: 'room', logprob: Math.log(0.3) }]
+    const odds = await onLine({ heard: 'the blue ones, over there', past: [], before: { text: 'Both are ready. Which one?', ago: 6_400 } }, model, new AbortController().signal)
+    expect(odds).toBeCloseTo(Math.log(0.6 / 0.3), 5)
+    expect(sent[0]!.body.messages[1]!.content).toBe('The agent said last, 6 seconds ago: "Both are ready. Which one?"\n\nHeard now: "the blue ones, over there"')
+    expect(sent[0]!.body.messages[0]!.content).toContain('desk phone')
+    await onLine({ heard: 'and in blue', past: [] }, model, new AbortController().signal)
+    expect(sent[1]!.body.messages[1]!.content).toBe('The agent has not answered yet.\n\nHeard now: "and in blue"')
   })
   it('gives nothing where the model told nothing: another word, an error, no answer', async () => {
     says = [{ token: 'Hello', logprob: 0 }]
