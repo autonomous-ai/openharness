@@ -9,11 +9,12 @@ import { givesTo, ideaText, saysToIdea } from './initiative.js'
 import { goesAhead } from './choice.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
+import { isChange } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { order as orderIn } from './plain.js'
-import { hasAll, isNoToIt, isYesAlone, leavesOut, stands, keyOf, type Second } from './second.js'
+import { hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, stands, keyOf, type Second } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isAllDoubted, isBare, isHalf, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -61,6 +62,8 @@ export interface Turn {
   means?: string[]
   /** That was a question of theirs which Chief offered to ask an agent, and they said yes. */
   isOffered?: boolean
+  /** A yes to a fact is only for the agent and plan that were just read back. Recheck after the judge. */
+  currentFact?: () => boolean
   /** They were asked about these very words, and said them again. */
   saidTwice?: true
   /** It is answered from what stands before the model, with no tool (door.ts): nothing can be sent. */
@@ -261,7 +264,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!isBareYes(turn.heard) || !question.includes('?')) return true
     const option = d && picked !== null ? d.options[picked]! : undefined
     if (option !== undefined && (picked === d!.no || isResting(option))) return true
-    if (turn.last !== undefined && leavesOut(turn.last, question, ours())) { turn.onAsked?.(undefined, d); return false }
+    // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
+    if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
+    if (turn.last !== undefined && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
     const asks = questionsIn(question) || question
     if (d && option !== undefined) {
       // Its own question, or one that says no more than that, and does not turn it round. In another language no word of it can be looked for.
@@ -287,7 +292,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const waits = (turn: Turn, it: Second): boolean => {
     if (isSecond(turn, it)) return false
     // "Bakery could call Mia." "Shall I tell Bakery: call Mia?" "Yes.": that is the whole of it already, in their own words, and a fresh yes.
-    if (turn.isOffered && turn.earlier !== undefined && isPlainly(turn) && lastingOf(it.words, ours()) !== undefined && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words) && it.agents.every((agent) => hasAll(turn.before ?? '', reader.agent(agent)?.name ?? agent))) return false
+    if (!turn.currentFact && turn.isOffered && turn.earlier !== undefined && isPlainly(turn) && lastingOf(it.words, ours()) !== undefined && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words) && it.agents.every((agent) => hasAll(turn.before ?? '', reader.agent(agent)?.name ?? agent))) return false
     turn.onSecond?.(it)
     return true
   }
@@ -694,9 +699,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       if (!faithful && !saysWhat(own)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       if (!isByWords) { const why = await mayWait(said.turn, second, { chosen: own }); if (why) return no(why) }
+      if (turn?.currentFact && !turn.currentFact()) return no('The plan changed. Nothing was sent.')
       // A yes to "Shall I ask Site?" adds nothing to what is asked.
-      const what = (to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
-      const text = plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
+      const what = (!turn?.currentFact && to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
+      const text = turn?.currentFact ? message : plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, { name: true })] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }

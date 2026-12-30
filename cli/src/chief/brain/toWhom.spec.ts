@@ -31,6 +31,16 @@ describe('the question to the model', () => {
     await ask({ before: { text: 'Site is live.', ago: 9_000 } })
     expect(sent[1]!.body.messages[1]!.content).toBe('Chief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"')
   })
+  it('tells what others said in the last minute, and only then that two talks go on', async () => {
+    says = [{ token: 'room', logprob: -0.1 }]
+    await ask({ before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open', 'until six'] })
+    await ask()
+    const [told, alone] = sent.map(({ body }) => body.messages.map(({ content }) => content))
+    expect(told![1]).toContain('Other people in the room said in the last minute:\nSomebody: is the shop open\nSomebody: until six\nSo two talks go on side by side')
+    expect(told![1]!.endsWith('Heard now: "the blue ones, over there"')).toBe(true)
+    expect(alone!.join()).not.toContain('side by side')
+    expect(alone![0]).toBe(told![0])
+  })
   it('gives how sure it is, over all the ways it may write the word', async () => {
     says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
     expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3), 5)
@@ -212,9 +222,9 @@ describe('in a talk', () => {
     const n = overheard.length
     expect(await say(words)).toBe('')
     expect([overheard.length - n, devices.sends]).toEqual([1, []])
-    // It is before them all the same: a yes to what somebody else had asked is said back first.
+    // It is before them all the same: a yes in a room of many is said back first.
     odds = 3
-    expect(await say('yes')).toMatch(words.startsWith('could') ? /^Open it, yes\?$/ : /^Sent/)
+    expect(await say('yes')).toMatch(/^Open it, yes\?$/)
   })
   it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
     odds = -6
@@ -241,7 +251,9 @@ describe('in a talk', () => {
     expect(await say('the ones on the left')).toBe('')
     expect([devices.sends, decisions.get(beta.id)?.how]).toEqual([[], undefined])
     // And its question stands.
-    expect(await say('yes')).toMatch(/^Sent/)
+    odds = 3
+    expect(await say('yes')).toMatch(/yes\?$/)
+    expect(await say('yes')).toMatch(/Sent|Done|have your/)
   })
   it('knows a call beside the Pro though Chief has just asked something', async () => {
     await say('how is Site')

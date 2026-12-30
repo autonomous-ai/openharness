@@ -29,9 +29,9 @@ import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '.
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
-import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
+import { MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
-import { hasAll, insteadSaid, isHalfLimit, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
+import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
@@ -438,6 +438,39 @@ export function openByCode(talk: Talking): ByCode {
       await turn.asking
       return true
     }
+    // A fact offered in this talk is for one fresh yes. An ordinary offer can be
+    // revised or repeated, so never let a stale fact fall through to that path.
+    const fact = stands.offer
+    if (fact?.fact !== undefined) {
+      const before = talk.before, words = turn.whole ?? heard
+      const current = (): boolean => {
+        if (!before?.step || talk.before !== before || before.text !== turn.before || talk.pro?.quiet || turn.signal.aborted) return false
+        const plan = talk.brief.plan(fact.words, talk.tongue)
+        return plan?.offer.agent === fact.agent && plan.offer.fact === fact.fact && plan.offer.words === fact.words
+      }
+      if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.isAfterTouch && !isShaky(words, turn.unsure) &&
+          !words.includes('?') && PLAIN_YES.test(plain(words)) && current()) {
+        turn.early?.drop()
+        turn.earlier = fact.words
+        turn.isOffered = true
+        turn.currentFact = current
+        const given = await talk.delivery.tell(turn, { agents: [fact.agent], message: fact.words, words: heard })
+        if (turn.asking) return asks()
+        return did('their yes is for this offer alone', () => talk.finish(turn, given.ok ? '' : SAID.unsent[talk.tongue]))
+      }
+      stands.offer = turn.second = stands.second = undefined
+      if (isYesOrNo(words) || beginsNo(words) || doubts(words) || PLAIN_YES.test(plain(words))) {
+        return did('nothing goes to the agent', () => talk.finish(turn, beginsNo(words) ? SAID.okay[talk.tongue] : SAID.unsent[talk.tongue]))
+      }
+    }
+    if (!asked && !turn.isGuess && !turn.isWhose && !turn.forRoom && !turn.spoken && !turn.earlier && !talk.pro?.quiet &&
+        !isShaky(heard, turn.unsure) && !isOrder(heard) && !isQuestion(heard) && !isYesOrNo(heard) && !turn.acting && !turn.maybe) {
+      const plan = talk.brief.plan(turn.whole ?? heard, talk.tongue)
+      if (plan && !talk.past.some((one) => Date.parse(one.t) >= talk.endedAt && one.stands?.offer?.agent === plan.offer.agent &&
+        one.stands.offer.fact === plan.offer.fact && plain(one.stands.offer.words) === plain(plan.offer.words))) {
+        return did('one agent has a different plan: ask once about their words', () => talk.finish(turn, plan.text, { offer: plan.offer }))
+      }
+    }
     // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
     if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
@@ -453,6 +486,8 @@ export function openByCode(talk: Talking): ByCode {
       Object.assign(turn, { heard: yes }, talk.looksLike(yes, asked, undefined))
       return await byCode(turn)
     }
+    const its = stands.offer?.agent ?? turn.second?.agents[0] ?? (asked && isIdea(asked) && isAt(turn, asked) === 'said' ? turn.put?.to ?? asked.agent : undefined)
+    if (its !== undefined && isWrongOne(heard) && !isGarbled && !isQuestion(heard) && !givesTo(heard, talk.reader.agents())) return did('it is for somebody else, and they did not say for whom: nothing is sent, and they are asked', () => talk.finish(turn, insteadSaid(talk.nameOf(its), talk.tongue)))
     const limited = isSaidBack && !turn.second && (turn.saidTwice || (stands.offer && agreesTo(heard, stands.offer.words))) ? undefined : itsLimit, held = limited?.said
     // "Yes, publish the guide.", to just that read back to them, is the yes.
     if (turn.second !== undefined && !isGarbled && !isYes(heard) && !isQuestion(heard) && saysWhole(heard, turn.before, namesSaid(turn.second.agents.map(talk.nameOf), talk.tongue))) {
@@ -826,6 +861,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."
     // brought the question back, and the "Okay." to that was a release nobody wanted (reviewPuts.spec.ts, the walk).
     if (isAgain && (isYesOrNo(heard) || agrees_(heard) || isNote)) {
+      // A yes waits for something to happen, and an "Okay." is about to say it.
+      if (SAYS_YES.test(plain(heard)) && asksWhole(turn.before) && !Object.values(SAID.whole).some((one) => turn.before.endsWith(questionsIn(one)))) return did('they were asked for the whole of it, and said yes alone: they hear what is needed, once', () => talk.finish(turn, SAID.whole[talk.tongue]))
       turn.spoken = true
       return did('they were asked to say something once more, and will: nothing is said, and they are listened to', () => talk.devices.end(true))
     }

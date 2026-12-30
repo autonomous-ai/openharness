@@ -25,6 +25,13 @@ const plus = (now: number, days: number): Date => { const day = new Date(now); d
 /** [text] holds one of [words] whole. */
 const says = (text: string, words: string): RegExpExecArray | null => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').exec(text)
 
+/** One named weekday, in either language. Two days leave it unclear which is meant. */
+export function weekdayOf(text: string): number | undefined {
+  const said = plain(text)
+  const days = DAYS.flatMap((day, i) => says(said, `${day}|${DAYS_VI[i]}`) ? [i] : [])
+  return days.length === 1 ? days[0] : undefined
+}
+
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'], SO_MANY = `(?:about )?(${N.slice(1, -1)}|a couple(?: of)?|a few|several|half a|vài)`
 const NTHS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'], NTH = `(\\d{1,2}(?:st|nd|rd|th)|${NTHS.join('|')})`
 const nthOf = (word: string): number => (/^\d/.test(word) ? parseInt(word) : NTHS.indexOf(word) + 1)

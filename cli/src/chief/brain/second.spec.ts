@@ -425,6 +425,35 @@ describe('there is one door, and every sender goes through it', () => {
   })
 })
 
+describe('a limit that breaks off, or says nothing', () => {
+  // "Yes, when Shop is done." was heard as "Yes. When shop", read back so, and a yes to that had it done at once (2026-12-30).
+  it.each([['Yes. When shop', 'I only heard: when shop.'], ['Yes, when shop', 'I only heard: when shop.'], ['Yes. Unless Shop', 'I only heard: unless Shop.'],
+    ['Yes. But.', 'But what?'], ['Yes. But Yes.', 'But what?'], ['Yes. Until', 'Until what?']])('half of a limit is none yet: "%s" is asked for, and a yes to that sends nothing', async (half, said) => {
+    await ask('Make the background pale?')
+    expect([await say(half), sent()]).toEqual([`${said} Say the whole thing again?`, []])
+    expect([await say('Yes.'), sent()]).toEqual(['Make the background pale?', []])
+  })
+  it.each(['When Shop is done.', 'Yes, when Shop is done.'])('and with the rest of it ("%s") it is read back whole, and goes so', async (rest) => {
+    await ask('Make the background pale?'); await say('Yes. When shop')
+    expect([await say(rest), sent()]).toEqual([expect.stringMatching(/^Shall I tell \S+: yes, when Shop is done\?$/), []])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, when Shop is done\./)])
+  })
+  it('a whole limit is no half one, and an agent named in it is no sentence', () => {
+    const names = ['Shop', 'Docs']
+    const half = ['When shop', 'but when Shop', 'until', 'but only', 'but not the', 'if the price', 'when the', 'until shop', 'but wait for', 'but Shop', 'only if', 'once the letter', 'khi Shop', 'nhưng', 'trừ', 'nhưng khi', 'nếu giá', 'sau khi Shop']
+    const whole = ['but not today', 'when Shop is done', 'if possible', 'when ready', 'until ten', 'after lunch', 'but not in Europe', 'only Docs', 'except Docs', 'but not Docs', 'as long as it is quiet at night', 'without the video', 'but wait for me', 'if you like',
+      'but only a little', 'but quietly', 'not before Shop is done', 'khi Shop xong', 'nhưng không phải hôm nay', 'trừ Docs', 'nếu được', 'chỉ mấy cái cũ thôi']
+    expect([half.filter((one) => !isHalfLimit(one, names)), whole.filter((one) => isHalfLimit(one, names))]).toEqual([[], []])
+  })
+  it('a limit that says nothing is not read back: a yes to that would only be refused', async () => {
+    await ask('Add the ginger cake?')
+    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["That isn't in it yet. Say the whole thing again?", 'Add the ginger cake?', []])
+    await say('Yes, but hold it back for me.'); await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Yes, but hold it back for me/)])
+  })
+})
+
 // "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes.": it went to all of them (2026-12-30).
 describe('a yes sends only what the question itself said', () => {
   type Order = { agents: string[]; words: string; decision?: string } | undefined
@@ -434,7 +463,7 @@ describe('a yes sends only what the question itself said', () => {
   }
   const order = (turn: Turn, words: string): Promise<{ ok: boolean }> => delivery.tell(Object.assign(turn, { isOffered: true, earlier: words }), { agents: ['Docs'], message: words, words: turn.heard })
   it.each([
-    ['Shall I ask Docs?', 'Is the demo ready?'],
+    ['Shall I ask Docs?', 'The demo looks fine to me.'],
     ["So the price page waits until the baby's up?", 'Let Shop do it.'],
     ['Should I hold the letter until you are back?', 'Print the letter for all guests.'],
   ])('"%s" and a yes: "%s" does not go, and is asked', async (before, words) => {
@@ -463,31 +492,15 @@ describe('a yes sends only what the question itself said', () => {
     const { turn } = yes(before, { table: d.id })
     expect([(await delivery.choose(turn, 0)).ok, sent().length]).toEqual([goes, goes ? 1 : 0])
   })
-  it('a limit that says nothing is not read back: a yes to that would only be refused', async () => {
-    await ask('Add the ginger cake?')
-    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["That isn't in it yet. Say the whole thing again?", 'Add the ginger cake?', []])
-    await say('Yes, but hold it back for me.'); await say('Yes.')
-    expect(sent()).toEqual([expect.stringMatching(/^Yes, but hold it back for me/)])
+  it.each(['Yes, but let it finish what it is doing first.', 'Được, nhưng dưới năm giây là ổn rồi.', "Good idea, wrong one though, that's more a Shop thing.", 'Twenty seconds never killed anyone, leave it.'])('nor where a limit of theirs got lost on the way: "%s"', async (last) => {
+    const { turn, asked } = yes('Shall I tell Docs: print the letter for all guests?', { last })
+    expect([(await order(turn, 'Print the letter for all guests.')).ok, sent(), asked]).toEqual([false, [], [undefined]])
   })
-  // "Yes, when Shop is done." was heard as "Yes. When shop", read back so, and a yes to that had it done at once (2026-12-30).
-  it.each([['Yes. When shop', 'I only heard: when shop.'], ['Yes, when shop', 'I only heard: when shop.'], ['Yes. Unless Shop', 'I only heard: unless Shop.'],
-    ['Yes. But.', 'But what?'], ['Yes. But Yes.', 'But what?'], ['Yes. Until', 'Until what?']])('half of a limit is none yet: "%s" is asked for, and a yes to that sends nothing', async (half, said) => {
-    await ask('Make the background pale?')
-    expect([await say(half), sent()]).toEqual([`${said} Say the whole thing again?`, []])
-    expect([await say('Yes.'), sent()]).toEqual(['Make the background pale?', []])
-  })
-  it.each(['When Shop is done.', 'Yes, when Shop is done.'])('and with the rest of it ("%s") it is read back whole, and goes so', async (rest) => {
-    await ask('Make the background pale?'); await say('Yes. When shop')
-    expect([await say(rest), sent()]).toEqual([expect.stringMatching(/^Shall I tell \S+: yes, when Shop is done\?$/), []])
+  it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
+    await say('Docs could wait with the pictures')
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe('Nothing goes to Docs. What should I say instead?')
     await say('Yes.')
-    expect(sent()).toEqual([expect.stringMatching(/^Yes, when Shop is done\./)])
-  })
-  it('a whole limit is no half one, and an agent named in it is no sentence', () => {
-    const names = ['Shop', 'Docs']
-    const half = ['When shop', 'but when Shop', 'until', 'but only', 'but not the', 'if the price', 'when the', 'until shop', 'but wait for', 'but Shop', 'only if', 'once the letter', 'khi Shop', 'nhưng', 'trừ', 'nhưng khi', 'nếu giá', 'sau khi Shop']
-    const whole = ['but not today', 'when Shop is done', 'if possible', 'when ready', 'until ten', 'after lunch', 'but not in Europe', 'only Docs', 'except Docs', 'but not Docs', 'as long as it is quiet at night', 'without the video', 'but wait for me', 'if you like',
-      'but only a little', 'but quietly', 'not before Shop is done', 'khi Shop xong', 'nhưng không phải hôm nay', 'trừ Docs', 'nếu được', 'chỉ mấy cái cũ thôi']
-    expect([half.filter((one) => !isHalfLimit(one, names)), whole.filter((one) => isHalfLimit(one, names))]).toEqual([[], []])
+    expect(sent()).toEqual([])
   })
   it('in the talk: what they said to one thing holds nothing back of the next', async () => {
     await ask('Merge the branch?'); await say('Not now, leave it.')

@@ -38,6 +38,7 @@ export interface AsksBack {
   sayBack(turn: Answering, d: Decision, choice: Choice, isHeard?: boolean): Promise<void>
   /** Where to what was read back they said something that is no yes to it, and nobody can put it in: they are asked for all of it. */
   askWhole(turn: Answering, d?: Decision): Promise<void> | undefined
+  /** What they said cannot be put to them: they are asked for all of it. */
   sayNotIn(turn: Answering, d?: Decision): Promise<void>
   askHeld(turn: Answering, order: { agents: string[]; words: string; decision?: string }, d?: Decision): Promise<void>
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
@@ -161,6 +162,7 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     if (whole) return whole
     if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     const stands: Stands = d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
+    if (turn.currentFact && stands.offer) stands.offer.fact = turn.stands.offer?.fact
     return talk.finish(turn, text, { ...stands, second: { key, agents }, ...((d ?? turn.asked) && { asks: (d ?? turn.asked)!.id }), heardBySession: true })
   }
   /** An idea with a limit of theirs: the whole order, and the limit in it. */

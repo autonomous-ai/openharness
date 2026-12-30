@@ -469,7 +469,6 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
-  /** What they want is not in what was put to them, and nobody can put it in: a yes would be to something else. */
   notIn: { en: "That isn't in it yet. Say the whole thing again?", vi: 'Phần đó chưa có. Nói lại cả câu giúp nhé?' },
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
@@ -511,7 +510,7 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). */
-export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
+export const asksThemAgain = (said: string): boolean => [SAID.sorry, SAID.unsent, SAID.whole].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Which one is before them, and whose it is. */
 export const thatOneSaid = (who: string, spoken: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Của ${who}: ${spoken}` : `[calm] That's ${who}'s. ${spoken}`)
 /** Half of a limit: they hear which half. It ends as notIn does, so a yes to it sends nothing. */
@@ -526,5 +525,5 @@ const HEADS = new Set(content('but only except unless until if when yes nhưng c
 /** Chief could not put all of what they said to them, and asked for it: no yes to that is one to what it had asked before. */
 export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).some((one) => said.endsWith(one)) || /(?:^| )(?:(?:I only heard|Chỉ nghe được): |\p{Lu}\p{L}+ (?:what|sao)\? )/u.test(said) && asksWhole(said)
 /** Chief asked for the whole of what they said once more. */
-export const asksWhole = (said: string): boolean => [...Object.values(SAID.unsent), ...Object.values(SAID.notIn)].some((one) => said.endsWith(sentences(one).at(-1)!))
+export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
 

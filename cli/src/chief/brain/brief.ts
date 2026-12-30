@@ -9,6 +9,7 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
+import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
@@ -75,6 +76,8 @@ export interface Exchange {
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true
+  /** And others spoke in it, beside this computer's Pro: that they did, and no word of theirs. */
+  many?: true
   /** And they had tapped it shut. */
   by?: 'tap'
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
@@ -89,7 +92,7 @@ export interface Stands {
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: { key: string; agents: string[] }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
+  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
@@ -163,6 +166,8 @@ export interface Brief {
   line(agent: ChiefAgent): string
   /** The agent that most likely knows: the one they name, else the one whose name and last words have most of theirs. */
   near(heard: string, least?: number): ChiefAgent | undefined
+  /** One current plan that their words would change. */
+  plan(heard: string, tongue: Tongue): Plan | undefined
   /** The session is a new one, or did not get the last: all of it is told again. */
   fresh(): void
   /** It is one that was told nothing yet. */
@@ -216,11 +221,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const told = new Told()
   const history = new Map<string, Left>()
   /** The newest thing each agent said, in a line, and when. */
-  const lastWords = new Map<string, { text: string; at: string }>()
-  const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
+  const lastWords = new Map<string, { text: string; at: string; n: number; whole: boolean }>()
+  const keepWords = (agent: string, messages: ChiefMessage[]): void => {
     const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
     // What was written before Chief ran comes in behind what is new.
-    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: itsLine(last.text, LAST_WORDS), at: last.at })
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) {
+      const text = itsLine(last.text, LAST_WORDS)
+      lastWords.set(agent, { text, at: last.at, n: last.n, whole: !last.cut && text === last.text.trim() })
+    }
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
@@ -255,6 +263,17 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
 
   return {
     line: (agent) => agentLine(agent, namesOf(reader.agents()).get(agent.id)!),
+    plan(heard, tongue) {
+      const names = namesOf(reader.agents())
+      const away = reader.machines().filter((machine) => !machine.reachable)
+      const plans = listed().flatMap((agent) => {
+        const last = lastWords.get(agent.id), name = names.get(agent.id)?.say
+        if (!name || !last?.whole || last.n !== agent.last || (agent.state !== 'working' && agent.state !== 'idle')) return []
+        if (agent.question || away.some((machine) => machine.id === agent.machine || machine.name === agent.machineName)) return []
+        return [{ agent: agent.id, name, n: last.n, text: last.text }]
+      })
+      return clash(heard, plans, tongue)
+    },
     near(heard, least = 1) {
       const agents = listed()
       const [sure] = named(agents, heard).one
@@ -336,7 +355,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const isPast = !isBare && !background && !isWhy && (asksPast(turn.heard) || turn.followsPast || followsPast(turn.heard, turn.wish)), isStatus = !isPast && asksStatus(turn.heard), words = new Set(content(turn.heard))
       // What they tell you that names what an agent is at: its own words beside theirs, so that a clash is before your eyes (design part 5).
       const touched = asked || isPast || isStatus || isQuestion(turn.heard) ? [] : agents.filter((agent) => content(lastWords.get(agent.id)?.text ?? '').some((word) => words.has(word))).slice(0, 2)
-      if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} Where what they say goes against it, name the agent and ask once whether to tell it.\n`
+      if (touched.length) text += `What they say names what ${touched.map((agent) => nameOf(agent.id)).join(' and ')} works on. ${touched.map((agent) => `${nameOf(agent.id)} wrote at ${stamp(lastWords.get(agent.id)!.at)}: "${oneLine(lastWords.get(agent.id)!.text, 200)}"`).join(' ')} A fact alone is for the page. Do not offer or promise to tell an agent.\n`
       /** The page's lines on what they ask the state of. */
       const its = !isStatus ? undefined : projects.map(({ name, text: part }) => { const own = content(name); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length, isAll: naming(turn.heard).every((word) => own.includes(word)) } })
           .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)[0]

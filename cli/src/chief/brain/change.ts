@@ -66,6 +66,9 @@ const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', '
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
 export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || NEVER.test(words) || (HALT.test(words) && HALTS.test(words)) }
 
+/** The words of a change are Chief's own, and what it asks about it says as much in fewer. */
+export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please wait with that: I changed my mind\.|^Khoan làm việc vừa rồi nhé, đổi ý rồi\.)$/u.test(words)
+
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** What of [heard] changes what was just sent ([last]). [asked]: what is before them since. [isFirst]: that was put in the same
  *  breath or just after it, and this is the first they say since. */
