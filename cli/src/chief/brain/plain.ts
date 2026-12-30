@@ -303,10 +303,12 @@ export function asksReady(heard: string): 'one' | 'many' | undefined {
 }
 
 /** What stands around a name and changes nothing of it: "Docs, I think", "no, wait, Docs", "Docs đúng không". */
-const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|it s|it is|that s|give it to|of course|definitely|surely|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|^(?:no|nope|không(?! phải))|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi|em|chief)(?= |$)/gu
+const AROUND = /(?<=^| )(?:i (?:think|guess|mean|meant|said)|let me (?:see|think)|give me|it s|it is|that s|give it to|of course|definitely|surely|maybe|perhaps|probably|right|well|hmm+|um+|uh+|oh|ok|okay|yes|yeah|sorry|wait|actually|just|only|please|chắc(?: là)?|hình như|có lẽ|(?:anh|chị|tôi|mình) (?:nghĩ|nói)(?: là)?|ý (?:anh|chị|tôi|mình)(?: là)?|của (?:anh|chị|tôi|mình)|(?:đúng|phải) không|hả|à|ạ|ừ|ờ|dạ|nhé|nha|thôi$|em|chief)(?= |$)/gu
 /** A no to the one they name, wherever it stands: "Docs, no", "anyone but Docs". */
-const NOT_THAT = /(?<=^| )(?:no|nope|not|never|don t|but|except|leave|không|đừng|trừ|khỏi)(?= |$)/u
-const aroundOff = (heard: string): string => plain(heard).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
+const NOT_THAT = /(?<=^| )(?:no|nope|nah|not|never|(?:do|is|was)n? t|but|except|without|skip|leave|không|đừng|trừ|khỏi|chưa|bỏ|thôi|đâu phải)(?= |$)/u
+/** And to what went before it, where a pause parts them: "No, Docs". "No Docs" is to that one. */
+const NO_FIRST = /^\s*(?:(?:no|nope|nah|không|thôi)\s*[,.!–-]+\s*)+/iu
+const aroundOff = (heard: string): string => plain(heard.replace(NO_FIRST, '')).replace(AROUND, ' ').replace(/ +/g, ' ').trim()
 const WANTS_NEWS = /^(?:i|we) (?:(?:want|need|d like|would like|wanna) (?:to )?(?:know|hear|see)|wonder)(?= |$)|(?:^| )(?:status|news|latest|update|tình hình|cập nhật|muốn biết|(?:ra )?sao(?: rồi)?|thế nào(?: rồi)?)(?= |$)/u
 const AND_THAT = /^(?:thế |vậy )?(?:and|but|so|then|or|còn)(?= )/u
 /** Asked back about an order, they ask something of their own. [ofAgents]: what Chief asked is which agent, and then whatever is no name is that. Else it
