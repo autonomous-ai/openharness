@@ -130,6 +130,22 @@ describe('words for an agent at rest on another computer', () => {
     expect(await sent).toEqual(TAKEN)
   })
 
+  it('of Chief\'s own go only to one that rests with an empty box', async () => {
+    for (const screen of ['working', 'draft', 'needs_input']) {
+      const { state, open } = there({ screen }), { line } = lineTo(open)
+      expect(await line.say('m2', 'a1', WORDS, true)).toEqual({ ok: false, reason: REASONS.busy })
+      expect(state.sent).toEqual([])
+    }
+    const cloud = there({ agents: [{ ...AGENT, location: 'cloud' }], answers: { cloud_send: () => ({ ok: true }) } })
+    expect(await lineTo(cloud.open).line.say('m2', 'a1', WORDS, true)).toEqual({ ok: false, reason: REASONS.busy })
+    expect(cloud.asked).not.toContain('cloud_send')
+    const rests = there(), sent = lineTo(rests.open).line.say('m2', 'a1', WORDS, true)
+    await pass(1_000)
+    rests.takes(WORDS)
+    await pass(500)
+    expect(await sent).toEqual(TAKEN)
+  })
+
   it('are never called sent when no turn starts by them', async () => {
     const { open, asked } = there({ asked: ['Hello'] })
     const { say, logged } = lineTo(open)

@@ -256,7 +256,10 @@ describe('Chief\'s messages', () => {
     expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', extra: 1 })).toEqual({ ok: true, held: false })
     expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })).toEqual({ ok: true, held: false })
     expect(did.send.mock.calls).toEqual([[{ agentId: 'a1', text: 'Ship it.' }], [{ agentId: 'a1', text: 'Ship it.', machine: 'm2' }]])
-    for (const bad of [{ machine: '' }, { machine: 7 }, { machine: null }, { machine: 'm'.repeat(129) }, { machine: 'm\n' }, { agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }]) {
+    // Chief's own go only while that agent rests: that has to get to the one that types them.
+    await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', rests: true })
+    expect(did.send.mock.calls.pop()).toEqual([{ agentId: 'a1', text: 'Ship it.', rests: true }])
+    for (const bad of [{ machine: '' }, { machine: 7 }, { machine: null }, { machine: 'm'.repeat(129) }, { machine: 'm\n' }, { agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }, { rests: false }, { rests: 1 }]) {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
     expect(did.send).toHaveBeenCalledTimes(2)
