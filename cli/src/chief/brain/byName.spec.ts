@@ -178,10 +178,10 @@ describe('where others are about', () => {
     expect(sent()).toEqual(['Print it now'])
     expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/To confirm/)
   })
-  it('without a verdict of the judge a bare yes is somebody else\'s, and one with the name goes', async () => {
+  it('without a verdict of the judge a bare yes sends nothing, and one with the name goes', async () => {
     odds = -5; await say('she is back on Thursday'); odds = 4
     await ask('The poster is ready. Print it?'); odds = -5; await say('they moved the desk over there'); odds = undefined
-    expect([await say('Yes.'), sent()]).toEqual(['', []])
+    expect([await say('Yes.'), sent()]).toEqual([CUE, []])
     await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
   })
@@ -221,10 +221,9 @@ describe('where others are about', () => {
     await say('Yes, Shop.', 1_500)
     expect(sent()).toEqual(['Print it now'])
   })
-  it('after 8 s of nothing the name is asked for again', async () => {
+  it('once it was asked for, the name goes at once, however late', async () => {
     await ask('The poster is ready. Print it?'); await say('Yes.')
-    expect([await say('Yes, Shop.', 12_000), sent()]).toEqual([CUE, []])
-    await say('Yes, Shop.')
+    await say('Yes, Shop.', 12_000)
     expect(sent()).toEqual(['Print it now'])
   })
   it.each([['Not yet.', 'No, Shop.'], ['Nope.', 'Tell Shop no.']])('"%s" goes as the no that it is, with the name', async (bare, named) => {

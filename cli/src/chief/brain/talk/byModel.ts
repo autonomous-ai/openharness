@@ -609,6 +609,7 @@ export function openByModel(talk: Talking): ByModel {
     // Nothing says that it was for Chief, and others are about.
     if (!did() && !turn.words && !turn.clip && !turn.spoken && asksForIt(heard) && [SAID.notDone, SAID.noAnswer].some((one) => one[talk.tongue] === reply.text) && talk.isCrowded() && !await isMeant()) {
       code.push('nothing came of it, and others are about who may have been meant: nothing is said')
+      talk.passesOver(turn)
       turn.spoken = true
       return await talk.listenOn()
     }

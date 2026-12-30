@@ -31,6 +31,11 @@ describe('the question to the model', () => {
     await ask({ before: { text: 'Site is live.', ago: 9_000 } })
     expect(sent[1]!.body.messages[1]!.content).toBe('Chief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"')
   })
+  it.each(["Hey, got a minute? It's about the poster.", 'Rảnh một phút không? Có bốn việc, tấm áp phích trước.'])('says that it asked them also where it went on after its question: "%s"', async (text) => {
+    says = [{ token: 'chief', logprob: -0.1 }]
+    await ask({ before: { text, ago: 4_000 } })
+    expect(sent[0]!.body.messages[1]!.content).toContain('It asked them that, and waits for an answer.')
+  })
   it('tells what others said in the last minute, and only then that two talks go on', async () => {
     says = [{ token: 'room', logprob: -0.1 }]
     await ask({ before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open', 'until six'] })
@@ -113,6 +118,28 @@ it('one sentence that was more likely the room\'s says that somebody else is the
   expect(room.hasOthers()).toBe(false)
 })
 
+it('a room stays one of many when what was taken for somebody else\'s today turns out to be theirs', () => {
+  let at = 0
+  const room = openRoom(() => at), is = (one: string) => (words: string): boolean => words === one
+  room.others('they moved the desk'); room.theirs(is('they moved the desk')); room.others('she is back on Thursday')
+  expect(room.isOfMany()).toBe(false)
+  room.others('the soup was too hot')
+  expect(room.isOfMany()).toBe(true)
+  at += 14 * 3_600_000
+  room.theirs(is('make it blue')); expect(room.isOfMany()).toBe(true)
+  room.others('make it blue'); room.theirs(is('make it blue')); expect(room.isOfMany()).toBe(true)
+  for (let n = 0; n < 30; n++) room.others(`number ${n} is mine`)
+  room.theirs((words) => words.endsWith('mine')); expect(room.isOfMany()).toBe(true)
+  at += 8 * 86_400_000
+  expect(room.isOfMany()).toBe(false)
+})
+it('and is none any more when the two that had made it so were theirs', () => {
+  const room = openRoom(() => 0)
+  room.others('they moved the desk'); room.others('she is back on Thursday')
+  room.theirs((words) => words.startsWith('she'))
+  expect(room.isOfMany()).toBe(false)
+})
+
 describe('in a talk', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
@@ -173,7 +200,7 @@ describe('in a talk', () => {
     for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) expect(await say(words), words).toBe('')
     odds = -1.5
     expect(await say('they sat there for a day')).toBe('')
-    odds = 3
+    odds = 5
     expect(await say('we sat there for an hour')).toBe('I see.')
   })
   it('hears a question in the other language they speak, though nothing in it says that it is for Chief', async () => {

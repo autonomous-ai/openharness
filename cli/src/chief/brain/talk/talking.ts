@@ -121,6 +121,10 @@ export interface Answering extends Turn {
   isNamed?: boolean
   /** Others are about: a yes or a no counts with the agent's name (byName.ts). */
   isAmong?: true
+  /** Others are about, and these words call neither Chief nor an agent, nor answer what it asked. */
+  isUncalled?: boolean
+  /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
+  vague?: 'little' | 'much'
   /** They said it with the name. */
   isByName?: true
   /** They did, and too long after the question: they are asked for it again, and never met with silence. */
@@ -395,6 +399,8 @@ export interface Turns {
   oddsOf(turn: Answering): Promise<number | undefined>
   /** With all else that tells whose [turn]'s words were: under 0 they are the room's. */
   weighs(turn: Answering, odds: number): number
+  /** Nothing was said to it: said again it is theirs. */
+  passesOver(turn: Answering): void
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
   /** This Pro has heard somebody else within seven days. */
@@ -406,6 +412,8 @@ export interface Turns {
   covered(d: Decision): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
+  /** Others were heard in this talk: written with each line of it, as Chief may stop before its end. */
+  withOthers(): { many?: true }
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined

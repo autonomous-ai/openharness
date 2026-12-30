@@ -153,14 +153,12 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     world.pro.hangUp()
     await sleep(5_000)
     expect(ideas.length).toBe(from)
-    // Its clock is moved on, not its timers: it would think by itself only once that quarter of an hour has truly gone by.
+    // That quarter of an hour is over: it thinks by itself, as it said.
     world.later(16 * 60_000)
-    await sleep(4_000)
-    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
-    // Or it had begun by itself, that quarter of an hour being over, and has one.
-    expect(await asks()).toMatch(/^(?:Nothing good enough yet\. Let me think, I'll come to you when I have one\.$|I had an idea\. )/)
-    world.pro.hangUp()
     await until('one to be there', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 90_000, 100)
+    await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 60_000, 50)
+    expect(await asks()).toContain('their size on the page?')
+    world.pro.hangUp()
     await sleep(5_000)
     expect(world.decisions().filter((d) => d.kind === 'idea')).toHaveLength(1)
   })

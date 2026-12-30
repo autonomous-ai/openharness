@@ -147,7 +147,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    made-up working days among colleagues 36 such words went to an agent; with the name 0 did. It is still all voice: nothing asks for a tap
    or a look.
    - Chief's question has the name in it, "Shop asks: Print it?", so that who knows says "Yes, Shop." at once. Who says "Yes." hears one
-     short line, once: `To confirm, say “yes, Shop.”` A second bare yes hears nothing, and the name still counts.
+     short line, once for each question: `To confirm, say “yes, Shop.”` Every bare yes after that hears nothing, however late, and the question
+     waits on. Asked anew it has its line again. It comes also where the judge gives no verdict in time.
+      Any answer to its own "Got a minute?" is heard as ever: nothing goes by it, so it needs no name (`hasAsked` in `brain/byName.ts`).
      So it does where they had asked something about it before their yes (`sinceAsked` in `brain/talk/byCode.ts`).
    - The name may stand anywhere in it, "Yep, that one is for Shop.", "Đúng rồi, gửi cho Shop đi.", and what they repeat of the question changes
      nothing, "Yes, Shop, print it." (`brain/wayOfYes.ts`). Beside the yes and the name it has only words that say nothing of their own: with a
@@ -158,7 +160,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
-   - The name is for that question alone, for 8 s after Chief's last word. What comes in between ends it, and nothing is said of that.
+   - The name is for that question alone, for 8 s after Chief's last word, and once that line was said for as long as the talk stands at it,
+     ten minutes at most. What is private keeps the 8 s.
    - A no to what was read back, or was to be confirmed, sends nothing, with the name or without.
    - What cannot be taken back (19) is read back whole, and the cue comes behind it.
    - A private one is read aloud only with the name, too, and that yes answers nothing in it.
@@ -930,9 +933,12 @@ Chief to devices:
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
   nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
-  with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time is an
-  answer in the middle of a talk, as silence says that Chief is gone; between talks, while others talk, it is silence for what code can't tell either.
-  Without one nothing is sent. What a yes needs there is rule 20. Alone in the room nothing of this holds.
+  with one of two talks. What the person says again is not shown to it as somebody else's. Chief speaks there to
+  who calls it or names an agent, to an answer to what it has just asked, and to "Cancel that." right after it sent something. Any other words have to be surely theirs (`SURELY` in
+  `brain/talk.ts`), and with no verdict in time they are met with silence: 50 times a day Chief had spoken because of a colleague. Said again they
+  are theirs where the judge was half sure, and with a name they always are. Where it is not sure of an answer, Chief does what that answer says or
+  nothing: before it asks back, or says what it did not send, the judge is asked (`vague` in `brain/talk/talking.ts`), also where
+  an agent's name stands in it, as that may be a word: "Yeah, a little pepper." What a yes needs there is rule 20. Alone in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the

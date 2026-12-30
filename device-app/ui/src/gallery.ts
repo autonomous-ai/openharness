@@ -68,6 +68,8 @@ const TESTED: [string, Tested][] = [
 export const CHIEF_STATES: { name: string; page: Page }[] = [
   { name: 'Chief models · all Harness', page: chief(ALL_HARNESS) },
   { name: 'Chief models · own, key saved', page: chief({ ...ALL_HARNESS, talk: OWN }) },
+  // Taller than the window: it scrolls.
+  { name: 'Chief models · two own', page: chief({ ...ALL_HARNESS, talk: OWN, ideas: OWN }) },
   {
     name: 'Chief models · test passed',
     page: chief(ALL_HARNESS, { ...TYPED, said: 'passed', passed: { url: URL, model: MODEL, key: TYPED.key } }),
