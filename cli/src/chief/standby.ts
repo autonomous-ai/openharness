@@ -24,7 +24,7 @@ export const AWAY = {
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
-  theirsDown: { en: "[sorry] Your Talk model isn't responding. Check Chief models in Harness Device.", vi: '[sorry] Model nói chuyện chưa trả lời. Xem Chief models trong Harness Device nhé.' },
+  theirsDown: { en: "[sorry] I can't use your Talk model. Check Chief models in Harness Device.", vi: '[sorry] Không dùng được mô hình Talk. Kiểm tra mục Chief models trong Harness Device nhé.' },
   /** An answer or an order that code alone could not carry out. */
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
@@ -50,8 +50,12 @@ export const SHORT = {
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  /** Behind what is read back in a place with people: no word tells whose yes it is, and a touch does. */
+  tap: { en: '[calm] To send it, tap once.', vi: '[calm] Muốn gửi thì chạm một lần.' },
+  /** And where it can't be taken back a touch alone is not enough. */
+  tapAndSay: { en: '[calm] Tap me and say yes.', vi: '[calm] Chạm vào Chief rồi nói ừ nhé.' },
   /** To a bare yes after that: silence left them waiting (2026-12-30). Once, and it asks for all of it as that did. */
-  whole: { en: "[curious] A yes won't do here. What exactly shall I pass on?", vi: '[curious] Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?' },
+  whole: { en: "[curious] I'm not sure which part you mean. What should I pass on?", vi: '[curious] Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?' },
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 

@@ -83,6 +83,8 @@ export class StoryMind {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said })]
     }
+    // An idea of Chief's own, held against what was written before it is brought (brain/ideas.ts hold): in a story it is so, and nobody has it.
+    if (prompt.includes('\\"taken\\"')) return [JSON.stringify({ is: 'It is so.', true: true, taken: false, by: '', same: true, more: '' })]
     if (prompt.includes('{\\"about\\":')) return [JSON.stringify({ about: this.brings.find(({ open }) => look.asked.includes(open.question))?.about ?? '' })]
     if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
     const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]

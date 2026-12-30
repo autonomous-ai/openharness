@@ -120,7 +120,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    said back first in its own words, "Install the helper, yes?", and goes at their next yes (`brain/unsaid.ts`). What is too long to be said
    does not go. How the job is done may stand there unheard: its agent reads what they heard, and that they agreed to nothing beside it. On
    a no nobody hears of it.
-19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
+19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access,
+   and what is done in the world: printed, cut, shipped, called, booked
    (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). Behind the question
    it says what comes of it, where that agent told it: "Should I ask Docs to publish the guide? Anyone can read it then." That is written down as the
@@ -132,6 +133,18 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. What is too long to follow by ear does not go: it is looked at on the computer.
+   In a place with people a tap is asked for too: "Tap me and say yes." (20).
+20. In a place with people the tap is the yes, and no word sends anything: not a yes, not a no to an agent, not an order that names one
+   (`holds` in `brain/deliver.ts`). Chief reads back whole what goes to whom, "Should I ask Docs to use the short title? To send it, tap
+   once.", and the talk ends with it, as with the microphone open the Pro tells a tap on the light from no other touch. A tap from half a second to
+   8 s after its last word (`TAP_MS` in `brain/talk/talking.ts`) sends just that, once. One while Chief speaks stops it, a later one opens a talk, and
+   neither sends anything; nor does one to a question that has changed or closed since. What cannot be taken back goes at that tap and a yes
+   within 8 s of it. Without a tap it waits on the screen: it is not asked twice in a row, and time makes no yes. "Leave it" sends nothing and
+   needs none.
+   So that Chief does not read the room back to itself all day, silence is all there is, and the question waits on the screen, for what the judge
+   gives to somebody else, though code sees an answer in it, and for what came from much farther away than theirs mostly do. With no verdict it
+   is read back once, and not again before their next touch. Said once more it is read back (`isHushed` in `brain/talk.ts`).
+   A place with people is a room of many (below).
 
 ## A talk, and three screens
 
@@ -217,14 +230,16 @@ biggest feature"). `brain/opening.ts`:
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. Ordinary plans
-  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead if the person is
-  available. If they are away or busy, Chief waits for their return and checks that there is still time.
+  go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
+  time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
+  talk is on, Chief waits until it can speak and checks that there is still time.
   “Shop will turn on gift cards automatically at 11:45. You said to keep them off until you’ve seen them.
   Should I tell Shop to wait?” A yes tells Shop to wait on that plan, quoting the plan and the instruction
   so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
   two sentences from the look, it quotes the agent and the person instead.
   A greeting gives a count only. If a warning comes first, it takes the place of the introduction.
-  Chief remembers which warning it spoke, even after a restart.
+  Chief remembers which warning it spoke, even after a restart. If nobody answered a timed warning, it repeats
+  it once on their return while the agent can still be stopped. It never repeats an expired plan.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
@@ -302,8 +317,10 @@ terminal to see.
   would begin, and again a minute later, never more often; once the microphone is free, what waited comes as after quiet. An
   answer to their own words is never held back. Where an app takes it while a talk is on, that talk is over the way quiet ends
   one: what they say now is for that app. A talk they began beside a call goes on.
-  On a Mac CoreAudio tells it with no permission (`microphone.ts`, 0.11 s a look, and every half second while a talk is on);
-  the Pro's own microphone never shows there. On Windows and Linux it is not known yet, and nothing changes.
+  The computer's own sound system tells it, with no permission and nothing opened (`microphone.ts`): CoreAudio on a Mac (0.11 s a
+  look), Core Audio on Windows (1.6 s), PulseAudio or PipeWire on Linux through `pactl` (4 ms), and at each change, or every half
+  second, while a talk is on. What comes while it looks counts: quiet, a talk of theirs, an answer. Where it cannot be told,
+  nothing changes. The Pro's own microphone never shows there.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
 - Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that key is the light's alone. Who swipes
@@ -692,7 +709,12 @@ Chief to devices:
   asked what.
 - **What ends their sentence counts** (`takenBack` in `brain/heard.ts`). "Sure, delete them. Actually, keep them.", "Ừ, gửi đi. À thôi, đừng
   gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
-  other one" another order. Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
+  other one" another order. "Yes, the May ones only." and "Ừ, không phải ảnh xanh, chỉ ảnh đỏ thôi." stand in what is
+  asked back. Another act in place of the one read back ("Yes, actually only archive them.", to deleting) sends neither: what to say
+  instead is asked (`otherAct` in `brain/second.ts`). Where they change a part of it, the order says
+  which one stands, and what is asked back is what goes (`brain/withChange.ts`): "Send the invoice to Mina, not Maya" where they name both,
+  and else "Send the invitation to four customers; instead of that: send it to forty" ("thay vào đó"). A limit stands beside it as before. One of
+  the ways they were asked about is the answer, whatever it sounds like ("wait with it", `isOneAsked`). Words that break off ("So the one from last…") are asked for whole once, and then let be; a yes behind them
   is to nothing (`talk/standing.ts`).
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
@@ -786,14 +808,13 @@ Chief to devices:
   near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be
   anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
-- **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last four days, whoever stands beside the person is as
+- **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
   nobody else spoke in the last minute; and it is told what others said in that minute, four sentences at most, as "Why is that?" goes on
   with one of two talks. What the person says again is not shown to it as somebody else's. No verdict in time while others talk is
-  silence for what code can't tell either, and without one nothing is sent. What would be sent is said back first while others were heard in the last ten minutes; and
-  for those four days what comes from far away, or has something in it that Chief had not spoken of ("Yes, until six."). A yes to that is
-  a bare one or names the thing, with nobody in between. Alone in the room nothing of this holds.
+  silence for what code can't tell either, and without one nothing is sent. Nothing is sent there but at a tap (rule 20). Alone
+  in the room nothing of this holds.
   That it is such a room outlasts a weekend and a restart: the end of a talk says so in this computer's `talk.jsonl` (`many`), with no word
   of theirs. `brain/testing/roomDay.ts` plays such days with the real model, and counts.
 - **Somebody else called by name** right after Chief's question, "I deleted it, Mum, the photo's gone" (`callsSomebody` in `brain/room.ts`): the
@@ -983,6 +1004,24 @@ deletes the log at each of them, and `harness chief forget` does too.
   - Calls from before Chief stand apart: it picked for those afterwards, or not at all.
   - It cannot see whether they had asked for Chief's pick before they chose: the log does not say.
 
+## Counting it
+
+Whether Chief is good enough is counted on the person's own computer (`harness chief counts day|week`, `counts.ts`): numbers
+and fixed words only, which they may pass on. Three of them need the person:
+
+- **Every send to an agent**, beside what was heard and what Chief had said before it (`sends.ts`), read from `talk.jsonl`,
+  where all of it is already: nothing is kept twice. Code marks one to look at where it may be wrong: a word of theirs may have
+  been misheard, it answers a question that was not before them, it has words they did not say or hear, others spoke in the
+  room, they took it back right after, or nobody knows whether it came. `harness chief counts sends` shows those, `all` the
+  week's, with their words and the agent's, on this computer alone; `right <id>` or `wrong <id>` keeps their word on it as a
+  line of `marks.jsonl`. "Words sent to the wrong agent, or that they didn't say" is a number only once every send to look at
+  is judged.
+- **They didn't have to check**: an agent they opened in a Harness window for two seconds or more, typed nothing in and answered
+  nothing on, is a time they looked for themselves (`opened.ts`). One that Chief wrote to meanwhile counts as unknown, and an
+  agent opened outside Harness is not seen.
+- **The longest wait**: how long an agent's question waited while they were there, until Chief told of it, they answered, or it
+  needed no answer any more; beside how often Chief began a talk, it says whether two minutes for a pause is right (part 13a).
+
 ## Design: what is stored
 
 In `<data folder>/chief/<account>/`, a 0700 folder of 0600 files. What Chief remembers (decisions, talk, rules, the page) is on
@@ -1006,7 +1045,8 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number) | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken, once somebody has watched | about 100 MB a busy day | 7 days, and the oldest first past 500 MB; `harness chief watch off` |
-| `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
+| `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself; and their word on a send (`send:<id>`, [Counting it](#counting-it)) | when they do | about 20 KB each; 100 bytes a send | kept, with `decisions.jsonl` |
+| `opened/<day>.jsonl`, 0700 and 0600: which agent they opened in a Harness window, when, how long, and whether they typed or answered there; whether they were there ([Counting it](#counting-it)). No word, and on this computer alone | as they go to an agent and leave it, and as they come and go | 100 bytes a line | 30 days; it goes with the folder on forget |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
 | `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
 | `watching/`: a port and a key for each page that is open | while it is open | 100 bytes | as it closes; one that was left, by Chief |

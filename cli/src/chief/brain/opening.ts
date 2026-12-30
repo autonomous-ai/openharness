@@ -191,10 +191,13 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
-    // A warning is a single offer, including when no time was named. Only a requested reminder can bring it again.
-    if (isWarning(id) && toldOf(id) && !promised(id)) return Infinity
+    // A clip played into an empty room can still be useful on the first return, while the act can be stopped.
+    const told = toldOf(id)
+    if (isWarning(id) && told && !promised(id)) {
+      const end = deadline(id)
+      return returned && !returned.isQuiet && told.isMissed && told.times === 1 && end !== undefined && end > now() ? 0 : Infinity
+    }
     if (isNews(id)) {
-      const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
@@ -216,8 +219,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // A plan needs a chance to answer. A confirmed act is news and can reach an idle, unlocked desk.
-    if ((!there && !ids.some(promised)) || (!isHere && ids.some((id) => isWarning(id) && !isNews(id)))) return { why: 'they are away' }
+    // A warning has its own clock. An idle, unlocked desk can still hear it, as it can a reminder.
+    if (!there && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
@@ -324,6 +327,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (wasMicHeld) {
       wasMicHeld = false
       returned = { finished: returned?.finished ?? 0, isQuiet: true }
+    }
+    // The look can take over a second: what came in it counts.
+    if (hold(ids) || ids.some((id) => !open().includes(id))) {
+      isBeginning = false
+      return attempt()
     }
     const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false

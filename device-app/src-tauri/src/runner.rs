@@ -1,6 +1,7 @@
 //! Runs the effects the reducer asks for, on threads.
 
 use crate::account::{self, Login, NO_RESULT};
+use crate::chief;
 use crate::cli::{self, Cli, HarnessCli, START_DEADLINE};
 use crate::front::{FrontFeed, FrontSource};
 use crate::install::{self, Shell};
@@ -338,6 +339,14 @@ impl Runner {
             Effect::Reveal(zip) => shared.open(|open| open.reveal(&zip), "logs"),
         }
         None
+    }
+
+    /// The Chief models window's ask, on the caller's thread: the CLI last found, or no answer without one.
+    pub fn chief_models(&self, ask: &chief::Ask) -> chief::Answer {
+        match self.0.cli() {
+            Some(cli) => chief::ask(&*cli, &*self.0.doors.log, ask),
+            None => chief::NO_ANSWER,
+        }
     }
 }
 
@@ -1380,6 +1389,25 @@ mod tests {
         assert!(w.runner.find_cli());
         fs::remove_file(w.fake.program()).unwrap();
         assert_eq!(w.answer(Effect::ExportLogs), no_answer);
+    }
+
+    #[test]
+    fn chief_models_asks_the_cli_it_found() {
+        let read: crate::chief::Ask = serde_json::from_value(serde_json::json!({ "verb": "read" })).unwrap();
+        let models = r#"{"talk":{"own":false},"ideas":{"own":false},"think":{"own":false}}"#;
+        let w = world();
+        assert!(w.runner.find_cli());
+        w.fake.script("chief model", &[models]);
+        let answer = serde_json::to_value(w.runner.chief_models(&read)).unwrap();
+        assert_eq!(answer, serde_json::from_str::<serde_json::Value>(models).unwrap());
+        assert_eq!(w.fake.calls(), ["chief model"]);
+
+        // No CLI found: an answer all the same, so the window never waits.
+        let w = world_where(|doors| doors.cli_override = None);
+        assert!(!w.runner.find_cli());
+        let answer = serde_json::to_value(w.runner.chief_models(&read)).unwrap();
+        assert_eq!(answer, serde_json::json!({ "error": "no answer" }));
+        assert!(w.fake.calls().is_empty());
     }
 
     #[test]

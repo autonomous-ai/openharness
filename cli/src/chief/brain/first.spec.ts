@@ -124,6 +124,38 @@ describe('Chief says who it is, once', () => {
     expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
   })
 
+  it('does not count an unheard warning in a second greeting at the instant its time comes', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
+    await pass(25_000)
+    expect(last()).toContain(INTRO)
+    talk.line({ over: 'silence' })
+    await pass(11 * 60_000)
+    talk.line({ locked: true })
+    const shop = agents[2]!, against = 'Keep them switched off until I have seen them.'
+    const plan = 'I will switch gift cards on at 11:45.'
+    const due = new Date(2026, 11, 30, 11, 45)
+    decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', plan, { state: 'working' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
+      facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan }, due: due.toISOString(),
+    })
+    await pass(22 * 60_000)
+    waits('Disk space', 1)
+    await pass(due.getTime() - Date.now())
+    talk.line({ locked: false })
+    await pass(2_100)
+    expect(devices.clips.filter(({ text }) => text.includes(INTRO))).toHaveLength(1)
+    if (devices.clips.length > 1) talk.line({ over: 'silence' })
+    const did = 'I switched them on at 11:45.'
+    decisions.add({
+      agent: shop.id, message: reader.write(shop, 'agent', did, { state: 'idle' }).n,
+      kind: 'ship', topic: 'Gift cards live', question: did, spoken: did, options: [],
+      facts: [], pick: 0, why: 'It went ahead.', warning: { against, did },
+    })
+    await pass(1_000)
+    expect(last()).toContain('What should I tell Shop?')
+  })
+
   it('names the warning first when another agent needs an answer at the same time', async () => {
     vi.setSystemTime(new Date(2026, 11, 30, 10, 47))
     await pass(25_000)

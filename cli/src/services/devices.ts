@@ -6314,7 +6314,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       .then((result) => { if (!result.ok) log(`[cable] settings for ${id || 'no device'}: ${codeOrLength(result.error)}`) })),
     windowFocus: (next) => {
       // They went to another agent in a window here. What is told as the core connects is what was so already.
-      if (next.voice && focus.voice && next.voice.agentId !== focus.voice.agentId) part.call('chief', () => chiefSharing.acted())
+      if (next.voice && focus.voice && next.voice.agentId !== focus.voice.agentId) {
+        const opened = next.voice.agentId
+        part.call('chief', () => { chiefSharing.acted(); chiefLines.tell({ opened }) })
+      }
       focus = next
       // State replay after a service restart carries windowFocus, without another appFocus event.
       const selected = next.voice

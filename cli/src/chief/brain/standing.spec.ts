@@ -167,6 +167,23 @@ describe('a question that the model asked in its own words', () => {
     await say(yes)
     expect(sent()).toEqual(went)
   })
+  // An "it" that points at nothing, and a thing said with where it is: nobody has to know what was spoken of before.
+  it.each([
+    ['It would be nice if Shop had the winter prices as well', 'Yes.'], ["It'd be better to have the hours at the top", 'Yes.'], ["It's time to change the picture on the front", 'Sure.'], ['It looks like the footer is cut off', 'Yes.'],
+    ['It is important that the hours are right', 'Yes.'], ['That sign at the door is too dark', 'Yes.'], ['Those two lines under the picture are crooked', 'Yes.'], ['Cái bảng đó ở cửa tối quá', 'Ừ.'], ['Mấy dòng này dưới tấm hình bị lệch', 'Ừ.'],
+  ])('their own "%s", said back whole by the model: one yes sends it', async (words, yes) => {
+    const question = yes === 'Ừ.' ? `Em nói với Shop: ${words} nhé?` : `Shall I tell Shop: ${words}?`
+    mind = () => `<say>[curious] ${question}</say>`
+    expect(await say(`${words}, Chief`)).toBe(question)
+    await say(yes)
+    expect(sent()).toEqual([`Shop: ${words}.`])
+  })
+  it.each(['Cancel it', 'It is too dark', "It's too dark", 'It is ready to go out', 'It needs to go', 'Move that sign in it', 'Take that down in the morning', "It's good to go", 'It is to go out', 'It looks like a mess', 'It seems to be slow', 'Print that page in the morning', 'Print that page on Friday', 'Print those pages at ten', 'Mend that and put bread on the table', 'In mấy trang này trong tối nay', 'Move that sign at the door and wash it', 'Xóa mấy bản này', 'Take that down', 'Delete those', 'Move that sign', 'It would be nice if Shop took it down', 'It is time to delete those'])('"%s" says to nobody what it means: no yes sends it by code', async (words) => {
+    mind = () => `<say>[curious] Shall I tell Shop: ${words}?</say>`
+    await say('the cake with the ginger is so good, Chief')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
   it.each(['Shall I tell Shop to add it now?', 'Shall I tell Shop and Mail to add the ginger cake?', 'Shall I tell the kitchen to add the ginger cake?', 'Did you tell Shop to add the ginger cake?'])('"%s" does not say whom, or what: no yes sends it by code', async (question) => {
     mind = () => `<say>[curious] ${question}</say>`
     await say('the cake with the ginger is so good, Chief')
@@ -243,6 +260,22 @@ describe('what the second reader has said already', () => {
     takes['off you go, my dear'] = 0
     await say('off you go, my dear')
     expect(read.at(-1)!.d).toMatchObject({ question: 'Nothing new so far. Shall I tell Shop to look at the oven?' })
+  })
+  it.each(['keep in mind that Mia is off until the ninth', 'bear in mind the oven is broken', 'note that the spare key is with Mia', 'just so you know, Mia is off until the ninth', 'don’t forget that Mia is off until the ninth', 'nhớ giúp mình là chị Hoa nghỉ tới mùng chín nhé', 'lưu ý là chị Hoa nghỉ tới mùng chín'])('a note to Chief is never met with silence, nor told that it cannot be done: "%s"', async (words) => {
+    // The model has nothing to say to it but the question that waits, which is put again for no answer to it.
+    mind = () => '<say>[calm] Put the price page up tonight?</say>'
+    await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
+    const called = `Chief${/^(?:nhớ|lưu)/u.test(words) ? ' ơi' : ''}, ${words}`
+    expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi|Put the price page)/)
+    expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi)\.$/)
+    for (const own of ['Noted.', "I'll keep it in mind."]) {
+      mind = () => `<say>[calm] ${own}</say>`
+      expect(await say(called), own).toMatch(/^(?:Noted|Ghi nhận rồi|I'll keep it in mind)\.$/)
+    }
+    // Said to somebody beside the Pro it is theirs.
+    mind = () => '<say></say>'
+    expect(await say(words)).toBe('')
+    expect(sent()).toEqual([])
   })
   it('a yes to "say the whole thing again" is to nothing, whatever the model makes of it', async () => {
     await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
@@ -501,5 +534,111 @@ describe('a yes, and behind it words for somebody in the room', () => {
     await say(/[ừ]/iu.test(words) ? 'bảo Docs xoá danh sách khách cũ' : 'tell Docs to delete the old guest list')
     expect([await say(words), sent()]).toEqual([expect.stringMatching(limit), []])
   })
+})
+
+describe('a yes that says something else of what was read back', () => {
+  const yesTo = (words: string): string => (/^(?:Ừ|Được|Đúng)/u.test(words) ? 'Ừ.' : 'Yes.')
+  it.each([
+    ['tell Docs to delete the old videos from May and June', 'Yes, the May ones only.', /the May ones only/i], ['tell Docs to delete the photos from April through June', 'Yes, April through May only.', /April through May only/i],
+    ['tell Docs to delete all the photos', 'Yes, delete the May photos only.', /the May photos only/i], ['tell Shop to publish the menu and the price list', 'Sure, the menu only.', /the menu only/i],
+    ['bảo Shop xoá ảnh đỏ và ảnh xanh', 'Ừ, không phải ảnh xanh, chỉ ảnh đỏ thôi.', /không phải ảnh xanh, chỉ ảnh đỏ/i], ['bảo Docs xoá ảnh từ tháng tư đến tháng sáu', 'Ừ, tháng tư với tháng năm thôi.', /tháng tư với tháng năm thôi/i],
+    ['bảo Docs gửi thư cho Mai và Hạnh', 'Được, không gửi Mai, chỉ gửi Hạnh thôi.', /không gửi Mai, chỉ gửi Hạnh/i], ['tell Docs to delete the red and the blue photos', 'Yes. Not the blue ones.', /not the blue ones/i], ['tell Docs to delete the red and the blue photos', 'Yes. The red ones only.', /the red ones only/i], ['bảo Shop xoá ảnh đỏ và ảnh xanh', 'Ừ. Chỉ ảnh đỏ thôi.', /chỉ ảnh đỏ/i],
+  ])('a part of it stays in what is asked, and in what goes: %s, "%s"', async (order, words, part) => {
+    await say(order)
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(part), []])
+    await say(yesTo(words))
+    expect(sent()).toEqual([expect.stringMatching(part)])
+  })
+  it.each([
+    ['tell Docs to send the guide to the customers', "Yes. Wait, don't send it."], ['tell Shop to publish the summer prices', 'Sure, actually keep them private.'], ['tell Docs to publish the menu', 'Yes. No, leave it until tomorrow.'],
+    ['tell Docs to delete the old videos', "Yeah. Hmm, no, let's not delete them."],
+    ['bảo Docs gửi bản tin cho khách hàng', 'Ừ. Khoan, đừng gửi nữa.'], ['bảo Shop đăng giá mới', 'Được, à không, giữ kín nhé.'], ['bảo Docs đăng thực đơn', 'Ừ. Không, để mai đã.'], ['bảo Docs xoá ảnh cũ', 'Ừ, à khoan, đừng xoá.'],
+  ])('what they take back goes nowhere, nor does their next yes send it: %s, "%s"', async (order, words) => {
+    await say(order)
+    expect([await say(words), sent()]).toEqual([expect.not.stringMatching(/\?$/), []])
+    await say(yesTo(words))
+    expect(sent()).toEqual([])
+  })
+  it.each([['tell Shop to delete the old drafts', 'Yes, actually only archive them.'], ['tell Shop to delete the old drafts', 'Sure, just hide them.'], ['tell Docs to publish the menu', 'Yes, no, print it instead.'], ['tell Shop to delete the old drafts', 'Yes. Actually, just archive them.'], ['bảo Shop xoá các bản nháp cũ', 'Ừ. À không, chỉ lưu trữ thôi.'], ['bảo Shop xoá các bản nháp cũ', 'Ừ, à chỉ lưu trữ thôi nhé.'], ['bảo Docs đăng thực đơn', 'Được, à mà chỉ in ra thôi.']])('two acts never go as one: %s, "%s"', async (order, words) => {
+    await say(order)
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/instead\?$|Vậy nói sao\?$/), []])
+    await say(yesTo(words))
+    expect(sent()).toEqual([])
+  })
+  it.each([['tell Docs to print the menu', 'Yes, just print it.'], ['tell Docs to keep the old photos', 'Yes, actually keep them.'], ['tell Docs to leave the page alone', 'Yes, leave it alone.'], ['bảo Docs giữ kín bảng giá', 'Ừ, giữ kín nhé.']])('and the same act once more is their yes: %s, "%s"', async (order, words) => {
+    await say(order)
+    for (let n = 0; n < 2 && !devices.sends.length; n++) await say(n ? yesTo(words) : words)
+    expect(sent()).toHaveLength(1)
+  })
+})
+
+describe('words that sound like a taking back, and are one of what was asked', () => {
+  const or = (one: string, two: string, by = 'or') => { const question = `${one}, ${by} ${two[0]!.toLowerCase()}${two.slice(1)}?`; return { question, spoken: question, options: [one, two], yes: undefined, no: undefined } }
+  const EN = (one: string, two: string) => or(one, two), VI = (one: string, two: string) => or(one, two, 'hay')
+  it.each(([
+    [EN('Order it', 'Wait with it'), 'wait with it'], [EN('Send it', 'Hold it'), 'hold it'], [EN('Send it', 'Hold it'), 'Hold it.'], [EN('Print the note', 'Leave it out'), 'leave it out'], [EN('Publish them', 'Keep them private'), 'Keep them private.'],
+    [EN('Publish them', 'Keep them private'), 'Oh, keep them private.'], [EN('Publish them', 'Leave them until Monday'), 'leave them until Monday'], [EN('Delete them', 'Just hide them'), 'Just hide them.'], [EN('Delete them', 'Archive them'), 'Just archive them.'], [EN('Delete them', 'Archive them'), 'Oh, archive them.'],
+    [VI('Đăng giá mới', 'Giữ kín'), 'giữ kín'], [VI('Đăng giá mới', 'Giữ kín'), 'À, giữ kín nhé.'], [VI('Gửi luôn', 'Để mai'), 'để mai'], [VI('Xoá đi', 'Chỉ lưu trữ thôi'), 'Chỉ lưu trữ thôi.'], [VI('Xoá đi', 'Khoan xoá'), 'Khoan xoá.'],
+  ] as const).flatMap(([one, words]) => [[one, words, ''], [one, words, 'yes']] as const))('%j, "%s", behind "%s"', async (one, words, first) => {
+    await put(one)
+    // A yes to two ways has them named once more, and is no answer yet.
+    if (first) await say(first)
+    expect(sent()).toEqual([])
+    await say(words)
+    for (let n = 0; n < 2 && !devices.sends.length; n++) await say(one.options[1]!.match(/[đăểạêớ]/iu) ? 'Ừ.' : 'Yes.')
+    expect(sent()).toEqual([expect.stringContaining(one.options[1]!)])
+  })
+})
+
+describe('a yes that changes a part of what was read back: the order says which one stands', () => {
+  const goes = async (order: string, words: string): Promise<string> => {
+    await say(order)
+    const asked = await say(words)
+    expect(sent()).toEqual([])
+    await say(/^(?:Ừ|Được|Đúng)/u.test(words) ? 'Ừ.' : 'Yes.')
+    expect(sent()).toHaveLength(1)
+    const its = sent()[0]!.replace(/^\S+ /u, '')
+    // What they said yes to is what goes.
+    expect(asked.toLowerCase()).toContain(its.toLowerCase())
+    return its
+  }
+  it.each([
+    ['tell Shop to send the invoice to Maya', 'Yes, to Mina, not Maya.', 'Send the invoice to Mina, not Maya'],
+    ['tell Docs to send the invitation to four customers', 'Yes, forty, not four.', 'Send the invitation to forty customers, not four'],
+    ['tell Docs to publish the price list at noon', 'Yes, at five, not noon.', 'Publish the price list at five, not noon'],
+    ['tell Shop to publish the blue poster', 'Yes, not the blue, the green.', 'Publish the green poster, not the blue'],
+    ['bảo Shop gửi thư cho chị Lan', 'Ừ, cho chị Loan chứ không phải Lan.', 'Gửi thư cho chị Loan chứ không phải Lan'],
+    ['bảo Docs xoá ảnh tháng một', 'Ừ, tháng hai, không phải tháng một.', 'Xoá ảnh tháng hai, không phải tháng một'],
+  ])('it is put in its place where they name both: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
+  it.each([
+    ['tell Docs to send the invitation to four customers', 'Yes, send it to forty instead.', 'Send the invitation to four customers; instead of that: send it to forty'],
+    ['tell Docs to delete the January photos', 'Yes, I mean the February photos.', 'Delete the January photos; instead of that: the February photos'],
+    ['tell Shop to publish the blue poster', 'Yes, make it the green one instead.', 'Publish the blue poster; instead of that: make it the green one'],
+    ['tell Docs to send the notice to all customers', 'Yes, sorry, I meant just the staff.', 'Send the notice to all customers; instead of that: just the staff'],
+    ['tell Docs to delete the old videos from May and June', 'Yes, delete the May videos.', 'Delete the old videos from May and June; instead of that: delete the May videos'],
+    ['tell Shop to send the invoice to Mia and Jo', 'Yes, send it to Jo.', 'Send the invoice to Mia and Jo; instead of that: send it to Jo'],
+    ['tell Docs to send the letter to all guests', 'Yes, send it to Bob.', 'Send the letter to all guests; instead of that: send it to Bob'],
+    ['tell Docs to send the notice to the customers', 'Yes, to everyone, not just the customers.', 'Send the notice to the customers; instead of that: to everyone, not just the customers'],
+    ['tell Docs to publish the price list at noon', 'Yes, but at five.', 'Publish the price list at noon; instead of that: at five'],
+    ['tell Docs to publish the report at five', 'Yes, five thirty.', 'Publish the report at five; instead of that: five thirty'],
+    ['tell Docs to publish the article on Friday', 'Yes, but on Monday.', 'Publish the article on Friday; instead of that: on Monday'],
+    ['bảo Docs xoá ảnh tháng một', 'Ừ, ý mình là ảnh tháng hai.', 'Xoá ảnh tháng một; thay vào đó: ảnh tháng hai'],
+    ['bảo Shop đăng áp phích màu xanh', 'Ừ, đổi sang cái màu vàng nhé.', 'Đăng áp phích màu xanh; thay vào đó: đổi sang cái màu vàng'],
+    ['bảo Docs gửi thông báo cho khách hàng', 'Ừ, à nhầm, chỉ gửi cho nhân viên thôi.', 'Gửi thông báo cho khách hàng; thay vào đó: chỉ gửi cho nhân viên thôi'],
+    ['bảo Docs đăng bảng giá lúc chín giờ', 'Ừ, nhưng để mười giờ nhé.', 'Đăng bảng giá lúc chín giờ; thay vào đó: để mười giờ'],
+    ['bảo Docs gửi thư cho năm khách', 'Ừ, gửi thư cho ba khách.', 'Gửi thư cho năm khách; thay vào đó: gửi thư cho ba khách'],
+  ])('and else it says what stands instead: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
+  it.each([
+    ['tell Shop to delete the red and blue photos', 'Yes, not blue, just red.', 'Delete the red and blue photos, not blue, just red'],
+    ['tell Docs to publish the guide tomorrow', 'Yes, tomorrow morning, not afternoon.', 'Publish the guide tomorrow, tomorrow morning, not afternoon'],
+    ['tell Docs to publish the guide tomorrow', 'Yes, at nine.', 'Publish the guide tomorrow, at nine'],
+    ['tell Shop to publish the guide in Europe', 'Yes, publish it in Asia too.', 'Publish the guide in Europe, publish it in Asia too'],
+    ['tell Docs to delete the old backups', 'Yes, except the one from May.', 'Delete the old backups, except the one from May'],
+    ['tell Docs to send the letter to all guests', 'Yes, send it with a picture.', 'Send the letter to all guests, send it with a picture'],
+    ['tell Docs to send the letter to all guests', 'Yes, send the letter on Monday.', 'Send the letter to all guests, send the letter on Monday'],
+    ['tell Docs to delete the last two pages', 'Yes, two, not three.', 'Delete the last two pages, two, not three'],
+    ['bảo Docs gửi thư cho khách', 'Ừ, gửi thư kèm ảnh nhé.', 'Gửi thư cho khách, gửi thư kèm ảnh'],
+    ['bảo Docs xoá hết tệp cũ', 'Ừ, xoá năm tệp cũ nhất trước.', 'Xoá hết tệp cũ, xoá năm tệp cũ nhất trước'],
+  ])('a limit, or something more, stands beside it as before: %s, "%s"', async (order, words, want) => { expect(await goes(order, words)).toBe(want) })
 })
 
