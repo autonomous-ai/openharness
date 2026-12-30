@@ -66,17 +66,21 @@ MOST = {"calls": 64_000_000, "pick": 10_000_000}
 IN_ONE, IN_ALL = 12_000, 60_000
 # And of lines to learn from: one person's 2,590 decisions had 3,955.
 MOST_LINES = 100_000
+# So many parts as well, by the signs before each: 64 MB of what somebody decided have some 2 million. 21 million empty lists are 82 KB packed, and nobody was
+# answered for the 4 seconds that they took to read (2026-12-31).
+MOST_PARTS = 5_000_000
 # Chief gives a question up after 5 seconds: what waited so long for the card is read for nobody.
 CARD_WAIT = 5
-# In minutes: a card learns for twenty hours a day, and the rest is for what goes wrong. Everybody counts with their last night, one person's 2,460 calls with
-# 28, and with so many until they had one. By heads, a hundred to a card, that was up to 47 hours a day (2026-12-30).
+# In minutes: a card learns for twenty hours a day, and the rest is for what goes wrong. Everybody counts with the last night that read their calls: one
+# person's 2,460 had 28. Never with less than so many, as a first night is short and the later ones are not, nor with more than four times that, so that one
+# person never takes a whole card's place. By heads, a hundred to a card, it was up to 47 hours a day (2026-12-30).
 A_DAY, A_NIGHT = 1200, 30
 # An adapter is 160 MB on the disk, and while its next one is made it is there twice. So much of the disk stays free.
 EACH, FREE = 500_000_000, 5_000_000_000
 # As much of the card: those asked for last stay on it.
 ON_THE_CARD = 12
 GONE_AFTER = 30 * 24 * 3600
-# Who sent something once and has no model of it keeps no place for that long.
+# Who sent something once, and nothing came of it, keeps no place for that long.
 NOTHING_AFTER = 14 * 24 * 3600
 # So often it is looked at who is gone, also where nobody sends anything.
 LOOK = 3600
@@ -137,11 +141,11 @@ def asked_in(sent):
 
 
 def unpacked(body, most):
-    """The JSON that their Chief packed, or None where there is none, or more than `most` of it."""
+    """The JSON that their Chief packed, or None where there is none, or more than `most` of it, or more parts than anybody's have."""
     with contextlib.suppress(ValueError, TypeError, zlib.error):
         packed = zlib.decompressobj(16 + zlib.MAX_WBITS)
         text = packed.decompress(base64.b64decode(body), most)
-        if packed.eof:
+        if packed.eof and sum(map(text.count, (b"[", b"{", b","))) <= MOST_PARTS:
             return json.loads(text)
     return None
 
@@ -173,9 +177,10 @@ class People:
             self.takes.pop(person, None)
             return
         with contextlib.suppress(OSError):
-            runs = [run.get("minutes") for run in runs_of(self.folder / person)]
-            # One that had nothing to learn was over at once, and the next is as long as those before.
-            self.takes[person] = next((minutes for minutes in reversed(runs) if isinstance(minutes, (int, float)) and minutes >= 1), A_NIGHT)
+            # One that failed says nothing of how long theirs take, nor one that had nothing to learn and was over at once.
+            took = [run.get("minutes") for run in runs_of(self.folder / person) if "answered" in run]
+            last = next((minutes for minutes in reversed(took) if isinstance(minutes, (int, float)) and minutes >= 1), A_NIGHT)
+            self.takes[person] = min(max(last, A_NIGHT), 4 * A_NIGHT)
             return
         self.takes[person] = A_NIGHT
 
@@ -209,7 +214,7 @@ class People:
             changed = folder.stat().st_mtime
             heard = (folder / "seen").stat().st_mtime if (folder / "seen").exists() else changed
             # Their Chief asks every night how it stands, also where nothing ever came of what they sent.
-            if now - heard > GONE_AFTER or now - changed > NOTHING_AFTER and not adapter_of(folder) and not waits_since(folder):
+            if now - heard > GONE_AFTER or now - changed > NOTHING_AFTER and "answered" not in night_of(folder, "answered") and not waits_since(folder):
                 self.forget(folder.name)
         for gone in self.folder.glob("gone-*"):
             shutil.rmtree(gone, ignore_errors=True)

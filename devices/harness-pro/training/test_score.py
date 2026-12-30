@@ -106,6 +106,12 @@ class Score(unittest.TestCase):
         sure, unsure = self.calls((60, 0.97, 60)), self.calls((60, 0.97, 0), read=READ - 0.01)
         self.assertEqual(alone(sure[0] + unsure[0], sure[1] + unsure[1]), {"sure": 0.97, "share": 1.0, "right": 1.0})
 
+    def test_a_call_that_was_made_after_they_heard_the_pick_does_not_judge_it(self):
+        alone_, heard = self.calls((60, 0.8, 40)), self.calls((200, 0.97, 200), seen=True)
+        self.assertIsNone(alone(alone_[0] + heard[0], alone_[1] + heard[1]))
+        good = self.calls((60, 0.8, 58), (20, 0.3, 0))
+        self.assertEqual(alone(good[0] + heard[0], good[1] + heard[1]), alone(*good))
+
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)
 

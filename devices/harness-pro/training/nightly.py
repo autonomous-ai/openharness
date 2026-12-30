@@ -30,7 +30,8 @@ from score import CHIEF, ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
 # So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 2,439 took a card of 24 GB 28 minutes (2026-12-30).
-MINUTES, CALLS_A_MINUTE = 120, 40
+# Eight hours at most, which 14,400 calls come to: no person we know has as many, and 100,000 tiny made-up ones had a card for nineteen (2026-12-31).
+MINUTES, CALLS_A_MINUTE, MOST_MINUTES = 120, 40, 480
 # How many of their calls judge what learned from the older ones. Better by 3 in 100, as one person's own model was, it has
 # more of 400 right than recalling 19 times in 20, and of 200 nine times in ten. A thousand judge it well enough: the older ones teach it.
 HELD, MOST_HELD = 0.4, 1000
@@ -128,11 +129,15 @@ def learn(folder, zone, base, run, knew, begins):
     decisions, before = work / "decisions.jsonl", (runs_of(folder) or [{}])[-1]
     questions, _ = read(decisions)
     begins(len(questions))
-    newest = min(int(HELD * len(questions)), MOST_HELD)
-    train, held = split(questions, newest)
-    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(held), "used": used_in(folder), **({} if knew is None else {"knew": knew})}
-    if len(held) < 2 * ENOUGH:
-        return {"did": f"not enough yet, {len(held)} of {2 * ENOUGH} calls held out", **did}
+    # Every call is learned from, and only those judge that they made without having heard Chief's pick. They mostly go along with it, and it was then right by its
+    # own word: of made-up people who do so 19 times in 20, one that was right 6 times in 10 kept its place against recalling with 7 (2026-12-31).
+    unheard = [question for question in questions if not question.seen]
+    newest = min(int(HELD * len(unheard)), MOST_HELD)
+    train, held = split(questions, sum(question.at >= unheard[-newest].at for question in questions)) if newest else (questions, [])
+    judged = [question for question in held if not question.seen]
+    did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(judged), "used": used_in(folder), **({} if knew is None else {"knew": knew})}
+    if len(judged) < 2 * ENOUGH:
+        return {"did": f"not enough yet, {len(judged)} of {2 * ENOUGH} calls held out", **did}
     # All that it learns from, and what the bar is found with: the same call may have been read anew.
     did["of"] = hashlib.sha256(repr([base, questions]).encode()).hexdigest()[:16]
     if before.get("of") == did["of"]:
@@ -142,22 +147,22 @@ def learn(folder, zone, base, run, knew, begins):
 
     new, whole = work / "new", work / "whole"
     options = ["--base", base] if base else []
-    run("train.py", decisions, "--zone", zone, "--newest", newest, *options, "--out", new, work=work)
-    told = json.loads(run("score.py", decisions, "--zone", zone, "--newest", newest, "--recalled", "--json", "--adapter", new, work=work).splitlines()[-1])
-    marks = {"trained": told["marks"].pop(str(new)), **told["marks"]}
+    run("train.py", decisions, "--zone", zone, "--newest", len(held), *options, "--out", new, work=work)
+    told = json.loads(run("score.py", decisions, "--zone", zone, "--newest", len(held), "--recalled", "--json", "--adapter", new, work=work).splitlines()[-1])
+    each = {"trained": told["marks"].pop(str(new)), **told["marks"]}
+    marks = {name: "".join(mark for question, mark in zip(held, mark_of, strict=True) if not question.seen) for name, mark_of in each.items()}
     right = {name: mark.count("1") for name, mark in marks.items()}
-    # Whether it sways them: far more right here than of the others, while they undo more of what Chief decides, would say so.
-    of_these = list(zip(held, marks["trained"], strict=True))
-    saw = [mark for question, mark in of_these if question.seen]
+    # How far a pick that they heard sways them: far more right here than of the others says so.
+    saw = [mark for question, mark in zip(held, each["trained"], strict=True) if question.seen]
     # What a model of their own is for: whoever goes by what the agent proposes has none of these.
-    against = [mark for question, mark in of_these if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
+    against = [mark for question, mark in zip(judged, marks["trained"], strict=True) if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
     # Better than recalling, and than what the agent proposes, the first and the most common option, which need no model at all.
     is_used = right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF))
     if is_used:
         # The one that was judged has not seen the newest calls, which say most of what they are like now.
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
         use(whole, folder)
-    compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(held)} calls ({beside(marks['trained'], marks[RECALLED])})"
+    compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(judged)} calls ({beside(marks['trained'], marks[RECALLED])})"
     # Where on Chief may decide alone was found with the one that was judged, and holds for the one that is used.
     return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
 
@@ -171,7 +176,7 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=None, run
 
     def begins(count=0):
         """From now on it has as long as so many calls take."""
-        most = minutes or MINUTES + count // CALLS_A_MINUTE
+        most = minutes or min(MINUTES + count // CALLS_A_MINUTE, MOST_MINUTES)
         signal.signal(signal.SIGALRM, stop(f"out of time, after {most} minutes"))
         signal.setitimer(signal.ITIMER_REAL, most * 60)
 

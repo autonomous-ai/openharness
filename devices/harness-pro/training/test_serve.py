@@ -90,7 +90,7 @@ class Serving(unittest.TestCase):
         folder = self.people / person
         (folder / "adapter-0").mkdir(parents=True)
         (folder / "adapter").symlink_to("adapter-0")
-        (folder / "runs.jsonl").write_text(json.dumps({"used": used}) + "\n")
+        (folder / "runs.jsonl").write_text(json.dumps({"used": used, **({"answered": 300} if used == "trained" else {})}) + "\n")
         return folder
 
     def ask(self, person, what, body=None, id=None):
@@ -207,10 +207,7 @@ class Asked(Serving):
         folder = self.person(KIM)
         (folder / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)}))
         serve.Learner(serve.People(self.people), serve.Reader(self.read), self.night).start()
-        for _ in range(1000):
-            if not (folder / "sent.json").exists():
-                break
-            time.sleep(0.005)
+        self.until(lambda: self.nights)
         self.assertEqual(self.nights, [(KIM, "Asia/Tokyo", 4)])
 
     def test_a_night_that_failed_says_when_and_leaves_what_it_had_learned_from(self):
@@ -583,17 +580,27 @@ class Asked(Serving):
         disk = mock.Mock(free=10**15)
         with mock.patch.object(serve.shutil, "disk_usage", lambda _: disk):
             self.assertEqual((room(), room(2)), (40, 80))
-            folders([[{"minutes": 20.0}, {"minutes": 600.0}]] * 2)
-            self.assertEqual((room(), room(2)), (0, 40))
-            shutil.rmtree(self.people), self.people.mkdir()
-            # One that had nothing to learn is over in a moment, and says nothing of how long theirs take. Nor does a line that somebody damaged.
-            folders([[{"minutes": 300.0}, {"did": "nothing new", "minutes": 0.0}], [{"did": "not enough yet", "minutes": 0.1}], [{"minutes": "long"}], []])
-            self.assertEqual(room(), 27)
+            def of(*nights):
+                shutil.rmtree(self.people), self.people.mkdir()
+                folders(nights)
+                return room(), room(2)
+
+            took = lambda minutes: {"answered": 300, "minutes": minutes}
+            self.assertEqual(of(*[[took(20.0), took(60.0)]] * 10), (20, 60))
+            # One takes the place of four at most.
+            self.assertEqual(of(*[[took(600.0)]] * 10), (0, 40))
+            self.assertEqual(of([took(600.0)]), (36, 76))
+            # A first night is short, and the later ones are not: 200 people of five minutes left room for more, and came to 93 hours a day.
+            self.assertEqual(of(*[[took(5.0)]] * 40), (0, 40))
+            # One that failed says nothing of how long theirs take: 400 of these left room on a server that was broken. Nor does one that had nothing to learn,
+            # and was over in a moment, or a line that somebody damaged.
+            self.assertEqual(of(*[[{"did": "nothing changed, train.py failed", "minutes": 1.5}]] * 40), (0, 40))
+            self.assertEqual(of([took(90.0), {**took(0.0), "did": "nothing new"}, {"minutes": 1.5}], [took(0.1)], [took("long")], []), (34, 74))
             disk.free = serve.FREE + 5 * serve.EACH
             self.assertEqual(room(), 5)
 
     def test_the_room_is_reckoned_anew_with_each_night_and_each_who_comes_or_goes_and_no_folder_is_read_for_it(self):
-        people, took = self.desk.people, [600.0]
+        people, took = self.desk.people, [120.0]
         night = self.learner.night
 
         def long(folder, *others):
@@ -608,12 +615,12 @@ class Asked(Serving):
             self.assertEqual((self.teach(KIM)[0], people.room()), (202, 39))
             self.may_end.set()
             self.learned(KIM)
-            self.until(lambda: people.room() == 20)
-            took[0] = 150.0
+            self.until(lambda: people.room() == 36)
+            took[0] = 60.0
             self.teach(KIM), self.learned(KIM)
-            self.until(lambda: people.room() == 35)
+            self.until(lambda: people.room() == 38)
             with mock.patch.object(serve, "runs_of", side_effect=AssertionError("read")), mock.patch.object(people, "folders", side_effect=AssertionError("read")):
-                self.assertEqual(people.room(), 35)
+                self.assertEqual(people.room(), 38)
             self.ask(KIM, "forget")
             self.assertEqual(people.room(), 40)
             for number in range(40):
@@ -654,6 +661,31 @@ class Asked(Serving):
         self.state(KIM)
         serve.People(self.people).sweep(time.time() + 29 * 24 * 3600)
         self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+
+    def test_who_has_no_model_yet_and_sends_nothing_keeps_no_place_and_who_was_learned_from_does(self):
+        """For somebody recalling is better, and they decide little: they were removed, sent all of it again, and the same was learned for a whole night."""
+        ago = time.time() - 15 * 24 * 3600
+        for person, runs in ((KIM, [{"answered": 300, "used": "recalled"}, {"did": "nothing changed, stopped"}]), (LEE, [{"did": "nothing changed, stopped"}])):
+            folder = self.people / person
+            folder.mkdir()
+            (folder / "runs.jsonl").write_text("".join(json.dumps(run) + "\n" for run in runs))
+            (folder / "seen").touch()
+            os.utime(folder, (ago,) * 2)
+        serve.People(self.people).sweep(time.time())
+        self.assertEqual([path.name for path in self.people.iterdir()], [KIM])
+
+    def test_what_would_take_long_to_read_is_not_read(self):
+        """21 million empty lists are 82 KB packed, and kept another person's pick waiting for four seconds."""
+        pack = lambda text: base64.b64encode(gzip.compress(text, 1)).decode()
+        for text in (b"[" + b"[]," * 21_000_000 + b"[]]", b"[" + b"{}," * 21_000_000 + b"{}]", b"[" + b"1," * 31_000_000 + b"1]"):
+            body, began = pack(text), time.monotonic()
+            self.assertTrue(serve.unpacked(body, serve.MOST["calls"]) is None)
+            self.assertLess(time.monotonic() - began, 1)
+        # As much as is taken of what somebody decided.
+        some = json.dumps(calls(500))[1:-1].encode()
+        text = b'{"zone":"UTC","calls":[' + b",".join([some] * (60_000_000 // len(some))) + b"]}"
+        self.assertGreater(len(text), 55_000_000)
+        self.assertGreater(len(serve.unpacked(pack(text), serve.MOST["calls"])["calls"]), 10_000)
 
     def test_at_a_start_those_in_use_are_read_in_and_no_others(self):
         now = time.time()

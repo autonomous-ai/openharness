@@ -90,16 +90,16 @@ what they answer each day  --------------------------------------> guessed befor
    holds up none of the others.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
-   three, with 20 new ones or more. The newest two fifths judge it, a thousand at most, and all the older ones teach it: used where it had more of them right than
+   three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
+   that is older teaches it: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
    whose reading is sure: from the surest down, as far as nine in ten were right, over 50 at least. Else there is none, and Auto takes nothing.
-6. **What they decided after they heard Chief's pick** (`afterView`) is learned from and judged by like all else. In Advice, where everybody begins, that is
-   nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of all.
-   It may also sway them, and then the model learns itself. So each night says how it did with those among the calls that judged it, `"seen": {"of": 120,
-   "right": 101}` in `runs.jsonl`, beside `right` of all. What would show that it goes wrong: right among the seen far above right among the others, while
-   more and more of what Auto took is undone. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
+6. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody: neither which way is used nor the bar for Auto. In Advice, where everybody begins,
+   that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
+   all. But they mostly go along with it, and a model that was judged by these would be right by its own word. Each night says how it did with them as well,
+   `"seen": {"of": 120, "right": 101}` in `runs.jsonl`: how far above `right` of the others that is shows how far a pick sways them. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
    chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these.
 7. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
 
@@ -159,8 +159,8 @@ answers, and each of the others learns for one person at a time: first who never
 1. On it, as root, `training/setup.sh`, then `training/service.sh gpu-2`. That makes its key, has it run from now on and after each start, and prints one line.
 2. That line goes behind the others in `CHIEF_DECIDE_SERVERS`, and the backend is released. New people go to it, as it has the most room.
 
-Each card that learns has twenty hours a day for nights, and each person counts with the minutes of their last one, half an hour until they had one: room for 40
-new people on a new card, and more once their nights turn out shorter. One more card, or one more server, is all there is to do for more people. `chief_decide_room` falls to 0 on every server before anybody is refused.
+Each card that learns has twenty hours a day for nights, and each person counts with the minutes of their last one, half an hour at least and two hours at most: room
+for 40 people on a card, and for fewer as their nights grow longer. One more card, or one more server, is all there is to do for more people. `chief_decide_room` falls to 0 on every server before anybody is refused.
 
 Their decisions are gone from there as the learning ends; what stays is the adapter and numbers. Chief keeps nothing of its own about it: what the server
 says is where it stands. So it also sees whether what was learned is from before they had everything forgotten ([chief.md](chief.md#forgetting)), and has it

@@ -100,8 +100,8 @@ def table(held, picks):
 def alone(held, said):
     """How sure a model has to be for Chief to decide alone: of what it then takes, nine in ten were their call. `said`: its
     option for each, and how sure it was. Taken is only what the agent itself proposes, and nothing that cannot be undone.
-    With `share`, how many of all calls that is, and `right`, how many of those were theirs. None where nothing reaches it."""
-    surely = [(question, option, sure) for question, (option, sure) in zip(held, said, strict=True) if question.read >= READ]
+    Those that they made after they had heard Chief's pick say nothing of it. With `share`, how many of all others that is, and `right`, how many of those were theirs. None where nothing reaches it."""
+    surely = [(question, option, sure) for question, (option, sure) in zip(held, said, strict=True) if question.read >= READ and not question.seen]
     free = [(sure, option == question.call) for question, option, sure in surely if option == question.asked["proposed"] and not question.final]
     found, taken, right = None, 0, 0
     # Those that are as sure as each other are all taken, or none.

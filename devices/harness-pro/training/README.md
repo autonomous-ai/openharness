@@ -22,7 +22,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
    and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
-2. The newest two fifths of their calls are held out, a thousand at most. Under 40 of those (100 calls) it says "not enough yet" and trains nothing.
+2. The newest two fifths of the calls that they made without having heard Chief's pick judge it, a thousand at most, and all since the first of these is held out.
+   What they decided after they had heard Chief's pick is learned from, and judges nobody. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
 3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
@@ -33,10 +34,10 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
    far as nine in ten were right, over 50 at least; else there is no such bar.
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
-   numbers to `runs.jsonl`, also how it did on the calls that they made after they heard Chief's pick (`seen`),
+   numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
    and on those where they went against what the agent proposed (`against`). None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, two hours and a minute more for every 40 calls at most, one adapter a person. First comes who never
+One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person. First comes who never
 had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
@@ -51,13 +52,13 @@ longer than the 5 s Chief gives it, and recalling's pick stands for that one. Wh
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
 
-Whose Chief has not asked for thirty days is forgotten, and who has no model 14 days after anything in their folder last changed.
+Whose Chief has not asked for thirty days is forgotten, and whose calls no night could read 14 days after anything in their folder last changed.
 
 What goes between Chief and here goes through Harness's server. Where that changes it is released first, then these files on every GPU
 server (`systemctl restart chief-decide`), then the computers: each may then send what the next one takes.
 
-A card that learns has twenty hours a day for people's nights, and each person counts with the minutes of their last one, half an hour until
-they had one: that is the room a server says it has. One more card, or one more server, is all there is to do for more people.
+A card that learns has twenty hours a day for people's nights, and each person counts with the minutes of their last one, half an hour
+at least and two hours at most: that is the room a server says it has. One more card, or one more server, is all there is to do for more people.
 
 ## What the model is asked
 
