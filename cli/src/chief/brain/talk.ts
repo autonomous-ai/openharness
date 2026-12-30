@@ -19,7 +19,7 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { halts } from './change.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
-import { takeByName } from './byName.js'
+import { HEARS_THAT, namesTopic, takeByName } from './byName.js'
 import { newCode } from './offerMark.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
@@ -805,10 +805,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     if (!covered.length) return false
-    const named = !isQuiet && isQuestion(turn.heard) ? covered.filter(d => d.topic && (' ' + words + ' ').includes(' ' + plain(d.topic) + ' ')) : []
+    const open = talk.decisions.open(), isWhole = (d: Decision): boolean => namesTopic(words, d, open), named = !isQuiet && (isQuestion(turn.heard) || HEARS_THAT.test(words)) ? covered.filter((d) => isWhole(d) || (d.topic && ` ${words} `.includes(` ${plain(d.topic)} `))) : []
     const row_ = showing && showing.until > now() ? covered.find(d => d.id === showing?.id && d.w === showing?.w) : undefined, row = read && row_ ? row_
       : named.length === 1 ? named[0] : undefined
-    if (row && await lacksName(turn, [row.id])) return true
+    // Chief has said whose it is, and not of what: who says that knows it already, and needs no name to hear it.
+    if (row && !(row === named[0] && isWhole(row)) && await lacksName(turn, [row.id])) return true
     // A yes to "it's on screen" is to nothing they heard, and it is no yes to be silent at.
     if (!row && row_ && isYes(turn.whole ?? turn.heard) && turn.before === tappedPrivate(tongueOf(row_.spoken, talk.tongue))) {
       await talk.finish(turn, turn.before, { tells: true, reads: turn.stands.reads })

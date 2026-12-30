@@ -248,10 +248,21 @@ describe('a private one', () => {
       await ask(OUT, SECRET)
       expect([await say(said), sent()]).toEqual([expect.not.stringContaining('pay'), []])
     })
-    it('nor does a question with its topic in it, until it has the name', async () => {
-      await ask(OUT, SECRET)
-      expect(await say('What about the pay review for Omar?')).not.toContain(OUT)
-      expect(await say('Yes, Shop.')).toContain(OUT)
+    it.each(['What about Pay for Mina?', "What about Mina's pay?", 'Let me hear Pay for Mina.', 'Okay, read me the one about the pay for Mina.', 'Pay for Mina, đọc đi em.', 'Lương với Pay for Mina là sao?'])('its own topic is as good as the name for hearing it, and answers nothing: "%s"', async (words) => {
+      const d = await ask(OUT, { ...SECRET, topic: 'Pay for Mina', options: ['Raise it', 'Leave it'] }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      expect(await say('What is waiting?')).toBe('Shop has a question for you. Want to hear it?')
+      expect([await say(words), sent()]).toEqual([expect.stringContaining(OUT), []])
+      expect(await say('Yes.')).toBe(CUE)
+      expect([sent(), decisions.get(d.id)!.call]).toEqual([[], undefined])
+    })
+    it.each([['Pay for Mina', 'What about the pay?'], ['Pay for Mina', 'What about Mina?'], ['Price', 'What about the price?'], ['Pay for Mina', "Don't read Pay for Mina out, okay?"], ['Pay for Mina', 'He asked what the pay was for Mina.'], ['Pay for Mina', 'I read about the pay for Mina.']])('a word of the topic "%s" is not, nor what only tells of it: "%s" opens nothing', async (topic, words) => {
+      await ask(OUT, { ...SECRET, topic }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      await say('What is waiting?')
+      expect([await say(words), sent()]).toEqual([expect.not.stringContaining(OUT), []])
+    })
+    it('nor is the topic where another one that waits may be meant', async () => {
+      await ask(OUT, { ...SECRET, topic: 'Pay for Mina' }); await ask('Send the list?', { topic: 'Pay for Mina in May' }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+      expect([await say('What about Pay for Mina?'), sent()]).toEqual([expect.not.stringContaining(OUT), []])
     })
     it.each(['Yes.', 'Sure.'])('a "%s" without the name in between changes nothing: the name still counts', async (bare) => {
       await ask(OUT, SECRET); await say('Read it to me.')

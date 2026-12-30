@@ -3,8 +3,8 @@
  * "Print it?". There it counts with the agent's name, "Yes, Shop.", and without it Chief asks for that once. Six days of made-up talk beside
  * colleagues, with the real judge: 36 of others' words went to an agent without this, and none with it (2026-12-30). At home a yes is a yes.
  */
-import type { ChiefAgent } from '../types.js'
-import { afterYes, beginsNo, content, isGladYes, isHum, isNo, isQuestion, isYes, isYesOrNo, plain, tongueOf, wantsAsked, type Tongue } from './heard.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { afterYes, beginsNo, content, isGladYes, isHum, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf, wantsAsked, type Tongue } from './heard.js'
 import { agrees_ } from './letgo.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { namesSaid } from './second.js'
@@ -82,6 +82,15 @@ function yesAround(heard: string, { whom, text, does, isToRead }: Asked, agents:
 export function nameCue(names: string[], tongue: Tongue, isNo_ = false): string {
   const isVi = tongue === 'vi', says = isNo_ ? (isVi ? 'không' : 'no') : isVi ? 'ừ' : 'yes', who = names.length > EACH ? (isVi ? 'tất cả' : 'all of them') : namesSaid(names, tongue)
   return isVi ? `Để xác nhận, nói “${says}, ${who}”.` : `To confirm, say “${says}, ${who}.”`
+}
+
+/** They want to hear something: "read me the one about …", "…, đọc đi em". "He asked what it was" tells of it. */
+export const HEARS_THAT = /^(?:(?:please|ok|okay|yes|yeah|sure|chief|ừ|ờ|vâng|rồi) )*(?:(?:let me|let s|i want to|i d like to|i would like to) hear|read|tell me about|đọc|nghe|mở|cho (?:anh|chị|em|tôi|mình) nghe)(?= )| (?:đọc|nghe)(?: (?:đi|lên|luôn|thử|với|cho|anh|chị|em|tôi|mình|nghe|nhé|nha|ạ))*$/u
+/** They name what [d] is about, all of it: "Mina's pay", of "Pay for Mina". One word of it may be of anything, and so may a topic that another of
+ *  [open] has in its own. */
+export function namesTopic(words: string, d: Decision, open: Decision[]): boolean {
+  const topic = content(d.topic ?? ''), said = new Set(content(words)), hasAll = (all: Set<string>): boolean => topic.every((word) => all.has(word))
+  return new Set(topic).size > 1 && hasAll(said) && !saysNot(words) && !open.some((one) => one.id !== d.id && hasAll(new Set(content(one.topic ?? ''))))
 }
 
 export interface Asked {
