@@ -68,6 +68,9 @@ static const char *TAG = "pro";
 #define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
 #define LINE_NEWS_MS 10000u         // a green tile was pressed and its agent says nothing: it rests again
 #define LINE_PAUSE_MS 2500u         // on a line the computer says when they are through, and never sooner: where it is slow or says nothing the Pro waits as long
+#define LINE_NEAR_MS 1000u          // a voice as near as theirs is over for so long, and no word came of it: it was none
+#define LINE_ROOM_MS 1500u          // where it is not known how loud they are: a voice of which no word is made out for so long is the room's
+#define LINE_BEGINS_MS 10000u       // a voice as near as theirs, about to have its first word, holds a line open so much longer at most
 #define LINE_WORD_MS 200u           // on a line no word of a recording is made out so soon after it began: it is the last one's
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
@@ -185,6 +188,7 @@ static void change(void)
 
 static void clip_drop(void);
 static bool chief_awake(void);
+static bool s_line_offered;   // the agent of a line had something to say in this turn, and got a no. The computer brings it again with the next recording
 
 // After every change of the glue's: queue what it asks for leave(), end a clip nobody is to hear, and redraw what moved.
 static void settle(void)
@@ -192,6 +196,7 @@ static void settle(void)
     const int from = s_fxn;
     s_fxn += pod_ui_take_outs(&s_pod, s_fxq + s_fxn, FX_MAX - s_fxn);
     for (int i = from; i < s_fxn; i++) {
+        if (s_fxq[i].fx >= POD_FX_VOICE_BEGIN && s_fxq[i].fx <= POD_FX_VOICE_ABORT) s_line_offered = false;   // the computer knows of this one
         if (s_fxq[i].fx == POD_FX_VOICE_BEGIN) {
             // The recording's id, made before its voice.begin goes out (#5666): the cable still holds the last turn's id
             // until then, and that turn's late reply must not end this one (pro_app_voice_result).
@@ -360,6 +365,13 @@ static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.c
 
 // They are saying something to Chief: he does not speak over it. An open microphone that has heard nobody gives way.
 static bool talking(void) { return to_chief() && s_pod.model.chief.heard_at; }
+// They are saying something to the agent of a line, where the microphone stays open while they wait for it, in an office as well: a word was made out, or a voice as near as theirs may become one.
+static bool their_turn(void)
+{
+    const struct pod_chief *c = &s_pod.model.chief;
+    return to_chief() && (c->word_at || (c->theirs ? c->near_at && ms() - c->near_at < LINE_NEAR_MS : c->heard_at && !c->room && ms() - c->heard_at < LINE_ROOM_MS));
+}
+static bool first(const char *line) { return line[0] ? their_turn() : talking(); }   // their words go first
 // A sound just began at the open microphone: a knock, or their first word. It is known within a second.
 static bool doubt(uint32_t now)
 {
@@ -547,7 +559,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
     const bool theirs = !c->talk || !strcmp(c->line, to);   // while they are on a line nobody else speaks
     // An agent speaks on its own line, and never else: while they say nothing, whatever it answers. Chief says the words a thinking light waits for, or goes on in the talk before they
     // say anything, or begins one, which he never does over the person: not while they talk, record or touch, nor when they set him quiet.
-    const bool wanted = line ? on_line() && theirs && has_line(to) && !talking() : theirs && (c->thinking ? answer : !answer && !talking() &&
+    const bool wanted = line ? on_line() && theirs && has_line(to) && !their_turn() : theirs && (c->thinking ? answer : !answer && !talking() &&
         (c->talk || (!c->recording && (asked || (!c->quiet && !s_pod.down && !pro_voice_open() && !begin_pending())))));
     const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && (asked ? glass_awake() : chief_awake());
     if (again) {
@@ -575,6 +587,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends, c
         settle();
         change();
     }
+    if (line && on_line() && theirs && their_turn()) s_line_offered = true;
     leave();
     if (!take && !again) ESP_LOGI(TAG, "chief: clip %lu not taken", (unsigned long)id);
 }
@@ -587,7 +600,10 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
     pro_app_lock();
     int holds = -1;
     // They began meanwhile, or opened a note when no talk was on.
-    if ((talking() || (to_agent() && !s_pod.model.chief.talk)) && atomic_load(&s_clip_at) == CLIP_COMING) atomic_store(&s_clip_at, CLIP_NONE);
+    if ((first(s_clip.to) || (to_agent() && !s_pod.model.chief.talk)) && atomic_load(&s_clip_at) == CLIP_COMING) {
+        atomic_store(&s_clip_at, CLIP_NONE);
+        s_line_offered = on_line();
+    }
     const int at = atomic_load(&s_clip_at);
     // Of a clip that is over, cut or run dry, nothing more is wanted.
     if (id == s_clip.id && at != CLIP_NONE && !s_clip.cut && (at <= CLIP_PLAYING || s_clip.ok)) {
@@ -634,7 +650,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
             leave();
             return 0;
         }
-        if (!s_clip.cut && !talking()) {
+        if (!s_clip.cut && !first(s_clip.to)) {
             pod_ui_shut(&s_pod);   // it comes before their words, and its end opens the microphone again
             settle();
             const bool note = to_agent() || (pro_voice_open() && strcmp(s_voice_agent, CHIEF));   // it goes first
@@ -644,7 +660,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
             }
         }
         const bool gone = s_clip.to[0] && !has_line(s_clip.to);   // they left Live before it began
-        if (!s_clip.cut && !talking() && !gone && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
+        if (!s_clip.cut && !first(s_clip.to) && !gone && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
             if (!c->talk) {   // Chief begins one
                 c->line[0] = 0;
                 pod_ui_to_light(&s_pod, ms());
@@ -1726,6 +1742,17 @@ void pro_app_tick(void)
         if (!chief->heard_at) chief->heard_at = now ? now : 1;
         chief->led = false;
     }
+    // How loud they are is known by the words of a recording that began at a touch of theirs, or that the computer told to be theirs. Half as loud is near enough.
+    if (open && to_chief()) {
+        chief->level = pro_rec_level();
+        if (chief->pressed && chief->level) chief->theirs = chief->level;
+        if (chief->theirs && pro_rec_loudest() * 2 >= chief->theirs) chief->near_at = now ? now : 1;
+    }
+    // There was a voice, and no word came of it. Its agent waits with what it has to say: the next recording begins, and the computer brings it.
+    if (s_line_offered && open && on_line() && to_chief() && !their_turn()) {
+        chief->room = true;
+        pod_ui_said(&s_pod, now);
+    }
     // A fresh word starts the pause timer.
     if (open && pro_rec_speaking()) {
         if (!chief->first_sound) chief->first_sound = now;
@@ -1750,7 +1777,8 @@ void pro_app_tick(void)
     if (open && to_chief() && chief->word_at && now - chief->word_at >= CHIEF_WORDS_MS) pod_ui_said(&s_pod, now);
     // Twenty seconds without a word made out end the talk, whatever hums meanwhile: somebody further away, music, a full office.
     // A voice that began in the last of them has CHIEF_FIRST_WORD_MS for its first.
-    if (to_chief() && !chief->word_at && !doubt(now)) {
+    const bool begins = on_line() && chief->near_at && now - chief->near_at < CHIEF_FIRST_WORD_MS && now - chief->turn_at < POD_LISTEN_MS + LINE_BEGINS_MS;
+    if (to_chief() && !chief->word_at && !doubt(now) && !begins) {
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
         if (now - chief->turn_at >= POD_LISTEN_MS + 150 && (!chief->heard_at || now - chief->heard_at >= CHIEF_FIRST_WORD_MS)) {
             // There may have been a word all the same: the computer looks, on the light before the talk is over. A line stays for what its agent is about to say.

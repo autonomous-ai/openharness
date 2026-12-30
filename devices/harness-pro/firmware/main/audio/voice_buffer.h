@@ -52,3 +52,5 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
 void voice_activity_word(voice_activity_t *state);
 // Were a word made out now, how many milliseconds ago its voice was heard last, by the same rule; half a second at the most.
 unsigned voice_activity_since(const voice_activity_t *state);
+// How loud the loudest hum of the last second or so was, on the scale of `theirs`: the last 0.8 s to 1.6.
+unsigned voice_activity_loudest(const voice_activity_t *state);

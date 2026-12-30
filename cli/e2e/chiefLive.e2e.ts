@@ -638,6 +638,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('one that is at work gets their words too, once, and two things said in a row in their order; what comes of them is heard or green', async () => {
     failure()
     const kiln = await world.agent('kiln'), end = await world.works(kiln), all = ['Use the grey clay.', 'And then the long one.', 'No, the round one.']
+    // What they typed is there before they press: nobody does both in one second.
+    await sleep(1_500)
     // Green or not, they press until they can talk.
     await live.picksUp(kiln)
     const since = pro.heard.length

@@ -668,7 +668,7 @@ class Day:
         if tile and self.screen()["page"] in ("live", "agent") and self.upload is u and self.t - u["since"] > 750:
             self.tap(tile)
             self.run(self.t + 250)
-            self.rule(self.upload is None and not self.talk, "a press on the tile of the open line does not end it")
+            self.rule(self.upload is not u and (not self.talk or self.line != u["line"]), "a press on the tile of the open line does not end it")   # by now they may be on another
             self.count("pressed again")
         self.at(500, self.say_something)
 

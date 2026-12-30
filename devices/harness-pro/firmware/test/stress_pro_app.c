@@ -177,6 +177,8 @@ bool pro_rec_mic_tried(void) { return atomic_load(&g_mic_tried); }
 bool pro_rec_speaking(void) { return atomic_load(&g_speaking_now); }
 bool pro_rec_voice(void) { return atomic_load(&g_speaking_now); }
 void pro_rec_word(void) {}
+unsigned pro_rec_level(void) { return atomic_load(&g_speaking_now) ? 900 : 0; }
+unsigned pro_rec_loudest(void) { return atomic_load(&g_speaking_now) ? 900 : 100; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 60; }
 bool audio_capture_init(void) { return true; }

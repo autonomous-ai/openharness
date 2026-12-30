@@ -276,6 +276,8 @@ export function openByCode(talk: Talking): ByCode {
     const isAskedElse = since.slice(0, -1).some((last) => /\?\s*$/.test(asHeard(last.said, last.stands?.advice).text) && last.stands?.asks !== d.id)
     return isAskedElse || since.some(isElse) || mentioned(talk.reader.agents(), before).some((one) => one.score >= NAMED && one.agent.id !== d.agent) ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
+  /** Chief ended in a question that code knows nothing of: none of a decision, no offer, nothing read back, and not "Once more?". */
+  const isOwnQuestion = ({ before, stands }: Answering): boolean => /\?\s*$/u.test(before) && !asksThemAgain(before) && Object.keys(stands).every((key) => key === 'queue' || key === 'tells')
   /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
   const letGo = async (turn: Answering, id: string): Promise<void> => {
     const told = await talk.delivery.letGo(turn, id)
@@ -1137,6 +1139,12 @@ export function openByCode(talk: Talking): ByCode {
       const rest = heard.replace(AFTER_NO, '')
       Object.assign(turn, { heard: rest, refused: offer, stands: { ...turn.stands, offer: undefined } }, talk.looksLike(rest, asked, undefined))
       return await byCode(turn)
+    }
+    // What they answer is what Chief asked last. Where that is a question of the model's own, their words are the model's to read, and are looked for in nothing that was asked before
+    // it: agents and what they ask share their words. "Price page.", to "The price page, or the front page?", was "Yes, open the price page" (2026-12-30).
+    if (asked && isOwnQuestion(turn) && !isYesOrNo(heard)) {
+      turn.code.push('Chief asked them something else since, in the model\'s words: what they say to that is the model\'s to read')
+      return false
     }
     // Chief asked last whether to tell another agent, or many, or which, and they say neither yes nor no to that: "yes, but not in Europe" went to the
     // question before it, and so did "why not", as its yes. That one is answered by what names it.
