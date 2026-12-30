@@ -60,7 +60,8 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     await until('the list', () => pro.rows.length >= 3 || null, 20_000, 50)
     expect(pro.rows.map(({ topic }) => topic).sort()).toEqual(['Flag', 'Lamp', 'Poster'])
     since = pro.heard.length
-    expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === 'Poster')!.id))).toContain('The poster is drawn.')
+    // They have just read its topic: a touched row asks the question alone.
+    expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === 'Poster')!.id))).toBe('Poster: Do it?')
     expect(await hears(() => world.tell('Yes.'))).toMatch(SAYS_SENT)
     await world.given(agents[0], 'The poster is drawn.')
     await new Promise((done) => setTimeout(done, 3_000))
