@@ -3,7 +3,7 @@
  * right before the words go, and what fails one of them is brought to the person as ever.
  */
 import { errorKind } from '../../lib/log.js'
-import { isIdea, isOpen } from '../brain/check.js'
+import { alike, isIdea, isOpen } from '../brain/check.js'
 import type { Decisions } from '../brain/decisions.js'
 import { cannotBeUndone } from './final.js'
 import { handles } from '../brain/names.js'
@@ -17,6 +17,10 @@ export const IN_A_ROW = 3
 export const WEIGHS_MS = 12_000
 /** Asked whether its agent still waits, by what was written since. */
 const STILL_MS = 5_000
+/** What was answered so lately and is asked again was not settled by that. What is asked every day is asked anew. */
+const LATELY_MS = 12 * 60 * 60_000
+/** Two questions that share so much are one (brain/still.ts `asksSame`). */
+const SAME = 0.85
 
 /** What Chief never takes, however sure their model is: what nobody can take back, and what is no question to them alone in words. */
 export function never(d: Decision): string | undefined {
@@ -41,17 +45,25 @@ export function inARow(agent: ChiefAgent, all: readonly Decision[]): number {
   return all.filter((d) => d.how === 'auto' && d.agent === agent.id && Date.parse(d.called ?? d.t) > since).length
 }
 
+/** Whether its agent has an answer already, to the same question or to anything else of that message, from the person or from Chief: two computers that were apart may
+ *  have opened one message twice, and an agent that asks again got nothing out of the answer before. */
+const isAskedAgain = (d: Decision, all: readonly Decision[]): boolean => all.some((one) => one.id !== d.id && one.agent === d.agent && (one.how === 'said' || one.how === 'typed' || one.how === 'auto')
+  && Date.parse(d.t) - Date.parse(one.called ?? one.t) < LATELY_MS && (one.message === d.message || alike(one.question, d.question) >= SAME))
+
 /** Why [d] is the person's to decide, or undefined where Chief may take it, by the rules of the page in their order. */
 export function theirs(d: Decision, { mode, agent, all }: { mode: Mode; agent: ChiefAgent | undefined; all: readonly Decision[] }): string | undefined {
   if (mode !== 'auto') return 'the mode is not Auto'
   if (d.how !== undefined) return d.how === 'later' ? 'they put it off' : 'it is over'
   if (d.call !== undefined || d.sent?.length) return 'they have answered it'
+  if (d.tried) return 'Chief sent it once, and nobody knows that it arrived'
+  if (d.brought === 'them') return 'they put it off, and want to be asked'
   if (!agent || agent.state !== 'idle') return 'its agent does not stand still'
   if (!d.message || agent.answered > d.message) return 'somebody has written to its agent since'
   if (!isSure(d)) return 'their own model is not sure of it'
   if (!isProposed(d)) return 'it is not what the agent itself proposes'
   const no = never(d)
   if (no) return no
+  if (isAskedAgain(d, all)) return 'its agent had an answer to that, and asks again'
   if (inARow(agent, all) >= IN_A_ROW) return `Chief took ${IN_A_ROW} for that agent, with no word of theirs to it in between`
   return undefined
 }
@@ -84,13 +96,12 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   log: Log
   now?: () => number
 }): Auto {
-  const taking = new Map<string, Promise<void>>(), failed = new Set<string>()
+  const taking = new Map<string, Promise<void>>()
   let isOver = false
   const why = (id: string): string | undefined => {
     const d = decisions.get(id)
     if (!d) return 'it is gone'
     if (isOver || !isHere()) return 'another computer thinks'
-    if (failed.has(id)) return 'its agent did not take it'
     if (isTalking()) return 'they are talking with Chief'
     return theirs(d, { mode: modes.get(), agent: reader.agent(d.agent), all: decisions.all() })
   }
@@ -103,14 +114,16 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     if (!waits || why(id) || decisions.busy(id)) return
     const release = decisions.answering(id)
     try {
-      if (!await devices.take(id)) return
+      // Every other computer of theirs has to say that nobody answers it there, or has gone out of Auto.
+      if (!await devices.take(id, true)) return
       const no = why(id), d = decisions.get(id)
       if (no || !d) return
       const text = autoText(d, d.pick), who = handles(reader.agents()).get(d.agent) ?? 'its agent', machine = reader.agent(d.agent)?.machine
       const step = trace({ kind: 'sent', title: `Chief takes it for them: ${who}`, agent: d.agent, decision: id, in: text, code: ['the mode is Auto, and their own model is as sure of it as of those that it had nine in ten right of', 'it is what the agent itself proposes, and can be taken back', `the ${inARow(reader.agent(d.agent)!, decisions.all()) + 1}. for that agent since their own last word to it`] })
       decisions.sending(d.agent, text)
-      const answer = await devices.send({ agentId: d.agent, text, ...(machine && { machine }), decision: id }).catch((error: unknown) => ({ ok: false, reason: errorKind(error), held: undefined }))
-      if (!answer.ok) failed.add(id)
+      decisions.tries(id)
+      // Never held for an agent at work, or behind what the person types there: by the time these came they had answered it themselves.
+      const answer = await devices.send({ agentId: d.agent, text, ...(machine && { machine }), decision: id, rests: true }).catch((error: unknown) => ({ ok: false, reason: errorKind(error), held: undefined }))
       trace({ id: step, title: answer.ok ? `${who} has it, as Chief took it for them` : `${who} did not take it, so it is theirs`, ...(!answer.ok && { code: [`nothing is sent again by itself${answer.reason ? `: ${answer.reason}` : ''}`] }) })
       if (answer.ok) decisions.took(id, d.pick, [{ agent: d.agent, ok: true, ...(answer.held && { held: true }) }])
     } finally { release() }
@@ -119,7 +132,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   let work: Promise<void> = Promise.resolve()
   return {
     weighs(d) {
-      if (modes.get() !== 'auto' || !isOpen(d) || d.how !== undefined || d.call !== undefined || d.sent?.length || failed.has(d.id)) return 0
+      if (modes.get() !== 'auto' || !isOpen(d) || d.how !== undefined || d.call !== undefined || d.sent?.length || d.tried || d.brought === 'them' || isAskedAgain(d, decisions.all())) return 0
       const left = Date.parse(d.t) + WEIGHS_MS - now(), isKnown = d.by === 'own' && !(isSure(d) && isProposed(d))
       // Nothing to wait for where their model never was sure enough of one.
       return left > 0 && !isKnown && never(d) === undefined && decisions.all().some((one) => one.enough) ? left : 0
@@ -127,7 +140,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     look(id) {
       for (const one of id === undefined ? decisions.all().filter(isOpen).map((d) => d.id) : [id]) {
         if (taking.has(one) || why(one)) continue
-        const run = work = work.then(() => take(one)).catch((error: unknown) => { failed.add(one); log(`auto: one could not be taken: ${errorKind(error)}`) }).finally(() => { taking.delete(one) })
+        const run = work = work.then(() => take(one)).catch((error: unknown) => { log(`auto: one could not be taken: ${errorKind(error)}`) }).finally(() => { taking.delete(one) })
         taking.set(one, run)
       }
     },

@@ -56,6 +56,8 @@ export interface Says {
 
 /** What the devices tell is here by then. */
 const TOLD_MS = 300
+/** "I took two for you: Site …" */
+const TOOK_LETTERS = 30
 /** So many letters a second (voice.ts): as well as it is known how much of a clip they heard. */
 const A_SECOND = 15
 /** Nobody says these aloud. */
@@ -81,6 +83,9 @@ export function openSays(talk: Talking): Says {
   /** [clip] is over, and they heard so many letters of it before it was cut off. The half of a question tells them what it is: before that nothing stands
    *  that it asked, and no yes is to it. */
   const cutOff = ({ step, text }: Clip, heard: number): void => {
+    const news = talk.before?.step === step ? talk.before.took : undefined
+    // They heard no name of it.
+    if (news && !talk.before?.tookLeft && heard < Math.min(text.length, TOOK_LETTERS)) talk.untold(news)
     const question = questionsIn(text), at = question ? text.lastIndexOf(question) : -1
     if (at < 0 || heard >= at + question.length / 2) {
       // What Chief would do counts where they heard it. How many letters that was is known to a second.
@@ -287,12 +292,15 @@ export function openSays(talk: Talking): Says {
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: withAdvice(turn, stands.offer) ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
     // It is put to them in its own words, and nothing else is asked: what Chief would do comes behind it. That stands as long as the question does: put
     // again without it, a yes is to the question alone.
+    // What Chief took for them comes behind the first thing they asked or ordered in a talk, where nothing is asked back.
+    const took = !up && !ends && !busy && !turn.isLast && !its.asks && !its.took && !its.redo && text && !text.includes('?') && !again.length ? talk.tookFirst((on?.text.length ?? 0) + rest.length) : undefined
+    if (took) Object.assign(its, { took: took.ids, tells: true })
     const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.which, its.opens].every((one) => !one)
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
-    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), behind = (said: string): string => [said, advice?.said].filter(Boolean).join(' ')
+    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), behind = (said: string): string => [said, took?.said, advice?.said].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
-    const told = text.includes('?') ? gone : [...gone, ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
+    const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text && !on) return await talk.listenOn(true)
@@ -380,13 +388,14 @@ export function openSays(talk: Talking): Says {
     const isAlone = isAsked && d !== undefined && isIdea(d) && !first, own = d && (isIdea(d) ? asIdea(d, isAlone || undefined) : words(d))
     if (d) talk.lay(d)
     const laid = d && talk.table
-    const text = talk.feelings.words([first ?? (isAlone ? none : ''), own ?? (untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none)].filter(Boolean).join(' '))
+    const last = own ?? (untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none), took = talk.tookFirst([first ?? (isAlone ? none : ''), last].filter(Boolean).join(' ').length)
+    const text = talk.feelings.words([first, took?.said, first === undefined && isAlone ? none : '', last].filter(Boolean).join(' '))
     // "That was all.": they went on from what was before them, and a yes is not to that any more.
     const left = d ? undefined : wasAt()
     if (left) talk.table = undefined
     const advice = own === undefined ? undefined : adviceTo(d, text), full = [text, advice?.said].filter(Boolean).join(' ')
-    const its: Stands = standsOf(heardOf({ asks: d?.id, advice, ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
-    const one: Exchange = { t: talk.iso(talk.now()), heard, said: full, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...(told?.length && { told }), stands: its }
+    const its: Stands = standsOf(heardOf({ asks: d?.id, advice, ...(took && { took: took.ids, ...(!d && { tells: true as const }) }), ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const one: Exchange = { t: talk.iso(talk.now()), heard, said: full, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...((told?.length || took) && { told: [...told ?? [], ...took?.told ?? []] }), stands: its }
     const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)
     const opened = d && talk.about(d.id)

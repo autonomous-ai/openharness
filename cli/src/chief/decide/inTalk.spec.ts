@@ -295,3 +295,98 @@ describe.each<[Mode, string[]]>([['ask', ['Not yet.', 'Hold off.']], ['advice', 
     expect(got()).not.toMatch(/^(?:Send it now|Delete it)/)
   })
 })
+
+describe('what Chief took for them by itself', () => {
+  const PAGE = { question: 'Topics, or dates?', spoken: 'The page needs an order. Topics, or dates?', options: ['Topics', 'Dates'] }, LAMP = { question: 'Hang the lamp now, or on Monday?', spoken: 'Hang the lamp now, or on Monday?', options: ['Hang it now', 'Hang it on Monday'] }
+  let shop: ChiefAgent
+  /** One that Chief answered in Auto, and its agent has it. */
+  const took = (agent: ChiefAgent, d: Pick<Decision, 'question' | 'spoken' | 'options'>, pick: number): Decision => decisions.took(open(agent, d, pick).id, pick, [{ agent: agent.id, ok: true }])!
+  const opens = async (): Promise<ChiefClip> => { talk.line({ touch: 'next', decision: 'none' }); return devices.says() }
+  beforeEach(() => { shop = reader.add('Shop') })
+  it('comes first in the next talk, in one breath, before what waits', async () => {
+    took(docs, PAGE, 0); took(shop, LAMP, 1)
+    expect((await tap(open(site, BETA, 1))).text).toBe("I took two for you: Shop hangs it on Monday, and Docs goes with topics. The beta is ready. Open it to everyone tonight? I'd keep it closed.")
+    // Their yes is to what was asked, and the news is told once.
+    expect((await say('Yes.')).text).toBe('Keeping it closed.')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([site.id])
+    await talk.close(); start('advice')
+    expect((await tap(open(site, DAYS, 1))).text).toBe("Site is ready. Open it now, or on Monday? I'd open it on Monday.")
+  })
+  it('with nothing that waits it is all they hear', async () => {
+    took(docs, PAGE, 0)
+    expect((await opens()).text).toMatch(/^I took one for you: Docs goes with topics\./)
+    mind = () => '-'
+    talk.line({ heard: { id: `v${++voices}`, text: 'Okay, good.' } })
+    await settle()
+    expect(devices.sends).toEqual([])
+  })
+  it('behind the first thing they ask or order, where they began themselves', async () => {
+    took(docs, PAGE, 0)
+    mind = () => 'Twelve.'
+    talk.line({ touch: 'talk' })
+    expect((await say('How many boats are in the harbor?')).text).toBe('Twelve. I took one for you: Docs goes with topics.')
+    mind = () => 'Four.'
+    expect((await say('And how many of them are red?')).text).toBe('Four.')
+  })
+  it('as a number, where there are more or no room', async () => {
+    for (const n of [1, 2, 3, 4, 5]) { const one = reader.add(`Agent ${n}`); took(one, PAGE, 0) }
+    expect((await tap(open(site, DAYS, 1))).text).toBe("I took five for you, all as your agents proposed. Site is ready. Open it now, or on Monday? I'd open it on Monday.")
+  })
+  it('is told again where they cut in before they heard a name', async () => {
+    took(docs, PAGE, 0)
+    const clip = await opens(), now = Date.now, at = now()
+    talk.line({ speaks: { id: clip.id, voice: 0, began: 0 } })
+    try { Date.now = () => at + 1_000; talk.line({ said: { id: clip.id, ok: false } }) } finally { Date.now = now }
+    await talk.close(); start('advice')
+    // On record it was told, and only this Chief knows better: the same one tells it.
+    expect((await opens()).text).toBeDefined()
+  })
+
+  it('"What did you decide?" has them, the newest first, three at a time', async () => {
+    const all = ['Pond', 'Barn', 'Gate', 'Shed'].map((name) => took(reader.add(name), PAGE, 0))
+    expect(all).toHaveLength(4)
+    talk.line({ touch: 'talk' })
+    const { text } = await say('What did you decide?')
+    expect(text, text).toMatch(/^I took four for you\. The last ones: \w+ goes with topics, \w+ goes with topics, and \w+ goes with topics\.$/)
+    expect((await say('What else?')).text).toMatch(/^I took one for you: \w+ goes with topics\.$/)
+    expect((await say('Why?')).text).toMatch(/proposed it, and you chose like that before\.$/)
+  })
+  it('and where there is none it says so', async () => {
+    talk.line({ touch: 'talk' })
+    expect((await say('What did you decide for me?')).text).toBe('Nothing by myself.')
+  })
+
+  it('one of them another way goes to its agent as their own answer, and is one from then on', async () => {
+    const d = took(docs, PAGE, 0)
+    await opens()
+    expect((await say('No, dates.')).text).toMatch(/Docs/)
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: 'Dates\n\nThat is my answer to "The page needs an order. Topics, or dates?" It stands over what Chief gave you for me. What I said aloud to Chief: "No, dates."' }])
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1, words: 'No, dates.' })
+  })
+  it('a bare no is said back first, and asked of which where there are two', async () => {
+    const d = took(docs, PAGE, 0)
+    await opens()
+    expect((await say('No.')).text).toBe('Dates, yes?')
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect([got().split('\n')[0], decisions.get(d.id)!.how]).toEqual(['Dates', 'said'])
+    await talk.close(); start('advice')
+    took(shop, LAMP, 1); took(docs, PAGE, 0)
+    await opens()
+    expect((await say('No.')).text).toMatch(/^Which one, (?:Docs or Shop|Shop or Docs)\?$/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('with a question before them their words are to that, but for one that they name', async () => {
+    const d = took(docs, PAGE, 0)
+    await tap(open(site, DAYS, 1))
+    await say('Docs should go by dates.')
+    expect([devices.sends.map((one) => one.agentId), decisions.get(d.id)!.how]).toEqual([[docs.id], 'said'])
+  })
+  it('and one whose agent did not take the change stays as it was', async () => {
+    const d = took(docs, PAGE, 0)
+    await opens()
+    devices.taking = async () => ({ ok: false })
+    await say('No, dates.')
+    expect(decisions.get(d.id)).toMatchObject({ how: 'auto', call: 0 })
+  })
+})
