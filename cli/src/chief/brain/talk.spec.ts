@@ -537,7 +537,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['What did I change my mind about today?', 'Publish the guide tomorrow?', "I couldn't find a change of mind today."],
-    ['Hôm nay mình đổi ý về việc gì?', 'Mai đăng hướng dẫn nhé?', 'Hôm nay chưa thấy bạn đổi ý về việc nào.'],
+    ['Hôm nay mình đổi ý về việc gì?', 'Mai đăng hướng dẫn nhé?', 'Hôm nay chưa thấy đổi ý về việc nào.'],
   ])('a plan that was only proposed is no change in "%s"', async (words, plan, expected) => {
     const d = open(site, plan, { yes: 0, no: 1 })
     decisions.close(d.id, 'moved_on')
@@ -548,7 +548,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve posting it tomorrow?', 'Post the guide tomorrow?', 'Don’t post it. Just remind me before noon.', 'I found no approval. You said, “Just remind me before noon.”'],
-    ['Khi nào mình đã duyệt đăng bài ngày mai?', 'Mai đăng bài nhé?', 'Đừng đăng. Chỉ nhắc mình trước trưa thôi.', 'Chưa thấy bạn duyệt. Bạn nói “Chỉ nhắc mình trước trưa thôi.”'],
+    ['Khi nào mình đã duyệt đăng bài ngày mai?', 'Mai đăng bài nhé?', 'Đừng đăng. Chỉ nhắc mình trước trưa thôi.', 'Chưa thấy lời duyệt nào. Đã dặn: “Chỉ nhắc mình trước trưa thôi.”'],
   ])('reminding them is no approval in "%s"', async (words, plan, request, expected) => {
     const d = open(site, plan, { yes: 0, no: 1 })
     record('', plan)
@@ -563,7 +563,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve printing the map?', 'Print the map?', 'Remind me about lunch.', 'I found no approval.'],
-    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Nhắc mình ăn trưa.', 'Chưa thấy bạn duyệt.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Nhắc mình ăn trưa.', 'Chưa thấy lời duyệt nào.'],
   ])('a reminder about something else is left out of "%s"', async (words, plan, reminder, expected) => {
     open(site, plan, { yes: 0, no: 1 })
     record(reminder, 'Okay.')
@@ -573,7 +573,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve printing the map?', 'Should I remind you about printing the map?', 'Yes', 'I found no approval.'],
-    ['Mình duyệt in bản đồ lúc nào?', 'Nhắc bạn về việc in bản đồ nhé?', 'Ừ', 'Chưa thấy bạn duyệt.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'Nhắc bạn về việc in bản đồ nhé?', 'Ừ', 'Chưa thấy lời duyệt nào.'],
   ])('a yes to a reminder has its own scope in "%s"', async (words, question, yes, expected) => {
     const d = open(site, question, { yes: 0, no: 1 })
     decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
@@ -583,7 +583,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve printing the map?', 'Print the map?', 'No', 'I found no approval.'],
-    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Không', 'Chưa thấy bạn duyệt.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Không', 'Chưa thấy lời duyệt nào.'],
   ])('a no is never an approval in "%s"', async (words, question, no, expected) => {
     const d = open(site, question, { yes: 0, no: 1 })
     decisions.called(d.id, { call: 1, words: no, sent: [{ agent: site.id, ok: true }] })
@@ -593,7 +593,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve printing the map?', 'Print the map?', 'Yes', 'You said yes today at 10.'],
-    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Bạn đồng ý lúc 10 giờ sáng nay.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Đã đồng ý lúc 10 giờ sáng nay.'],
   ])('the time of their own yes in "%s"', async (words, question, yes, expected) => {
     const d = open(site, question, { yes: 0, no: 1 })
     decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
@@ -603,7 +603,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['When did I approve printing the map?', 'Print the map?', 'Yes', 'Tell Site to cancel printing the map.', 'You said yes today at 10. You cancelled it today at 11.'],
-    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Nhắn Site hủy in bản đồ.', 'Bạn đồng ý lúc 10 giờ sáng nay. Bạn hủy lúc 11 giờ trưa nay.'],
+    ['Mình duyệt in bản đồ lúc nào?', 'In bản đồ nhé?', 'Ừ', 'Nhắn Site hủy in bản đồ.', 'Đã đồng ý lúc 10 giờ sáng nay. Đã hủy lúc 11 giờ trưa nay.'],
   ])('a later cancellation leaves the earlier yes in "%s"', async (words, question, yes, cancel, expected) => {
     const d = open(site, question, { yes: 0, no: 1 })
     decisions.called(d.id, { call: 0, words: yes, sent: [{ agent: site.id, ok: true }] })
@@ -615,7 +615,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['What did I change my mind about today?', 'Which title?', 'Tell Docs to change the title to Still water.', "I couldn't find a change of mind today."],
-    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Nhắn Docs đổi tiêu đề thành Nước lặng.', 'Hôm nay chưa thấy bạn đổi ý về việc nào.'],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Nhắn Docs đổi tiêu đề thành Nước lặng.', 'Hôm nay chưa thấy đổi ý về việc nào.'],
   ])('another agent’s work is separate in "%s"', async (words, question, order, expected) => {
     const d = open(site, question, { options: ['Blue river', 'Other'], topic: question })
     decisions.close(d.id, 'typed', { call: 0, words: 'Blue river' })
@@ -627,7 +627,7 @@ describe('whose words they were', () => {
 
   it.each([
     ['What did I change my mind about today?', 'Which title?', 'Change the price to twelve.', "I couldn't find a change of mind today."],
-    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Đổi giá thành mười hai.', 'Hôm nay chưa thấy bạn đổi ý về việc nào.'],
+    ['Hôm nay mình đổi ý về việc gì?', 'Chọn tiêu đề nào?', 'Đổi giá thành mười hai.', 'Hôm nay chưa thấy đổi ý về việc nào.'],
   ])('a nearby order about another subject is separate in "%s"', async (words, question, change, expected) => {
     const d = open(site, question, { options: ['Blue river', 'Other'], topic: question })
     decisions.close(d.id, 'typed', { call: 0, words: 'Blue river' })
