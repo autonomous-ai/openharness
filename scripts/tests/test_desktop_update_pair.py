@@ -4,7 +4,8 @@ import hashlib
 import importlib.util
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import tempfile
 import unittest
 
@@ -100,6 +101,46 @@ class ShapeTests(unittest.TestCase):
         self.assertIn('drive "$old" "$TIM" "$pid"', text)
         self.assertIn('! -e "$TIM.prev"', text)
         self.assertIn('["tim-linux-" + sys.argv[2]]', text)
+
+    # The driver changes the installed app, in the real home. The guard that a flutter_test_config.dart installs refuses
+    # that, and Flutter takes the config of the test's folder or of any above it, up to desktop/ (#6473).
+    def test_the_driver_runs_where_no_test_config_applies(self):
+        places = {
+            "lib.sh": (r'drive_old_updater\.dart" "\$old/desktop/([^"]+)"', r"flutter test --no-pub (\S+)"),
+            "windows.ps1": (r"drive_old_updater\.dart'\) -Destination \(Join-Path \$Old 'desktop\\([^']+)'\)",
+                            r"-ArgumentList 'test --no-pub ([^']+)'"),
+        }
+        for name, (copied, run) in places.items():
+            with self.subTest(script=name):
+                text = script(name)
+                [place] = re.findall(copied, text)
+                self.assertEqual(re.findall(run, text), [place])
+                path = PurePosixPath(place.replace("\\", "/"))
+                self.assertNotEqual(path.parts[0], "test")
+                for folder in path.parents:
+                    self.assertFalse((ROOT / "desktop" / folder / "flutter_test_config.dart").exists(), folder)
+
+    # Nothing guards a home there, so the driver has one of its own. N-1's swap must still start Tim with the person's:
+    # the environment it gets is kept before the home changes, and the script keeps its own.
+    def test_only_the_driver_has_a_home_in_the_runs_folder(self):
+        steps = {
+            "lib.sh": ['mkdir -p "$out/driver-home"', 'env -0 >"$out/environment"', "if ! (\n",
+                       'export HOME="$out/driver-home" UPDATE_PAIR_OUT="$out"\n', "flutter test --no-pub",
+                       ') >"$logs/drive.log"'],
+            "windows.ps1": ["$driverHome = Join-Path $Out 'driver-home'", "[IO.File]::WriteAllText($environment,",
+                            "$env:UPDATE_PAIR_OUT = $Out\n", "$ownHome, $ownProfile = $env:HOME, $env:USERPROFILE\n",
+                            "try {\n", "$env:HOME = $driverHome\n", "$env:USERPROFILE = $driverHome\n",
+                            "Start-Process -FilePath (Get-Command flutter).Source", "} finally {\n",
+                            "$env:HOME = $ownHome\n", "$env:USERPROFILE = $ownProfile\n", "$drive.WaitForExit("],
+        }
+        for name, wanted in steps.items():
+            with self.subTest(script=name):
+                text, at = script(name), 0
+                for step in wanted:
+                    self.assertIn(step, text[at:])
+                    at = text.index(step, at) + len(step)
+        self.assertEqual(len(re.findall(r"\bHOME=", script("lib.sh"))), 1)
+        self.assertEqual(len(re.findall(r"\$env:(?:HOME|USERPROFILE) = ", script("windows.ps1"))), 4)
 
     def test_every_wait_has_its_deadline(self):
         lib = script("lib.sh")
