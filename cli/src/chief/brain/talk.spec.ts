@@ -124,6 +124,24 @@ describe('a fact told to Chief alone', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
+  // "No word of it later by Chief itself": the model has the page and the talk before it, and could ask again.
+  it.each([
+    ['How is Site?', 'Site is planning the demo for Wednesday. Tell Site the demo has moved to Friday?'], ['How is Site?', 'It plans the demo for Wednesday. Shall I tell Site that the demo moved to Friday?'],
+    ['Thanks.', 'Of course. Shall I let Site know about Friday?'], ['Site có gì mới không?', 'Site vẫn định demo thứ tư. Báo Site là demo chuyển sang thứ sáu nhé?'],
+  ])('and not again, later in that talk or in another: "%s"', async (words, again) => {
+    reader.write(site, 'agent', old)
+    await ask()
+    await ask('No')
+    mind = () => again
+    const same = (await ask(words)) ?? ''
+    talk.line({ over: 'silence' }); await answered()
+    talk.line({ touch: 'talk' }); await answered()
+    const next = (await ask(words)) ?? ''
+    expect([same, next].filter((said) => said.includes('?'))).toEqual([])
+    await ask('Yes')
+    expect(devices.sends).toEqual([])
+  })
+
   it('says both days in Vietnamese and tells the agent in their words', async () => {
     reader.write(site, 'agent', 'Tôi đang lên lịch demo vào thứ tư.')
     const words = 'Buổi demo chuyển sang thứ sáu.'
