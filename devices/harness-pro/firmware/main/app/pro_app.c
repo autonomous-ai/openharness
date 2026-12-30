@@ -632,9 +632,10 @@ void pro_app_chief_heard(bool over)
     } else if (to_chief()) {
         pro_rec_word();
         if (!c->heard_at) c->heard_at = stamp();
-        // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now. The first
-        // tells the ear whose voice it is: what it took for one before may have been the room.
-        const uint32_t said = ms() - CHIEF_WORD_MS;
+        // Each says that they still speak, for a voice too low for the Pro's own ear: the word is half a second old by now, or as old
+        // as what the ear heard last of that voice. The first tells whose voice it is: what the ear took for one before may have been
+        // the room.
+        const uint32_t since = pro_rec_since(), said = ms() - (since < CHIEF_WORD_MS ? since : CHIEF_WORD_MS);
         if (!c->word_at || !c->last_sound || (int32_t)(said - c->last_sound) > 0) c->last_sound = said;
         c->word_at = stamp();
         c->led = false;

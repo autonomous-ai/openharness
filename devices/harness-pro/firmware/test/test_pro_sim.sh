@@ -816,15 +816,15 @@ QUIET = voices(9, 2, 60, who=2)
 def closes(name, room, told, *words):   # [words]: from, to, how loud. After how long without them it is over
     boot(name)
     press(1000)
-    clip = [0.0] * 32000
+    since, clip = words[0][0], [0.0] * 32000
     for n, (start, end, rms) in enumerate(words):
         one = voices(20 + n, (end - start) / 1000, rms)
-        clip[(start - 2000) * 16:(start - 2000) * 16 + len(one)] = one
-    hear(1100, told, clip, 2000, room)
+        clip[(start - since) * 16:(start - since) * 16 + len(one)] = one
+    hear(1100, told, clip, since, room)
     sim.rx(told, [dict(t="chief.heard")])
     at = told
-    while mic() and at < 9000:
-        hear(at, at + 20, clip, 2000, room)
+    while mic() and at < 15000:
+        hear(at, at + 20, clip, since, room)
         at += 20
     check(count("voice.end") == 1, f"{name}: it is over by a pause")
     ends(name)
@@ -834,9 +834,11 @@ for late in (100, 200, 300):
     check(1000 <= alone <= 1250, f"a word told {late} ms after it: their whole pause, and no more: {alone}")
     low = closes("a quick word and a low one", QUIET, 2680 + late, (2000, 2400, 3000), (2480, 2680, 900))
     check(1000 <= low <= 1250, f"a low word after it, {late} ms before the first is told: {low}")
-    if late > 100:   # sooner, the ear itself takes the others for them a little longer
-        near = closes("a quick word in a crowd", [x * .5 for x in CROWD], 2400 + late, (2000, 2400, 3150))
-        check(1000 <= near <= 1250, f"others hum on after it, told {late} ms after it: they hold nothing open: {near}")
+# After five seconds of others around the ear knows that they are there. One of them, nearer, goes on after the words.
+OTHERS = [x * .5 + y for x, y in zip(CROWD, voices(12, 6, 1000))]
+for told, *words in ((7600, (7000, 7400, 3150)), (8080, (7000, 7400, 3150), (7480, 7680, 2200))):
+    near = closes("a quick word with others near", OTHERS, told, *words)
+    check(1000 <= near <= 1200, f"others hold nothing open: {near}")
 # Half a minute in that room, with a breath of 0.8 s every three seconds: nobody is cut off.
 boot("a long speech")
 press(1000)
