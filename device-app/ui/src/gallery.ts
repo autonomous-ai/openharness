@@ -72,7 +72,11 @@ export const CHIEF_STATES: { name: string; page: Page }[] = [
     name: 'Chief models · test passed',
     page: chief(ALL_HARNESS, { ...TYPED, said: 'passed', passed: { url: URL, model: MODEL, key: TYPED.key } }),
   },
-  ...TESTED.map(([name, said]) => ({ name: `Chief models · ${name}`, page: chief(ALL_HARNESS, { ...TYPED, said }) })),
+  // An address that is not https is shown as one.
+  ...TESTED.map(([name, said]) => ({
+    name: `Chief models · ${name}`,
+    page: chief(ALL_HARNESS, { ...TYPED, ...(said === 'https' && { url: 'http://models.example' }), said }),
+  })),
   { name: 'Chief models · not responding', page: chief({ ...ALL_HARNESS, talk: { ...OWN, state: 'down' } }) },
   { name: 'Chief models · API key rejected', page: chief({ ...ALL_HARNESS, talk: { ...OWN, state: 'key' } }) },
   {
@@ -81,7 +85,8 @@ export const CHIEF_STATES: { name: string; page: Page }[] = [
   },
   { name: 'Chief models · new address', page: chief({ ...ALL_HARNESS, talk: OWN }, { url: 'https://other.example' }) },
   { name: 'Chief models · Harness over own', page: chief({ ...ALL_HARNESS, talk: OWN }, { own: false }) },
-  { name: 'Chief models · not saved', page: chief(ALL_HARNESS, { ...TYPED, key: '', said: 'unsaved' }) },
+  { name: 'Chief models · not saved', page: chief(ALL_HARNESS, { ...TYPED, key: '', said: 'unsaved_key' }) },
+  { name: 'Chief models · not saved, key saved', page: chief({ ...ALL_HARNESS, talk: OWN }, { said: 'unsaved_test' }) },
   { name: 'Chief models · no answer', page: chief(ALL_HARNESS, { ...TYPED, said: 'no_answer' }) },
 ]
 
