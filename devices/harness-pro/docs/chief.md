@@ -211,7 +211,8 @@ biggest feature"). `brain/opening.ts`:
   so that Shop knows which work to hold. Chief checks the name, the act and its time. If it cannot use the
   two sentences from the look, it quotes the agent and the person instead.
   A greeting gives a count only. If a warning comes first, it takes the place of the introduction.
-  Chief remembers which warning it spoke, even after a restart.
+  Chief remembers which warning it spoke, even after a restart. If nobody answered a timed warning, it repeats
+  it once on their return while the agent can still be stopped. It never repeats an expired plan.
   A bare clock time such as “by 14:30” means its next occurrence. “In 45 minutes” runs from the message.
   If the agent reports that it already acted against the instruction, Chief tells them once at the first chance,
   then asks what to tell that agent. Only the person's own order can go, with the usual checks.
