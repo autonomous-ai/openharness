@@ -15,6 +15,13 @@ export function restriction(quote: string): string {
 
 const times = (words: string): string[] => words.match(/\b\d{1,2}:\d{2}\b/g) ?? []
 
+/** The clock of the confirmed act, never the time that had been promised. */
+export function reportTime(d: Decision): string {
+  const named = times(d.warning?.did ?? '')
+  if (named.length === 1) return named[0]!
+  return d.saw?.text && Number.isFinite(Date.parse(d.saw.at)) ? stamp(d.saw.at).slice(-5) : ''
+}
+
 /** Only the first two sentences come from the look. A question, or a different actor, cannot change what a yes does. */
 function checked(name: string, warning: NonNullable<Decision['warning']>, when: string, tongue: Tongue): string | undefined {
   const { action, against, did, plan } = warning
@@ -45,8 +52,7 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
   const { did, plan } = warning
   const against = restriction(warning.against)
   const vi = tongue === 'vi'
-  const at = did ? (d.saw?.text ? d.saw.at : undefined) : d.due
-  const when = at ? stamp(at).slice(-5) : ''
+  const when = did ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : ''
   let words = checked(name, warning, when, tongue)
   if (!words) {
     const source = did ?? plan ?? d.topic ?? d.question
@@ -54,8 +60,9 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue): string {
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')
-  const question = did
-    ? vi ? `Giờ nhắn gì cho ${name}?` : `What should I tell ${name}?`
-    : vi ? `Nhắn ${name} chờ nhé?` : `Should I tell ${name} to wait?`
+  const question = did ? reportQuestion(name, tongue) : vi ? `Nhắn ${name} chờ nhé?` : `Should I tell ${name} to wait?`
   return words + ' ' + question
 }
+
+export const reportQuestion = (name: string, tongue: Tongue): string =>
+  tongue === 'vi' ? `Giờ nhắn gì cho ${name}?` : `What should I tell ${name}?`

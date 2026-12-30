@@ -5,7 +5,7 @@
 import type { Decision } from '../../types.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { asksApproval, asksChanged, callsSaid, changeOf, isForNext, lastOf } from '../change.js'
-import { isIdea, isOpen } from '../check.js'
+import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import type { Again } from '../deliver.js'
@@ -48,6 +48,8 @@ import { BACK_LETTERS, putsOwn, TABLE_MS, type Talking, type Answering } from '.
 
 /** Two times this near are the same: "tonight at ten" to "tonight?". */
 const SAME_TIME_MS = 3 * 60 * 60_000
+// A pause leaves the report on the screen.
+const DISMISS_REPORT = /^(?:please )?(?:(?:let|leave) (?:it|that|this) (?:be|alone)|(?:skip|drop) (?:it|that|this)|bỏ qua(?: đi)?|cứ để vậy)$/u
 /** What limits a yes, wherever it stands behind it, and what does only right behind it: "yes, but only until ten", "yes. Not today". */
 const LIMIT = 'but|only|except|unless|until|till|as long as|nhưng|chỉ|trừ|miễn', LIMITS = new RegExp(`^(?:${LIMIT}|just|not|đừng|không|đến|tới)(?= |$)`, 'u')
 /** What a yes hangs on, right behind it. "When Shop is done" reads as a question, and is one with its mark or turned round. "If you like" and "when you're ready" are only manners. */
@@ -493,6 +495,11 @@ export function openByCode(talk: Talking): ByCode {
       return await byCode(turn)
     }
     const isGarbled = isAllDoubted(heard, turn.unsure), { stands } = turn, asksIt = questionsIn(turn.before)
+    const report = stands.replyTo && talk.decisions.get(stands.replyTo)
+    if (report && isBreach(report) && !turn.broke && !turn.question && !isShaky(heard, turn.unsure) && DISMISS_REPORT.test(plain(heard))) {
+      talk.decisions.close(report.id, 'moved_on', { outcome: 'They left it alone.' })
+      return did('they want the report left alone', () => talk.finish(turn, SAID.okay[talk.tongue]))
+    }
     if (stands.replyTo && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isGlad(heard) || isHum(heard))) {
       return did('the report offered no order to approve', () => talk.finish(turn, ''))
     }
@@ -1267,8 +1274,8 @@ export function openByCode(talk: Talking): ByCode {
     // the end of what Site had asked about.
     // "Sỏi lau bàn nhé": with its last word, which is no part of the order, it is one.
     const spoken = turn.whole !== undefined && plain(turn.whole).startsWith(plain(heard)) && turn.whole.length - heard.length < 12 ? turn.whole : undefined
-    const ordered = order(heard, talk.reader.agents(), turn.isNext) ?? (spoken === undefined ? undefined : order(spoken, talk.reader.agents(), turn.isNext)) ?? (stands.replyTo && !turn.broke && !turn.question && !isQuestion(heard) && !isForChief(heard) && ordersIt(heard, []) && !mentioned(talk.reader.agents(), heard).length
-      ? { agents: [stands.replyTo], message: heard } : undefined)
+    const ordered = order(heard, talk.reader.agents(), turn.isNext) ?? (spoken === undefined ? undefined : order(spoken, talk.reader.agents(), turn.isNext)) ?? (report && isBreach(report) && !turn.broke && !turn.question && !isQuestion(heard) && !isForChief(heard) && ordersIt(heard, []) && !mentioned(talk.reader.agents(), heard).length
+      ? { agents: [report.agent], message: heard } : undefined)
     const others = othersNamed(heard, asked, talk.reader.agents())
     const isForOther = asked !== undefined && (ordered?.agents ? !ordered.agents.includes(asked.agent) : others.length > 0 && others.every((one) => one.score >= NAMED && one.agent.id !== asked.agent) && ordersIt(heard, others.map((one) => one.heard)))
     if (asked && !isForOther) {
@@ -1421,6 +1428,9 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.asking) return await asks()
       const { crowd } = turn
       if (crowd) return did(`that is for ${crowd.agents.length} agents at once: they are asked first, with how many`, () => talk.finish(turn, crowdSaid(crowd.agents.length, crowd.message, talk.tongue), { crowd }))
+      if (given.ok && report && isBreach(report) && turn.sent.some((one) => one.ok && one.agent === report.agent)) {
+        talk.decisions.close(report.id, 'typed', { words: heard })
+      }
       if (given.ok) return sentThen(turn, 'an order with a clear name: it goes in their own words', undefined, did)
       turn.isRefused = false
     }
