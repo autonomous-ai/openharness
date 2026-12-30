@@ -1,6 +1,7 @@
 /** What cannot be taken back goes at a second, fresh yes, to the whole of it read back: an answer, an order and an idea of Chief's own alike. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
+import { digest } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
@@ -262,6 +263,27 @@ describe('what has gone when all of it is said', () => {
   it('a yes to what was read back is to that, though an option is called "Yes"', async () => {
     expect(await played(['No.', 'Yes.'], 'Keep the old photos?', { options: ['Yes', 'No, delete them'] })).toEqual(['No, delete them'])
   })
+  it('it is held to the question as they first heard it: what its agent wrote once that was read back is not among what Chief had read', async () => {
+    const d = await ask('Delete the old photos?')
+    await new Promise((done) => setTimeout(done, 5))
+    expect(await say('Yes.')).toMatch(/delete the old photos/i)
+    reader.write(docs, 'agent', 'I found the originals. Delete those as well?')
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    const [about] = devices.abouts
+    expect(about!.read).toContain(digest('Delete the old photos?'))
+    expect(about!.read).not.toContain(digest('I found the originals. Delete those as well?'))
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  it('and where it wrote between the question and their first yes too', async () => {
+    await ask('Delete the old photos?')
+    await new Promise((done) => setTimeout(done, 5))
+    reader.write(docs, 'agent', 'I found the originals. Delete those as well?')
+    await say('Yes.')
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(devices.abouts[0]!.read).not.toContain(digest('I found the originals. Delete those as well?'))
+  })
   it('and so is a yes to "do you mean no?"', async () => { expect(await played(['Yes.', 'Nope.', 'Yes.'], 'Delete the old photos?')).toEqual(['No']) })
   it('"No, keep them" is the other answer', async () => { expect((await played(['Yes.', 'No, keep them.'], 'Delete the old photos?', { options: ['Delete them', 'Keep them'] })).join()).not.toMatch(/delete/i) })
   it('two acts beside each other are read back as one, and go at one yes', async () => {
@@ -278,7 +300,8 @@ describe('what has gone when all of it is said', () => {
   it('letting go of it on its screen never picks what deletes', async () => {
     reader.change(docs, { state: 'asking', question: { id: 'q1', text: 'Keep the old photos?', options: KEEP.options! } })
     expect(await played(['Never mind.'], 'Keep the old photos?', KEEP)).toEqual(['Yes, keep them'])
-    expect(devices.sends.at(-1)!.question).toEqual({ id: 'q1', text: 'Keep the old photos?' })
+    expect(devices.abouts.at(-1)!.screen).toMatchObject({ id: 'q1' })
+    expect(devices.abouts.at(-1)).not.toHaveProperty('option')
   })
   it('"Shall I tell Docs: …?" of their own words is the read-back already', async () => {
     expect(await say('I think Docs could just call Mia')).toBe('Shall I tell Docs: call Mia?')

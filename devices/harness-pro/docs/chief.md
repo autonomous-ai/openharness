@@ -357,10 +357,10 @@ Chief to devices:
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
 | `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
-| `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it may go. `{"ok":false}`: they answered it on another computer. |
+| `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it are about to go, and it leaves the light of their other Pros. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
 | `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on each of their computers. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |
-| `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","question":{"id":"…","text":"…","option":"Yes"}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived. On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered: `text` that is just one of its choices picks it, any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. An answer to a `decision` is put on a screen only where that asks the very `question` it answers, by its id or its words: `option` is picked there, and `text`, which names its question, goes everywhere else. Where the screen asks something else nothing goes, and it waits on. What makes it that question is the question itself (`onItsScreen` in `brain/still.ts`), and never that its words stand somewhere in the same message. |
+| `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","about":{…}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived, and `"over"` (`changed`, `closed`, `answered`) when the question it is to is not open any more ([A yes is for one question](#a-yes-is-for-one-question)). On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered by words that are `about` it, and takes no others: the choice they made is `about`'s `option`, picked where it stands there, as is `text` that is just one of its choices; any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). `text` always says what it answers, for one that is to read it as words. Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
 ## Chief's process
 
@@ -961,9 +961,39 @@ alone a yes went to the question before it.
 When Chief last began a talk, what became of each decision that was put to them, and until when they want none is read from the
 lines too: once in ten minutes is once on all of them. While a talk is on, looks give way on every computer.
 
-**Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
-hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A
-computer that does not answer in that time stops nothing.
+**Never twice.** The computer that an agent is on takes each answer to it, from any Pro, one after the other
+([A yes is for one question](#a-yes-is-for-one-question)): of two at the same moment the first goes, and the other tells the person that it
+is answered. The other Chiefs at work are told as the words go, so that it leaves their light; nothing waits for them.
+
+### A yes is for one question
+
+An answer goes to the question it was given to, or nowhere. It never goes into another one, and never as a new prompt.
+
+- **What it is held to** (`about`, `chief/shared/saw.ts`): the agent's conversation as it asked, the question by its words, one on a screen
+  by its id and what stood there, and the newest messages Chief had read as it put the question to them: what comes between that and their
+  answer they have not heard. Words are told by a digest. An order is to no question and has none.
+- **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
+  conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
+  first one comes.
+- **Open:** it is typed. The same question drawn again, by a window made larger or under a new id, is the same one.
+- **Changed**, when the agent has asked something else or finished with other words since; **closed**, when they answered
+  at the keyboard, it went on, or its conversation is another; **answered**, when an answer of theirs went in before. Nothing is typed, and
+  the person hears which: *"Shop's question changed. I didn't send your answer."*
+- **Not known which question it is:** a line of an older Chief says neither the conversation nor what stood on the screen. A yes to it sends
+  nothing, and it is asked again; the yes to that goes only where the message that asked, or that very question, still stands. What was read
+  back ("Shall I delete the old photos?") is held to the question as they first heard it.
+- **In another app** (iTerm): an agent that waits for the person there takes nothing from Chief, no answer and no order, as its
+  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."*
+- **Not known:** each send has an id, noted on disk before the first key. An answer that is lost on the way is asked for again by that id,
+  40 s in all, and typed no second time. What nobody knows then is said so (*"I can't tell if Shop got your answer."*), and its question
+  stays with them until its agent goes on; said once more, it goes when its agent has rested half a minute without it. With no room to note
+  one, it is not sent.
+- **Between two computers** the other is asked first whether it is there, 12 s at most: *"Studio cannot be reached now."* is said only while
+  nothing went. Then it goes as `notice_post` does, sealed, and only between the person's own (`noticeSender`). A Harness from before this
+  is named: *"Harness on studio needs an update first."*
+- **Kept:** `chief-answers.json` on the agent's computer, 24 hours and 200 sends at most: ids and digests, no word of the person's or of an
+  agent's. A short message can be guessed from its digest, so it stays between their own computers and out of every log.
+  [Forgetting](#forgetting) empties it on each of them.
 
 **Offline**
 
@@ -972,8 +1002,7 @@ computer that does not answer in that time stops nothing.
   decided when that computer is on.
 - *The one they left goes off in a talk:* it is over there, and what it stood on is here.
 - *Two Pros on computers that cannot reach each other:* each Chief thinks, begins talks and answers. Joined again, both
-  logs are kept whole. Of two open decisions on one message the older stays; if both were answered, the agent had both,
-  and the later stands.
+  logs are kept whole. Of two open decisions on one message the older stays, and its agent has one answer, the first that reached it.
 
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 
@@ -996,8 +1025,8 @@ computer that does not answer in that time stops nothing.
 6. Migration and rollback: none. A Chief from before reads the file as it did, by the last line of an id.
 7. Audience: the account's own computers, asked at each request (`noticeSender`). [Forgetting](#forgetting) reaches each copy.
 8. Identity: each computer's own, as its notices. Another account signed in has another folder.
-9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Nothing waits for another
-   computer but words for an agent, for 700 ms. A move that was not heard is told again within 30 s, and a talk taken over by
+9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Words for an agent wait for
+   the computer that it is on, and for no other. A move that was not heard is told again within 30 s, and a talk taken over by
    a computer that cannot be heard ends here by its own 20 s.
 10. Platforms: macOS, Linux and Windows the same; no test has run two Windows computers yet.
 

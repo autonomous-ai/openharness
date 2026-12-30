@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
-import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
+import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
 
@@ -89,13 +89,15 @@ export class FakeDevices implements Devices {
   readonly rows: ChiefRow[][] = []
   get lights(): number[] { return this.rows.map((rows) => rows.length) }
   readonly clips: ChiefClip[] = []
-  readonly sends: Array<{ agentId: string; text: string; question?: { id: string; text: string; option?: string } }> = []
+  readonly sends: Array<{ agentId: string; text: string }> = []
+  /** The question that each of those answers. */
+  readonly abouts: Array<About | undefined> = []
   /** How often nothing was said to what was heard. */
   ends = 0
   /** And how often of those they were not listened to for longer: noise, or words for somebody else. */
   missed = 0
   /** What the agent does with words: takes them, unless a spec says otherwise. */
-  taking: (to: { agentId: string; text: string }) => Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> = async () => ({ ok: true })
+  taking: (to: { agentId: string; text: string }) => ReturnType<Devices['send']> = async () => ({ ok: true })
   private waiting: Array<() => void> = []
   private seen = 0
 
@@ -139,8 +141,9 @@ export class FakeDevices implements Devices {
   /** That the model is out, or answers again, each time it was told. */
   readonly outs: boolean[] = []
   model(out: boolean): void { this.outs.push(out); this.wake() }
-  async send(to: { agentId: string; text: string; question?: { id: string; text: string; option?: string } }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
-    this.sends.push({ agentId: to.agentId, text: to.text, ...(to.question && { question: to.question }) })
+  async send(to: Parameters<Devices['send']>[0]): ReturnType<Devices['send']> {
+    this.sends.push({ agentId: to.agentId, text: to.text })
+    this.abouts.push(to.about)
     this.wake()
     return this.taking(to)
   }

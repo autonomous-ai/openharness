@@ -303,8 +303,8 @@ export class ChiefWorld {
     }
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
-  async lock(on: boolean): Promise<void> {
-    if (!await tellDevices(this.daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
+  async lock(on: boolean, { daemon }: Desk = this.desk): Promise<void> {
+    if (!await tellDevices(daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
   }
 
   /** Chief's own folder, whatever the account's is called. */

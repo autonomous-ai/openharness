@@ -164,6 +164,8 @@ export class FakeBackend {
    *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
    *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
   speechStream: { wordMs: number; finalMs: number } | null = null
+  /** How many of those were opened. */
+  speechOpened = 0
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
   readonly spokenBytes: number[] = []
   /** `POST /api/route/jev`, Harness's hosted Jev. Unset answers 503 JEV_BUSY, which callers treat as unavailable. */
@@ -784,7 +786,7 @@ export class FakeBackend {
     let at = 0, part = -1, from = 0, until = 0, still = 0
     let isSounding = false
     const words = (final: boolean) => later(wordMs, { type: 'partial', text: said[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
-    later(0, { type: 'ready', model: 'e2e' })
+    later(0, { type: 'ready', model: 'e2e' }, () => { this.speechOpened++ })
     ws.on('error', () => { /* its close says so */ })
     ws.on('message', (raw, binary) => {
       if (binary) {

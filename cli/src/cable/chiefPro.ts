@@ -290,7 +290,7 @@ export class ChiefDesk {
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
     if (this.outSince !== undefined) this.tell({ out: this.outSince })
-    else for (const pro of this.pros) void pro.ready()
+    else for (const pro of this.pros) { pro.awaits(); void pro.ready() }
   }
 
   /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
@@ -494,6 +494,9 @@ export class ChiefPro {
     this.updates(false)
     this.say({ id: ownId(), text: ownSaid('back', this.port.lang()) }, { isAside: false })
   }
+
+  /** They may tap it next: Chief was not there yet as this Pro was plugged in. */
+  awaits(): void { this.port.listens() }
 
   updates(is: boolean): void {
     if (this.isUpdating === is) return

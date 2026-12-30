@@ -6,7 +6,7 @@
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Book, Line } from '../shared/book.js'
-import { findSeen } from '../shared/saw.js'
+import { askedDigest, findSeen } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { plain, understood } from './heard.js'
@@ -55,6 +55,9 @@ export interface Decisions {
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
   /** [agent] has its answer, or needs none any more. The others that asked the same still wait for theirs. */
   settled(id: string, agent: string, how: 'typed' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome'>, why?: string): Decision | undefined
+  /** Whether its line does not say which question of its agent's it is, as one from before that was written, or of an older Chief. From then on it does,
+   *  and what is not known is held against the agent's conversation as the answer comes there (cable/chiefAnswer.ts). */
+  marked(id: string): boolean
   /** What was said to its agent, or by it, until [until] was read, and it still waits. */
   stands(id: string, until: string): Decision | undefined
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
@@ -197,12 +200,12 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return kept
   }
 
-  const wordsOf = ({ text, options }: NonNullable<ChiefAgent['question']>): string => [text, ...options].join('\n')
+  const wordsOf = ({ text, options }: NonNullable<ChiefAgent['question']>): string => askedDigest(text, options)
   /** One question has two ids: it is read from the conversation, and a second later from the screen. With nothing written since
    *  the message it is in, or in the same words, what stands there is still that one. Not leave to run a command ([Decision.isAtKeyboard]): that is
    *  never in the conversation, and the next one, with nothing written between, is another. */
-  const isSame = (agent: ChiefAgent, message: number, { id, screen, isAtKeyboard }: Decision): boolean =>
-    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || !isAtKeyboard && (agent.last <= message || wordsOf(agent.question) === shown.get(id)))
+  const isSame = (agent: ChiefAgent, message: number, { id, screen, shows, isAtKeyboard }: Decision): boolean =>
+    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || !isAtKeyboard && (agent.last <= message || wordsOf(agent.question) === (shown.get(id) ?? shows)))
 
   type Standing = 'waits' | 'said' | 'away' | 'moved_on' | 'left' | 'unseen'
   /**
@@ -284,18 +287,26 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return closed
   }
 
-  const add = (decision: NewDecision, why?: string): Decision => {
-    const agent = reader.agent(decision.agent)
+  /** Which question of its agent's it is, by the conversation that is in. */
+  const mark = <T extends { saw?: Saw }>(side: T, conversation = ''): T & { saw: Saw } => ({ ...side, saw: { at: new Date(now()).toISOString(), text: '', ...side.saw, conversation: side.saw?.conversation ?? conversation } })
+
+  /** [before]: one that was open before, asked again of those that still wait. What it does not know of its question is not taken from where
+   *  its agent is now, and the question on that agent's screen is its own only if it is that very one. */
+  const add = (decision: NewDecision, why?: string, before?: Pick<Decision, 'agent' | 'screen' | 'shows'>): Decision => {
+    const agent = reader.agent(decision.agent), known = before?.agent === decision.agent ? before : undefined
+    const question = agent?.state === 'asking' && agent.question && !isIdea(decision) && !agent.question.isLeave === !decision.isAtKeyboard ? agent.question : undefined
+    const shows = question && wordsOf(question)
+    const isIts = question !== undefined && (decision.isAtKeyboard || decision.isShown || agent!.last <= decision.message || known?.shows === shows)
+    const conversationOf = (id: string): string | undefined => before ? '' : reader.agent(id)?.conversation
     const d = save({
       id: `d${++last}-${book.me.slice(0, 3)}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
-      message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
+      message: decision.message, saw: mark(decision, conversationOf(decision.agent)).saw, ...(decision.also?.length && { also: decision.also.map((side) => mark(side, conversationOf(side.agent))) }),
       // What its agent wrote after it is another question's: "Yes" to an older one was picked for that (2026-12-30).
-      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && (decision.isAtKeyboard ? agent.question.isLeave : !agent.question.isLeave && (decision.isShown || agent.last <= decision.message)) && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
+      ...(isIts && { screen: question.id, shows }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
       pick: decision.pick, ...(decision.isAtKeyboard && { isAtKeyboard: true as const }), ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
     }, why)
-    if (d.screen && agent?.question) shown.set(d.id, wordsOf(agent.question))
     tell()
     return d
   }
@@ -335,7 +346,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       kind: d.kind, ...(d.order !== undefined && { order: d.order }), agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
       facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, d.spoken) : d.spoken,
       tone: d.tone, topic: d.topic, due: d.due, because: d.because, about: d.about, brought: d.brought, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
-    }, why)
+    }, why, d)
   }
 
   const settled: Decisions['settled'] = (id, agent, how, more = {}, why) => {
@@ -530,6 +541,14 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const { yes: _, no: __, ...bare } = all
       return save({ ...bare, spoken, ...(yes !== undefined && { yes }), ...(no !== undefined && { no }) })
     },
+    marked(id) {
+      const d = decisions.get(id)
+      if (!d || !isOpen(d)) return false
+      const isShown = !!d.screen && d.shows === undefined, question = isShown ? reader.agent(d.agent)?.question : undefined
+      if (!isShown && sides(d).every(({ saw }) => saw?.conversation !== undefined)) return false
+      save({ ...mark(d), ...(d.also && { also: d.also.map((side) => mark(side)) }), ...(isShown && { shows: question?.id === d.screen && question && reader.agent(d.agent)!.last <= d.message ? wordsOf(question) : '' }) })
+      return true
+    },
     stands(id, until) {
       const d = decisions.get(id)
       return d && isOpen(d) && isMine && (!d.still || d.still < until) ? save({ ...d, still: until }) : undefined
@@ -538,7 +557,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const d = decisions.get(id)
       if (!d || !isOpen(d) || busy(id)) return undefined
       if (d.agent === side.agent || d.also?.some((one) => one.agent === side.agent)) return undefined
-      const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message, ...(side.saw && { saw: side.saw }), since: new Date(now()).toISOString() }], spoken })
+      const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message, saw: mark(side, reader.agent(side.agent)?.conversation).saw, since: new Date(now()).toISOString() }], spoken })
       tell()
       return joined
     },
