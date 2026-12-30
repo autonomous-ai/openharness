@@ -236,6 +236,8 @@ export function openSays(talk: Talking): Says {
     turn.spoken = true
     talk.queue = []
     talk.some = undefined
+    // Nor is a tap a yes any more to what was read back before.
+    talk.tap = talk.tapped = undefined
     // Words that were to go, and did not: they would take them for sent.
     const d = turn.asked && talk.decisions.get(turn.asked.id)
     const isLeft = (turn.isOwed || wouldAsk) && !turn.did && !turn.declined && d?.how === undefined && (turn.besides !== undefined || !turn.sent.length)

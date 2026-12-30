@@ -2098,6 +2098,15 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
   })
+  it.each([['Publish the map and the guide?', 'Yes.', 'Be quiet for an hour.'], ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.', 'Im lặng một tiếng nhé.'], ['Delete the old drawings?', 'Yes.', 'I have a client here.']])('a read-back of "%s" cannot take "%s" after "%s"', async (question, yes, wish) => {
+    const { d, id } = await readBack(question, yes)
+    talk.line({ said: { id, ok: true } })
+    await say(wish)
+    await pass(50)
+    await say(yes)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
   it.each([
     ['Publish the map and the guide?', 'Yes.', 'quiet'],
     ['Đăng bản đồ và hướng dẫn nhé?', 'Ừ.', 'quiet'],

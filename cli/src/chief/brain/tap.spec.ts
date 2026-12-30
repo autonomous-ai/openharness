@@ -153,6 +153,14 @@ describe('what others say there is not read back all day', () => {
 })
 
 describe('what cannot be taken back needs the tap and a yes there', () => {
+  it.each(['Be quiet for an hour.', 'I have a client here.'])('"%s" cancels a pending tap before any Pro says it is quiet', async (words) => {
+    await people(); const d = await ask('Use the short title?')
+    expect(await say('Yes.')).toBe(PLAIN)
+    await say(words)
+    ends(1_500); tap()
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect([sent(), open_()]).toEqual([[], [d.id]])
+  })
   it('quiet between the tap and the yes cancels the read-back', async () => {
     await people(); const d = await ask('Publish the guide?')
     expect(await say('Yes.')).toBe(TAP)
