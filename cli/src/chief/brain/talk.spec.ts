@@ -1255,6 +1255,45 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
   afterEach(() => { vi.useRealTimers() })
 
+  it('keeps the new terms of a decision in a delayed question', async () => {
+    const heading = open(site, 'Make the heading white?', { kind: 'design', options: ['Make it white', 'Leave it black'] })
+    talk.line({ touch: 'next', decision: heading.id })
+    await pass(100)
+    mind = after(4_500, () => 'So the heading goes white, but not today. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_100)
+    expect(devices.pieces.at(-1)?.more).toBe(true)
+    await pass(500)
+    expect(last()!.text).toContain('So the heading goes white, but not today. Is that right?')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not leave a bare confirmation behind a claim that was taken out', async () => {
+    const heading = open(site, 'Make the heading white?', { kind: 'design', options: ['Make it white', 'Leave it black'] })
+    talk.line({ touch: 'next', decision: heading.id })
+    await pass(100)
+    mind = after(4_500, () => 'I sent it to Site. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_600)
+    expect(last()!.text).not.toContain('Is that right?')
+    expect(last()!.text).not.toContain('I sent it')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('keeps the change and its limit with the question after a few words of its own', async () => {
+    mind = () => 'The page has a dark background. Make the heading white?'
+    hear('What about the heading on the cover?')
+    await pass(100)
+    expect(last()!.text).toContain('Make the heading white?')
+    mind = after(4_500, () => 'So the heading goes white, but not today. Is that right?')
+    hear('Yes, but not today.')
+    await pass(4_100)
+    expect(LOOKS).toContain(devices.pieces.at(-1)?.text)
+    await pass(500)
+    expect(last()!.text).toContain('So the heading goes white, but not today. Is that right?')
+    expect(devices.sends).toEqual([])
+  })
+
   it('an answer asked for in plainer words is not waited for long: what is plain of the first is said', async () => {
     const stalls = never()
     mind = (text, options) => (asked.length === 1 ? after(3_000, () => 'Two specs still fail on the branch. The price page is live.') : stalls)(text, options)

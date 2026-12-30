@@ -24,6 +24,17 @@ import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
+/** A confirmation refers to the sentence immediately before it. Keep the two
+ * together after claims about delivery have been taken out. */
+const CONFIRMS = /^(?:is (?:that|this) (?:right|correct|what you mean)|did i get that right|đúng không|phải không|đúng vậy không)$/u
+function onlyQuestions(text: string): string {
+  const all = sentences(text)
+  return all.filter((one, i) => {
+    if (!one.endsWith('?')) return CONFIRMS.test(plain(all[i + 1] ?? ''))
+    return !CONFIRMS.test(plain(one)) || i > 0 && !all[i - 1]!.endsWith('?')
+  }).join(' ')
+}
+
 /** An answer that is there is asked for in plainer words for so long, while they wait. */
 const AGAIN_MS = 4_000
 const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?question (?:is )?(?:still )?(?:is )?(?:whether )?:?|^câu hỏi (?:vẫn )?(?:là|còn)(?: là)?:?/iu
@@ -371,7 +382,7 @@ export function openByModel(talk: Talking): ByModel {
         return await talk.askWhether(turn, asked)
       }
       // Nothing but a question is said to an answer or an order that nothing was done with.
-      if (acting || maybe) reply.text = questionsIn(reply.text)
+      if (acting || maybe) reply.text = onlyQuestions(reply.text)
       // They spoke of one that waits, and nothing went: no sentence that states anything is said. They are asked whether it goes.
       const one = maybe && !reply.text ? talk.saidOfOne(heard, asked) : undefined
       if (one && !talk.isTwice(turn, one.d.agent, one.words)) {
@@ -387,7 +398,7 @@ export function openByModel(talk: Talking): ByModel {
           // were asked, named an agent or wanted something passed on, nothing but a question is said: "not sent yet" had been the answer to eleven sentences in an hour that
           // nobody had wanted sent (2026-12-29).
           const isMeant = (asked !== undefined && isAnswer(asked, heard)) || mentioned(talk.reader.agents(), heard).length > 0 || passesOn(heard) || !isOrder(heard)
-          if (acting && isMeant) reply.text = questionsIn(reply.text)
+          if (acting && isMeant) reply.text = onlyQuestions(reply.text)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
           reply.text ||= (acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? SAID.unsent : SAID.cannot)[talk.tongue]
@@ -462,7 +473,7 @@ export function openByModel(talk: Talking): ByModel {
     // beside the Pro, and heard three times what the question still was (2026-12-29).
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
       const isAsking = isQuestion(heard) || isForChief(heard) || doubts(heard) || leavesIt(heard) || turn.isRefused === true || answersIt(heard, asked) === true
-      const all = sentences(reply.text), rest = all.filter((one) => !isIts(one)).join(' ')
+      const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
       if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
         reply.text = rest
