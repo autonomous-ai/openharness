@@ -254,7 +254,7 @@ const NO_SESSION = 'COMPUTER_SESSION_REQUIRED'
 /** A request to one of Chief's routes with the person's sign-in, renewed once when the server says it ran out or is
  *  `NO_SESSION`. Never for another refusal: a renewal that fails signs this computer out (lib/authRefresh.ts). */
 async function signedIn(accessToken: AccessToken, path: string, body: object | undefined, signal: AbortSignal, { method = 'POST', isPacked = false }: { method?: string; isPacked?: boolean } = {}): Promise<Response> {
-  const json = body && JSON.stringify(body), sent = json === undefined ? {} : { type: `application/${isPacked ? 'gzip' : 'json'}`, body: isPacked ? gzipSync(json) : json }
+  const sent = !body ? {} : isPacked ? { type: 'application/gzip', body: Buffer.isBuffer(body) ? body : gzipSync(JSON.stringify(body)) } : { type: 'application/json', body: JSON.stringify(body) }
   const send = (token: string) => fetch(`${backendHttpBase()}${path}`, {
     method, redirect: 'error', signal, headers: { ...(sent.type && { 'content-type': sent.type }), authorization: `Bearer ${token}` }, body: sent.body,
   })

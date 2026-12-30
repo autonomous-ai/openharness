@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecideAccess, Decision, Step, Trace } from '../types.js'
 import { none } from '../shared/book.js'
-import { isDue, linesOf, momentOf, openTrainer, type Trainer } from './trainer.js'
+import { isDue, momentOf, openTrainer, packed, type Trainer } from './trainer.js'
 
 /** The calls of somebody who does not exist, one an hour. */
 const HOUR = 60 * 60_000
@@ -57,34 +57,55 @@ describe('when it learns', () => {
 })
 
 describe('what it is sent', () => {
-  it('is all that was written of these calls, and nothing that it does not learn from', () => {
+  const ABOUT = { zone: 'Asia/Tokyo', knew: 7 }
+  const linesOf = async (file: string, calls: Decision[]): Promise<object[]> => (JSON.parse(gunzipSync(await packed(file, calls, ABOUT)).toString('utf8')) as { calls: object[] }).calls
+  const fileOf = (calls: Decision[]): string => calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
+  it('says whose hours these are and how many were known, also with no line of theirs', async () => {
+    expect(JSON.parse(gunzipSync(await packed('', [call(1)], ABOUT)).toString('utf8'))).toEqual({ ...ABOUT, calls: [] })
+  })
+  // The same process talks with them. The best of a few, as another program may have the computer in the middle of one.
+  it('is made while everything else goes on', async () => {
+    const calls = many(10_000).map((one) => ({ ...one, facts: ['It is printed on Friday, in two parts. '.repeat(30)] })), file = fileOf(calls)
+    let best = Infinity
+    for (let n = 0; n < 8 && best >= 30; n++) {
+      let last = performance.now(), longest = 0
+      const beat = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now }
+      const timer = setInterval(beat, 1)
+      expect((await packed(file, calls, ABOUT)).length).toBeGreaterThan(100_000)
+      beat()
+      clearInterval(timer)
+      best = Math.min(best, longest)
+    }
+    expect(best).toBeLessThan(30)
+  })
+  it('is all that was written of these calls, and nothing that it does not learn from', async () => {
     const asked = { ...call(1), call: undefined, words: undefined, how: undefined, called: undefined, about: 'secret', on: 'aaaaaaaa', n: 4, w: at(1) }
     const file = [asked, { ...call(1), sent: [{ agent: 'secret', ok: true }] }, call(2, { question: 'Delete the old one?' }), { ...call(3), call: undefined, how: undefined }].map((line) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: at(1), ...line })).join('\n')
-    const lines = linesOf(`${file}\n{"half`, [call(1), call(2)]) as Array<Partial<Decision> & { final: boolean }>
+    const lines = await linesOf(`${file}\n{"half`, [call(1), call(2)]) as Array<Partial<Decision> & { final: boolean }>
     expect(lines.map(({ id, call: its, final }) => [id, its, final])).toEqual([['p2-1', undefined, false], ['p2-1', 1, false], ['p2-2', 0, true]])
     expect(JSON.stringify(lines)).not.toMatch(/secret/)
     expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', read: 0.97, imported: true })
   })
-  it('fits what the route takes once it is packed, in whatever letters they write', () => {
+  it('fits what the route takes once it is packed, in whatever letters they write', async () => {
     // As dense as a language gets: 2,000 letters of three bytes each, one like any other.
     let at_ = 1
     const letters = (count: number): string => Array.from({ length: count }, () => String.fromCodePoint(0x4e00 + (at_ = (at_ * 48_271) % 2_147_483_647) % 2_000)).join('')
-    const calls = Array.from({ length: 3_000 }, (_, n) => call(n, { facts: [letters(3_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
-    const lines = linesOf(file, calls)
+    const calls = Array.from({ length: 3_000 }, (_, n) => call(n, { facts: [letters(3_000)] })), file = fileOf(calls)
+    const lines = await linesOf(file, calls)
     expect(lines.length).toBeGreaterThan(1_200)
-    expect(gzipSync(JSON.stringify({ zone: 'Asia/Tokyo', calls: lines })).length).toBeLessThan(8 * 1024 * 1024)
+    expect((await packed(file, calls, ABOUT)).length).toBeLessThan(8 * 1024 * 1024)
   })
-  it('is all of them, many years of the most that anybody decides', () => {
-    const calls = many(25_000).map((one) => ({ ...one, facts: ['x'.repeat(1_400)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
-    expect(linesOf(file, calls)).toHaveLength(25_000)
+  it('is all of them, many years of the most that anybody decides', async () => {
+    const calls = many(25_000).map((one) => ({ ...one, facts: ['x'.repeat(1_400)] })), file = fileOf(calls)
+    expect(await linesOf(file, calls)).toHaveLength(25_000)
   })
-  it('says which of them they made after they had Chief\'s pick', () => {
+  it('says which of them they made after they had Chief\'s pick', async () => {
     const file = [call(1, { afterView: true }), call(2)].map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
-    expect((linesOf(file, [call(1), call(2)]) as Decision[]).map(({ afterView }) => afterView)).toEqual([true, undefined])
+    expect((await linesOf(file, [call(1), call(2)]) as Decision[]).map(({ afterView }) => afterView)).toEqual([true, undefined])
   })
-  it('is the newest, where all of them are too much', () => {
-    const calls = many(300).map((one) => ({ ...one, facts: ['x'.repeat(60_000), 'x'.repeat(200_000)] })), file = calls.map((one) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: one.t, ...one })).join('\n')
-    const lines = linesOf(file, calls) as Decision[]
+  it('is the newest, where all of them are too much', async () => {
+    const calls = many(300).map((one) => ({ ...one, facts: ['x'.repeat(60_000), 'x'.repeat(200_000)] })), file = fileOf(calls)
+    const lines = await linesOf(file, calls) as Decision[]
     expect(Buffer.byteLength(JSON.stringify(lines))).toBeLessThan(64_000_000)
     expect([lines.length > 200, lines.length < 300, lines.at(-1)!.id]).toEqual([true, true, 'p2-299'])
   })
@@ -97,7 +118,7 @@ describe('at work', () => {
   /** When they had everything forgotten. */
   let forgot: string | undefined
   const decide: DecideAccess = async (what, body) => {
-    asked.push({ what, ...(body && { body: body as { zone: string; knew: number; calls: Decision[] } }) })
+    asked.push({ what, ...(body && { body: JSON.parse(gunzipSync(body as Buffer).toString('utf8')) as { zone: string; knew: number; calls: Decision[] } }) })
     if (fails) throw fails
     if (what === 'forget') state = { ready: false, learning: false }
     if (what === 'calls') state = { ...state, learning: true }
@@ -131,6 +152,26 @@ describe('at work', () => {
     has(many(700))
     await new Promise((done) => setTimeout(done, 30))
     expect(sent()).toHaveLength(1)
+  })
+  it('is not sent all of it each hour by a server that says not how many were known', async () => {
+    has(many(600))
+    let hour = 0
+    open(5, () => Date.parse('2027-01-20T10:00:00.000Z') + hour * HOUR)
+    await until(() => sent().length === 1)
+    // An older one, which could use 300 of them.
+    const learned = (): void => { state = { ready: true, learning: false, at: new Date(Date.parse('2027-01-20T10:00:00.000Z') + hour * HOUR).toISOString(), calls: 300, newest: at(599) } }
+    learned()
+    await until(() => steps.length === 1)
+    hour = 2
+    has(many(899))
+    await new Promise((done) => setTimeout(done, 30))
+    expect(sent()).toHaveLength(1)
+    has(many(900))
+    await until(() => sent().length === 2)
+    // And one that has nothing of them is sent all.
+    hour = 4
+    state = { ready: false, learning: false }
+    await until(() => sent().length === 3)
   })
   it('sees when it has learned', async () => {
     has(many(300))
@@ -220,6 +261,7 @@ describe('at work', () => {
     expect(asked).toEqual([{ what: 'state' }])
     state = { ready: false, learning: false }
     await vi.advanceTimersByTimeAsync(3 * HOUR)
+    await vi.waitFor(() => { expect(sent()).toHaveLength(1) })
     expect([asked.map(({ what }) => what).slice(0, 3), sent()[0]!.body!.calls.length]).toEqual([['state', 'state', 'calls'], 300])
   })
   it('has its night at another moment than others, and one each day', async () => {

@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { accountHome } from '../lib/accountHome.js'
@@ -197,11 +197,13 @@ describe('the model that learns from what they decide', () => {
     backend.reply = says(200, { ready: true, learning: false })
     expect(await decide!('state', undefined, signal)).toEqual({ ready: true, learning: false })
     await decide!('calls', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }, signal)
+    await decide!('calls', gzipSync('{"zone":"UTC","calls":[]}'), signal)
     await decide!('pick', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }, signal)
     await decide!('forget', undefined, signal)
     expect(backend.asked.map(({ method, path, headers, body }) => [method, path, headers.authorization, headers['content-type'], body])).toEqual([
       ['GET', '/api/chief/decide/state', 'Bearer access-1', undefined, null],
       ['PUT', '/api/chief/decide/calls', 'Bearer access-1', 'application/gzip', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }],
+      ['PUT', '/api/chief/decide/calls', 'Bearer access-1', 'application/gzip', { zone: 'UTC', calls: [] }],
       ['POST', '/api/chief/decide/pick', 'Bearer access-1', 'application/gzip', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }],
       ['DELETE', '/api/chief/decide/forget', 'Bearer access-1', undefined, null],
     ])

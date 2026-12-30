@@ -472,7 +472,7 @@ export interface ModelAccess {
 export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: true; isTheirs?: never } | (Pick<ModelAccess, 'keyHelper' | 'key'> & { isTheirs: true; isOurs?: never }))
 
 /** One request to the server that has that model, and its answer (decide/own.ts, decide/trainer.ts). It goes by this computer's sign-in, which says whose model is
- *  meant. It rejects where there is no answer, with what a log may say of that (`errorKind`). */
+ *  meant. It rejects where there is no answer, with what a log may say of that (`errorKind`). A [body] that is a Buffer is packed already. */
 export type DecideAccess = (what: 'state' | 'calls' | 'pick' | 'forget', body: object | undefined, signal: AbortSignal) => Promise<unknown>
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */

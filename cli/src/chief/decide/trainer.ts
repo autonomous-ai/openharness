@@ -9,9 +9,12 @@
  * learned before they had everything forgotten: then it is forgotten there as well, first of all, and asked for until it is.
  */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { buffer } from 'node:stream/consumers'
+import { pipeline } from 'node:stream/promises'
+import { setImmediate as others } from 'node:timers/promises'
+import { createGzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import type { Book } from '../shared/book.js'
 import { parsed } from '../shared/book.js'
@@ -39,6 +42,8 @@ const ASK_MS = 60_000
 /** Under what its server takes, as text and packed: 64 MB there, and 8 MB on the way. It is against a Chief that is broken, and no choice of what counts: one
  *  person's 2,592 decisions are 4.3 MB, and 0.8 packed (2026-12-30). In letters of three bytes they pack to half, which would be refused every night. */
 const MOST_BYTES = 63_000_000, MOST_PACKED = 7_900_000
+/** So many lines of them at once, which take 3 ms. */
+const STEP = 200
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
 const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called', 'afterView'] as const
 
@@ -75,24 +80,48 @@ export function isDue(calls: readonly Decision[], state: State, isAll: boolean, 
 const isSince = ({ newest, learning, since }: State, forgot: string): boolean =>
   (!newest || time(newest) > time(forgot)) && (learning ? time(since) >= time(forgot) + CLOCKS_MS : !!newest)
 
-/** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */
-export function linesOf(file: string, calls: readonly Decision[]): object[] {
-  const by = new Map<unknown, object[]>()
-  for (const text of file.split('\n')) {
-    const line = parsed(text)
+/** What it is sent, packed: [about] them, and every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The
+ *  newest, where all are too much. Of 10,000 calls it held up this process for half a second, and the same one talks with them (2026-12-30): so it is made in
+ *  steps of [STEP], and packed beside it. */
+export async function packed(file: string, calls: readonly Decision[], about: { zone: string; knew: number }): Promise<Buffer> {
+  const by = new Map<unknown, string[]>()
+  for (let from = 0, n = 0; from < file.length; n++) {
+    if (n % STEP === STEP - 1) await others()
+    const end = file.indexOf('\n', from), line = parsed(file.slice(from, end < 0 ? file.length : end))
+    from = end < 0 ? file.length : end + 1
     if (!line) continue
-    const one = Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]])))
-    by.set(line.id, [...(by.get(line.id) ?? []), { ...one, final: cannotBeUndone(line as unknown as Decision) }])
+    const text = JSON.stringify({ ...Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]]))), final: cannotBeUndone(line as unknown as Decision) })
+    const its = by.get(line.id)
+    if (its) its.push(text)
+    else by.set(line.id, [text])
   }
-  const all: object[][] = []
+  // The newest first.
+  const all: string[][] = []
   let bytes = 0
-  for (const { id } of [...calls].reverse()) {
-    const lines = by.get(id) ?? []
-    if ((bytes += Buffer.byteLength(JSON.stringify(lines))) > MOST_BYTES) break
+  for (let n = calls.length - 1; n >= 0; n--) {
+    const lines = by.get(calls[n]!.id)
+    if (!lines) continue
+    if ((bytes += lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0)) > MOST_BYTES) break
     all.push(lines)
   }
-  for (let packed: number; (packed = gzipSync(JSON.stringify(all)).length) > MOST_PACKED;) all.length = Math.floor(all.length * MOST_PACKED / packed)
-  return all.reverse().flat()
+  for (;;) {
+    const body = await pack(about, all)
+    if (body.length <= MOST_PACKED) return body
+    all.length = Math.floor(all.length * MOST_PACKED / body.length)
+  }
+}
+async function pack(about: object, newestFirst: readonly string[][]): Promise<Buffer> {
+  async function* pieces(): AsyncGenerator<string> {
+    yield `${JSON.stringify(about).slice(0, -1)},"calls":[`
+    for (let left = newestFirst.length; left > 0; left -= STEP) {
+      yield `${newestFirst.slice(Math.max(0, left - STEP), left).reverse().flat().join()}${left > STEP ? ',' : ''}`
+      await others()
+    }
+    yield ']}'
+  }
+  let body = Buffer.alloc(0)
+  await pipeline(pieces, createGzip(), async (from) => { body = await buffer(from) })
+  return body
 }
 
 export interface Trainer {
@@ -113,14 +142,15 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
 }): Trainer {
   const stop = new AbortController(), its = momentOf(book.folder)
   /** Where it stood when it was last asked. */
-  let is: State | undefined, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false
+  let is: State | undefined, sent = 0, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
   const ask = async (what: 'state' | 'calls' | 'forget', body?: object): Promise<State> => {
     const state = await decide(what, body, AbortSignal.any([stop.signal, AbortSignal.timeout(ASK_MS)])) as State | null
     if (typeof state?.learning !== 'boolean') throw new TypeError('no state')
-    return state
+    // An older server says not how many Chief knew. It has some set aside, so by its own count alone it would learn every hour (2026-12-30).
+    return { ...state, knew: state.knew ?? (state.calls && Math.max(state.calls, sent)) }
   }
 
   const turn = async (): Promise<void> => {
@@ -135,7 +165,8 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now(), its)) {
-      is = await ask('calls', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, knew: mine.length, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
+      is = await ask('calls', await packed(await readFile(join(book.folder, 'decisions.jsonl'), 'utf8'), mine, { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, knew: mine.length }))
+      sent = mine.length
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
     said = undefined
