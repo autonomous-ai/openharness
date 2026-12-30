@@ -775,12 +775,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   /** Where the dial would place an agent with no window: its first page for one outside a pane (`pagesOf`: its terminal
    *  app's for one nested in tmux or herdr, the multiplexer's when it has no app), Harness for the rest. Read from the
-   *  registry itself, as the cable host answers none while a window holds the dial on its tab: [entries] when the
-   *  caller merged it already. */
-  const usageAgent = (agentId: string, entries: HostEntry[] = registry.entries()): DialAgent | undefined => {
+   *  registry itself, as the cable host answers none while a window holds the dial on its tab. */
+  const usageAgent = (agentId: string): DialAgent | undefined => {
     const who = cableHost.describe(agentId)
     if (!who) return undefined
-    const row = entries.find((e) => e.agent.id === agentId)?.agent
+    const row = registry.entries().find((e) => e.agent.id === agentId)?.agent
     return { engine: who.engine, host: row ? agentPlace(row) : 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
   }
   /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person (a Harness agent's
@@ -823,12 +822,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** A count is the devices' own part: one that throws never reaches the dial. */
   const count = (run: (usage: DialUsage) => void): void => part.call('dialUsage', () => run(dialUsage))
   /** [run], a count of where an agent is, once the lookups of its place ended, or at PLACE_COUNT_MS: counted before, an
-   *  agent was on no known app a moment before its page (#6463). */
+   *  agent was on no known app a moment before its page (#6463). One that left the list meanwhile is not counted: nothing
+   *  says where it was, and one killed mid-turn is still described, for its Needs you row. */
   const whenPlaced = (agentId: string, run: () => void): void => {
     const placing = observed?.placing(agentId)
     if (!placing) return run()
+    const listed = () => registry.entries().some(({ agent }) => agent.id === agentId)
+    const came = listed()
     let ran = false
-    const once = () => { if (!ran) { ran = true; run() } }
+    const once = () => {
+      if (ran) return
+      ran = true
+      if (!came || listed()) run()
+    }
     const stop = timerIn('dialUsage')(PLACE_COUNT_MS, once)
     void placing.then(() => { stop(); count(once) })
   }
@@ -5974,19 +5980,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
             // Clarify's is no voice's, no draft's and no prompt of the person's.
             if (source !== 'clarify') usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
+            // Running as its prompt came: a short run may have ended once its place is known.
+            const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
-            const rowsOf = (entries: HostEntry[]) => entries.filter(({ agent }) =>
-              agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId))
-            // Listed as its prompt came: a short run may be over once its place is known.
-            const came = rowsOf(registry.entries())
-            const listed = came.some(({ agent }) => running(agent))
+            const listed = entries.some(({ agent }) => running(agent)
+              && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            whenPlaced(hooked, () => {
-              const entries = registry.entries()
-              // It left before its place was known: not counted, as nothing says where it was.
-              if (came.length && !rowsOf(entries).length) return
-              usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
-            })
+            whenPlaced(hooked, () =>
+              usage.hooked(hooked, { ...unknown, ...usageAgent(hooked), listed, otherApp: observed.otherApp(hooked) }))
           })
         }
         // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,
