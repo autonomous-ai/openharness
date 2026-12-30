@@ -54,9 +54,13 @@ export function clip(text: string | undefined, length: number): string {
   return letters.length <= length ? plain : `${letters.slice(0, length - 1).join('')}…`
 }
 
+/** Kept, as it is slow to make: of a thousand past calls each needs it, and 124 ms of Chief went by with each question (2026-12-30). */
+const clocks = new Map<string, Intl.DateTimeFormat>()
 /** Friday 17:40, where the person is: a habit of a Friday is one of their Fridays. */
 function day(t: string, zone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t))
+  const clock = clocks.get(zone) ?? new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  clocks.set(zone, clock)
+  const parts = clock.formatToParts(new Date(t))
   const of = (type: Intl.DateTimeFormatPartTypes): string => parts.find((part) => part.type === type)?.value ?? ''
   return `${of('weekday')} ${of('hour')}:${of('minute')}`
 }
