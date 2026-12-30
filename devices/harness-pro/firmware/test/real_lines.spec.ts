@@ -208,12 +208,13 @@ flow('a microphone that they forgot shuts a minute after their last word, and wh
   await takes(world, 'a2', heard(world)[0]!.id)
 }, { isLoud: true })
 
-flow('one that nobody ever spoke into shuts too, and nothing goes', async (world) => {
+for (const isLoud of [false, true]) flow(`one that nobody ever spoke into shuts too${isLoud ? ', in a loud office' : ''}, and nothing goes`, async (world) => {
   await live(world)
   await picksUp(world, 'a2')
   await until(world, RESTS, 66_000, 'nobody says a word'); await staysShut(world, 5_000)
   same('what was told', went(world), [])
-})
+  await picksUp(world, 'a2'); await says(world, 'a2')
+}, { isLoud })
 
 for (const screen of ['the light', 'the button']) flow(`they leave LIVE with words on their lips, by ${screen}: those go, and the microphone is shut`, async (world) => {
   await live(world)

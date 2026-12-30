@@ -542,6 +542,29 @@ describe('a line with an agent', () => {
     expect(lines).toEqual([{ touch: 'talk' }, { speaking: true }])
   })
 
+  it('a microphone that they forgot is shut after a minute with no word in it: in a loud room the Pro itself hears a voice all the time', async () => {
+    const { lines, pro } = lineOf(), listened = (text: string) => ({ text, behindMs: 0, listenedMs: 0, isFinal: true, unsure: [] })
+    /** They press, and nothing more. How often it was shut a minute later. */
+    const forgets = async (words: typeof pro.words, to?: string): Promise<number> => {
+      const before = pro.sentOf('chief.over').length
+      pro.control('talk', { to })
+      pro.pro.begun(to)
+      pro.talks = 'chief'
+      pro.words = words
+      await pass(59_900)
+      expect(pro.sentOf('chief.over')).toHaveLength(before)
+      await pass(200)
+      return pro.sentOf('chief.over').length - before
+    }
+    expect(await forgets(listened(''), 'site')).toBe(1)
+    expect([pro.frames.at(-1), lines.at(-1)]).toEqual([{ t: 'chief.over' }, { over: 'silence' }])
+    // With a word in it the Pro counts from that one, and what they said goes. With nobody who makes out words its own ear is all there is.
+    expect(await forgets(listened('Make it blue.'), 'site')).toBe(0)
+    expect(await forgets(undefined, 'site')).toBe(0)
+    // The light is Chief's, and as ever.
+    expect(await forgets(listened(''))).toBe(0)
+  })
+
   it('two presses with nothing said between them are over at once, and nobody is told that they said nothing', async () => {
     const { lines, pro } = lineOf()
     pro.control('talk', { to: 'site' })
