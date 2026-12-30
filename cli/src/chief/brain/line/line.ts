@@ -18,7 +18,7 @@ import { bareWords } from '../lead.js'
 import { isBareHum, tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
 import { whenTaken } from '../microphone.js'
-import { openPause, type Pause, type Paused } from '../pause.js'
+import { openPause, type Pause, type Paused, type Chances } from '../pause.js'
 import { holdLooks, type LookAccess } from '../reason.js'
 import { withoutMachines } from '../room.js'
 import { nearer } from '../toWhom.js'
@@ -67,7 +67,7 @@ export interface LineOptions {
   /** The language they speak, before they have said a word here. */
   tongue: () => Tongue
   /** Read as they pause: how likely it is that they are through (through.ts), and the odds that the words were for that agent (whose.ts). */
-  through?: (asked: Paused, signal: AbortSignal) => Promise<number | undefined>
+  through?: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>
   whose?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** They talk with Chief. */
   isTalking?: () => boolean

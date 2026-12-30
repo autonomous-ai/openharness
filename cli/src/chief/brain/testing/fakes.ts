@@ -1,4 +1,5 @@
 /** Chief's neighbours for the specs: agents in memory, and a Pro that keeps what it was given. */
+import type { Chances } from '../pause.js'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,7 +65,7 @@ export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, '
 }
 
 /** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
-export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<number> => (halves.has(said) ? 0.04 : 0.96)
+export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<Chances> => ({ through: halves.has(said) ? 0.04 : 0.96, telling: 0 })
 
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
