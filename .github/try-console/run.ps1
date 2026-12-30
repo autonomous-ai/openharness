@@ -165,6 +165,9 @@ foreach ($f in Get-ChildItem -LiteralPath $t -Filter 'hookenv-*.txt' -ErrorActio
 Say 'session.jsonl record times and types'
 $j = Get-ChildItem -Path $data -Recurse -Filter 'session.jsonl' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if ($j) { Get-Content -LiteralPath $j.FullName -Encoding UTF8 | ForEach-Object { try { $r = $_ | ConvertFrom-Json; ([DateTimeOffset]::FromUnixTimeMilliseconds([long]($r.recorded_at / 1000))).ToLocalTime().ToString('HH:mm:ss.fff') + ' ' + $r.payload_type + ' ' + $r.payload.kind } catch { 'unparsed' } } }
+Say 'any h-no-data-dir'; Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'h-no-data-dir') -ErrorAction SilentlyContinue | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
+Say 'Muse logs: lines about hooks'
+Get-ChildItem -Path (Join-Path $data 'local-tracing') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'h\.mjs|node\.exe|hook.*(fail|error|spawn|exit)' -ErrorAction SilentlyContinue | Select-Object -First 8 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) } }
 foreach ($v in 'plain', 'outer') { $d = Join-Path $t "c d\$v"; Say "node hook ($v quotes): files"; Get-ChildItem -LiteralPath $d -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.Name)"; Get-Content -LiteralPath $_.FullName -Raw } }
 Copy-Item -LiteralPath $wlog, (Join-Path $t 'hooks.log') -Destination $out -ErrorAction SilentlyContinue
 & taskkill /PID $script:cmdPid /T /F 2>&1 | Out-Null
