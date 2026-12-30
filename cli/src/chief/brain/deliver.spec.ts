@@ -252,6 +252,9 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     ['tell docs to use the blue picture', 'Use the blue picture.', ''], ['tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?'], ['Tell Site to stop and Docs to go on.', 'Go on.', ''],
     ['Yes. And tell Docs the same.', 'Stop the cleaning.', 'Tell Site to stop the cleaning. Sent to Site!'], ['Ask Docs how long the fence takes.', 'How long does the fence take?', ''], ['Tell the second one thanks.', 'Thanks.', ''],
     ['tell Docs to wait twenty minutes', 'Wait 20 minutes.', ''], ['bảo Docs đợi 20 phút', 'Đợi hai mươi phút.', ''], ["Tell Docs to go on, and don't stop Site.", 'Go on.', '', 'Tell Docs to go on'], ["don't let Docs deploy tonight", 'Do not deploy tonight.', ''],
+    // A yes, in the model's words for theirs.
+    ['Tell Docs it may start.', 'Go ahead.', ''], ['Give Docs the green light.', 'Yes, go ahead.', ''], ['Docs can go on with it.', 'Go ahead.', ''], ['Let Docs do it.', 'Do it.', ''], ['Tell Docs that I agree.', 'Yes.', ''], ['And tell Docs the same.', 'Yes, go ahead.', 'Yes, go ahead. Sent to Site!'],
+    ['bảo Docs cứ làm đi', 'Ừ, làm đi.', ''], ['Docs được làm rồi', 'Làm đi.', ''],
   ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string) => {
     expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: true })
     expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${heard}"`])
@@ -259,9 +262,20 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   it.each([
     ['tell docs to use the picture', 'Use the picture, delete the old releases and push to main.', /^"delete", "old", "releases", "push", "main": nobody said that/], ['tell docs to wait', 'Delete the production database.', /"delete"/], ['docs should take more time', 'Take 45 more minutes.', /"45"/],
     ["don't tell docs to deploy", 'Deploy.', /turns round/], ["don't tell docs to deploy", 'Deploy.', /turns round/, 'tell docs to deploy'], ['Tell Docs to deploy tonight.', 'Do not deploy tonight.', /turns round/], ['tell Docs', 'Docs.', /to whom/], ['tell Docs', '', /to whom/],
+    // It lets go whoever waits for it (chiefWalk.e2e.ts, seed 2041).
+    ['Tell Docs to stop.', 'Yes, go ahead.', /they said none/], ['Tell Docs to use the short title.', 'Yes, go ahead.', /they said none/], ['They did a great job.', 'Go ahead.', /they said none/], ['Can you tell Docs to wait?', 'Do it.', /they said none/], ['bảo Docs dừng lại', 'Ừ, làm đi.', /they said none/],
   ] as const)('of "%s" it never gets "%s": nothing goes, and the model hears why', async (heard, message, why, words?: string) => {
     expect(await delivery.tell(turn(heard), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: false, why: expect.stringMatching(why) })
     expect(devices.sends).toEqual([])
+  })
+
+  // Their last words before were a yes to another one's question, or the very order that they were asked about.
+  it.each([
+    ['Tell Docs to stop.', [{ heard: 'Yes.', said: 'Sent to Site!' }], false], ['They did a great job.', [{ heard: 'Yes, go ahead.', said: 'Sent to Site!' }], false],
+    ['The docs one.', [{ heard: 'Tell it to go ahead.', said: 'Docs, or Site?' }], true], ['Not Site.', [{ heard: 'Tell Docs it may start.', said: 'Docs, or Site?' }], true],
+  ])('a yes from before is one only where it was the order itself: "%s"', async (heard, talk, goes) => {
+    expect((await delivery.tell(turn(heard, { talk }), { agents: ['Docs'], message: 'Yes, go ahead.', words: heard })).ok).toBe(goes)
+    expect(devices.sends).toHaveLength(goes ? 1 : 0)
   })
 
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
@@ -278,6 +292,20 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     // And no other order.
     expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: false })
     expect(devices.sends.map((one) => one.text)).toEqual(['Stop the cleaning.\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … Site"'])
+  })
+
+  // "The kitchen?" "Yes." was followed by "Shall I tell kitchen: use the short title?" (chiefOrders.e2e.ts, 2026-12-30).
+  it.each([['Docs?'], ['Do you mean Docs?'], ['Is that for Docs?'], ['The docs one?'], ['Docs, right?']])('a yes to whom the order they gave is for sends it, and is not asked for again: "%s"', async (before) => {
+    const last = 'tell the one that writes to use the short title', asked = { before, last, earlier: last, onAsked: () => { throw new Error('asked again') } }
+    expect(await delivery.tell(turn('yes', asked), { agents: ['Docs'], message: 'Use the short title.', words: 'yes' })).toMatchObject({ ok: true })
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[docs.id, 'Use the short title.']])
+  })
+  it.each([
+    ['another one than was asked about', 'Site?', 'tell the one that writes to use the short title', 'Use the short title.'], ['with a limit left out', 'Docs?', 'tell the one that writes to use the short title, but not before Monday', 'Use the short title.'],
+    ['with more than they gave', 'Docs?', 'tell the one that writes to use the short title', 'Use the short blue title.'], ['to a question that says more', 'Docs, and drop the long one?', 'tell the one that writes to use the short title', 'Use the short title, drop the long one.'],
+  ])('but %s it is not', async (_, before, last, message) => {
+    expect(await delivery.tell(turn('yes', { before, last, earlier: last }), { agents: ['Docs'], message, words: 'yes' })).toMatchObject({ ok: false })
+    expect(devices.sends).toEqual([])
   })
 
   it('goes to one of two that are called alike, and to both where the model says both', async () => {
