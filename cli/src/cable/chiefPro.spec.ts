@@ -408,10 +408,15 @@ describe('a Pro that greets a Harness that has just started', () => {
 })
 
 describe('what Chief shows', () => {
-  it.each(['end', 'timeout'])('a covered topic opens only here and is covered again at %s', async (how) => {
+  it.each([
+    ['end', 'Refund 340 to Mary', 'Private · Tap to see'],
+    ['timeout', 'Refund 340 to Mary', 'Private · Tap to see'],
+    ['end', 'Mary · Went against instructions at 11:45', 'Private · Went against instructions at 11:45'],
+    ['timeout', 'Hà · Đã làm trái lời dặn, 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
+  ])('a covered topic opens only here and is covered again at %s (%s)', async (how, subject, cover) => {
     const { desk, plug } = deskOf()
     const one = plug(), other = plug()
-    const covered = { id: 'd1', topic: 'Refund 340 to Mary', agent: 'Shop', cover: 'Check the screen' }
+    const covered = { id: 'd1', topic: subject, agent: 'Shop', cover }
     const topic = (pro: FakePro) => (pro.sentOf('chief.list').at(-1)?.items as ChiefRow[])[0].topic
     desk.list([covered])
     await settled()

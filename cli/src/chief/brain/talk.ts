@@ -736,26 +736,32 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!talk.mayBeHeard() || talk.isQuiet() || turn.forRoom || turn.signal.aborted) return false
     const words = plain(turn.whole ?? turn.heard)
     const read = /^(?:read it to me|read it aloud|đọc đi|đọc cho nghe)$/u.test(words)
-    const row = showing && showing.until > now() ? talk.decisions.get(showing.id) : undefined
-    if (read && row && row.w === showing?.w && isOpen(row) && talk.covered(row)) {
-      showing = undefined
-      turn.spoken = true
-      await talk.bring([row], '', { answers: turn.id, from: turn.step, isRead: true })
-      return true
-    }
-    const covered = talk.decisions.open().filter(talk.covered)
+    const covered = talk.decisions.rows().filter(talk.covered)
     if (!covered.length) return false
-    const named = covered.filter(d => d.topic && (' ' + words + ' ').includes(' ' + plain(d.topic) + ' '))
-    if (named.length === 1 && isQuestion(turn.heard)) {
-      turn.spoken = true
+    const named = isQuestion(turn.heard) ? covered.filter(d => d.topic && (' ' + words + ' ').includes(' ' + plain(d.topic) + ' ')) : []
+    const row = read && showing && showing.until > now() ? covered.find(d => d.id === showing?.id && d.w === showing?.w)
+      : named.length === 1 ? named[0] : undefined
+    if (row) {
       showing = undefined
-      await talk.bring(named, '', { answers: turn.id, from: turn.step, isRead: true })
+      if (isBreach(row)) {
+        const text = warningSaid(row, talk.nameOf(row.agent), talk.tongue)
+        await talk.finish(turn, text, { tells: true, replyTo: row.id, told: [`deadline:${row.id}`] })
+      } else {
+        turn.spoken = true
+        await talk.bring([row], '', { answers: turn.id, from: turn.step, isRead: true })
+      }
       return true
     }
     if (!read && !/^(?:what (?:needs me|needs my attention|waits|is waiting|s waiting)|what do i need to (?:answer|decide)|có gì (?:đang chờ|cần tới)|việc gì (?:đang chờ|cần tới))$/u.test(words)) return false
-    const names = [...new Set(covered.map(d => talk.nameOf(d.agent)))]
-    const text = names.slice(0, 3).map(who => screenQuestion(who, talk.tongue)).join(' ')
-    await talk.finish(turn, text, { tells: true })
+    const notices = new Set<string>(), told: string[] = []
+    for (const d of covered) {
+      const who = talk.nameOf(d.agent)
+      const text = isBreach(d) ? screenWarning(d, who, talk.tongue) : screenQuestion(who, talk.tongue)
+      if (notices.size === 3 && !notices.has(text)) continue
+      notices.add(text)
+      if (isBreach(d)) told.push(`deadline:${d.id}`)
+    }
+    await talk.finish(turn, [...notices].join(' '), { tells: true, told })
     return true
   }
   /** One they touched on the list: that one, though they had put it off. */
@@ -768,9 +774,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const text = reportQuestion(talk.nameOf(d.agent), talk.tongue)
       const stands: Stands = { tells: true, replyTo: d.id }
       talk.table = undefined
+      const selected = talk.covered(d) && !talk.isQuiet() ? { id: d.id, until: now() + 60_000, w: d.w } : undefined
+      showing = selected
       if (await talk.speak({ ...stands, text, from: [from], decision: d.id }) !== undefined) {
         talk.keep({ t: iso(talk.now()), heard: '', said: text, stands, told: [`deadline:${d.id}`] }, false)
-      }
+      } else if (showing === selected) showing = undefined
       return
     }
     if (d && isOpen(d) && talk.covered(d) && !talk.isQuiet()) {
