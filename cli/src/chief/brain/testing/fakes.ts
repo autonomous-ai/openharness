@@ -49,6 +49,9 @@ export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, '
   return its && (await delivery.tell(turn, its)).ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
 }
 
+/** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
+export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<number> => (halves.has(said) ? 0.04 : 0.96)
+
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
   readonly said = new Map<string, ChiefMessage[]>()
