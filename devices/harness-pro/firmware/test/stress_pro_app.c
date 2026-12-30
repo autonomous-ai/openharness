@@ -471,6 +471,8 @@ int main(int argc, char **argv)
     pthread_t t[5];
     for (unsigned i = 0; i < 5; i++) CHECK(!pthread_create(&t[i], NULL, tasks[i], (void *)(uintptr_t)(seed * 31 + i + 1)));
     sleep(seconds);
+    // The person cuts most clips off, and by chance all of so few seconds' (3 of 18 runs of 6 s): on until one was heard to its end.
+    for (int i = 0; i < 30 && !atomic_load(&g_heard); i++) sleep(1);
     atomic_store(&g_stop, true);
     for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
     pthread_join(t[3], NULL);
