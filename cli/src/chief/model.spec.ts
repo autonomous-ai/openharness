@@ -15,7 +15,7 @@ import { errorKind } from '../lib/log.js'
 import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
-import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
@@ -167,13 +167,14 @@ describe('a mind of the person\'s own', () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     const access = (await modelAccess(log, theirs()))!
     expect(access.minds).toEqual({
-      talk: { baseUrl: THEIRS, model: 'their-talk', keyHelper: keyHelper(undefined, undefined, 'talk'), key: expect.any(Function), isTheirs: true },
-      think: { baseUrl: THEIRS, model: 'their-think', keyHelper: keyHelper(undefined, undefined, 'think'), key: expect.any(Function), isTheirs: true },
+      talk: { baseUrl: THEIRS, model: 'their-talk', keyHelper: keyHelper(undefined, undefined, 'talk', THEIRS), key: expect.any(Function), isTheirs: true },
+      think: { baseUrl: THEIRS, model: 'their-think', keyHelper: keyHelper(undefined, undefined, 'think', THEIRS), key: expect.any(Function), isTheirs: true },
       ideas: { baseUrl: `${relay.url}/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true },
     })
     expect([await (access.minds!.talk as { key(): Promise<string> }).key(), await access.key()]).toEqual(['Theirs_1', 'Pump_abc'])
-    expect(keyHelper(undefined, undefined, 'talk')).toMatch(/ __chief-key talk$/)
-    expect(await printed(['talk'], theirs())).toEqual({ code: 0, out: 'Theirs_1\n', err: '' })
+    expect(keyHelper(undefined, undefined, 'talk', THEIRS)).toMatch(new RegExp(` __chief-key talk ${addressTag(THEIRS)}$`))
+    expect(addressTag(THEIRS)).toMatch(/^[0-9a-f]{16}$/)
+    expect(await printed(['talk', addressTag(THEIRS)], theirs())).toEqual({ code: 0, out: 'Theirs_1\n', err: '' })
     expect(await printed([], theirs())).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
     expect(lines).toEqual([])
   })
@@ -182,7 +183,21 @@ describe('a mind of the person\'s own', () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     const access = (await modelAccess(log, theirs(null)))!
     await expect((access.minds!.talk as { key(): Promise<string> }).key()).rejects.toThrow(new NoKey('your own model for talking has no key on this computer'))
-    expect(await printed(['talk'], theirs(null))).toEqual({ code: 1, out: '', err: "No key for Chief's model: your own model for talking has no key on this computer\n" })
+    expect(await printed(['talk', addressTag(THEIRS)], theirs(null))).toEqual({ code: 1, out: '', err: "No key for Chief's model: your own model for talking has no key on this computer\n" })
+  })
+
+  // Address and key changed at once: until Chief starts again its sessions still ask the old address, and the new key must not go there.
+  it('gives a key only for the address it was set with: the old address gets none of a new one, either way of asking', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    let now = theirs()()
+    const moving = (): OwnModels => now, NEW = 'https://new.example', NONE = "No key for Chief's model: your own model for talking has no key on this computer\n"
+    const talk = (await modelAccess(log, moving))!.minds!.talk as { key(): Promise<string> }
+    now = { ...now, talk: { n: 2, by: 'mac', url: NEW, model: 'their-talk', key: 'New_2' } }
+    await expect(talk.key()).rejects.toThrow(new NoKey('your own model for talking has no key on this computer'))
+    expect(await printed(['talk', addressTag(THEIRS)], moving)).toEqual({ code: 1, out: '', err: NONE })
+    expect(await printed(['talk'], moving)).toEqual({ code: 1, out: '', err: NONE })
+    expect(await printed(['talk', addressTag(NEW)], moving)).toEqual({ code: 0, out: 'New_2\n', err: '' })
+    expect(await ((await modelAccess(log, moving))!.minds!.talk as { key(): Promise<string> }).key()).toBe('New_2')
   })
 
   // Hearing and the voice go through our server on their sign-in, or a tester's relay, whatever model they chose.
