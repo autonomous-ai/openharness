@@ -53,8 +53,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     screens.set(id, is)
     return is
   }
-  /** Which agents have a question before them that is open, and since which message of theirs. */
-  const waiting = (): Map<string, number> => { const all = new Map<string, number>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && d.how === undefined && d.message > 0) all.set(d.agent, Math.min(d.message, all.get(d.agent) ?? Infinity)); return all }
+  /** Which agents have a question before them that is open: the first of several. */
+  const waiting = (): Map<string, Decision> => { const all = new Map<string, Decision>(); for (const d of decisions()) if (isOpen(d) && !isIdea(d) && d.how === undefined && d.message > 0 && d.message < (all.get(d.agent)?.message ?? Infinity)) all.set(d.agent, d); return all }
   const of = (id: string, waits = waiting()): New | undefined => {
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
@@ -72,8 +72,10 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
       const isOf = notice !== undefined && notice.n > agent.person, since = newest !== undefined && newest.n > agent.person ? newest : undefined
       return isFresh(agent.at) && !isKnown(agent, agent.at) ? { agent: id, at: agent.at, text: since?.text ?? '', n: agent.last, of: 'message', failure: isOf ? notice.text : '' } : undefined
     }
-    // What it asks them, or what was for them: that stays so while it works on something else since.
-    const message = newest && (waits.get(id) ?? Infinity) <= newest.n ? newest : theirs.get(id)
+    // What it asks them, or what was for them: that stays so while it works on something else since. It asks in the words that Chief has for it then: what it wrote
+    // last is of its work.
+    const asks = waits.get(id), its = theirs.get(id)
+    const message = !asks || (its && its.n > asks.message) ? its : newest && newest.n <= asks.message ? newest : { n: asks.message, at: asks.saw?.at ?? asks.t, text: asks.spoken }
     if (!message || !isFresh(message.at) || isKnown(agent, message.at) || saysNothingYet(message.text)) return undefined
     return { agent: id, at: message.at, text: message.text, n: message.n, of: 'message' }
   }
