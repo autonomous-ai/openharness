@@ -2507,8 +2507,18 @@ static void a_turn_goes_and_the_line_goes_on(void) {
         pro_app_chief_heard(true, false);
         const struct pod_chief *c = &U.model.chief;
         CHECK(c->talk && !c->thinking && !c->word_at && !c->heard_at && c->turned == 1 && c->recording == !full);
-        CHECK(full ? !R.nexts : R.nexts == 1 && strcmp(first, V.upload) && !R.end_send);
-        if (!full) continue;
+        CHECK(full ? !R.nexts : R.nexts == 1 && strcmp(first, V.upload) && strlen(first) == strlen(V.upload) && !R.end_send);
+        if (!full) {                            // and what the computer tells of the new one is known as its own
+            (void)tap_tile("a1");
+            CHECK(V.waiting && !c->talk);
+            pro_app_voice_result(PRO_VOICE_OK, "", first);
+            CHECK(V.open);
+            char second[sizeof V.upload];
+            memcpy(second, V.upload, sizeof second);
+            pro_app_voice_result(PRO_VOICE_OK, "", second);
+            CHECK(!V.open);
+            continue;
+        }
         now += 40;
         pro_app_tick();                         // nobody waits for what becomes of those words
         CHECK(c->recording && c->talk && V.open && !V.waiting && R.begins == 2 && !strcmp(V.to, "a1"));

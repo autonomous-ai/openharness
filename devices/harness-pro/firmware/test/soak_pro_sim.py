@@ -667,6 +667,7 @@ class Day:
         tile = self.sim.hit("follow", u["line"])
         if tile and self.screen()["page"] in ("live", "agent") and self.upload is u and self.t - u["since"] > 750:
             self.tap(tile)
+            self.run(self.t + 250)
             self.rule(self.upload is None and not self.talk, "a press on the tile of the open line does not end it")
             self.count("pressed again")
         self.at(500, self.say_something)
@@ -677,10 +678,13 @@ class Day:
         self.count("holds of the microphone")
         if self.t >= u["held"]:
             self.rx({"t": "chief.heard", "over": True})
+            self.run(self.t + 200)
             self.rule(self.upload is not u or not u.get("word"), "it has waited, and the recording is not over")
             return
         self.rx({"t": "chief.heard", "hold": True})
-        self.rule(not u.get("word") or self.upload is u and self.screen()["mic"] or self.screen()["dark"], "held, and the microphone is shut")
+        if u.get("word") and not self.screen()["mic"] and not self.screen()["dark"]:   # they have just shut it: its end is on the way
+            self.run(self.t + 200)
+            self.rule(self.upload is not u, "held, and the microphone is shut")
         self.at(250, self.hold, u)
 
     def room(self, u):   # what the microphone hears, 50 ms at a time
@@ -869,7 +873,7 @@ class Day:
             self.run(self.t + 200)
             self.speaks(900)
             self.tap(tile)
-            self.run(self.t + 100)
+            self.run(self.t + 250)
             self.rule(self.upload is None and not self.talk and not self.screen()["mic"] and not self.screen()["talk"], "their press does not end the line")
             self.run(self.t + 6000)
         elif tile:
@@ -878,7 +882,7 @@ class Day:
             self.rule(self.upload is not None and self.upload["to"] == tile["id"], "a plain tap on a tile records no note")
             self.speaks(900)
             self.tap(tile)
-            self.run(self.t + 50)
+            self.run(self.t + 200)
             self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
             self.run(self.t + 1200)
             self.rule(self.screen()["keys"][tile["id"]]["seen"], "a second tap, and its key is not as it was")
@@ -926,7 +930,8 @@ with tempfile.TemporaryDirectory(prefix="pro-soak-") as out:
     subprocess.run(["bash", os.path.join(HERE, "pro_sim.sh"), os.path.dirname(HERE), out], check=True)
     Sim.bin, Sim.out = os.path.join(out, "pro_sim"), out
     os.environ["ASAN_OPTIONS"] = "quarantine_size_mb=4:" + os.environ.get("ASAN_OPTIONS", "")
-    sim, began = Sim("soak"), time.time()
+    # Every other day the end of a recording takes its time, as on the board, where a task of its own sends the last of it.
+    sim, began = Sim("soak", *([f"sends={(15, 40, 90)[SEED // 2 % 3]}"] if SEED % 2 else [])), time.time()
     day = Day(sim)
     rss = lambda: int(subprocess.run(["ps", "-o", "rss=", "-p", str(sim.p.pid)], capture_output=True, text=True).stdout or 0) // 1024
     try:
