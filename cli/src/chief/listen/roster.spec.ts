@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,11 +75,36 @@ describe('the agents that remain', () => {
     expect(remainsIn(dataDir)!.has('runs')).toBe(true)
   })
 
+  it('are those of the registry alone where none ever stopped', () => {
+    write([{ agentId: 'runs' }])
+    expect(remainsIn(dataDir)).toEqual(new Set(['runs']))
+  })
+
+  /** A registry that the daemon could not load, which it sets aside before it starts an empty one. */
+  const setAside = (contents: string): string => {
+    const path = join(dataDir, 'registry.json.corrupt-2026-12-31T00-00-00-000Z')
+    writeFileSync(path, contents)
+    return path
+  }
+  it('are those too that a registry set aside has: they may run, and nobody deleted them', () => {
+    write([{ agentId: 'runs' }])
+    setAside(JSON.stringify([{ agentId: 'before', engine: 'unknown to this build' }]))
+    expect(remainsIn(dataDir)).toEqual(new Set(['runs', 'before']))
+  })
+
+  it.each([['', 'is no JSON'], ['{"before":1}', 'is no list']])('are not known where a registry set aside (%j) %s, for the 30 days that words are kept', (contents) => {
+    write([{ agentId: 'runs' }])
+    const path = setAside(contents)
+    expect(remainsIn(dataDir)).toBeNull()
+    const old = Date.now() / 1000 - 31 * 86_400
+    utimesSync(path, old, old)
+    expect(remainsIn(dataDir)).toEqual(new Set(['runs']))
+  })
+
   it.each<[string, () => void]>([
     ['there is no registry', () => rmSync(join(dataDir, 'registry.json'))],
     ['the registry is broken', () => writeFileSync(join(dataDir, 'registry.json'), '[{"agentId":"ru')],
     ['the registry is no list', () => writeFileSync(join(dataDir, 'registry.json'), '{}')],
-    ['the folder of the stopped is not there', () => rmSync(stopped(), { recursive: true })],
     ['the folder of the stopped can\'t be read', () => { rmSync(stopped(), { recursive: true }); writeFileSync(stopped(), '') }],
     ['the folder of those set aside can\'t be read', () => writeFileSync(stopped('superseded'), '')],
   ])('are not known where %s', (_, is) => {

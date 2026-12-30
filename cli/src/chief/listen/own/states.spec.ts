@@ -1231,6 +1231,24 @@ describe('whose agents', () => {
     expect(states!.rows()).toEqual([])
   })
 
+  it.each<[string, (id: string) => Set<string> | null]>([
+    ['its record is there, which the daemon can\'t read', (id) => new Set([id])], ['what the daemon has is not known', () => null],
+  ])('one that the daemon says it has nothing of keeps its words while %s', async (_, has) => {
+    const agent = computer.agent('shed')
+    computer.agent('door')
+    await start()
+    remains = has(agent.id)
+    computer.agents.delete(agent.id)
+    computer.push(agent, 'agent_deleted')
+    await pass(3 * MINUTE)
+    expect(own.forgot).toEqual([])
+    // It is deleted after all.
+    remains = new Set()
+    registry.changed()
+    await pass(2 * MINUTE)
+    expect(own.forgot).toEqual([agent.id])
+  })
+
   it('one that stopped a day ago is told of no more, and keeps its words', async () => {
     // However long it was at rest before.
     const [shed, door, barn] = [computer.agent('shed', { updatedAt: new Date(NOW - 48 * HOUR).toISOString() }), computer.agent('door'), computer.agent('barn')]
