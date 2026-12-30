@@ -148,6 +148,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    or a look.
    - Chief's question has the name in it, "Shop asks: Print it?", so that who knows says "Yes, Shop." at once. Who says "Yes." hears one
      short line, once: `To confirm, say “yes, Shop.”` A second bare yes hears nothing, and the name still counts.
+     So it does where they had asked something about it before their yes (`sinceAsked` in `brain/talk/byCode.ts`).
    - The name may stand anywhere in it, "Yep, that one is for Shop.", "Đúng rồi, gửi cho Shop đi.", and what they repeat of the question changes
      nothing, "Yes, Shop, print it." (`brain/wayOfYes.ts`). Beside the yes and the name it has only words that say nothing of their own: with a
      day, another agent, a "but" or something else to do it is an order, or somebody else's talk. "Send it to Shop." is a yes by itself where
