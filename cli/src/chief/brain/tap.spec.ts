@@ -125,6 +125,15 @@ describe('in a place with people a tap is the yes', () => {
     tap(); tap()
     expect(sent()).toEqual([`${own}.`])
   })
+  it('a loose "Shall I pass that on to Docs?": their yes has their own words read back, and the tap sends them', async () => {
+    await people(); tap()
+    reply = '[curious] Shall I pass that on to Docs?'
+    await say('The back page looks too pale.')
+    reply = 'I see.'
+    expect([await say('Yes.'), sent()]).toEqual(['Should I tell Docs: the back page looks too pale? To send it, tap once.', []])
+    await tapped()
+    expect(sent()).toEqual(['The back page looks too pale.'])
+  })
   it('a yes in the other language: what is Vietnamese is read back in Vietnamese', async () => {
     await people(); tap()
     reply = '[curious] Shall I tell Docs: Bìa sách chói quá?'

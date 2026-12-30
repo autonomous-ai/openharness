@@ -751,6 +751,9 @@ Chief to devices:
   yes: tell Shop to delete the old branch?" Where an agent wrote much the same and asked nothing, or two questions stood side by side, code reads the
   offer back before it goes, and what cannot be taken back goes to no other than who wrote it. An agent that is gone by then gets nothing, and neither does
   another of its name. A tap is a yes to what was read back last: once Chief has said something else it is none.
+- **An offer that does not say what** ("Shall I pass that on to Docs?", `passesOn` in `brain/speech.ts`): a yes to it sends nothing. What the person had
+  said last, at most two minutes before and not sent yet, is read back whole: "Should I tell Docs: the back page looks too pale?" The next yes, or the
+  tap where others are about, sends that. Without such words they are asked for them.
 - **A limit of theirs is never lost on the way** (`forgets` in `brain/second.ts`). "Up with it, but hide the discount line." "So up it goes, with the
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.

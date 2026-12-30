@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet } from './speech.js'
+import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, tellPromised, viewSaid, whySaid, withoutAnswer, withoutClaims, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -195,4 +195,10 @@ it('says of those alone that they wait which do by now', () => {
   expect(waitsYet(said, ['Shelf', 'Shelf'], 'en')).toBe(`Hi. ${waitsSaid(['Shelf'], 'en')} Fine.`)
   expect(waitsYet(said, [], 'en')).toBe('Hi. Fine.')
   expect(waitsYet(waitsSaid(['Docs', 'Site'], 'vi'), ['Site'], 'vi')).toBe(waitsSaid(['Site'], 'vi'))
+})
+describe('whether a question offers to pass on what they had said', () => {
+  it.each(['Shall I pass that on to Shop?', 'Want me to send this over to Shop?', 'Do you want me to tell Shop about that?', 'Shall I tell Shop that?', 'Should I let Shop know?', 'Would you like me to mention it to Shop?', 'So, shall I pass it along to Shop then?', 'Is that something for Shop?', 'Is this for Shop to know?', 'Shall I hand on that to Shop?',
+    'Em chuyển chuyện đó cho Shop nhé?', 'Em báo Shop nhé?', 'Có cần em nhắn lại cho Shop không?', 'Em nói chuyện này với Shop nhé?', 'Chuyện đó dành cho Shop hả?', 'Có muốn em báo cho Shop biết chuyện đó không?'])('"%s" does', (question) => expect(passesOn(question, 'Shop')).toBe(true))
+  it.each(['Shall I tell Shop to pass that on?', 'Shall I pass that on to Shop and Docs?', 'Shall I tell Shop: the page is dark?', 'Shall I ask Shop about that?', 'Did you tell Shop that?', 'Shall I send the menu to Shop?', 'Is that what Shop said?', 'Shall I pass that on to Docs?', 'Should I delete that for Shop?', 'Is Shop done with that?', 'Shall I tell Shop that you are away?',
+    'Shop báo chuyện đó rồi hả?', 'Em bảo Shop xoá chuyện đó nhé?', 'Em gửi thực đơn cho Shop nhé?', 'Shop biết chuyện đó chưa?'])('"%s" does not', (question) => expect(passesOn(question, 'Shop')).toBe(false))
 })
