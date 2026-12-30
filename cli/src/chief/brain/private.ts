@@ -44,10 +44,14 @@ export function privateRow(d: Decision): boolean {
   return [d.topic, d.question, d.spoken, d.order, w?.action, w?.did, w?.against, w?.plan, ...d.options, ...d.facts].some(s => s && hasMoney(s))
 }
 
-export const screenWords = (tongue: Tongue): string => tongue === 'vi' ? 'Xem trên màn hình nhé.' : 'Check the screen.'
+/** Never "check the screen": what is private is offered aloud, and a yes hears it (anh Dee, 2026-12-30: always voice, never UI). */
+const HEAR: Record<Tongue, string> = { en: 'Want to hear it?', vi: 'Nghe luôn nhé?' }, DETAILS: Record<Tongue, string> = { en: 'Want the details?', vi: 'Nghe chi tiết nhé?' }
 export const screenQuestion = (who: string, tongue: Tongue): string => tongue === 'vi'
-  ? who + ' có câu hỏi. ' + screenWords(tongue)
-  : who + ' has a question for you. ' + screenWords(tongue)
+  ? who + ' có câu hỏi. ' + HEAR.vi
+  : who + ' has a question for you. ' + HEAR.en
+/** Several of them in one breath, with one question behind them. */
+export const screenAll = (notices: string[], tongue: Tongue): string => notices.length < 2 ? notices.join('')
+  : [...notices.map(one => [HEAR[tongue], DETAILS[tongue]].reduce((said, ask) => said.endsWith(ask) ? said.slice(0, -ask.length).trim() : said, one)), HEAR[tongue]].join(' ')
 
 export const tappedPrivate = (tongue: Tongue): string => tongue === 'vi'
   ? "Đã hiện trên màn hình. Muốn Chief đọc to thì nói 'đọc đi'."
@@ -62,10 +66,10 @@ export function screenWarning(d: Decision, who: string, tongue: Tongue): string 
       : (when ? 'At ' + when + ', ' : '') + who + ' went against your instructions.'
     : tongue === 'vi' ? 'Việc ' + who + ' định làm' + (when ? ' lúc ' + when : '') + ' trái với lời dặn trước đó.'
       : who + "'s plan" + (when ? ' for ' + when : '') + ' goes against your instructions.'
-  return text + ' ' + screenWords(tongue)
+  return text + ' ' + HEAR[tongue]
 }
 
 export function screenNews(who: string, news: News, tongue: Tongue): string {
-  if (news.how !== 'done') return who + (tongue === 'vi' ? ' có tin mới. ' : ' has news. ') + screenWords(tongue)
-  return who + (tongue === 'vi' ? ' đã làm xong. Xem chi tiết trên màn hình nhé.' : ' finished the task. Check the screen for details.')
+  if (news.how !== 'done') return who + (tongue === 'vi' ? ' có tin mới. ' : ' has news. ') + HEAR[tongue]
+  return who + (tongue === 'vi' ? ' làm xong rồi. ' : ' finished. ') + DETAILS[tongue]
 }
