@@ -176,7 +176,8 @@ function isOne(kind: Kind, line: string): boolean {
 
 export interface Page { w: string; text: string }
 
-const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind][on] ?? 0) || w <= forgot.w)
+// A book.json written before a kind was added names none of it: nothing of that kind was forgotten.
+const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind]?.[on] ?? 0) || w <= forgot.w)
 
 /** Runs [body] with [folder] to itself, waiting [waitMs] for the one that has it: rejects with FileLockBusy past that. Windows
  *  ends Chief with the process that started it, so it leaves its lock there, and soon gives its pid to another program. */
