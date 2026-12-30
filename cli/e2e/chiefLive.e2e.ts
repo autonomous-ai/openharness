@@ -47,7 +47,6 @@ class Live {
     this.world.tell(order)
     await sleep(500)
     this.pro.tile(agent)
-    await until('it to have that', () => this.pro.talk === null || null, 20_000, 20)
   }
   /** They have it work, by a word on LIVE, until it ends its turn with what the function is given. They are with it from there on. */
   works(agent: string): Promise<(text: string) => Promise<void>> { return this.world.works(agent, undefined, '', (order) => this.orders(agent, order)) }
