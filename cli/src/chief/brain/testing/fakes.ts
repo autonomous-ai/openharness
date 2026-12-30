@@ -5,8 +5,22 @@ import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
 import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
+import { openDecisions, type Decisions } from '../decisions.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
+import { proAges } from '../private.js'
+
+export const familiarPro = { pro: true, quiet: false, pros: ['1234567890abcdef'] }
+
+/** Ordinary work on a Pro already here last week. A test can still supply its own mark or greet with another Pro. */
+export async function ordinaryDesk(options: Parameters<typeof openDecisions>[0]): Promise<Decisions> {
+  const now = options.now ?? Date.now
+  proAges(options.book.folder, () => now() - 8 * 24 * 60 * 60_000, options.log)(familiarPro.pros)
+  const decisions = await openDecisions(options)
+  const { add } = decisions
+  decisions.add = decision => add({ isPrivate: false, ...decision })
+  return decisions
+}
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -134,8 +148,16 @@ export class FakeDevices implements Devices {
   /** The note that each silence ended. */
   ended: Array<string | undefined> = []
   async end(renews?: true, answers?: string): Promise<void> { this.ends++; this.ended.push(answers); if (!renews) this.missed++; this.wake() }
+  /** How often it ended the talk that is on, as another app took the microphone. */
+  overs = 0
+  async over(): Promise<void> { this.overs++ }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
+  /** Orders that wait behind a question, by their ids, and those they dropped. */
+  readonly waiting_ = new Set<string>()
+  readonly dropped: string[] = []
+  isAway = false
+  async drop(id: string): Promise<boolean | undefined> { this.dropped.push(id); return this.isAway ? undefined : this.waiting_.delete(id) }
   async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
@@ -145,7 +167,9 @@ export class FakeDevices implements Devices {
     this.sends.push({ agentId: to.agentId, text: to.text })
     this.abouts.push(to.about)
     this.wake()
-    return this.taking(to)
+    const took = await this.taking(to)
+    if (took.asks && took.id) this.waiting_.add(took.id)
+    return took
   }
   /** What Chief says next. */
   async says(): Promise<ChiefClip> {
@@ -157,6 +181,11 @@ export class FakeDevices implements Devices {
   }
   private wake(): void { for (const done of this.waiting.splice(0)) done() }
 }
+
+/** What the model wrote, an offer in it (`<offer to="Shop">…</offer>`) with the code that this talk gave it at the end of [asked]. */
+export const coded = (wrote: string, asked: string): string => wrote.replace('<offer to=', `<offer code="${/an offer in this talk: (\w+)/.exec(asked)?.[1] ?? ''}" to=`)
+/** [text] as it is to be heard, and what it offers behind it. */
+export const written = (text: string, asked: string): string => { const at = text.indexOf('<offer '), end = at < 0 ? text.length : at; return coded(`<say>${text.slice(0, end)}</say>${text.slice(end)}`, asked) }
 
 /** Marks of a page that took in all [reader] has, each project on it of no agent: where nothing is newer than the page (fresh.ts). */
 export const takenIn = (reader: Reader, page: string): PageMarks =>

@@ -43,7 +43,7 @@ describe('the stream', () => {
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
     const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the label', unsure: ['label'] } }, { heard: { id: 'v3', text: 'Keep the label', ms: 9, unsure: ['label'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
-      { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { touch: 'shut' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
+      { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { touch: 'shut' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { opened: 'site-1' }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { plugged: true }, { plugged: false }, { shared: true }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }]
     opens[0]!.say(...good)
@@ -210,6 +210,7 @@ describe('what Chief sends', () => {
     await client.say({ id: 8, text: 'The beta is ready.' })
     await client.end()
     await client.end(true, 'v1')
+    await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
@@ -218,6 +219,7 @@ describe('what Chief sends', () => {
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
+      { type: 'chiefEnd', over: true },
     ])
   })
 
@@ -282,6 +284,13 @@ describe('what Chief sends', () => {
     expect(await take({ ok: false })).toBe(false)
     expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
+  })
+
+  it('an order that waits behind a question is told as that, and dropped by its id', async () => {
+    expect(await sent({ ok: true, held: true, asks: true, id: 'w1' }).result).toEqual({ ok: true, held: true, asks: true, id: 'w1' })
+    const asked: unknown[] = [], drop = (answer: Awaited<ReturnType<typeof askDevices>>) => createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).drop('w1')
+    expect([await drop({ ok: true }), await drop({ ok: false }), await drop(null), await drop(404)]).toEqual([true, false, undefined, undefined])
+    expect(asked[0]).toEqual({ type: 'chiefDrop', id: 'w1' })
   })
 
   it('never says sent without their word, and says why in plain words', async () => {

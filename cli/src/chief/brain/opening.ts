@@ -90,7 +90,7 @@ export interface Raised {
   isTheirs?: boolean
 }
 /** What was begun before, on any of their computers. */
-export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
+export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** Nor before this, which their wish for quiet set: over as it is opened again. */ hush: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
 export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>, now: number): boolean => there || now - Date.parse(lastWord) < NEAR_MS
 /** How long what Chief has begun with so often is let be. */
@@ -106,16 +106,18 @@ export interface Opening {
   changed(): void
   /** They came back, and so many things they had asked for were finished while they were away. */
   back(finished: number): void
+  /** Another app took the microphone, which ended the talk: once it is free, what waits comes as after quiet. */
+  taken(): void
   /** Something that stood in the way may not any more. */
   poke(): void
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
-  /** A plan opposed to an instruction, with no time named: the agent can act any moment. */
+  /** A plan opposed to an instruction, or a report that it went ahead. */
   isWarning?: (id: string) => boolean
   /** The time the agent named, even if it can work on. */
   deadline?: (id: string) => number | undefined
@@ -137,6 +139,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isFirst?: (id: string) => boolean
   /** They had put it off, and its time has come. */
   isBack?: (id: string) => boolean
+  /** The time of a promise, kept with the decision even once the row has returned. */
+  reminder?: (id: string) => number | undefined
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
@@ -168,7 +172,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   }
   /** What became of it since it came up. */
   const raised = (id: string): Raised | undefined => {
-    const was = begun().raised.get(id)
+    const was = toldOf(id)
     return was && was.at >= came.get(id)! ? was : undefined
   }
   const warning = (id: string): number => {
@@ -177,18 +181,29 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const from = came.get(id)!
     return end - from < NOTICE_MS ? from + (end - from) / 2 : end - NOTICE_MS
   }
-  const pressing = (id: string): boolean => isWarning(id) || isUrgent(id) || warning(id) <= now()
+  const promised = (id: string): boolean => {
+    const at = reminder(id)
+    return at !== undefined && at <= now() && (begun().raised.get(id)?.at ?? 0) < at
+  }
+  const pressing = (id: string): boolean => promised(id) || (isWarning(id) ? deadline(id) === undefined || warning(id) <= now() : isUrgent(id) || warning(id) <= now())
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
   const due = (id: string): number => {
+    // A clip played into an empty room can still be useful on the first return, while the act can be stopped.
+    const told = toldOf(id)
+    if (isWarning(id) && told && !promised(id)) {
+      const end = deadline(id)
+      return returned && !returned.isQuiet && told.isMissed && told.times === 1 && end !== undefined && end > now() ? 0 : Infinity
+    }
     if (isNews(id)) {
-      const told = toldOf(id)
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
       return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
     }
     const was = raised(id), end = deadline(id)
+    if (promised(id) && (end === undefined || end > now())) return reminder(id)!
     if (end !== undefined) {
+      if (was?.due === Infinity) return end <= now() ? Infinity : warning(id)
       // A missed opening or a return never repeats a deadline. A time they asked for still stands.
       if (end <= now() || (was && (!was.isTheirs || was.due >= end))) return Infinity
       if (was) return was.due
@@ -203,14 +218,19 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    if (!there) return { why: 'they are away' }
+    // A warning has its own clock. An idle, unlocked desk can still hear it, as it can a reminder.
+    if (!there && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
-    if (at < endedAt + AFTER_MS && !ids.some((id) => isWarning(id) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
-    if (at < before.until) return { why: 'they said not now', until: before.until }
+    if (at < endedAt + AFTER_MS && !ids.some((id) => promised(id) || (isWarning(id) && deadline(id) === undefined) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
+    // Not now, for a time they named or the one their wish for quiet set: a warning that something is about to go against their word
+    // still comes, as it does when they are away.
+    const notNow = Math.max(before.until, before.hush)
+    if (at < notNow && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they said not now', until: notNow }
     const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs)
     const shutUntil = before.shutAt + SHUT_MS
     if (at < shutUntil && !ids.some((id) => {
+      if (promised(id)) return true
       const end = deadline(id)
       return end === undefined ? returned !== undefined || isUrgent(id) || raised(id)?.isTheirs || (isBack(id) && !raised(id)) : end <= shutUntil
     })) return { why: 'they tapped the last talk shut', until: shutUntil }
@@ -265,7 +285,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const ids = all.filter((id) => (isNews(id) ? dueAt(id) < (isLeave(id) ? at + GATHER_MS : Infinity) : !raised(id)) || dueAt(id) <= at || (again && isAgain(id) && dueAt(id) <= at + AGAIN_WITH_MS))
     // What its agent works on is let be: it is on the list.
     isBeginning = true
-    const still = await Promise.all(ids.map(async (id) => returned || isNews(id) || pressing(id) || together(id) ? 1 : Number(await Promise.resolve(isStill(id)).catch(() => true))))
+    const still = await Promise.all(ids.map(async (id) => returned || isNews(id) || isWarning(id) || pressing(id) || together(id) ? 1 : Number(await Promise.resolve(isStill(id)).catch(() => true))))
     isBeginning = false
     if (isClosed) return
     // An answer or the deadline itself may have come while the agent was being checked.
@@ -280,9 +300,9 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return false
     })
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
-    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id)))
+    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id) && !promised(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
-    const priority = (id: string) => isWarning(id) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
+    const priority = (id: string) => promised(id) || (isWarning(id) && dueAt(id) <= at) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
     // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
     ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
@@ -309,6 +329,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       wasMicHeld = false
       returned = { finished: returned?.finished ?? 0, isQuiet: true }
     }
+    // The look can take over a second: what came in it counts.
+    if (hold(ids) || ids.some((id) => !open().includes(id))) {
+      isBeginning = false
+      return attempt()
+    }
     const told = await begin(ids, returned).catch(() => undefined)
     isBeginning = false
     if (!told) {
@@ -326,6 +351,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     changed() { working = new Map(); void attempt() },
     back(finished) {
       returned = { finished }
+      wait(BACK_MS)
+    },
+    taken() {
+      returned = { finished: 0, isQuiet: true }
       wait(BACK_MS)
     },
     poke() {
@@ -353,10 +382,13 @@ const BACK: Ways = {
   en: [(topic, n) => n === '1' ? `Welcome back. ${upper(topic)} came up. Got a minute?` : `Welcome back. ${upper(n)} things came up. Got a minute?`, (topic, n) => n === '1' ? `There you are. It's about ${topic}. Got a minute?` : `There you are. ${upper(n)} things came up, ${topic} first. Got a minute?`],
   vi: [(topic, n) => n === '1' ? `Về rồi à! Có chuyện ${topic}. Nghe chút nhé?` : `Về rồi à! Có ${n} việc mới. Nghe chút nhé?`, (topic, n) => n === '1' ? `Mừng về lại. ${upper(topic)} có việc. Rảnh không?` : `Mừng về lại. Có ${n} việc, ${topic} trước. Rảnh không?`],
 }
-/** That a turn is over is all that is known of these: whether it is done, only the agent's words tell. */
-const ANSWERS: Ways = {
-  en: [(_, n) => `Welcome back. You have ${n === '1' ? 'one answer' : `${n} answers`}. Want to hear?`],
-  vi: [(_, n) => `Về rồi à! Có ${n === '1' ? 'một' : n} câu trả lời mới. Nghe không?`],
+/** Whose answers wait: that a turn is over is all that is known of them, whether it is done only the agent's words tell. Two names at
+ *  most before the rest are counted. */
+function answersSaid(names: string[], isBack: boolean | undefined, tongue: Tongue): string {
+  const vi = tongue === 'vi', shown = names.length > 3 ? [...names.slice(0, 2), vi ? `${count(names.length - 2, tongue)} agent khác` : `${count(names.length - 2, tongue)} more`] : names
+  const who = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} ${vi ? 'và' : 'and'} ${shown.at(-1)}` : shown[0] ?? ''
+  if (vi) return `${isBack ? 'Về rồi à! ' : ''}${who} đã trả lời. Nghe không?`
+  return `${isBack ? 'Welcome back. ' : ''}${who} ${names.length === 1 ? 'has' : 'have'} answered. Want to hear?`
 }
 /** With what they know of, and that still waits. */
 const STILL: Ways = {
@@ -364,22 +396,17 @@ const STILL: Ways = {
   vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue, by, against, now = Date.now() }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; against?: string; now?: number }): string {
-  if (against && all.length) {
-    const { agent, topic } = all[0]!
-    const when = by === undefined ? '' : new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
-    const countOthers = all.length > 1 ? `${count(all.length, tongue)} ${tongue === 'vi' ? 'việc, ' : 'things, '}` : ''
-    if (tongue === 'vi') return `${countOthers}${agent} cần quyết định về ${topic}${when ? ` trước ${when}` : ' ngay'}. Trước đó đã dặn: “${against}”`
-    return `${countOthers}${agent} needs you on ${topic}${when ? ` by ${when}` : ' now'}. You said, “${against}”`
-  }
+export function openingSaid(all: Waits[], { answered = [], isBack, isAgain, times, tongue, by, now = Date.now() }: { answered?: string[]; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
   if (by !== undefined && all.length) {
     const topic = inWords(all[0].topic, tongue), n = count(all.length, tongue)
     const when = new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
     if (tongue === 'vi') return `${all.length > 1 ? `Có ${n} việc, ` : ''}${topic} cần quyết định trước ${when}.`
     return `${all.length > 1 ? `${upper(n)} things need you, ${topic} first` : `${upper(topic)} ${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
   }
-  const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : ANSWERS, total = n || finished || 0
-  return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
+  const n = all.length
+  if (!n) return answersSaid(answered, isBack, tongue)
+  const ways = isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY
+  return ways[tongue][times % ways[tongue].length](inWords(all[0].topic, tongue), n === 1 ? '1' : count(n, tongue))
 }
 
 /** As quiet ends: how many things still need them, [asks] and [leaves] of them, leave to run a command by its own sentence [leave], and then the
@@ -417,8 +444,8 @@ export function introSaid(n: number, { agents, isReading, tongue, readsOutside }
 
 /** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
  *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it.
- *  `new`: what this version of it brings, or is new on their Pro. `fast`: how soon it answers. `voice`: whose voice it has. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice'
+ *  `new`: what this version of it brings, or is new on their Pro. `fast`: how soon it answers. `voice`: whose voice it has. `voices`: whether it has another. */
+export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new' | 'fast' | 'voice' | 'voices'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
@@ -455,7 +482,8 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
   ['fast', [`how (?:fast|quick|quickly|soon) (?:do|can|will|would) you (?:usually |normally |mostly )?${ANSWERS_THEM}`, 'how (?:fast|quick|slow) (?:are|r) you', 'why (?:are|r) you (?:(?:so|this|that|always|being) )*slow(?: (?:today|now))?', `how long (?:do|does|will|would) (?:it (?:usually )?take(?: for)? you|you (?:usually )?(?:take|need)) (?:to|till you|until you) ${ANSWERS_THEM}`, `why (?:do|does|did) (?:it take you|you (?:always )?take) (?:so|this|that) long(?: to ${ANSWERS_THEM})?`,
     `(?:em|chief) (?:thường )?${TRẢ_LỜI} (?:nhanh|chậm|lâu|mau)(?: (?:cỡ|tới|đến|mức|như thế))*${NHÉ}`, `(?:em|chief) (?:thường )?(?:${TRẢ_LỜI} (?:mất |hết |cần )?bao lâu|(?:mất |hết |cần )?bao lâu (?:(?:thì|mới|để) )*${TRẢ_LỜI})${NHÉ}`, `(?:(?:tại|vì) )?sao (?:em|chief) (?:${TRẢ_LỜI} )?(?:chậm|lâu)${NHÉ}`]],
   ['voice', ['(?:what|which|whose) (?:kind of )?voice (?:is (?:that|this|it|yours)|are you(?: (?:using|speaking (?:in|with)))?|(?:do|did) you (?:have|use|speak (?:in|with)))', 'what(?: s| is) your voice(?: called)?', '(?:is|was) (?:that|this|it) (?:a |your )?(?:own |real |human |computer |robot |ai )+voice', 'is your voice (?:a )?(?:real|human|computer|robot|ai|fake|recorded)(?: (?:one|person))?',
-    '(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got|(?:can|could) i (?:have|get|pick|choose)) (?:any |an|a )?(?:other|more|different) voices?', 'how many voices do you have', '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
+    '(?:đây|đó) là giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế|đó|đấy))*', '(?:cái )?giọng (?:này|đó|(?:của )?(?:em|chief)) (?:là )?(?:(?:giọng|của) )*(?:ai|gì|nào)(?: (?:vậy|thế))*', '(?:em|chief) (?:đang )?(?:dùng|xài|nói|có) giọng (?:của )?(?:ai|gì|nào)(?: (?:vậy|thế))*']],
+  ['voices', ['(?:can|could) (?:i|we|you) (?:change|switch|pick|choose|swap) your voice', '(?:do you have|have you got|(?:can|could) i (?:have|get|pick|choose)) (?:any |an|a )?(?:other|more|different) voices?', 'how many voices do you have', '(?:em|chief) (?:có )?đổi (?:được )?giọng(?: khác)?(?: được)? không']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
   // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
@@ -480,9 +508,10 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   this: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   // It says "Let me look that up." first. No number: what each part took is on `harness chief watch` alone.
-  fast: { en: '[cheerful] I answer in a few seconds, mostly. When I have to look something up it takes longer, and I tell you so.', vi: '[cheerful] Chief thường trả lời trong vài giây. Phải đi tìm thì lâu hơn, và Chief sẽ nói trước.' },
+  fast: { en: '[cheerful] I usually answer in a few seconds. Looking things up can take longer.', vi: '[cheerful] Chief thường trả lời trong vài giây. Phải đi tìm thì có thể lâu hơn.' },
   // VOICE in model.ts, and in the backend's chiefRelay.ts.
-  voice: { en: '[cheerful] My voice is called Will. A computer makes it, at ElevenLabs, and I have no other.', vi: '[cheerful] Giọng của Chief tên là Will. Máy của ElevenLabs tạo ra, và Chief không có giọng khác.' },
+  voice: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs.' },
+  voices: { en: "[cheerful] That's Will, a computer-generated voice from ElevenLabs. I have no other.", vi: '[cheerful] Đó là Will, giọng do máy tạo của ElevenLabs. Chief không có giọng khác.' },
   how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
   off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
   light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
@@ -599,7 +628,7 @@ export const enoughUntil = (words: string, at: number): number => (/(?:^| )(?:to
 /** The time they name, "five minutes" as well as "in five minutes": undefined where they name none. "A minute", of somebody who has none
  *  to spare, is a few. */
 export function whenIn(words: string, at: number): number | undefined {
-  const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
+  const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?! (?:to|past) ${N_OF}(?= |$))(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
   const time = (some === undefined ? undefined : timeIn(`in ${some}`, at)) ?? (vài === undefined ? undefined : timeIn(`${vài} nữa`, at)) ?? timeIn(words, at)
   if (time === undefined || time <= at) return undefined
   return time - at <= MINUTE_MS ? at + (isWait(words) ? MOMENT_MS : FEW_MS) : time

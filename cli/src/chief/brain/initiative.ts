@@ -2,6 +2,7 @@
  * An idea of Chief's own, once it is open (ideas.ts thinks them up, and opens them as a decision with an `order`): nobody asked for it, and nobody
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
+import { ideaWith } from './withChange.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { content, has, isGladYes, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, type Put, saysDo, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
 import { bareWords } from './lead.js'
@@ -49,7 +50,8 @@ const DECLINES = whole([
   '(?:no )?(?:please )?(?:don t|do not)(?: do (?:it|that|this))?', '(?:that s |it s )?(?:not a|no|low|not a high) priority', '(?:no )?(?:i|we) (?:have |ve )?(?:already )?(?:asked|told|talked to|spoke to|gave it to) \\p{L}+(?: (?:about (?:it|that)|yesterday|today|already|this morning|last week))*', '(?:anh|tôi|mình|chị) (?:đã )?(?:nói|bảo|nhắn|hỏi|giao)(?: (?:cho|với))? \\p{L}+ rồi', '(?:no )?not (?:interested|needed|necessary|worth it|a good idea|for us|important)', '(?:no )?(?:bad idea|no need|never ?mind|forget (?:it|that|about it)|drop (?:it|that)|skip (?:it|that)|leave (?:it|that)(?: be| alone| as it is)?|pass|i d rather not|rather not|let it be|don t bother)', '(?:no )?i (?:don t|do not) (?:want|need|like) (?:it|that|this)', '(?:no )?(?:we|i) (?:don t|do not) need (?:it|that|this)',
   '(?:cái đó|cái này|việc đó|việc này|vụ đó|vụ này) (?:có rồi|làm rồi|xong rồi|không cần|khỏi|không quan trọng)', '(?:có|làm|xong|sửa) rồi', '(?:có |đang có )?(?:người|ai đó|\\p{L}+) (?:đang )?làm (?:rồi|cái đó rồi)', '(?:không|chưa) (?:cần|đáng|quan trọng|hay lắm|thích|ổn)(?: (?:đâu|lắm|thiết))*', 'thôi(?: (?:khỏi|bỏ|không cần|bỏ qua))?', 'khỏi(?: cần)?', 'bỏ (?:đi|qua)', 'kệ(?: đi| nó)?', 'để (?:đó|nguyên)', 'quên đi', 'dở', 'đừng(?: làm(?: (?:cái đó|việc đó|nữa))?)?',
 ])
-const declines = (words: string): boolean => DECLINES.test(plain(words))
+export const dropsForNow = (words: string): boolean => /^(?:(?:let s |lets |just )?drop (?:that|this|the) idea for now|(?:mình )?tạm (?:bỏ|gác) ý (?:kiến |tưởng )?(?:đó|này)(?: đi| nhé)?)$/u.test(plain(words))
+const declines = (words: string): boolean => DECLINES.test(plain(words)) || dropsForNow(words)
 /** They want it, in other words than a yes. */
 const TAKES_IT = whole(['(?:let s |lets )?(?:give it a (?:try|go|shot)|try (?:it|that)(?: out)?|make it (?:so|happen)|get (?:it|that|them) (?:done|going|started)|get (?:on|to) it)', '(?:that s |it s |is )?worth (?:a try|it|doing)', 'why not', '(?:that|it) would (?:be (?:so |really |very )?(?:great|nice|good|lovely|perfect|helpful|awesome|wonderful)|help(?: a lot)?)', '(?:i d|i would) (?:love|like) (?:that|it)', '(?:that )?sounds like a plan', 'be my guest', 'go right ahead', '(?:được|ok|okay) (?:đó|đấy)(?: làm)?', '(?:thử|làm thử|triển|triển khai|chạy|quất|chơi|tiến hành|bắt đầu)(?: (?:đi|xem|luôn|thử|nhé))*', '(?:cho|để) (?:nó )?(?:làm|chạy)(?: (?:đi|luôn|thử))*'], true)
 const takesIt = (words: string): boolean => TAKES_IT.test(plain(words))
@@ -161,7 +163,9 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
 /** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
 export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
   const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitToIdea(heard, [''])?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
-  return `${d.order}${limit ? `\n\nAnd this from me counts with it: ${limit}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${limit ? ', with what I added' : ''}, and to nothing beside it.${more}`
+  // What they changed stands in the order, and the old one goes nowhere beside it.
+  const its = d.order === undefined ? undefined : ideaWith(d.order, limit), order = its?.order ?? d.order, beside = its ? its.beside?.replace(/^(?:but|nhưng)\s+/iu, '') : limit
+  return `${order}${beside ? `\n\nAnd this from me counts with it: ${beside}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${beside ? ', with what I added' : order !== d.order ? ', as I changed it' : ''}, and to nothing beside it.${more}`
 }
 
 const OPENS: Record<Tongue, Array<(topic: string) => string>> = {
@@ -174,6 +178,7 @@ export const ideaOpening = (topic: string, { times, isBack, tongue }: { times: n
 /** Before its own words, where they were not told yet that it is one. [isAfter]: something else was spoken of. */
 export const ideaLead = (isAfter: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isAfter ? '[cheerful] Mà Chief có một ý.' : '[cheerful] Chief có một ý.') : isAfter ? '[cheerful] And I had an idea.' : '[cheerful] I had an idea.')
 export const IDEA_SAID = {
+  dropped: { en: 'We can leave it for now.', vi: 'Tạm gác ý đó nhé.' },
   /** Asked for one, what thinks them up begins at once where none is ready. */
   none: { en: "[calm] Nothing good enough yet. Let me think, I'll come to you when I have one.", vi: '[calm] Chưa có ý nào đủ hay. Để Chief nghĩ, có là báo ngay.' },
   /** Who has it, or who asked for it. */

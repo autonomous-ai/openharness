@@ -244,18 +244,40 @@ pub fn run_lines(command: Command, deadline: Duration, sink: &mut dyn FnMut(&str
     run_until(command, Instant::now() + deadline, &Instant::now, sink)
 }
 
+/// As `run`, with `input` and a newline on its stdin, which then closes.
+pub fn run_with_input(command: Command, input: &str, deadline: Duration) -> io::Result<Output> {
+    run_from(command, Some(input), Instant::now() + deadline, &Instant::now, &mut |_| {})
+}
+
 /// As `run_lines`, until `end` on the clock `now` reads: a test moves its own clock past `end` instead of sleeping
 /// there.
 fn run_until(
-    mut command: Command,
+    command: Command,
     end: Instant,
     now: &dyn Fn() -> Instant,
     sink: &mut dyn FnMut(&str),
 ) -> io::Result<Output> {
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    run_from(command, None, end, now, sink)
+}
+
+/// As `run_until`, with `input` on stdin when there is one, else stdin empty.
+fn run_from(
+    mut command: Command,
+    input: Option<&str>,
+    end: Instant,
+    now: &dyn Fn() -> Instant,
+    sink: &mut dyn FnMut(&str),
+) -> io::Result<Output> {
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(any(target_os = "linux", all(test, unix)))]
     crate::appimage_env::remove(&mut command);
     let (mut child, group) = child::spawn(&mut command)?;
+    if let (Some(input), Some(pipe)) = (input, child.stdin.take()) {
+        // child::Stdin never waits (on Windows its queue's thread writes): a fresh pipe takes a line this short whole.
+        // Dropped, it closes, so the child reads to its end. A child that has already gone answers for itself.
+        let _ = child::Stdin::new(pipe).line(input);
+    }
     // One queue for both streams, so their lines come in the order they were read; bounded, so a slow sink makes the
     // child wait on its pipe instead of lines piling up here.
     let (send, lines) = mpsc::sync_channel(LINES_QUEUED);
@@ -288,6 +310,9 @@ fn run_until(
 /// The `harness` CLI, behind a trait so every rule is tested against a fake.
 pub trait Cli: Send + Sync {
     fn run(&self, args: &[&str], deadline: Duration) -> io::Result<Output>;
+    /// As `run`, with `input` as its one line of stdin, and nothing in the log: its caller logs the run, as what it is
+    /// handed and what it prints may be the person's own (chief.rs).
+    fn run_quiet(&self, args: &[&str], input: Option<&str>, deadline: Duration) -> io::Result<Output>;
     fn spawn(&self, args: &[&str]) -> io::Result<Child>;
 }
 
@@ -334,6 +359,14 @@ impl Cli for HarnessCli {
             ended(&name, output.code, &output.stderr)
         });
         Ok(output)
+    }
+
+    fn run_quiet(&self, args: &[&str], input: Option<&str>, deadline: Duration) -> io::Result<Output> {
+        let command = self.command(args)?;
+        match input {
+            Some(input) => run_with_input(command, input, deadline),
+            None => run(command, deadline),
+        }
     }
 
     fn spawn(&self, args: &[&str]) -> io::Result<Child> {

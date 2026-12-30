@@ -9,10 +9,12 @@ import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
 import { tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { lastingIn, lastingOf } from './lasting.js'
 import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { isUntold, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
+import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
 /** The same choice in other words. */
@@ -124,6 +126,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     const takes = Object.fromEntries(Object.entries(isItsOwn ? yesAndNo(a, spoken, a.options) : {}).map(([word, index]) => [word, at(index)] as const).filter(([, index]) => index >= 0))
     return {
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
+      isPrivate: would.some((look) => look.isPrivate !== false),
       // Another look that would take the same way has a reason for it as good.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),
@@ -256,34 +259,40 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   return { code: [...code, 'Not opened: none of the looks\' words passed the checks.'] }
 }
 
-/**
- * Whether [seen] can be the same choice as [d]: its question is like it, or both agents write of the same thing in the
- * code, as two do that undo each other's work. Wrongly put together, one of them would never be asked about.
- */
-async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<string | undefined> {
-  if (seen.answers.some((a) => a.bring && Math.max(alike(choice(a), choice(d)), alike(a.spoken, d.spoken)) >= 0.4)) return 'the two questions are alike'
-  const last = async (agent: string, n: number) => (await reader.read(agent, { before: n + 1, limit: 1 })).at(-1)?.text ?? ''
-  const [mine, theirs] = [terms(await last(seen.agent.id, seen.message)), terms(await last(d.agent, d.message))]
-  const shared = [...mine].find((t) => theirs.has(t))
-  return shared && `both write of ${shared}`
+/** So many messages are read for what came before a question. */
+const BEFORE = 100
+/** What stands for something that the words do not show. */
+const UNSHOWN = /\[(?:image|a picture|pasted|file)\b/i
+/** All that was said up to message [n] of an agent's, that one too: what "there" and "that one" in it are of, and the "ok" before it. Undefined where
+ *  that goes further back than is read, or where not all of it is in the words: one that was shortened, or has a picture. */
+async function saidUpTo(reader: Desk['reader'], agent: string, n: number): Promise<string | undefined> {
+  const all = await reader.read(agent, { before: n + 1, limit: BEFORE })
+  if (all[0]?.n !== 1) return undefined
+  const said = all.filter((m) => m.from !== 'tool' && m.from !== 'harness')
+  return said.some((m) => m.cut || UNSHOWN.test(m.text)) ? undefined : JSON.stringify(said.map((m) => [m.from, m.text.trim()]))
 }
 
 /**
- * Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. [own]:
+ * Puts it with [d], open for another agent and the same choice: the person is asked once, by both names, and both get the answer. [own]:
  * the decision it opened with, which goes in the same moment: two that name each other must not both go.
  */
 export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): Promise<Brought> {
   const { reader, decisions } = desk
-  const why = await isLike(seen, d, desk)
-  if (!why) return { code: [`The check says it is the same choice as ${d.id}, but the two have nothing in common, so it stands by itself.`] }
-  if ((reader.agent(seen.agent.id)?.answered ?? Infinity) > (seen.upTo?.n ?? seen.message)) return { code: [] }
-  const both = `Two agents ask this. ${d.spoken}`
-  const isLong = unspeakable(both) || (!stiff(d.spoken, d) && stiff(both, d))
-  const [message] = (await reader.read(seen.agent.id, { before: seen.message + 1, limit: 1 })).filter((m) => m.n === seen.message)
-  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, ...(message && { saw: sawOf(message, seen.agent.conversation) }) }, /^(?:two|both|three)\b/i.test(d.spoken) || isLong ? d.spoken : both)
-  if (!joined) return { code: [`The check says it is the same choice as ${d.id}, but the person is being asked that now, or it is closed, so it stands by itself.`] }
+  const alone = (why: string): Brought => ({ code: [`The check says it is the same choice as ${d.id}, but ${why}, so it stands by itself.`] })
+  if (isUntold(d)) return alone('nobody could put it in words')
+  const at = async (agent: string, n: number): Promise<ChiefMessage | undefined> => (await reader.read(agent, { before: n + 1, limit: 1 })).find((m) => m.n === n)
+  const [message, first] = [await at(seen.agent.id, seen.message), await at(d.agent, d.message)]
+  if (lastingIn(d) || seen.answers.some((a) => a.bring && lastingIn(a)) || lastingOf(first?.text ?? '')) return alone('it cannot be taken back')
+  if (!message || !first || !seen.answers.some((a) => a.bring && isOne({ ...d, spoken: d.alone ?? d.spoken }, { ...a, message: message.text }, first.text))) return alone('they do not write the very same, or what it is of stands elsewhere')
+  const [mine, theirs] = [await saidUpTo(reader, seen.agent.id, seen.message), await saidUpTo(reader, d.agent, d.message)]
+  if (mine === undefined || mine !== theirs) return alone('what was said before they asked is not the very same')
+  for (const side of [d, ...d.also ?? [], { agent: seen.agent.id, message: seen.message }]) if (await decisions.moved(d, side)) return alone('one of them has moved on since')
+  const names = handles(reader.agents()), spoken = askedOfAll([d.agent, ...d.also?.map((side) => side.agent) ?? [], seen.agent.id].map((id) => names.get(id) ?? 'one agent'), d.alone ?? d.spoken)
+  if (!spoken) return alone('there is no room to name them all')
+  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message, saw: sawOf(message, seen.agent.conversation) }, spoken)
+  if (!joined) return alone('the person is being asked that now, or it is closed')
   if (own) decisions.close(own, 'moved_on', { outcome: `Put together with ${d.id}: one answer for both.` })
-  return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }
+  return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and both write the very same: the person is asked once, by both names, and ${seen.name} gets that answer too.`] }
 }
 
 /**

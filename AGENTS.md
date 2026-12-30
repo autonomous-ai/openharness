@@ -28,6 +28,8 @@ their build. `os/` is not one of them: it [sets up Intern 3 computers](os/README
   the same pull request.
 - Every Desktop feature gets a Flutter test that clicks through it as a person does.
 - Voice messages play only.
+- Chief is talked to like a person, never used like a device: always voice, never UI. It asks aloud, and what they say is the
+  answer, a yes too. It never asks for a tap, a button or a look at a screen (anh Dee, 2026-12-30).
 - Agents are the labs' own CLIs with their default settings.
 - Accept all stays off for subscriptions until Anthropic and OpenAI confirm in writing.
 - Talking to anh Dee: plain words, 1-3 short lines, more only when asked.

@@ -16,8 +16,9 @@ const messagesIn = (text: string): Message[] => [...text.matchAll(/^#(\d+) · [^
 export const quoted = (batch: string): Quoted[] =>
   batch.split(/^=== /m).slice(1).flatMap((part) => messagesIn(part).map((message) => ({ agent: part.slice(0, part.indexOf(' · ')), ...message })))
 
-/** The fake engine answers what it is given with it, `answer 3: …`: no question of its own, whatever words are in it. */
-const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
+/** The fake engine says what it is given twice, `considering: …` as it begins and `answer 3: …` as it ends: no question of its own, whatever
+ *  words are in it. An answer holds the question it is to, and by the first of these each came back as it was answered (2026-12-30). */
+const isEcho = (text: string): boolean => /^(?:considering|answer \d+): /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; /** What it is about, written once it is open. */ about?: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
@@ -72,16 +73,20 @@ export class StoryMind {
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
-      return [JSON.stringify({ done, said })]
+      return [JSON.stringify({ done, said, isPrivate: false })]
     }
+    // An idea of Chief's own, held against what was written before it is brought (brain/ideas.ts hold): in a story it is so, and nobody has it.
+    if (prompt.includes('\\"taken\\"')) return [JSON.stringify({ is: 'It is so.', true: true, taken: false, by: '', same: true, more: '' })]
     if (prompt.includes('{\\"about\\":')) return [JSON.stringify({ about: this.brings.find(({ open }) => look.asked.includes(open.question))?.about ?? '' })]
     if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
-    const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
-    const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
+    // Of the message it is to judge, as a model reads it: a newer one beside it is not this one's, however soon it came.
+    const judge = /^The message to judge is #(\d+)\./m.exec(look.asked)?.[1], screen = /^The question open on its screen(?: \(its message is #(\d+)\))?:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)
+    const onScreen = screen && (judge === undefined || screen[1] === judge) ? screen[2] : undefined, all = quoted(look.asked)
+    const last = onScreen ?? (judge === undefined ? all.findLast(({ who }) => who === 'the agent') : all.find(({ n }) => n === Number(judge)))?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
-    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.' } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts })]
+    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', isPrivate = false } = it.open
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts, isPrivate })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
@@ -105,7 +110,7 @@ export class StoryMind {
       const at = this.brought.has(when) ? undefined : said.find(({ text }) => holds(text, when))
       if (!at) return []
       this.brought.add(when)
-      return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', ...open } }]
+      return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', isPrivate: false, ...open } }]
     })
     const now = new Date(), clock = [now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')
     const pages = this.writes.flatMap(({ when, project, text }) => {

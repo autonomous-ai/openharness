@@ -286,7 +286,7 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 }
 
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
-const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
+const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn nhắc với của hỏi kêu nhờ cho và hoặc'.split(' '))
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
@@ -309,7 +309,7 @@ const DETERMINERS = new Set('the my our that this'.split(' ')), OURS = new Set([
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
 /** Right after these somebody is meant, whatever they are called, and before these somebody was. */
-const TOLD_TO = new Set('tell ask remind message notify bảo nhắn hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
+const TOLD_TO = new Set('tell ask remind message notify bảo nhắn nhắc hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
 
 export interface Mention {
   agent: ChiefAgent
@@ -455,6 +455,13 @@ export function named(agents: ChiefAgent[], text: string): { one: Mention[]; eit
 
 const EACH = /^(?:all|both|every one|each|all (?:of (?:them|those)|two|three|four)|both of them|cả (?:hai|ba|bốn|đám)|tất cả|hết)$/u
 const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|number 1|1|đầu|đầu tiên|thứ nhất)$/u, () => 0], [/^(?:second|number 2|2|thứ hai|thứ 2)$/u, () => 1], [/^(?:third|number 3|3|thứ ba|thứ 3)$/u, () => 2], [/^(?:last|cuối|cuối cùng)$/u, (n) => n - 1]]
+/** They say it by its place, or say all of them: that is of those they were told, and of no others. */
+export const byPlace = (heard: string): boolean => { const said = tokens(heard).join(' '); return EACH.test(said) || NTH.some(([way]) => way.test(said.replace(/^the | one$/gu, ''))) }
+/** Nothing is in [heard] but words of the names of [some]. "What is the bakery one" has more, though it is all little words. */
+export function onlyNames(agents: ChiefAgent[], some: string[], heard: string): boolean {
+  const names = namesOf(agents), own = new Set(some.flatMap((id) => tokens(names.get(id)?.say ?? '')).map(counted))
+  return tokens(heard).filter((word) => !/^(?:the|one|agent|con|cái)$/.test(word)).every((word) => own.has(counted(word)))
+}
 /** Which of [some] they say: by its place, by what only its name has, or by where it stood as Chief named them. 'each': all. Undefined: they do not say. */
 export function whichOf(agents: ChiefAgent[], some: string[], heard: string): string | 'each' | undefined {
   const names = namesOf(agents), of = some.flatMap((id) => { const name = names.get(id); return name ? [{ id, words: tokens(name.say).filter((word) => !FUNCTION.has(word)) }] : [] })

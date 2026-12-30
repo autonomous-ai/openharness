@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChiefMessage } from '../types.js'
-import { asks, deadline, readStill, settledItself, stillText } from './still.js'
+import type { ChiefMessage, Decision } from '../types.js'
+import { asks, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
 
 const at = (minutes: number) => new Date(2026, 11, 29, 13, minutes).toISOString()
 const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage => ({ n, from, text, at: at(n) })
@@ -121,4 +121,46 @@ describe('a question its agent settled itself, beyond doubt', () => {
     'I tried SQLite and PostgreSQL, both work.', 'I went with the plan for the page.', 'I still need your word: SQLite or PostgreSQL?', 'SQLite is faster here.', 'I took a look at the tests.', 'The old question is in the log.',
   ])('is not: %s', (text) => expect(settledItself(options, [said(5, 'agent', text)])).toBeUndefined())
   it('is never settled by another\'s words', () => expect(settledItself(options, [said(5, 'other', 'I went with SQLite.'), said(6, 'person', 'never mind')])).toBeUndefined())
+})
+
+describe('an answer that Chief gave to another question of its agent', () => {
+  let n = 100
+  const q = (spoken: string, more: Partial<Decision> = {}): Decision => ({ id: spoken, agent: 'site', message: ++n, question: spoken, spoken, options: ['Yes', 'No'], facts: [], yes: 0, no: 1, ...more }) as Decision
+  const rule = q('Change the rule?'), gives = (to: Decision, aloud: string, d = rule): boolean => givenToAnother(d, `Yes\n\nThat is my answer to "${to.spoken}" What I said aloud to Chief: "${aloud}"`, [d, to]) !== undefined
+  it.each([
+    [q('Blue, or white?', { options: ['Blue', 'White'], yes: undefined, no: undefined }), ['the other one', 'both', 'for both', 'both of them', 'all of them']],
+    [q('Print both posters?'), ['Yes, both', 'yes to both', 'both of them']],
+    [q('Print the posters?'), ['everything', 'yes, all of them', 'the others', 'yes, tất cả']],
+  ])('is no answer to this one, where "%s" can take the words itself', (to, all) => { for (const aloud of all) expect([aloud, gives(to, aloud)]).toEqual([aloud, true]) })
+  it.each(['yes to both', 'yes, for both', 'yes, the same for the other one', 'yes, both questions', 'cho cả hai câu', 'yes, and change the rule', 'yes, the rule can change too'])('"%s" may be for this one too: that is for the model', (aloud) => { expect(gives(q('Print the poster?'), aloud)).toBe(false) })
+  it.each([['Go with plan A?', 'Go with plan B?'], ['Merge part 1?', 'Merge part 2?'], ['Use the first draft?', 'Use the second draft?'], ['Turn it on?', 'Turn it off?'], ['Put Site before Docs?', 'Put Docs before Site?'], ['Open the beta now?', 'Open the beta then?'], ['Plan A?', 'A plan?'], ['Set it to -5?', 'Set it to 5?'], ['Write it in C#?', 'Write it in C?']])('"%s" is not "%s"', (one, two) => { expect(gives(q(two), 'yes', q(one))).toBe(true) })
+  it('is an answer to this one where both are of the same message, or in the same words', () => {
+    const asked = { agent: 'site', message: 4 }
+    // Two computers put it in words each, and one was asked of two agents at once.
+    expect(gives(q('Should the rule change now?', asked), 'yes', q('Change the rule?', asked))).toBe(false)
+    expect(gives(q('Site and Docs ask the same: change it?', { agent: 'docs', message: 9, also: [asked] }), 'yes', q('Change the rule?', asked))).toBe(false)
+    expect(gives(q('change the rule', { message: 30 }), 'yes')).toBe(false)
+    // As it was said while two asked it, and as its agent had asked it.
+    expect(gives(q('Shall the rule change?'), 'yes', q('Site and Docs ask: change it?', { alone: 'Shall the rule change?' }))).toBe(false)
+    expect(gives(q('Shall the rule change?'), 'yes', q('Site is done. And now?', { question: 'Shall the rule change?' }))).toBe(false)
+  })
+  it('one word of this one by chance is no sign that it is for this one', () => {
+    expect(gives(q('Print the poster?'), 'yes, print it without any change')).toBe(true)
+    expect(gives(q('Print the poster?'), 'yes, but keep it small', q('Keep the draft?'))).toBe(true)
+    // Asked by one word alone, that word is all there is to say.
+    expect(gives(q('Print the poster?'), 'yes, and publish', q('Publish?'))).toBe(false)
+  })
+  it('"both" may be the two that the other question names', () => {
+    for (const both of ['Send the invitation to Anna and Ben?', 'Gửi thiệp mời cho An và Bình?']) expect([both, gives(q(both), 'yes, to both')]).toEqual([both, true])
+  })
+  it('is an answer to this one where it was asked with another agent, and nobody knew whether this one got it', () => {
+    // Taken off that one, this agent's is a decision of its own.
+    const left = q('Change the rule?', { agent: 'docs', message: 9 }), joint = q('Site and Docs ask the same: change the rule?', { agent: 'site', message: 4, alone: 'Change the rule?' })
+    expect(gives({ ...joint, sent: [{ agent: 'site', ok: true }, { agent: 'docs', ok: false }] }, 'yes', left)).toBe(false)
+    for (const other of [{ sent: [{ agent: 'site', ok: true }] }, { sent: [{ agent: 'docs', ok: false }], alone: 'Print the poster?' }]) expect(gives({ ...joint, ...other }, 'yes', left)).toBe(true)
+  })
+  it('a word of this one is no sign that it is for this one, where the other has it too', () => {
+    expect(gives(q('Print the poster?'), 'yes, and change the rule')).toBe(false)
+    for (const more of [{ facts: ['The rule is on it.'] }, { options: ['Yes, with the rule', 'No'] }, { question: 'Print the poster with the rule?' }]) expect([more, gives(q('Print the poster?', more), 'yes, and the rule')]).toEqual([more, true])
+  })
 })

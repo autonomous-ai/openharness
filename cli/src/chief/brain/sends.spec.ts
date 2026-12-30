@@ -8,8 +8,10 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery, type Delivery } from './deliver.js'
+import { plain } from './heard.js'
+import { isOnlyLimit, openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { orderBeside } from './room.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -99,6 +101,73 @@ describe('sends nothing, whatever a model tries', () => {
   })
 })
 
+describe('one order beside words for somebody else', () => {
+  it.each([
+    ['Nhắn Site giữ riêng tư.', 'Để anh xem đã.'],
+    ['Nhắn Site giữ bản nháp.', 'Nếu chị duyệt thì mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Khi em xem xong mới đăng.'],
+    ['Nhắn Site giữ bản nháp.', 'Chờ anh xem xong.'],
+    ['Nhắn Site giữ bản nháp.', 'Cho chị xem trước.'],
+    ['Nhắn Site giữ bản nháp.', 'Mai em sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Rồi anh sẽ xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Chút em xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Tối chị xem.'],
+    ['Nhắn Site giữ bản nháp.', 'Lát anh xem.'],
+    ['Tell Site to hold the draft.', 'When you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'If you change it, let me know.'],
+    ['Tell Site to hold the draft.', 'Once you finish, check it again.'],
+    ['Tell Site to hold the draft.', 'Then you can review it.'],
+    ['Tell Site to hold the draft.', 'Before you send it, check it again.'],
+    ['Tell Site to hold the draft.', 'Unless you hear from me, wait.'],
+  ])('does not cut off a clause after "%s" in "%s"', async (order, clause) => {
+    const words = `${order} ${clause}`
+    expect(orderBeside(words, reader.agents())).toBeUndefined()
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: words, words }) }
+    const said = await say(words)
+    if (said.endsWith('?')) await say('Yes')
+    for (const sent of devices.sends) expect(sent.text.toLowerCase()).toContain(clause.toLowerCase())
+  })
+  it.each([
+    ['Chief tell Site to close the window and Nina could you put that cup here', 'Site', 'close the window', 'Nina'],
+    ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'Docs', 'take the posters down', 'Ben'],
+    ['tell Site to wait until I get back and Maya come with me', 'Site', 'wait until I get back', 'Maya'],
+    ['Milo pass me the pen Chief ask Docs to check the prices', 'Docs', 'check the prices', 'Milo'],
+    ['Tell Docs to stop, and Peter, come here.', 'Docs', 'stop', 'Peter'],
+    ['Chief nhắn Site khóa cửa còn Hạ em cầm giùm anh cái túi', 'Site', 'khóa cửa', 'Hạ'],
+    ['Chief nhắn Docs dọn bàn còn Nam em đi lấy xe đi', 'Docs', 'dọn bàn', 'Nam'],
+    ['nhắn Site chờ anh quay lại Lan em ra đây với anh', 'Site', 'chờ anh quay lại', 'Lan'],
+    ['Hạ em mở cửa đi Chief nhờ Docs đếm ghế', 'Docs', 'đếm ghế', 'Hạ'],
+  ])('sends just the order in "%s"', async (words, name, command, other) => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: [name], message: command, words }) }
+    const said = await say(words)
+    if (said.endsWith('?')) await say('Yes')
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0]?.agentId).toBe(name === 'Site' ? site.id : docs.id)
+    expect(devices.sends[0]?.text.toLowerCase()).toContain(command.toLowerCase())
+    expect(devices.sends[0]?.text).not.toContain(other)
+  })
+
+  it.each([
+    ['Chief tell Docs to take the posters down and Ben you can leave the rest', 'take the posters down'],
+    ['tell Docs to pack the rest of the boxes', 'pack the rest of the boxes'],
+    ['bảo Docs đếm số vé còn lại', 'đếm số vé còn lại'],
+    ['tell Docs to leave the rest alone', 'leave the rest alone'],
+  ])('never turns one recipient into the whole team on "%s"', async (words, message) => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: NAMES, message, words }) }
+    const said = await say(words)
+    expect(said).not.toContain('All eight')
+    if (said.endsWith('?')) await say('Yes')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([docs.id])
+    expect(devices.sends[0]?.text.toLowerCase()).toContain(message)
+  })
+
+  it.each(['tell Site to ask Nina about the lamp', 'tell Site to tell Ben to leave the rest alone'])('keeps the person in the order itself: "%s"', async words => {
+    await say(words)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([site.id])
+    expect(devices.sends[0]?.text).toContain(words)
+  })
+})
+
 // 1 time in 45 it tried to send a plain question as the answer to what was before them. That was refused, and its good answer was thrown away with it: "What was cleaned?
 // 22 rooms.", to "how many boats are in the harbor?" (2026-12-30). What it states after that is heard where what it was told bears it out, and nothing else of it.
 describe('a question of theirs that the model tried to send', () => {
@@ -185,7 +254,7 @@ it('answers a question with a fact and what they were asked, when the model did 
 
 describe('sends at once, with no question back', () => {
   it.each([
-    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',
+    'yes', 'yeah', 'yep', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only open it for the US', 'yes, only for the US', 'yes and close it again on Friday',
     'no', 'nope', "don't", 'not yet', 'keep it closed', 'wait until Monday', 'hold it until the euros are tested', "I'd rather wait for the euros", 'leave it closed until Friday',
     'ừ', 'dạ', 'được', 'đồng ý', 'mở đi', 'mở đi nhưng đừng mở cho châu Âu', 'chỉ mở cho Mỹ thôi', 'không', 'đừng mở', 'để thứ hai đi', 'đợi test xong euro đã',
   ])('"%s", to "Open it to the testers tonight?"', async (words) => {
@@ -206,6 +275,25 @@ describe('sends at once, with no question back', () => {
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(agents)
     for (const { text } of devices.sends) expect(text).toContain(message)
   })
+})
+
+// "Until six" to a question that wants a yes or a no: whether that is a yes, nobody has said.
+it.each(['only for the US', 'until six', 'by Friday', 'not in Europe', 'except for Europe', 'if Docs agrees', 'chỉ cho Mỹ thôi', 'đến sáu giờ', 'trừ châu Âu'])('a limit alone is read back, whatever a model makes of it, and goes with their yes: "%s"', async (words) => {
+  const d = beta()
+  await tap()
+  tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
+  expect(plain(await say(words))).toContain(plain(words))
+  expect(devices.sends).toEqual([])
+  tries = async () => {}
+  await say('yes')
+  expect(devices.sends).toMatchObject([{ agentId: site.id, text: expect.stringMatching(new RegExp(`^${words}`, 'i')) }])
+})
+
+it('to "until when?" it is an answer, and what an option says itself is that option', () => {
+  const d = beta()
+  expect(isOnlyLimit(d, 'until six')).toBe(true)
+  expect(isOnlyLimit({ ...d, spoken: 'The beta is open. Until when shall it stay so?' }, 'until six')).toBe(false)
+  expect(isOnlyLimit({ ...d, options: ['Only for the testers', 'For everybody'] }, 'only for the testers')).toBe(false)
 })
 
 describe('whom an order goes to is what they said, never what a model makes of it', () => {
@@ -377,7 +465,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
     tries = everyWay(undefined, "don't tell Docs to deploy")
-    expect(await say("don't tell Docs to deploy")).toBe('Then nothing is sent.')
+    expect(await say("don't tell Docs to deploy")).toBe('Nothing sent.')
     expect(devices.sends).toEqual([])
     beta()
     await tap()
@@ -408,7 +496,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('and where only a model could tell, what sounds as if it was done is not said', async () => {
     claims = 'Docs will use the three pictures only.'
-    expect(await say('for the docs page, use the three pictures from Friday')).toBe('That is not sent yet. Say it once more?')
+    expect(await say('for the docs page, use the three pictures from Friday')).toBe(`I didn't send "for the docs page, use the three pictures from Friday". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
     expect(asked).toBe(2)
   })
@@ -475,7 +563,14 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('yes')).toMatch(/Coral PM.*The price page is live since ten\.$/)
     expect(firsts()).toEqual(['Coral PM: Stop.'])
     expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
-    expect(await say('no')).toBe('Noted.')
+    expect(await say('no')).toBe("Nothing sent.")
+    // Chief's own offer to ask is another thing: nothing of theirs is let go of.
+    for (const [order, no, left] of [['ask Docs to delete the old list', 'Never mind.', "Nothing sent."], ['ask Docs to delete the old list', 'No, leave it.', "Nothing sent."],
+      ['ask Docs to delete the old list', 'No, say it differently.', "Nothing sent. What should I say instead?"], ['nhờ Docs xoá danh sách cũ', 'Không.', 'Chưa gửi gì cả.'],
+      ['nhờ Docs xoá danh sách cũ', 'Không, nói khác đi.', 'Chưa gửi gì cả. Vậy nói sao?']]) {
+      await say(order!)
+      expect(await say(no!), `${order} / ${no}`).toBe(left)
+    }
     for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
     expect(devices.sends).toHaveLength(1)
   })
@@ -586,7 +681,7 @@ describe('a word that the recognizer itself doubts', () => {
   it('nor by saying the very same twice: "tell Docs to wait until tomorrow"', async () => {
     const words = 'tell Docs to wait until tomorrow'
     expect(await doubt(words, ...words.split(' '))).toBe('Shall I tell Docs: wait until tomorrow?')
-    expect(await doubt(words, ...words.split(' '))).toMatch(/^That is not sent yet\. Say it once more/)
+    expect(await doubt(words, ...words.split(' '))).toMatch(/^I didn't send "[^"]+"\. Could you say the whole message again/)
     expect(devices.sends).toEqual([])
   })
   it.each(['Yes.', 'Right.', 'Do it.'])('nor on a yes to a question of Chief\'s own that a model would send: "%s"', async (words) => {
@@ -638,7 +733,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe('Noted. Remove the old photos, or keep them for now?')
+    expect(await say('no')).toBe("Nothing sent. Remove the old photos, or keep them for now?")
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -726,9 +821,9 @@ describe('a change of mind just after it was sent, with the next question before
   it.each([['tell Docs to stop', 'cancel that'], ['tell Docs to stop', 'wait, no'], ['bảo Docs dừng', 'đổi ý rồi']])('of an order too: "%s", "%s"', async (order, words) => {
     await say(order)
     expect(devices.sends).toHaveLength(1)
-    expect(await say(words)).toMatch(/^(?:Shall I tell Docs to wait with it|Nhắn Docs khoan làm nhé)\?$/)
+    expect(await say(words)).toMatch(/^(?:I've already sent it to Docs\. Should I ask Docs to stop|Đã gửi cho Docs rồi\. Nhắn Docs dừng lại nhé)\?$/)
     await say(order.startsWith('bảo') ? 'ừ' : 'yes')
-    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please wait with that|Khoan làm việc vừa rồi)/) }])
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please stop that|Dừng việc vừa rồi)/) }])
   })
 
   it.each([['no wait yes', 'open it, yes?'], ['yes. wait. no.', 'Keep it closed, yes?']])('"%s" is asked about, and not sent as it is', async (words, back) => {
@@ -854,7 +949,7 @@ describe('a yes with a limit behind it', () => {
   it('behind an option that is not its yes it is asked for, as behind a yes', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
     await tap()
-    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe("to an idea of Chief's own", () => {
     const has = async (order = 'Sort the old drafts.'): Promise<void> => {
@@ -885,7 +980,7 @@ describe('a yes with a limit behind it', () => {
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
-    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {
@@ -984,5 +1079,117 @@ describe('words that were all doubted go to nobody before they were said back', 
     talk.line({ over: 'silence' })
     await tap()
     expect(await doubt('Yes.')).toBe('Open it, yes?')
+  })
+})
+
+describe('asked by two together, and their answer is for one', () => {
+  const two = (question: string, options: string[]): Decision => {
+    const agent = reader.agents().find((one) => one.name === 'Shop')!, docs = reader.add('Docs')
+    const d = decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 })
+    return decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', question).n }, `Shop and Docs ask the same. ${question}`)!
+  }
+  const sent = (): string[] => devices.sends.map((one) => reader.agents().find(({ id }) => id === one.agentId)!.name)
+  // Where code is not sure of it, they are asked.
+  it.each([['Yes, only for Docs.', ['Docs']], ['Yes, go for it.', ['Shop', 'Docs']], ['Go for it.', ['Shop', 'Docs']], ['Yes, for Docs only.', ['Docs']], ['Yes, for Docs.', []], ['No, only for Docs.', []], ['Yes, only the first one.', []], ['Yes, for the second one.', []]])('"%s" goes to %j', async (words, whom) => {
+    two('Shorten the docs?', ['Yes, shorten them', 'No, leave them']); await tap(); claims = 'Which one?'
+    const said = await say(words)
+    expect([said, sent().sort()]).toEqual([said, [...whom].sort()])
+    // And a yes to whatever was asked back lets none of it go to the other.
+    if (!whom.length) { const next = await say('Yes.'); expect([said, next, sent()]).toEqual([said, next, []]) }
+  })
+})
+
+describe('a question that asks openly', () => {
+  // "Okay." to "What should happen to them?" blurred the faces, and nobody had said so.
+  const WAYS: Array<[string, string[]]> = [
+    ['Some photos show children, and nobody agreed to that. What should happen to them?', ['Blur the faces', 'Not yet']], ['Some photos show children. What should happen to them?', ['Move them aside', 'No change']],
+    ['The tents are priced. Where may they go?', ['Inside the city', 'No limit']], ['A neighbour complains. How should we handle it?', ['Yes, write back', 'No, leave the letter']], ['The trial is built. Trial length: how long?', ['Two weeks', 'No end']],
+    ['Mấy tấm ảnh có mặt trẻ con. Nên làm gì với mấy tấm đó?', ['Cất riêng ra', 'Không đụng tới']], ['Lều có giá rồi. Giao tới đâu?', ['Trong thành phố', 'Không giới hạn']], ['Lều có giá rồi. Giao tới đâu ạ?', ['Trong thành phố', 'Không giới hạn']], ['The tents are priced. Where else can they go?', ['The next town', 'No further']],
+  ]
+  it.each(WAYS.flatMap(([spoken, options]) => ['Yes.', 'Okay.', 'Go ahead.', 'Sounds good.', 'Sure.', 'No.', 'Ừ.', 'Được.', 'Không.'].map((words) => [spoken, words, options] as const)))('"%s" "%s" sends nothing', async (spoken, words, options) => {
+    decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options, facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 }); await tap(); claims = 'Which of the two?'
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it('and what they do name goes', async () => {
+    const [spoken, options] = WAYS[0]!
+    decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options, facts: [], spoken, pick: 0, why: '' }); await tap()
+    await say('Blur the faces.')
+    expect(devices.sends).toHaveLength(1)
+  })
+})
+
+describe('all that there is to choose from is said when it is asked for', () => {
+  const add = (name: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => {
+    const agent = reader.agents().find((one) => one.name === name)!
+    return decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', ...more })
+  }
+  const where = (): Decision => add('Shop', 'Where may gift cards be sold?', ['Only in our country', 'In the whole EU', 'Everywhere'], { topic: 'Gift cards', spoken: 'Shop asks where gift cards may be sold. Here only, or wider?' })
+  const subject = (): Decision => add('Mail', 'Which subject line for the January newsletter?', ['Yes, "Winter glaze is here"', 'No, "A bowl for the cold days"'], { topic: 'Subject line', spoken: 'The January newsletter is ready. Go with "Winter glaze is here"?', yes: 0, no: 1 })
+  const ways = ['Only in our country', 'In the whole EU', 'Everywhere']
+  beforeEach(() => { claims = 'Gift cards are off, as you said. Shop asks where they may be sold. Here only, or wider?' })
+
+  it.each(['What are the choices for Shop?', 'What are the choices?', 'What can I choose for Shop?', 'Read me all three.', 'Give me all the options.', 'What does Shop let me pick from?', 'Tell me every option.'])('of the one before them: "%s"', async (words) => {
+    where(); await tap()
+    const said = await say(words)
+    for (const way of ways) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['What are the choices for Shop?', 'What are the options on the gift cards?'])('of one that they name, whatever is before them: "%s"', async (words) => {
+    subject(); await tap(); where()
+    const said = await say(words)
+    for (const way of ways) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    // A yes after that is to none of them, and not to the one before.
+    await say('Yes')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Read me both subject lines again.', 'Read me both.', 'What are the two?', 'Say both again.', 'Both subject lines, please.'])('of two, where a yes takes one: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Subject line: go with "Winter glaze is here"?'
+    const said = await say(words)
+    expect(said).toContain('Winter glaze is here'); expect(said).toContain('A bowl for the cold days')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Shop cho chọn những gì?', 'Có những lựa chọn nào?', 'Đọc cả ba đi.', 'Đọc hết các lựa chọn cho nghe.'])('in Vietnamese: "%s"', async (words) => {
+    add('Shop', 'Thẻ quà tặng bán ở đâu?', ['Chỉ trong nước', 'Cả châu Âu', 'Khắp nơi'], { topic: 'Thẻ quà tặng', spoken: 'Thẻ quà tặng bán ở đâu? Trong nước, hay rộng hơn?' }); await tap()
+    claims = 'Trong nước thôi, hay rộng hơn?'
+    const said = await say(words)
+    for (const way of ['trong nước', 'châu Âu', 'khắp nơi']) expect(said.toLowerCase()).toContain(way.toLowerCase())
+    expect(devices.sends).toEqual([])
+  })
+  // An order for an agent went nowhere, and nobody said so: its "read me both" got the choices of the question before them.
+  it.each([['Tell Shop to read me both pages.', /read me both pages/i], ['Tell Shop to show both prices.', /show both prices/i], ['Tell Shop to give the two pages a title.', /give the two pages a title/i], ['Bảo Shop đọc cả hai trang.', /đọc cả hai trang/i]])('an order that has such words goes to its agent: "%s"', async (words, text) => {
+    subject(); await tap(); claims = 'Which one first?'
+    await say(words)
+    expect(devices.sends.map((one) => [one.agentId, text.test(one.text)])).toEqual([[reader.agents().find((one) => one.name === 'Shop')!.id, true]])
+  })
+  it('an order and that question in one breath: both are heard', async () => {
+    subject(); await tap(); claims = 'Which one first?'
+    await say('Tell Shop to wait, and what are the choices?')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([reader.agents().find((one) => one.name === 'Shop')!.id])
+  })
+  it.each(['Mail should read both pages.', 'Get Mail to read out both pages.', 'Tell both to wait.', 'Tell it to read both pages.', 'Say both names on the page.', 'Read both pages and fix the typos.', 'Read both pages.', 'Đọc cả hai trang rồi sửa lỗi đi.'])('nor is this a question for them: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/Winter glaze is here",? or/)
+  })
+  it.each(['Show both.', 'Give me both.'])('what may be the answer "both" gets no list: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)
+  })
+  it('of a question that two ask, it is known by either name, and what they choose then is that one\'s', async () => {
+    const two = where(); decisions.join(two.id, { agent: reader.agents().find((one) => one.name === 'Site')!.id, message: 1 }, 'Shop and Site ask where gift cards may be sold.')
+    const mail = subject(); talk.line({ touch: 'next', decision: mail.id }); await devices.says()
+    const all = await say('What are the choices for Site?')
+    expect(all.toLowerCase()).toContain('everywhere'); expect(all).toContain("That's for Shop and Site.")
+    await say('Everywhere.')
+    expect(devices.sends.filter((one) => one.agentId === reader.agents().find((mail) => mail.name === 'Mail')!.id)).toEqual([])
+    expect(devices.sends.length).toBeGreaterThan(0)
+  })
+  it('of an agent that asks nothing, no other one\'s choices are read', async () => {
+    subject(); await tap(); claims = 'Site asks nothing now.'
+    expect(await say('What are the choices for Site?')).not.toMatch(/Winter glaze is here",? or/)
+  })
+  it.each(['Both.', 'Do both.', 'Use both subject lines.', 'All three.'])('and an answer is none of that: "%s"', async (words) => {
+    subject(); await tap(); claims = 'Which one first?'
+    expect(await say(words)).not.toMatch(/"Winter glaze is here",? or "A bowl/)
   })
 })

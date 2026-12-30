@@ -3,7 +3,10 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { Quote } from './ownOffer.js'
+import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
+import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
@@ -52,10 +55,10 @@ export interface Exchange {
   heard: string
   said: string
   table?: string
-  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
   /** One of their words may have been heard wrong. */
   isDoubted?: true
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
+  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -72,6 +75,9 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** [busy] is the time their wish for quiet set, not one they named: opened again at any computer, it is over. An older Harness
+   *  reads it as any [busy]. */
+  hush?: true
   /** They asked for an idea, and there was no other: the Chief that thinks, on whichever computer, comes with one. */
   wished?: true
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
@@ -83,6 +89,8 @@ export interface Exchange {
   lost?: true
   /** And they had tapped it shut. */
   by?: 'tap'
+  /** Orders that waited behind a question, by their ids, which they want no more, where it was not known here whether they went. */
+  unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean }
 }
@@ -94,19 +102,33 @@ export interface Stands {
   asks?: string
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
+  /** What is private and was only offered aloud, by the ids of the decisions and reports: a yes hears it. */
+  reads?: string[]
+  /** The report they were just asked about. It has no order to approve. */
+  replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true;
-    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true }
+  offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What is before them comes once more after it. */ goesOn?: true;
+    /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
+    /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
+    /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
+  /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
+  quote?: Quote
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
   isAgain?: true
   /** The decision it offered to put off. */
   later?: string
+  /** What they said beside it: that is heard once this is over. */
+  besides?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
   /** Their order fits each of these by name, and it asked which. */
-  which?: { agents: string[]; message: string; words: string; besides?: string; isDoubted?: true }
+  which?: { agents: string[]; message: string; words: string; /** It asked for the second time. */ isAgain?: true; isDoubted?: true }
+  /** It asked once more which agent their order is for, of these: what they said did not plainly say it. */
+  whom?: { agents: string[] }
+  /** They said yes to what cannot be taken back, and named another thing: it asked which of the two (otherThing.ts). */
+  things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
   /** What did not arrive, and is sent again with their yes. */
@@ -138,6 +160,8 @@ export interface Talked {
   past: Exchange[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
+  /** What they told Chief today, for a conversation begun anew. */
+  theirs?: Theirs[]
   /** What the session was asked, and nobody heard its answer to: they went on, somebody else had said it, or code answered. */
   unsaid?: string[]
   tongue: Tongue
@@ -288,8 +312,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
-      const at = now()
+    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
+      const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
       const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
@@ -348,6 +372,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!, isBare)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
+      // Begun anew it has only the last exchanges: what they told it before those is handed over once, in their words.
+      const handed = isNew ? today.filter((one) => !unheard.slice(-EXCHANGES).some((before) => before.t === one.t)) : []
+      if (handed.length) text += `<theirs>\nWhat they told you earlier today, in their own words, the oldest first. The newer word counts, and it is theirs, never an agent's.\n${handed.map((one) => `${stamp(one.t)} "${one.words}"${one.to ? ` to your "${one.to}"` : ''}`).join('\n')}\n</theirs>\n\n`
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 

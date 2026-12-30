@@ -175,7 +175,8 @@ function launch(options: SessionOptions, home: string): Program | null {
   secureStateDirectory(home)
   atomicWriteFile(prompt, options.system, 'cache')
   const args = [
-    '--bare', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    // Nothing of a talk is kept on the disk by Claude Code: no session is ever taken up again.
+    '--bare', '-p', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: options.model.keyHelper }),
     '--tools', '', '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--allowedTools', 'mcp__chief',

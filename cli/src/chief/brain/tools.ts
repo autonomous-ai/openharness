@@ -21,6 +21,7 @@ import { WRITERS } from '../listen/search.js'
 import { backSaid, daySaid, dayOf, followsPast, namesPast } from './back.js'
 import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
+import { withoutTags } from './offerMark.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { sectionsOf, stamp, writeSection, type Section } from './page.js'
@@ -60,7 +61,7 @@ const BODY_BYTES = 1024 * 1024
 /** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
 const LETTERS: Record<Mind, number> = { think: 14_000, talk: 6_000, ideas: 6_000 }
 const MESSAGE_LETTERS = 1_800
-const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
+const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and offer to ask the agent that would know, with the mark; where none would, ask which one they mean.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
 const count = (value: unknown, least: number, most: number, otherwise: number): number => {
   const n = Math.floor(Number(value))
@@ -155,7 +156,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
           const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
           return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent), session !== 'think') }]
         }).slice(0, most)
-        if (!found.length) return `Nobody has written of: ${given}. Try other words.`
+        if (!found.length) return `Nobody has written of: ${given}. Try other words, or say so and offer to ask the agent that would know, with the mark.`
         const all = found.filter(({ part }) => part === 1), some = all.length < ENOUGH ? found.filter(({ part }) => part < 1) : []
         return [...all, ...(some.length ? [{ line: `${all.length ? 'And what has' : `No message has all of: ${given}. What has`} some of it, which may be of something else:` }] : []), ...some].map(({ line }) => line).join('\n')
       },
@@ -225,6 +226,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         options: { type: 'array', items: { type: 'string' }, description: '2 to 4 answers, each a few words the agent can act on.' },
         facts: { type: 'array', items: { type: 'string' }, description: 'Up to 5 facts from the messages that bear on the choice.' },
         spoken: { type: 'string', description: 'What the person hears: which work, the choice, the one fact that decides it. Under 180 letters, a question, never your own view.' },
+        isPrivate: { type: 'boolean', description: 'True for money, pay, names of people, customers or deals, health, passwords, addresses, or when unsure.' },
         pick: { type: 'integer', description: 'The option you would choose: 0 for the first.' },
         why: { type: 'string', description: 'Why, in one sentence. Kept from the person unless they ask.' },
         also: { type: 'array', items: { type: 'object', properties: { agent: { type: 'string' }, message: { type: 'integer' } }, required: ['agent', 'message'] }, description: 'The other agent it lies between, or that the same answer settles it for, with its own message about this choice.' },
@@ -259,7 +261,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['id'],
       async run(input) {
-        const checked = await checkClose(input as unknown as CloseInput, world())
+        const checked = await checkClose(input as unknown as CloseInput, { ...world(), sentByUs: decisions.sentByUs })
         if (!checked.ok) throw new Refused(checked.why)
         decisions.close(checked.id, checked.how, checked.settled)
         return 'Closed.'
@@ -338,6 +340,17 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
         turn.did = true
         return `Put off until ${stamp(until)}. Say so in a few words.`
+      },
+    },
+    {
+      name: 'quiet',
+      description: 'They want you quiet, or say that somebody is with them who should not hear. Call it before anything else, and write nothing after it: they are told how long.',
+      properties: { minutes: { type: 'integer', description: 'For how long, if they said. Left out: an hour.' } },
+      required: [],
+      async run(input) {
+        const turn = spokenTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        turn.hush ??= now() + minutes * 60_000
+        return 'It is quiet from here on. Write nothing.'
       },
     },
     {
@@ -428,7 +441,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     if (lacking.length) return say(`${lacking.join(', ')} ${lacking.length === 1 ? 'is' : 'are'} missing. Nothing was done.`, true)
     try {
       // What was kept before the mask knew a key's form still has it, and not every mind's model is on our own servers.
-      return say(redact(await tool.run(input)))
+      // Nor is any mark of an offer in it: only the model itself makes one (offerMark.ts).
+      return say(withoutTags(redact(await tool.run(input))))
     } catch (error) {
       if (error instanceof Refused) return say(error.message, true)
       log(`tools: ${tool.name} failed: ${errorKind(error)}`)
@@ -503,7 +517,8 @@ function asMeant({ properties }: Tool, given: unknown): Input {
   let input: unknown = given
   if (typeof input === 'string') { try { input = JSON.parse(input) } catch { /* no arguments, then */ } }
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return {}
-  return Object.fromEntries(Object.entries(input as Input).map(([key, value]) => {
+  return Object.fromEntries(Object.entries(input as Input).map(([key, given]) => {
+    const value = typeof given === 'string' ? withoutTags(given) : given
     const type = properties[key]?.type
     if (typeof value !== 'string') return [key, value]
     if (type === 'array' || type === 'object') {

@@ -1,6 +1,6 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
-import { asksElse, isNo, letsItBe, shares } from '../heard.js'
+import { asksElse, isHum, isNo, letsItBe, shares } from '../heard.js'
 import { BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
@@ -39,7 +39,7 @@ export function openByList(talk: Talking): ByList {
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
       talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step })
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...(opens && isHum(heard) && { heard }) })
     })
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe

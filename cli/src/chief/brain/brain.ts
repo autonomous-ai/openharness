@@ -35,7 +35,7 @@ import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
 import { openOwnState, type Heard, type Mind } from '../shared/ownModel.js'
-import { isMicHeld } from './microphone.js'
+import { isMicHeld, watchMic } from './microphone.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -172,12 +172,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
+    watchMic: (told) => watchMic(told, { log }),
   })
   talk.meets()
   let shown: string | undefined
   /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
   const show = (): void => {
-    const all = rowsOf(decisions.open(), reader, Date.now()), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = JSON.stringify(rows)
+    const all = rowsOf(decisions.rows(), reader, Date.now(), talk?.mayBeHeard() ?? true), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = JSON.stringify(rows)
     if (now === shown) return
     shown = now
     void devices.list(rows)

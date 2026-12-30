@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -74,4 +74,15 @@ it('finds the computer whose Chief wrote last, past one that is off, old or with
   expect((await whereOf(made.folder)).wrote).toBeGreaterThan(0)
   tellRunning(made.folder, null)
   expect(await whereOf(made.folder)).toEqual({ runs: false, wrote: 0 })
+})
+
+it('is found with no steps kept, by its last look, and is not made to keep any by being looked for', async () => {
+  const steps = join(made.folder, 'steps')
+  rmSync(steps, { recursive: true })
+  writeFileSync(join(made.folder, 'looks.json'), '{}')
+  const found = await desk.heard({ find: true })
+  expect(found).toMatchObject({ ok: true, runs: true })
+  expect(found.wrote).toBeGreaterThan(0)
+  expect(await desk.heard({ ask: { get: 'marks' } })).toMatchObject({ ok: true })
+  expect(existsSync(steps)).toBe(false)
 })

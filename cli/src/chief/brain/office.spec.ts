@@ -42,7 +42,7 @@ beforeEach(async () => {
     close: async () => {},
   }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
-  note = decisions.add({
+  note = decisions.add({ isPrivate: false,
     kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
     facts: ['They come at nine'], spoken: 'The gate is stuck, and the painters come at nine. Paste them a note about it?', pick: 0, why: 'They would stand outside.', topic: 'Gate note', yes: 0, no: 1,
   })
@@ -113,11 +113,9 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   for (const words of [call, 'Đúng rồi.', 'Dạ, vâng.', call, 'Ừ.']) expect(await say(words), words).toBe('')
   expect(asked).toHaveLength(from)
   expect(devices.sends).toEqual([])
-  // It is still before them, and what they say to Chief itself is heard as before: said back once, as somebody else has just been on.
+  // It is still before them, and what they say to Chief itself is heard as before: read back for their tap, as others were heard.
   odds = 3
-  expect(await say('yes, paste it')).toMatch(/\?$/)
-  await say('yes')
-  expect(devices.sends).toHaveLength(1)
+  expect(await say('yes, paste it')).toMatch(/tap once\.$/)
 })
 
 /** Made up: an answer of theirs, as long as a call, in the other language. */
@@ -144,9 +142,7 @@ it('and where the model says nothing to it, it was a call: so is each "right" of
   expect([asked.length, devices.clips.length, devices.sends]).toEqual([from + 1, clips, []])
   // The talk is in its own language still.
   odds = 3
-  expect(await say('yes, paste it')).toMatch(/\?$/)
-  await say('yes')
-  expect(devices.sends).toHaveLength(1)
+  expect(await say('yes, paste it')).toMatch(/tap once\.$/)
 })
 
 it.each([['marks nothing', async (): Promise<string> => 'It is a call.'], ['takes it for an answer, and says nothing then', async (heard: string): Promise<string> => { await decide("I'll paste it to the painters", heard); return '<say></say>' }], ['takes it for an order, and says nothing then', async (heard: string): Promise<string> => { await delivery.tell(talk.turn(), { agents: ['Shelf'], message: heard, words: heard }); return '<say></say>' }]] as const)('nor does code speak for a model that %s: it was a call', async (_, does) => {
@@ -166,12 +162,12 @@ it('but as much in it of what they were asked, or of an agent of theirs, is for 
   expect([...asked, ...devices.sends.map((one) => one.text), ...devices.clips.map((one) => one.text)].join(' ')).toMatch(/cái cổng bị kẹt/)
 })
 
-it('the question is put again once in a talk at most, and never for words that were no answer to it', async () => {
+it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('the question is put again once in a talk at most, and never for words that were no answer to it: "%s"', async words => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
   expect(await say('and who are they')).toBe('They come at nine.')
   mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
-  expect(await say('the painters, hm, right')).toBe('')
+  expect(await say(words)).toBe('')
   // It is still before them.
   await say('yes')
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
@@ -250,8 +246,8 @@ describe('"That is not sent yet" is said of what they wanted sent, and of nothin
   })
   it('what is for an agent, or an answer to its question, is still told as not sent', async () => {
     mind = () => '<say>[calm] The painters come at nine.</say>'
-    expect(await say('tell Shelf to paint it white')).toMatch(/Shelf|not sent yet/)
-    expect(devices.sends.length === 1 || devices.clips.at(-1)!.text.includes('not sent yet')).toBe(true)
+    expect(await say('tell Shelf to paint it white')).toMatch(/Shelf|didn't send/)
+    expect(devices.sends.length === 1 || devices.clips.at(-1)!.text.includes("didn't send")).toBe(true)
   })
   it('an answer that was heard already is whole: a promise after it is left out, and nothing is said of sending', async () => {
     talk.line({ over: 'silence' })
@@ -260,6 +256,6 @@ describe('"That is not sent yet" is said of what they wanted sent, and of nothin
     mind = () => '<say>[calm] The gate is stuck, and the painters come at nine. I have told Van.</say>'
     const said = await say('how is it going with the gate')
     expect(said).toContain('painters')
-    expect(said).not.toMatch(/not sent yet|once more/)
+    expect(said).not.toMatch(/didn't send|say the whole/)
   })
 })

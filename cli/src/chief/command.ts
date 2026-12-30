@@ -17,7 +17,7 @@ import { Book, holding } from './shared/book.js'
 import { MODEL_USAGE, runModelCommand } from './modelCommand.js'
 import { runWatch, WATCH_USAGE } from './watch/command.js'
 
-const USAGE = `Usage: harness chief watch
+const USAGE = `Usage: harness chief watch [off]
        harness chief forget
        harness chief model
 
@@ -42,7 +42,7 @@ export interface ChiefCommandDeps {
   folder: () => string | null
   out: (line: string) => void
   /** The devices process's answer, or `none` while there is none. */
-  ask: () => Promise<Record<string, unknown> | number | null | 'none'>
+  ask: (type: 'chiefForget' | 'chiefWrote') => Promise<Record<string, unknown> | number | null | 'none'>
   /** Starts it. False when it did not start. */
   wake: () => Promise<boolean>
   /** Whether the account has other computers that this one shares with. */
@@ -51,9 +51,9 @@ export interface ChiefCommandDeps {
 
 const real = (): ChiefCommandDeps => ({
   folder: chiefFolder, out: console.log,
-  async ask() {
+  async ask(type) {
     let why = ''
-    const answer = await askDevices(env.ADAPTER_DATA_DIR, { type: 'chiefForget' }, { timeoutMs: FORGET_MS, maxBytes: ANSWER_BYTES, why: (said) => { why = said } })
+    const answer = await askDevices(env.ADAPTER_DATA_DIR, { type }, { timeoutMs: FORGET_MS, maxBytes: ANSWER_BYTES, why: (said) => { why = said } })
     return why === 'no listener' ? 'none' : answer
   },
   wake: () => wakeDevices(env.ADAPTER_DATA_DIR, WAKE_MS),
@@ -63,7 +63,7 @@ const real = (): ChiefCommandDeps => ({
 export async function runChiefCommand(args: string[], given: Partial<ChiefCommandDeps> = {}): Promise<number> {
   const deps = { ...real(), ...given }, { out } = deps
   if (helpAsked(args)) { out(args[0] === 'watch' ? WATCH_USAGE : args[0] === 'model' ? MODEL_USAGE : USAGE); return 0 }
-  if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out })
+  if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder, out, tell: async () => !deps.hasOthers() || await asked('chiefWrote', deps) !== 'none' })
   if (args[0] === 'model') return runModelCommand(args.slice(1), { folder: deps.folder, out })
   if (args[0] === 'counts') return (await import('./counts.js')).runCounts(args.slice(1), deps)
   if (args[0] === 'forget' && args.length === 1) return forget(deps)
@@ -71,14 +71,21 @@ export async function runChiefCommand(args: string[], given: Partial<ChiefComman
   return args.length ? 2 : 0
 }
 
-async function forget({ folder, out, ask, wake, hasOthers }: ChiefCommandDeps): Promise<number> {
-  const at = folder()
-  if (!at) { out('Not signed in. Run `harness login`.'); return 1 }
-  let answer = await ask()
+/** The devices process's answer. For the person's other computers' sake it is started where there is none. */
+async function asked(type: 'chiefForget' | 'chiefWrote', { ask, wake, hasOthers }: ChiefCommandDeps): ReturnType<ChiefCommandDeps['ask']> {
+  let answer = await ask(type)
   if (answer === 'none' && hasOthers() && await wake()) {
     const until = Date.now() + OPEN_MS
-    while ((answer = await ask()) === 'none' && Date.now() < until) await new Promise((done) => setTimeout(done, 100))
+    while ((answer = await ask(type)) === 'none' && Date.now() < until) await new Promise((done) => setTimeout(done, 100))
   }
+  return answer
+}
+
+async function forget(deps: ChiefCommandDeps): Promise<number> {
+  const { folder, out, hasOthers } = deps
+  const at = folder()
+  if (!at) { out('Not signed in. Run `harness login`.'); return 1 }
+  const answer = await asked('chiefForget', deps)
   if (answer === 'none') {
     await holding(at, () => {
       new Book(at).forget()

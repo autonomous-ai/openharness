@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runChiefCommand } from './command.js'
+import { keptSends, sendsSaid } from './sends.js'
 
 let folder: string
 const now = Date.parse('2026-12-30T18:00:00.000Z')
@@ -89,7 +90,7 @@ it('counts shared turns once, keeps other computers and tells how many days actu
     ideas: { raised: 1, yes: 1, no: 0 }, calls: { said: 1, typed: 0, later: 1, movedOn: 1 },
     useful: 'unknown', wrong: 'unknown', firstSeconds: 'unknown',
   })
-  expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 2 } })
+  expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 1 } })
   expect(readFileSync(join(folder, 'talk.jsonl'))).toEqual(before)
   expect(readdirSync(folder).sort()).toEqual(['decisions.jsonl', 'steps', 'talk.jsonl'])
 })
@@ -135,7 +136,7 @@ it('merges step patches across parts, takes the first audible clip per turn and 
   expect(await run()).toMatchObject({
     days: 1, stepDays: 1, playbackStarts: 2, chiefTalks: 1, lostTalks: 1,
     firstSeconds: 1, timedReplies: 1, modelFirstSeconds: 0.6,
-    right: 1, wrong: 1, causes: { late: 1 }, wrongSends: 'unknown',
+    right: 1, wrong: 1, causes: { late: 1 }, wrongSends: 0,
   })
 })
 
@@ -190,4 +191,96 @@ it('leaves an unmatched report and an unbounded deadline unknown and never echoe
   const output: string[] = []
   expect(await runChiefCommand(['counts', 'day', file], { folder: () => folder, out: (value) => output.push(value) })).toBe(2)
   expect(output).toEqual(['unknown'])
+})
+
+describe('what only the person can judge', () => {
+  const day = '2026-12-30.jsonl'
+  const sends = async (...args: string[]) => {
+    const out: string[] = []
+    const code = await runChiefCommand(['counts', 'sends', ...args], { folder: () => folder, out: (value) => out.push(value) })
+    return { code, out }
+  }
+  beforeEach(() => { mkdirSync(join(folder, 'opened')) })
+
+  it('has no number for wrong sends while one that is doubtful waits for a look, and their word on it counts', async () => {
+    write('talk.jsonl', [
+      line(1, 1, { heard: 'Private bakery opens at nine', said: 'Sent.', sent: [{ agent: 'agent-one', ok: true, text: 'Private bakery opens at nine' }] }),
+      line(2, 2, { heard: 'Private', said: 'Sent.', isDoubted: true, sent: [{ agent: 'agent-two', ok: true, text: 'Private' }] }),
+    ])
+    expect(await run()).toMatchObject({ wrongSends: 'unknown', keptSends: { kept: 2, doubtful: 1, unjudged: 1 } })
+    const listed = await sends()
+    expect(listed.code).toBe(0)
+    expect(listed.out.join('\n')).toMatch(/^aaaaaaaa:2:0 .* to agent-two {2}taken {2}look at: misheard\n {2}Chief had said: "Sent\."\n {2}Heard: "Private"\n {2}Sent: "Private"$/)
+    expect(await sends('wrong', 'aaaaaaaa:2:0')).toEqual({ code: 0, out: ['Kept: wrong.'] })
+    expect(await run()).toMatchObject({ wrongSends: 1, keptSends: { unjudged: 0, wrong: 1 } })
+    expect(await sends()).toEqual({ code: 0, out: ['No send to look at.'] })
+    expect((await sends('all')).out.filter((one) => /^aaaaaaaa:/.test(one))).toHaveLength(2)
+    expect(await sends('right', 'nothing:1:0')).toEqual({ code: 1, out: ['No send this week is called that.'] })
+  })
+
+  it('marks a send whose words are what Chief had said, where they said no yes to it, or more than a yes', () => {
+    const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
+    const to = (n: number, heard: string, said: string) => [
+      row(n, { heard: 'what does Docs say', said }),
+      row(n + 1, { heard, said: 'Sent.', sent: [{ agent: 'shop', ok: true, text: 'Delete the old branch.' }] }),
+    ]
+    const kept = keptSends([
+      ...to(1, 'What did it say?', 'It last said: Shall I tell Shop to delete the old branch?'),
+      ...to(3, 'Yes, and today', 'Should I ask Shop to delete the old branch?'),
+      ...to(5, 'Yes.', 'Should I ask Shop to delete the old branch?'),
+    ], new Map(), new Map())
+    expect(kept.map((one) => one.doubts)).toEqual([['from what Chief said'], ['from what Chief said'], []])
+  })
+
+  it('prints nothing that a terminal obeys, in their words or in an agent\'s name', () => {
+    const lines = sendsSaid([{ id: 'aaaaaaaa:1:0', at: at(1), agent: 'shop\u001b[2J', heard: 'go\u009b2J', before: 'ok\u202e', text: 'it\u007f\u2066', came: 'taken', doubts: [] }]).join('\n')
+    expect(lines).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
+    expect(lines).toContain('\\u009b2J')
+    expect(lines).toContain('\\u202e')
+    expect(lines).toContain('\\u007f\\u2066')
+    expect(lines).toContain('shop\\u001b[2J')
+  })
+
+  it('marks a send to look at: words it was not told, a question not before them, others in the room, a taking back, an end not known', () => {
+    const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
+    const kept = keptSends([
+      row(1, { heard: 'tell Docs to ship the menu', said: 'Shall I tell Docs: ship the menu?' }),
+      row(2, { heard: 'yes', said: 'Sent.', table: 'd1', sent: [{ agent: 'docs', ok: true, text: 'ship the menu and delete the old one', decision: 'd2' }] }),
+      row(3, { heard: 'Scratch that.', said: 'Okay.' }),
+      row(4, { heard: 'tell Shop it is fine', said: 'Sent.', many: true, sent: [{ agent: 'shop', ok: true, held: true, id: 'x1', text: 'it is fine' }] }),
+    ], new Map(), new Map())
+    expect(kept.map((one) => [one.id, one.before, one.doubts])).toEqual([
+      ['aaaaaaaa:2:0', 'Shall I tell Docs: ship the menu?', ['not asked', 'not their words', 'taken back']],
+      ['aaaaaaaa:4:0', 'Okay.', ['unknown', 'others there']],
+    ])
+  })
+
+  it('counts an agent they opened and only looked at, and none that they worked in, passed, or that Chief wrote to', async () => {
+    expect(await run()).toMatchObject({ checks: 'unknown', checkDays: 0 })
+    write('talk.jsonl', [line(1, 30, { heard: 'Private', said: 'Sent.', sent: [{ agent: 'agent-one', ok: true, text: 'Private' }] })])
+    write(`opened/${day}`, [{ at: at(0), there: true },
+      { at: at(1), agent: 'agent-one', ms: 9_000, did: 'looked' }, { at: at(2), agent: 'agent-two', ms: 500, did: 'looked' }, { at: at(3), agent: 'agent-two', ms: 60_000, did: 'typed' },
+      { at: at(4), agent: 'agent-two', ms: 60_000, did: 'answered' }, { at: at(5), agent: 'agent-two', ms: 60_000, did: 'unknown' }, { at: at(29), agent: 'agent-one', ms: 90_000, did: 'typed' }])
+    expect(await run()).toMatchObject({ checks: { looked: 1, worked: 2, unknown: 2 }, checkDays: 1 })
+  })
+
+  it('has the longest that an agent waited while they were there, until they were told or answered', async () => {
+    write('decisions.jsonl', [
+      decision(1, 'd1-x', 'agent-one', { t: at(10) }), decision(2, 'd2-x', 'agent-two', { t: at(20), how: 'said', called: at(24) }), decision(3, 'd3-x', 'agent-two', { t: at(0), kind: 'idea' }),
+    ])
+    write('talk.jsonl', [line(1, 60, { stands: { asks: 'd1-x' } })])
+    expect(await run()).toMatchObject({ longestWaitSeconds: 'unknown', untimedWaits: 2 })
+    write(`opened/${day}`, [{ at: at(0), there: true }, { at: at(12), there: false }, { at: at(55), there: true }])
+    expect(await run()).toMatchObject({ longestWaitSeconds: 7 * 60, timedWaits: 2, untimedWaits: 0 })
+  })
+})
+
+it('counts ideas by themselves, the new ones apart from what had slipped through', async () => {
+  const idea = (n: number, id: string, tone: string | undefined, more: object = {}) => decision(n, id, 'agent-one', { kind: 'idea', brought: 'idea', yes: 0, no: 1, ...(tone && { tone }), ...more })
+  write('decisions.jsonl', [
+    idea(1, 'd1-x', 'cheerful', { how: 'said', call: 0, called: at(5) }), idea(2, 'd2-x', 'cheerful', { how: 'said', call: 1, called: at(6) }), idea(3, 'd3-x', 'curious', { how: 'said', call: 1, called: at(7) }),
+    idea(4, 'd4-x', 'concerned'), idea(5, 'd5-x', undefined),
+  ])
+  write('talk.jsonl', ['d1-x', 'd2-x', 'd3-x', 'd4-x', 'd5-x'].map((id, i) => line(10 + i, i, { stands: { asks: id } })).concat([line(20, 20, { stands: { opens: ['d1-x'] } }), line(21, 21, { stands: { asks: 'd1-x' } })]))
+  expect((await run()).ideas).toEqual({ raised: 5, yes: 1, no: 2, new: { raised: 2, yes: 1, no: 1 }, overlooked: { raised: 2, yes: 0, no: 1 } })
 })

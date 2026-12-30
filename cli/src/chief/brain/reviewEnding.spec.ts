@@ -29,7 +29,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 /** A decision that waits, called [topic]. */
 const waits = (topic: string, more: Partial<Decision> = {}): Decision => {
   const agent = agents[decisions.all().length % agents.length]
-  return decisions.add({
+  return decisions.add({ isPrivate: false,
     kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, ...more,
   })
 }
@@ -110,7 +110,7 @@ it.each<[string, string]>([
   ['dark green', 'Dark green'], ['drop the dark one, use light green', 'Light green'], ['light green, and remove the old label', 'light green'], ['not the dark one', 'Light green'], ['light green for the project', 'light green'], ['light green, stop asking me', 'light green'],
 ])('E4 and an answer is not asked back as an end: "%s"', async (words) => {
   await put(); await say(words)
-  expect(last()).not.toMatch(/whole|project\?/i)
+  expect(last()).not.toMatch(/whole (?!message)|project\?/i)
 })
 it.each([
   'tell Site to stop until tomorrow', 'tell Site to delete the old drafts', 'tell Site to remove the second photo', 'tell Site to close the window it opened', 'tell Docs to drop the last chapter', 'tell Docs to cancel the meeting', 'tell Site to end the video with the logo', 'tell Site to stop the music at the end', 'bảo Site xoá hình cũ', 'tell Docs to finish the project page', 'tell Docs to close the project page', 'tell Docs to remove the project name from the title',

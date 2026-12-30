@@ -99,7 +99,7 @@ describe('who may use what', () => {
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
-    expect(await names('talk')).toEqual(['read_agent', 'search', 'look_back', 'decide', 'tell', 'later', 'remember'])
+    expect(await names('talk')).toEqual(['read_agent', 'search', 'look_back', 'decide', 'tell', 'later', 'quiet', 'remember'])
     saying('tell Site to stop')
     expect(await use('think', 'tell', { agents: ['Site'], message: 'Stop.', words: 'tell Site to stop' })).toMatchObject({ refused: true })
     expect(await use('talk', 'write_page', { project: 'Site', text: '' })).toMatchObject({ refused: true })
@@ -152,7 +152,7 @@ describe('who may use what', () => {
 })
 
 describe('looking things up for one answer', () => {
-  const NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
+  const NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and offer to ask the agent that would know, with the mark; where none would, ask which one they mean.'
 
   it('ends with the second look, and a third is told the same (the owner asked for the token limit, and it searched 45 times)', async () => {
     reader.write(site, 'agent', 'The limit of the letters is 2,000 people.')
@@ -244,11 +244,13 @@ describe('reading', () => {
 })
 
 describe('Think', () => {
+  /** What the two may be asked together: nothing of it is beyond taking back, and both are named. */
+  const two = { ...one, kind: 'design', question: 'Keep the new menu in the beta tonight?', options: ['Yes', 'The old one'], spoken: 'Site and Docs both changed the beta. Keep the new menu tonight?' }
   /** The other side of it: what Docs wrote of the same beta. */
   const also = () => [{ agent: 'Docs', message: reader.write(docs, 'agent', 'I closed the beta to the testers again: the checks for tonight do not pass on its page.').n }]
 
   it('opens a decision only on a message that is there and still waits', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     reader.write(site, 'person', 'Get the beta ready')
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
@@ -275,7 +277,7 @@ describe('Think', () => {
   })
 
   it('opens none that was answered while its messages were read', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     const read = reader.read.bind(reader)
     reader.read = async (...args) => {
@@ -288,7 +290,7 @@ describe('Think', () => {
   })
 
   it('does not take a decision from under the person as they answer it', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
@@ -325,8 +327,17 @@ describe('Think', () => {
     expect(await use('think', 'write_page', { project: 'Beta' })).toMatchObject({ refused: true })
   })
 
+  it('does not let Think use a delivered order as a keyboard answer, even for another agent', async () => {
+    const d = decisions.add({ ...one, kind: 'ship', agent: site.id, message: reader.write(site, 'agent', one.question).n })
+    const order = 'Fix the footer first.'
+    decisions.sending(docs.id, order)
+    const { n } = reader.write(docs, 'person', order)
+    expect(await use('think', 'close_decision', { id: d.id, agent: 'Docs', message: n })).toMatchObject({ refused: true })
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+
   it('writes down what came of a decision, once it was made', async () => {
-    const beta = { ...one, also: also() }
+    const beta = { ...two, also: also() }
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to the testers tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })

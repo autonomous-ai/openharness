@@ -1,17 +1,21 @@
 /**
  * harness chief counts day|week [tally.jsonl]
+ * harness chief counts sends [all | right <id> | wrong <id>]
  *
  * Today or today and the previous six local dates. Each tally line describes one
  * occasion: {at, agent, needed, told, due?}. ISO instants, agent id, boolean,
  * and the time of the first notice (null if never told). A deadline is optional.
- * Only fixed labels, numbers and "unknown" leave this process.
+ * Of day and week only fixed labels, numbers and "unknown" leave this process; `sends` prints their words, for them on this computer.
  */
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { appendFile, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Exchange } from './brain/brief.js'
 import { outweighs } from './brain/decisions.js'
+import { isNew } from './brain/ideas.js'
 import { parsed, type Forgot } from './shared/book.js'
+import { readOpened, type Opened } from './opened.js'
+import { isToLookAt, keptSends, SEND_MARK, sendsSaid, type KeptSend, type TalkRow } from './sends.js'
 import type { Decision, Mark, Step } from './types.js'
 import type { Brief } from './watch/protocol.js'
 import { stepsFile, stepsFiles, stepsFolder } from './watch/store.js'
@@ -66,13 +70,13 @@ async function readTally(path: string): Promise<Need[]> {
 
 type Window = { start: number; end: number }
 const inWindow = ({ start, end }: Window, at: number) => at >= start && at <= end
-type Turn = Pick<Exchange, 'began' | 'stands' | 'sent' | 'landed'> & { at: number }
+type Turn = Pick<Exchange, 'began' | 'stands' | 'sent' | 'landed'> & { at: number; on: string }
 type Notice = { at: number; id: string; agent: string; opening?: Turn }
 
 /** A decision may have several versions, and an exchange may have travelled
  * through several computers. The stamp belongs to its author, not its reader. */
 async function readBook(folder: string, window: Window, forgot?: Forgot) {
-  const decisions = new Map<string, Decision>(), turns = new Map<string, Turn>()
+  const decisions = new Map<string, Decision>(), turns = new Map<string, Turn>(), sent = new Map<string, TalkRow>()
   const landed = new Map<string, boolean>(), days = new Set<string>()
   for (const kind of ['decisions', 'talk'] as const) {
     await lines(join(folder, kind + '.jsonl'), (text) => {
@@ -86,32 +90,39 @@ async function readBook(folder: string, window: Window, forgot?: Forgot) {
         if (!old || outweighs(d, old)) decisions.set(d.id, d)
         return
       }
-      const { t, began, stands, sent, landed: receipt, over, heard, said } = row as unknown as Exchange
+      const exchange = row as unknown as TalkRow, { t, began, stands, sent: went, landed: receipt, over, heard, said } = exchange
       const at = time(t)
       if (!Number.isFinite(at) || at > window.end) return
       if (receipt) landed.set(receipt.id, receipt.ok)
       if (!inWindow(window, at) || (!said && !heard && !receipt)) return
       days.add(date(at))
-      if (!over && !receipt) turns.set(row.on + ':' + row.n, { at, began, stands, sent })
+      if (!over && !receipt) {
+        turns.set(row.on + ':' + row.n, { at, on: row.on, began, stands, sent: went })
+        sent.set(row.on + ':' + row.n, exchange)
+      }
     })
   }
-  return { decisions, turns: [...turns.values()].sort((a, b) => a.at - b.at), days, landed }
+  return { decisions, turns: [...turns.values()].sort((a, b) => a.at - b.at), days, landed, rows: [...sent.values()] }
 }
 
 type BookRows = Awaited<ReturnType<typeof readBook>>
 function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
   const calls = { said: 0, typed: 0, later: 0, moved_on: 0 }
-  const ideas = { raised: 0, yes: 0, no: 0 }
+  const none = () => ({ raised: 0, yes: 0, no: 0 }), ideas = { ...none(), new: none(), overlooked: none() }
+  const idea = (d: Decision, what: 'raised' | 'yes' | 'no') => {
+    ideas[what]++
+    if (d.tone) ideas[isNew(d) ? 'new' : 'overlooked'][what]++
+  }
   const sends = { attempts: 0, taken: 0, failed: 0, lost: 0, pending: 0, unknown: 0 }
   const notices: Notice[] = [], openings: Turn[] = []
-  const asked = new Set<string>(), raised = new Set<string>()
+  const asked = new Set<string>(), raised = new Set<string>(), aloud = new Set<string>()
   let invitations = 0, questions = 0, repeats = 0, readbacks = 0, confirmations = 0, retryOffers = 0, reminders = 0
   for (const d of decisions.values()) {
     if (!d.how || !inWindow(window, time(d.called))) continue
     if (d.kind !== 'idea') calls[d.how]++
     if (d.kind === 'idea' && d.how === 'said' && d.call != null) {
-      if (d.call === d.yes) ideas.yes++
-      if (d.call === d.no) ideas.no++
+      if (d.call === d.yes) idea(d, 'yes')
+      if (d.call === d.no) idea(d, 'no')
     }
   }
   for (const turn of turns) {
@@ -131,7 +142,12 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
     for (const id of ids) {
       const d = decisions.get(id)
       if (!d) continue
-      if (d.kind === 'idea') { ideas.raised++; continue }
+      if (d.kind === 'idea') {
+        // How many ideas, and not how often they were told of.
+        if (!aloud.has(id)) idea(d, 'raised')
+        aloud.add(id)
+        continue
+      }
       if (began && raised.has(id) && d.brought === 'them') reminders++
       if (began) raised.add(id)
       notices.push({ id, agent: d.agent, at: turn.at, ...(began && { opening: turn }) })
@@ -155,7 +171,7 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
       repeats: number(repeats, seen), reminders: number(reminders, seen && known), readbacks: number(readbacks, seen),
       confirmations: number(confirmations, seen), retryOffers: number(retryOffers, seen),
       calls: known ? { said: calls.said, typed: calls.typed, later: calls.later, movedOn: calls.moved_on } : unknown,
-      ideas: known && seen ? { ...ideas, new: unknown, overlooked: unknown } : unknown,
+      ideas: known && seen ? ideas : unknown,
       sends: seen ? sends : unknown,
     },
   }
@@ -273,6 +289,7 @@ async function verdicts(folder: string, window: Window, steps: Map<string, Brief
   const latest = new Map<string, Pick<Mark, 'right' | 't'> & { cause?: string }>()
   await lines(join(folder, 'marks.jsonl'), (text) => {
     const mark: Mark = JSON.parse(text)
+    if (typeof mark.step === 'string' && mark.step.startsWith(SEND_MARK)) return
     const at = time(steps.get(mark.step)?.at ?? mark.of?.at)
     if (!inWindow(window, at) || typeof mark.right !== 'boolean') return
     const prior = latest.get(mark.step)
@@ -290,8 +307,64 @@ async function verdicts(folder: string, window: Window, steps: Map<string, Brief
   return {
     right: number(right, latest.size > 0), wrong: number(wrong, latest.size > 0), causes: wrong ? causes : unknown,
     unmarked: number([...steps.keys()].filter((id) => !latest.has(id)).length, steps.size > 0),
-    wrongSends: unknown, checks: unknown,
   }
+}
+
+/** Whether a send was right only the person can say: code names those to look at (sends.ts), and one of those that nobody judged leaves the
+ * number unknown. Their word is kept on the computer they gave it at. */
+function judged(all: KeptSend[], seen: boolean) {
+  const unjudged = all.filter(isToLookAt).length, wrong = all.filter((one) => one.right === false).length
+  return {
+    keptSends: { kept: all.length, doubtful: all.filter((one) => one.doubts.length > 0).length, unjudged, right: all.filter((one) => one.right).length, wrong },
+    wrongSends: number(wrong, seen && !unjudged),
+  }
+}
+
+/** What the person said of each send, the newest word of each. */
+async function sendMarks(folder: string): Promise<Map<string, boolean>> {
+  const marks = new Map<string, { right: boolean; t: string }>()
+  await lines(join(folder, 'marks.jsonl'), (text) => {
+    const mark: Partial<Mark> = JSON.parse(text)
+    if (typeof mark.step !== 'string' || !mark.step.startsWith(SEND_MARK) || typeof mark.right !== 'boolean' || typeof mark.t !== 'string') return
+    const id = mark.step.slice(SEND_MARK.length), prior = marks.get(id)
+    if (!prior || mark.t >= prior.t) marks.set(id, { right: mark.right, t: mark.t })
+  })
+  return new Map([...marks].map(([id, { right }]) => [id, right]))
+}
+
+/** An agent they passed on their way to another was not looked at. */
+const LOOK_MS = 2_000
+/** What Chief gave an agent is read as the person's own a moment later. */
+const READ_MS = 30_000
+/** An agent opened in a window of Harness, nothing typed, nothing answered on its screen: they had to look for themselves. */
+function checks(rows: Opened[], sends: KeptSend[]) {
+  const did = { looked: 0, worked: 0, unknown: 0 }
+  for (const one of rows) {
+    if (!one.agent || (one.ms ?? 0) < LOOK_MS) continue
+    const at = time(one.at), isChiefs = one.did === 'typed' && sends.some((sent) => sent.agent === one.agent && time(sent.at) >= at && time(sent.at) <= at + one.ms! + READ_MS)
+    did[one.did === 'looked' ? 'looked' : one.did === 'unknown' || isChiefs ? 'unknown' : 'worked']++
+  }
+  return { checkDays: new Set(rows.map((one) => date(time(one.at)))).size, checks: rows.length ? did : unknown }
+}
+
+/** How long agents that asked were kept waiting while the person was there: until Chief told of it, they answered, or it needed no answer any more.
+ * Beside how often Chief began (chiefTalks), it says whether two minutes for a pause is the right time (part 13). */
+function waits(rows: Opened[], decisions: Map<string, Decision>, turns: Turn[], window: Window) {
+  const there = rows.filter((one) => one.there !== undefined).map((one) => ({ at: time(one.at), is: one.there! })).sort((a, b) => a.at - b.at)
+  let longest = 0, timed = 0, untimed = 0
+  for (const d of decisions.values()) {
+    const from = time(d.t)
+    if (d.kind === 'idea' || !inWindow(window, from)) continue
+    const told = turns.find((turn) => turn.at >= from && (turn.stands?.asks === d.id || turn.stands?.opens?.includes(d.id)))?.at
+    const ended = d.how && d.how !== 'later' ? time(d.called) : undefined
+    if ((ended !== undefined && !Number.isFinite(ended)) || !there.length || there[0]!.at > from) { untimed++; continue }
+    const until = Math.min(told ?? Infinity, ended ?? Infinity, window.end)
+    let ms = 0
+    for (const [i, { at, is }] of there.entries()) if (is) ms += Math.max(0, Math.min(until, there[i + 1]?.at ?? Infinity) - Math.max(from, at))
+    timed++
+    longest = Math.max(longest, ms)
+  }
+  return { longestWaitSeconds: number(Math.round(longest / 1_000), timed > 0 && !untimed), timedWaits: number(timed, timed + untimed > 0), untimedWaits: number(untimed, timed + untimed > 0) }
 }
 
 async function counts(folder: string, length: number, needs: Need[]) {
@@ -304,18 +377,57 @@ async function counts(folder: string, length: number, needs: Need[]) {
     if (error.code !== 'ENOENT') throw error
   })
   const cleared = identity?.isHalf
-  const rows = cleared ? { decisions: new Map<string, Decision>(), turns: [], days: new Set<string>(), landed: new Map<string, boolean>() }
+  const rows = cleared ? { decisions: new Map<string, Decision>(), turns: [], days: new Set<string>(), landed: new Map<string, boolean>(), rows: [] }
     : await readBook(folder, window, identity?.forgot)
   const { openings, notices, report } = speech(rows, window)
   const { steps, stepDays } = cleared ? { steps: new Map<string, Brief>(), stepDays: 0 } : await readSteps(folder, window, rows.days)
   const marks = cleared ? { right: unknown, wrong: unknown } : await verdicts(folder, window, steps)
+  const sends = cleared ? [] : keptSends(rows.rows, rows.landed, await sendMarks(folder))
+  const watched = cleared ? [] : await readOpened(folder)
   return {
     requestedDays: length, days: rows.days.size, stepDays, ...report, ...timing(steps), ...marks,
+    ...judged(sends, rows.days.size > 0), ...checks(watched.filter((one) => inWindow(window, time(one.at))), sends), ...waits(watched, rows.decisions, rows.turns, window),
     ...compare(needs, notices, openings, rows.decisions, window),
   }
 }
 
+/** The week's sends, for the person alone on this computer: their words and the agent's are printed here and go nowhere else. */
+async function sends(folder: string): Promise<KeptSend[]> {
+  const end = Date.now(), start = new Date(end)
+  start.setHours(0, 0, 0, 0)
+  start.setDate(start.getDate() - 6)
+  let identity: { isHalf?: boolean; forgot?: Forgot } | undefined
+  await lines(join(folder, 'book.json'), (line) => { identity = JSON.parse(line) }, MAX_TALLY).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (identity?.isHalf) return []
+  const rows = await readBook(folder, { start: start.getTime(), end }, identity?.forgot)
+  return keptSends(rows.rows, rows.landed, await sendMarks(folder))
+}
+
+/** `harness chief counts sends [all | right <id> | wrong <id>]`: those to look at, or all of the week, or what they say of one. */
+async function runSends(args: string[], path: string, out: (line: string) => void): Promise<number> {
+  const [what, id] = args
+  if (args.length > 2 || (what !== undefined && !(what === 'all' && !id) && !((what === 'right' || what === 'wrong') && id))) { out('Usage: harness chief counts sends [all | right <id> | wrong <id>]'); return 2 }
+  const all = await sends(path)
+  if (id) {
+    if (!all.some((one) => one.id === id)) { out('No send this week is called that.'); return 1 }
+    await appendFile(join(path, 'marks.jsonl'), `\n${JSON.stringify({ t: new Date().toISOString(), step: SEND_MARK + id, right: what === 'right' })}\n`, { mode: 0o600 })
+    out(`Kept: ${what}.`)
+    return 0
+  }
+  const shown = what === 'all' ? all : all.filter(isToLookAt)
+  if (!shown.length) { out('No send to look at.'); return 0 }
+  for (const line of sendsSaid(shown)) out(line)
+  return 0
+}
+
 export async function runCounts(args: string[], { folder, out }: { folder: () => string | null; out: (line: string) => void }): Promise<number> {
+  if (args[0] === 'sends') {
+    const path = folder()
+    if (!path) { out('Not signed in. Run `harness login`.'); return 1 }
+    try { return await runSends(args.slice(1), path, out) } catch { out('The sends could not be read.'); return 1 }
+  }
   const [period, file] = args
   if ((period !== 'day' && period !== 'week') || args.length > 2) { out(unknown); return 2 }
   let needs: Need[]

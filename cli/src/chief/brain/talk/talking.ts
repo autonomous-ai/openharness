@@ -2,6 +2,7 @@
 import type { Book } from '../../shared/book.js'
 import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
+import type { Theirs } from '../toldChief.js'
 import type { Decisions } from '../decisions.js'
 import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
@@ -59,6 +60,11 @@ export const BACK_LETTERS = 60
 export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
+/** In a place with people a tap is the yes, for so long after the last word of what was read back. A later one begins a talk, as ever: it may be meant as
+ *  "no, wait". One within [TAP_AFTER_MS] of that word was on its way before they had heard it. */
+export const TAP_MS = 8_000, TAP_AFTER_MS = 500
+/** One this long after it that sent nothing says so: they may have meant the yes. */
+export const TAP_TOLD_MS = 30_000
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
@@ -69,10 +75,14 @@ export interface Answering extends Turn {
   /** Nothing could be made of their words, and Chief only asks what they meant. */
   asksWhat?: true
   since: number
+  /** It was quiet as they spoke: they hear their answer all the same, while they talk. */
+  isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
   /** Stops the model alone. */
   over: AbortController
+  /** It is over, and what it sent has come to its end: only then is that remembered with it. */
+  ended?: Promise<void>
   abort: AbortController
   asked?: Decision
   /** Its answer was given, or there is none to give. */
@@ -106,10 +116,19 @@ export interface Answering extends Turn {
   isFar?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
+  /** In a place with people it is not read back for a tap: it is somebody else's by the judge, or came from much farther away than theirs mostly do. With
+   *  no verdict it is once, until they touch the Pro again. */
+  hushed?: 'room' | 'far' | 'unclear'
+  /** A whole sentence, and no question, that is clearly said to somebody else: what waits for their tap still does. */
+  isElses?: boolean
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
   isAfterTouch?: true
+  /** No words: they tapped for what was read back. */
+  isTap?: true
+  /** They had tapped for what needs a yes too, and this came too late for it, or behind somebody else's. */
+  isTapLate?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
@@ -146,6 +165,11 @@ export interface Answering extends Turn {
   isFresh?: boolean
   /** What they said after a yes that had a full stop behind it: that is heard after it. */
   rest?: string
+  /** What they said beside this, that is heard once it is over. [isNext]: this is that, behind an order for another agent. */
+  besides?: string
+  isNext?: true
+  /** What came of the orders that they took back first, before [heard]. */
+  unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
@@ -167,9 +191,11 @@ export interface Answering extends Turn {
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
 export interface Before extends Stands { text: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
-export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
+export interface Words extends Stands { text: string; answers?: string; /** It answers their tap, a yes to what was read back. */ taps?: true; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
+/** It put something of its own to them: a yes is to that, and not to the question before it. */
+export const putsOwn = ({ offer, crowd, which, things, again, leaves }: Stands = {}): boolean => [offer, crowd, which, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, isBack, isAgain, later, crowd, which, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, whom, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, second, offer, quote, besides, isBack, isAgain, later, crowd, which, whom, things, whose, again, leaves, left, opens, tells, cameFor, picks, rest, queue, reads, replyTo }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -204,6 +230,8 @@ export interface TalkOptions {
   tryNow?: () => void
   /** Whether another app has the computer's microphone: Chief begins nothing by itself while it has (microphone.ts). */
   isMicHeld?: () => Promise<boolean>
+  /** Tells that now and at each change, until it is stopped. */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   log: Log
   now?: () => number
   limits?: Limits
@@ -227,7 +255,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true }
+  talking?: { step: string; at: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They shut the microphone with a tap: it opens again only for what Chief asks. */ isShut?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -254,12 +282,17 @@ export interface State {
   /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
   /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */
-  table?: { id: string; at: number; kept?: string }
+  table?: { id: string; at: number; kept?: string; /** The line to them broke since. */ broke?: true }
   /** What the talk before this one had asked last, or what was put to them since they spoke: a yes is not to that, and it is put to them again. */
   askedLast?: { id: string; at: number }
   /** When a call beside the Pro was last heard. */
   callAt?: number
   before?: Before
+  /** What was read back in a place with people and waits for their tap, over the end of the talk. [from]: when they had heard all of it. [agents]: who gets it. [table]: what
+   *  was before them. [was]: the question it answers, as it stood. [andYes]: the tap has it before them again, and their yes sends it. */
+  tap?: { before: Before; agents: string[]; table?: string; from?: number; was?: string; andYes?: true; /** They, or nobody knows who, said something behind it: no tap sends it any more. */ isDropped?: true; /** Somebody speaks, and what they say is not made out yet. */ isSpokenOver?: true }
+  /** They tapped for that at [at], and a yes is still to come. */
+  tapped?: number
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
@@ -267,6 +300,8 @@ export interface State {
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
   unheard: Exchange[]
   current?: Answering
+  /** The last one that was cut off while something of it was on its way. */
+  stillSending?: Answering
   readonly feelings: Feelings
   readonly voice: Voice
   /** When what they did not hear to its end was said: that was not told. */
@@ -276,6 +311,9 @@ export interface State {
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
+  /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). */
+  hushed?: { until: number; isTold?: true }
+  isQuiet(): boolean
   isLocked: boolean
   /** What an agent had written was refused by the model server: until then none of it is quoted to Talk. */
   bareUntil: number
@@ -288,9 +326,13 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
+  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
+  /** What they told Chief today, for a conversation begun anew (toldChief.ts): of the talk held here at once, of the whole day once read. */
+  theirs: Theirs[]
+  /** When they last came back after being away. */
+  backAt: number
   late: Late
   byes: number
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
@@ -335,13 +377,20 @@ export interface Turns {
   oddsOf(turn: Answering): Promise<number | undefined>
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
+  /** What their words would send is not even read back for a tap ([hushed]). */
+  isHushed(turn: Answering): boolean
+  /** Others work here too, also where none of them speaks now: no word sends anything, and a tap is the yes (tap.spec.ts). */
+  isPlace(): boolean
+  /** A new Pro or a place where others may hear. The tap rule itself is unchanged. */
+  mayBeHeard(): boolean
+  covered(d: Decision): boolean
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
   looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */
-  turnOf(id: string, heard: string, more?: { ms?: number; unsure?: string[]; loud?: number; whole?: string; isGuess?: true }): Answering
+  turnOf(id: string, heard: string, more?: { ms?: number; unsure?: string[]; loud?: number; whole?: string; isGuess?: true; isTap?: true }): Answering
   /** The words of [turn] are all they said: the talk goes on with them, and what a touch or a stop of theirs led up to has come. */
   isSaid(turn: Answering, more: { ms?: number; from?: string; code?: string[] }): void
   /** Brings [turn] to its answer. */

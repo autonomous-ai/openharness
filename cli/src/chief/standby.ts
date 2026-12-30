@@ -24,7 +24,7 @@ export const AWAY = {
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
-  theirsDown: { en: "[sorry] Your Talk model isn't responding. Check Chief models in Harness Device.", vi: '[sorry] Model nói chuyện chưa trả lời. Xem Chief models trong Harness Device nhé.' },
+  theirsDown: { en: "[sorry] I can't use your Talk model. Check Chief models in Harness Device.", vi: '[sorry] Không dùng được mô hình Talk. Kiểm tra mục Chief models trong Harness Device nhé.' },
   /** An answer or an order that code alone could not carry out. */
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
@@ -32,6 +32,9 @@ export const AWAY = {
 export const SHORT = {
   nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
   noneLeft: { en: '[cheerful] Nothing is left on your list.', vi: '[cheerful] Trong danh sách hết việc rồi.' },
+  /** They ask what else there is, and the one that was left is closed as it is looked at. Nobody is told who answered it. */
+  allForNow: { en: "[calm] That's all for now.", vi: '[calm] Tạm thời hết rồi.' },
+  otherClosed: { en: '[calm] The other question is closed.', vi: '[calm] Câu hỏi kia đóng rồi.' },
   noMore: { en: '[calm] That was the last one.', vi: '[calm] Danh sách tới đây là hết.' },
   later: { en: "[calm] I'll remind you.", vi: '[calm] Sẽ nhắc giúp sau.' },
   sorry: { en: "[curious] I couldn't make that out. Once more?", vi: '[curious] Chưa nghe ra câu đó. Nói lại giúp nhé?' },
@@ -41,7 +44,7 @@ export const SHORT = {
   leave: { en: "[calm] I won't bring that one up again.", vi: '[calm] Việc đó sẽ không nhắc nữa.' },
   needless: { en: "[curious] So you don't need that one any more?", vi: '[curious] Vậy việc đó không cần nữa, đúng không?' },
   okay: { en: '[calm] Noted.', vi: '[calm] Ghi nhận rồi.' },
-  unsaid: { en: '[calm] Then nothing is sent.', vi: '[calm] Vậy sẽ không gửi gì cả.' },
+  unsaid: { en: '[calm] Nothing sent.', vi: '[calm] Chưa gửi gì cả.' },
   wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
   underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
   settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },
@@ -49,9 +52,13 @@ export const SHORT = {
   busy: { en: "[calm] I won't disturb you now.", vi: '[calm] Sẽ không làm phiền lúc này.' },
   welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
-  unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
+  unsent: { en: "[sorry] I didn't send that. Could you say the whole message again?", vi: '[sorry] Chưa gửi lời nhắn đó. Nói lại cả câu giúp nhé?' },
+  /** Behind what is read back in a place with people: no word tells whose yes it is, and a touch does. */
+  tap: { en: '[calm] To send it, tap once.', vi: '[calm] Muốn gửi thì chạm một lần.' },
+  /** And where it can't be taken back a touch alone is not enough. */
+  tapAndSay: { en: '[calm] Tap me and say yes.', vi: '[calm] Chạm vào Chief rồi nói ừ nhé.' },
   /** To a bare yes after that: silence left them waiting (2026-12-30). Once, and it asks for all of it as that did. */
-  whole: { en: "[curious] A yes won't do here. What exactly shall I pass on?", vi: '[curious] Chỉ ừ thì chưa đủ. Cần chuyển nguyên câu nào?' },
+  whole: { en: "[curious] I'm not sure which part you mean. What should I pass on?", vi: '[curious] Chưa rõ là đồng ý phần nào. Cần nhắn lại thế nào?' },
   which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 

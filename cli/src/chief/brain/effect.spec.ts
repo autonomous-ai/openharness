@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { openDecisions, type Decisions } from './decisions.js'
+import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import type { Going } from './effect.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, familiarPro, folder, ordinaryDesk } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
@@ -16,10 +16,10 @@ beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
-  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: '<say>Tell me more.</say>', tokens: 1 }), close: async () => {} }, log: () => {} })
-  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+  talk.line(familiarPro); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -32,7 +32,7 @@ const say = async (text: string): Promise<string> => {
   return devices.clips.length > from ? devices.clips.at(-1)!.text.replace(/^\[\w+\] /, '') : ''
 }
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'other', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
+  const d = decisions.add({ kind: 'other', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, isPrivate: false, ...more })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d

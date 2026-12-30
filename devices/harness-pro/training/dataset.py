@@ -22,8 +22,8 @@ ASKED = ("t", "kind", "question", "options", "facts", "spoken", "proposed")
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
-LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported", "order", "afterView", "comes")
+LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "alone", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
+            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported", "order", "afterView", "comes")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
