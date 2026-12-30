@@ -288,8 +288,9 @@ export function openByCode(talk: Talking): ByCode {
     if (relayed !== undefined && (isYesOrNo(relayed) || holdsBack(relayed))) {
       turn.whole ??= heard
       turn.code.push('they have a yes or a no said to the one that asks: that is their answer')
-      // "Tell him yes?" is no clear yes either, and its mark goes with it.
-      const words = endsAsking(heard) ? `${relayed}?` : relayed
+      // "Tell him yes?" is no clear yes either, and its mark goes with it. Of "tell him okay?" the "okay" is the answer, and no wish for their nod as in
+      // "tell him yes, okay?".
+      const words = unasked(heard) !== heard && endsAsking(`say ${relayed}?`) ? `${relayed}?` : relayed
       Object.assign(turn, { heard: words }, talk.looksLike(words, asked, undefined))
       return await byCode(turn)
     }
