@@ -101,10 +101,6 @@ export function openSays(talk: Talking): Says {
   const openClip = (): Clip | undefined => { const { clip, signal } = talk.current ?? {}; return clip && !signal!.aborted && !clip.isOver && !clip.isWhole ? clip : undefined }
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. [laid]: the question that is before them with it. */
   const speak = async (words: Words, on: Clip | undefined = openClip(), laid?: Talking['table'], kept?: { one: Exchange; was?: Raised }): Promise<number | undefined> => {
-    if (talk.talking?.isShut) {
-      if (asks(words.text || on?.text)) talk.talking.isShut = undefined
-      else words = { ...words, ends: true }
-    }
     const under = on || words.answers === undefined ? undefined : talk.voice.under(), turn = talk.current
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
     if (laid) {
@@ -345,13 +341,12 @@ export function openSays(talk: Talking): Says {
   const outlast = async (turn: Answering): Promise<void> => {
     turn.spoken = true
     turn.code.push('it is still on its way to the agent: they are told what came of it once that is known')
-    const wasShut = talk.talking?.isShut
     await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length ? again : undefined })
     talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
-    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step], ...(wasShut && !asks(became) && { ends: true }) })
+    if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })
   }
   /** The clock of [turn], until it is answered. */
   const watch = (turn: Answering): void => {

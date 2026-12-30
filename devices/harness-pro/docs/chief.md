@@ -110,23 +110,30 @@ The owner's words, 2026-12-29.
 
 **One talk**, begun by either side the same way:
 
+**The tap on the light**, in the owner's words (2026-12-30): "1 tap to wake it up", "20s renewable", "1 tap while it's listening to
+send it", "1 tap again to put it to idle".
+
+1. A tap wakes it: it listens.
+2. They talk. Once they are through it answers, and listens again. Every turn, theirs or Chief's, begins its 20 s anew.
+3. A tap while they talk sends what they have said, at once, be it half a sentence. The talk goes on: behind the answer it listens
+   again, as behind any other.
+4. A tap with nothing said yet, or while it thinks: it rests. While it speaks: it stops, and listens.
+
 - They begin: one tap on a light. The microphone is open at once and Chief says nothing, as they lead. Nothing heard for
   2.5 s and something waits: Chief brings the first.
 - Chief begins: it speaks, and the microphone opens after it.
-- From then on nobody taps. After every clip of Chief's, "Sent" too, the microphone is open for 20 s in all, over as many
+- From then on nobody has to tap. After every clip of Chief's, "Sent" too, the microphone is open for 20 s in all, over as many
   recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word made out end the talk,
   whatever hums in the room, and so does a goodbye.
-- A tap while Chief speaks: it stops and listens. A tap while it listens shuts the microphone for good, in a loud office too:
-  what they said until then is sent and answered, so that no word is lost, and it listens again only where that answer asks
-  them something. Asked nothing, or with no answer, the talk is over. So it is within a second after a pause had shut it: they
-  meant the same. Later, while it thinks, a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
-  and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed. Nor is a tap within 0.7 s of the one
+- What they sent with a tap and gets no answer (nothing was made out, a noise, words for somebody else in the room) ends the talk at that tap, as
+  if they had stopped it: Chief says and asks nothing about it. In a full office a doubt whose words those were is for them.
+- A tap within a second after a pause had ended their words means that pause. A finger that comes down within 0.7 s after Chief's last word was
+  on its way to stop it or to speak, and one within 0.4 s after a talk ended meant that: neither does anything. Nor is a tap within 0.7 s of the one
   before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
   first had begun. At the mode it is 0.35 s, as they read the word and tap on. A hold counts at any time.
 - What Chief can make nothing of it asks about: "Which one, the door or the lamp?" Where others were heard it does so once in a row, as
   each question opens the microphone anew: the second time it says "It's loud here. Tap me when you want to talk.", and the talk is
-  over. After a tap that shut the microphone it asks nothing of the kind there. An order, a question of theirs, which agent they
-  mean and what Chief offers to do for them are asked as ever.
+  over. An order, a question of theirs, which agent they mean and what Chief offers to do for them are asked as ever.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
   gets none either, begins them anew once after each clip. A pause ends a recording only
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
@@ -211,8 +218,8 @@ terminal to see.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
 - Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that key is the light's alone. Who swipes
-  away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
-  speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
+  away while it listens sends what they said until then, as with a tap. They hear the answer to that, and who does so while Chief thinks or
+  speaks hears it to its end, and the talk is over with it, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
   the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
@@ -262,7 +269,7 @@ Pro to computer:
 | `chief.control {op:"next", decision}` | A tap on a row of DECISIONS: the light thinks until the clip about that one. In a talk that is on, too. |
 | `chief.control {op:"mode", mode}` | A tap on the mode at the top right of DECISIONS (from firmware 0.1.6431): the one they went to ([decision-model.md](decision-model.md)). A talk goes on. |
 | `chief.control {op:"nothing"}` | 2.5 s after `talk`, and nobody spoke, once a talk: a clip may come, for as long as nothing is heard. |
-| `chief.control {op:"last", by}` | The microphone is shut for good: `by` a `tap`, or because of the `time`, the 20 s being over with a sound in it. Only an answer opens it again, so there is none to open early while a word is still looked for. It comes before that recording's `voice.end`, or after it where a pause had ended it less than a second before the tap. |
+| `chief.control {op:"last", by}` | Only an answer opens the microphone again: `by` a `tap`, with which they sent what they were saying, or because of the `time`, the 20 s being over with a sound in it. So there is none to open early while a word is still looked for, and with no answer the talk is over. It comes before that recording's `voice.end`, or after it where a pause had ended it less than a second before the tap. |
 | `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it, after the `chief.played` of its last clip: `silence` (a light that thought for a minute, too), `tap` (or they were on another screen when the microphone was to open; a clip that comes late for what it thought about is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. Nor does one whose last clip ends in the moment they tap a row: the talk goes on with that `next`. |
 | `chief.control {op:"seen"}` | They touched the Pro in any way (a swipe, a tile, the side button), once in 30 s at most; and at each tap on a light or a row that finds Chief gone. |
 | `chief.control {op}` | `stop` (a touch cut Chief off: `chief.played` with `ok` false, and the microphone opens), `quiet`, `voice` (quiet off), `pause` (0.45 s without a word in what the person says to Chief: every word so far has been sent, so begin on it; `voice.end` follows at 1.05 s, sooner by a tap, later where the computer holds it open) and `resume` (a voice again: theirs, or in a full office somebody else's. What was begun stands until there is a new word, and no word is sure until the last look), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. `by:"hold"` with `quiet` or `voice`: they held its light just now (1.2 s, from firmware 0.1.6424). That ends a talk whichever way, with no `over`, and for 10 s the Pro takes one `chief.say` with `answer` false and `ends`, quiet or not and with the finger still down, says it, and opens no microphone; `chief.control over` with `by:"end"` follows its `chief.played`; where they hold again at that moment it comes after the new hold, and ends nothing. |
@@ -291,7 +298,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"perhaps":{"id":"<voice>","text":"…","unsure":["…"],"loud":-20.8}}` | They paused for half a second, or in a room where no pause is heard the stream has closed what they said, or it reads as a whole sentence, and this may be all they say. How likely that is Chief tells by its `id` (`chiefThrough`). Chief asks its model at once what only that can answer, and says, sends, decides and keeps nothing on it ("yes" may go on "but not Europe"). A `heard` with the same `id` and words: it was all, and its answer comes. `speaking` again, or any other `heard`: what was begun is dropped. A `chiefSay` for a recording that is not over yet is refused. |
 | `{"heard":{"id":"<voice>","text":"…","ms":640,"unsure":["…"],"loud":-20.8}}` | What the person said, and how long after its end the words were there. `unsure`: the words of it that the recognizer itself doubts, left out when there is none; a `heard`'s own holds, whatever its `perhaps` said. `loud`: how loud the voice in it was, in dB of full scale (the `loud` of its log line): as loud as a fifth of a second of it in its loudest second, so that it does not matter how long they thought before they spoke; a `perhaps` has it as far as it goes. No sound and no other number of it is kept or sent. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. That nothing was made out in a talk that is over by then is not told to the next one, and words made out after their talk begin none. |
-| `{"touch":"talk"}`, `{"touch":"next","decision":"d142-k3f"}`, `{"touch":"stop"}`, `{"touch":"shut"}` | The controls above. After `talk` Chief says nothing by itself; `next` is answered with that decision. `shut` is a `last` that came `by` a tap, never one that the time brought: told at once, so before the `heard` of what they had said, or after it where a pause had ended that recording a moment before. It ends nothing that is being thought. |
+| `{"touch":"talk"}`, `{"touch":"next","decision":"d142-k3f"}`, `{"touch":"stop"}`, `{"touch":"shut"}` | The controls above. After `talk` Chief says nothing by itself; `next` is answered with that decision. `shut` is a `last` that came `by` a tap, never one that the time brought: told at once, so before the `heard` of what they had said, or after it where a pause had ended that recording a moment before. It ends nothing that is being thought, and no talk: what they had said is all of it, half a sentence too, and once that is answered they are listened to again. |
 | `{"mode":"auto"}` | They tapped the mode on a Pro: the one they went to. Chief writes it down, and the next `chiefList` has it. |
 | `{"nothing":true}` | Once a talk, 2.5 s after `talk`, and nobody spoke: what waits first is brought, by a `chiefSay` without `answers`. Or, where something waits, the first they recorded in it is over and shows no word: a room's voices end a recording as theirs do, and the Pro then never says so. The light thinks until the clip is there, 6 s at most, and a word that is made out after all is `heard`, and answered in its place. |
 | `{"over":"silence"}` | The talk is over, told once for each, whoever began it: by `silence`, a `tap`, its `end` (the clip that ends it was spoken), `lost` (the Pro sleeps, was set quiet or is gone), or `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. |
@@ -1070,8 +1077,8 @@ What to try first:
 - Do nothing. When an agent needs you, Chief says so. "Yes", "No", or what you want in your own words goes to that agent; "Later" puts
   it off; "Which one is that?" is answered. DECISIONS, a swipe away, has all that wait: a tap on a row brings that one.
 - "Tell Docs to use the short title." goes to the agent with that name. Where it is not plain who is meant, Chief asks back.
-- A tap while it listens shuts the microphone, in a loud room too. Hold the light for
-  a good second: Chief says that it is quiet now. The next hold ends that.
+- Tap while you talk, and what you said is sent at once. Tap with nothing said, or while it thinks, and it rests. While it speaks, a tap stops it, and it listens.
+- Hold the light for a good second: Chief says that it is quiet now. The next hold ends that.
 - `harness chief watch` shows what it heard, did and said, and why. Mark there what was wrong: an agent that got what you never
   said is the worst of it. `harness chief forget` has it forget everything, on all your computers.
 

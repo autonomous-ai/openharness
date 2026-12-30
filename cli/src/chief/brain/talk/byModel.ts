@@ -463,15 +463,10 @@ export function openByModel(talk: Talking): ByModel {
     }
     if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
     // It made nothing of them, and only asks what they meant. Where others speak to each other there is always more of that, and each question
-    // opens the microphone anew: one is enough there, and they lead from then on; none once they have shut it with a tap. What was an
-    // order or a question of theirs is asked back as ever, and so is which agent they mean. What it offers to do is no such question:
-    // "The site still has the old price." is an order as many give one, and it was lost with the offer.
+    // opens the microphone anew: one is enough there, and they lead from then on. What was an order or a question of theirs is asked
+    // back as ever, and so is which agent they mean. What it offers to do is no such question: "The site still has the old price." is
+    // an order as many give one, and it was lost with the offer.
     if (!asked && !acting && !maybe && !did() && !turn.clip && !isQuestion(heard) && !isOrder(heard) && asksMeaning(questionsIn(reply.text)) && !mentioned(talk.reader.agents(), questionsIn(reply.text)).length) {
-      if (talk.talking?.isShut && talk.isCrowded()) {
-        code.push('they have shut the microphone, others speak here, and it could only ask what they meant: nothing is said')
-        turn.spoken = true
-        return await talk.listenOn()
-      }
       if (talk.talking?.hasAsked && talk.isCrowded()) {
         code.push('nothing could be made of this either, and others speak here: they lead from now on')
         return await talk.finish(turn, SAID.loud[talk.tongue], { heardBySession: true, ends: true })

@@ -260,6 +260,13 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('she took the train', -34)).toBe('')
     expect(await say('yes', -21)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
   })
+  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
+    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    const from = devices.clips.length
+    talk.line({ touch: 'shut' })
+    expect(await say(words, loud)).toBe('')
+    expect(devices.clips).toHaveLength(from)
+  })
   // "Lunch?" "Yes.", beside the Pro, in their own voice and as loud as ever: it had been the yes to what Chief had asked before that.
   it.each(['Yes.', 'Sure.', 'Okay.', 'No.', 'Go ahead.', 'Ừ.'])('Q1 "%s" right after somebody else has asked something is said back first', async (words) => {
     await known(false); await puts(); odds = -5

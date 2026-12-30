@@ -1,5 +1,6 @@
-/** A tap that shuts the microphone: it is a full office, and they want it to stop listening. What they said is answered, and that is all. */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+/** A tap while they talk sends what they have said, at once, and the talk goes on: "1 tap while it's listening to send it" (the owner, 2026-12-30). Until then it
+ *  ended the talk behind the answer. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -41,14 +42,18 @@ const puts = async (): Promise<string> => {
   return id
 }
 
-it('answers what they had said, and listens no more', async () => {
-  talk.line({ touch: 'shut' })
-  const clips = devices.clips.length
-  hears('we sat there for an hour')
-  await answered(clips)
-  expect(last()).toEqual({ text: 'I see.', ends: true })
+/** They talk, and tap: what they had said is made out after that. */
+const sends = (text: string): void => { talk.line({ speaking: true }); talk.line({ touch: 'shut' }); hears(text) }
+
+it('answers what they had said, and listens again: turn after turn', async () => {
+  for (const words of ['we sat there for an hour', 'and then we left']) {
+    const clips = devices.clips.length
+    sends(words)
+    await answered(clips)
+    expect(last()).toEqual({ text: 'I see.' })
+  }
 })
-it('leaves the answer that is being thought alone', async () => {
+it('leaves the answer that is being thought alone, where a pause had ended what they said a moment before', async () => {
   let think: ((_: string) => void) | undefined
   mind = () => new Promise((done) => { think = done })
   hears('we sat there for an hour')
@@ -57,54 +62,67 @@ it('leaves the answer that is being thought alone', async () => {
   talk.line({ touch: 'shut' })
   think('<say>[calm] I see.</say>')
   await answered(clips)
-  expect(last()).toEqual({ text: 'I see.', ends: true })
-})
-it('listens again where Chief asks something, and from then on as ever', async () => {
-  mind = async () => '<say>[curious] All of them?</say>'
-  talk.line({ touch: 'shut' })
-  hears('we sat there for an hour')
-  await answered(0)
-  expect(last()).toEqual({ text: 'All of them?' })
-  mind = async () => '<say>[calm] I see.</say>'
-  const clips = devices.clips.length
-  hears('no, two of us')
-  await answered(clips)
   expect(last()).toEqual({ text: 'I see.' })
 })
-it('sends their answer, and asks the next that waits', async () => {
+it('sends their answer to a question, and the talk goes on', async () => {
   await puts()
+  const clips = devices.clips.length
+  sends('yes, open it')
+  await answered(clips)
+  expect(devices.sends).toHaveLength(1)
+  expect(last()).toEqual({ text: expect.stringMatching(/^Sent/) })
+})
+it('takes half a sentence for all they say, and of the next one, that a pause ends, it waits for the rest', async () => {
+  sends('tell me about the')
+  await answered(0)
+  expect(last()).toEqual({ text: 'I see.' })
+  const clips = devices.clips.length
+  talk.line({ speaking: true })
+  hears('tell me about the')
+  await devices.until(() => devices.ends === 1)
+  expect(devices.clips).toHaveLength(clips)
+})
+it('is of nothing that they say after it, where a pause had ended all of it before', async () => {
+  hears('we sat there for an hour')
+  await answered(0)
   talk.line({ touch: 'shut' })
   const clips = devices.clips.length
-  hears('yes, open it')
-  await answered(clips)
-  expect([devices.sends.length, last().ends]).toEqual([1, true])
-  expect(last().text).toMatch(/^Sent/)
+  talk.line({ speaking: true })
+  hears('tell me about the')
+  await devices.until(() => devices.ends === 1)
+  expect(devices.clips).toHaveLength(clips)
 })
+// The Pro ends the talk where it hears of no answer.
 it('says nothing where the room had been heard', async () => {
   hears('how is Site')
   await answered(0)
   odds = -6
   const clips = devices.clips.length
-  talk.line({ touch: 'shut' })
-  hears('they left it by the door')
+  sends('they left it by the door')
   await devices.until(() => devices.missed === 1)
   expect(devices.clips).toHaveLength(clips)
 })
-it('takes half a sentence for all they say', async () => {
-  talk.line({ touch: 'shut' })
-  hears('tell me about the')
-  await answered(0)
-  expect(last().ends).toBe(true)
-})
-it('is over with the next tap that begins a talk', async () => {
-  talk.line({ touch: 'shut' })
-  hears('we sat there for an hour')
-  await answered(0)
-  talk.line({ touch: 'talk' })
-  const clips = devices.clips.length
-  hears('and then we left')
-  await answered(clips)
-  expect(last()).toEqual({ text: 'I see.' })
+describe('in a full office', () => {
+  beforeEach(async () => {
+    hears('how is Site')
+    await answered(0)
+    odds = -5
+    for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train']) { const { ends } = devices; hears(words); await devices.until(() => devices.ends > ends) }
+  })
+  it('it is theirs where that is in doubt', async () => {
+    const clips = devices.clips.length
+    odds = -0.4
+    sends('no no, the small one')
+    await answered(clips)
+    expect(last()).toEqual({ text: 'I see.' })
+  })
+  it('and what is plainly said to somebody else is not', async () => {
+    const { ends, clips } = devices, from = clips.length
+    sends('and then he fell off his bike')
+    await devices.until(() => devices.ends > ends)
+    await settled()
+    expect(clips).toHaveLength(from)
+  })
 })
 
 it('sounds that get no answer keep it listening once, and not for as long as a room hums', async () => {

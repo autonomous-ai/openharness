@@ -1,7 +1,6 @@
 /**
  * Words that make no sense, in a loud office: Chief asked "Which one, the green build or the green light?" three times in half a minute,
- * to people who spoke to each other, and each question opened the microphone anew. They had tapped it shut, and it asked once more
- * (the first real talks, 2026-12-30). Made-up words only.
+ * to people who spoke to each other, and each question opened the microphone anew (the first real talks, 2026-12-30). Made-up words only.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
@@ -69,11 +68,13 @@ describe('what makes no sense to Chief', () => {
     mind = WHICH
     expect(await heard('the round one')).toEqual({ said: expect.stringContaining('the green door or the green lamp?'), ends: false })
   })
-  it('is no reason to speak once they have shut the microphone', async () => {
+  it('is asked about as well where they sent it with a tap, and once', async () => {
     await isFull()
     mind = WHICH
     talk.line({ touch: 'shut' })
-    expect((await heard('okay, I mean, something green')).said).toBe('')
+    expect(await heard('okay, I mean, something green')).toEqual({ said: expect.stringContaining('the green door or the green lamp?'), ends: false })
+    talk.line({ touch: 'shut' })
+    expect(await heard('the round one')).toEqual({ said: isLoud, ends: true })
   })
   it.each([
     ['The front page looks too dark.', 'Shall I tell Site about that?'], ['The site still has the old price.', 'Want me to tell Site to change it?'],
