@@ -1,4 +1,4 @@
-# A console program's input and screen from another process: one terminal app in a console of its own.
+﻿# A console program's input and screen from another process: one terminal app in a console of its own.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $here = $PSScriptRoot
