@@ -193,6 +193,51 @@ describe('the answer to "which one" is read by itself', () => {
   })
 })
 
+describe('the answer to "which one, this or that?" by its place in that question', () => {
+  let painter: ChiefAgent, planner: ChiefAgent
+  beforeEach(() => { [painter, planner] = ['Site painter', 'Site planner'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent] })
+  const asks = async (tongue: string): Promise<void> => {
+    mind = tells(painter, 'Wait until Friday.', '[curious] Which one?')
+    expect(await say(tongue === 'en' ? 'Tell the site one to wait until Friday' : 'Bảo con site dừng lại')).toBe(tongue === 'en' ? 'Which one, Site painter or Site planner?' : 'Site painter hay Site planner?')
+    expect(devices.sends).toEqual([])
+  }
+  it.each([
+    ['en', 'The first one.', 0], ['en', 'first', 0], ['en', 'Uh, the second one, please.', 1], ['en', 'The last one.', 1], ['en', 'Number two.', 1], ['en', 'the former', 0], ['en', 'The second of the two', 1],
+    ['vi', 'Cái đầu.', 0], ['vi', 'Cái thứ hai nhé.', 1], ['vi', 'cái sau', 1], ['vi', 'Số một.', 0],
+  ] as const)('%s: "%s"', async (tongue, words, at) => {
+    await asks(tongue)
+    mind = tells([painter, planner][at]!, 'Wait until Friday.', '[curious] Which one?')
+    await say(words)
+    expect(devices.sends.map(({ agentId }) => agentId), why().join()).toEqual([[painter, planner][at]!.id])
+  })
+  it('they are asked once: no model is needed for what it means, and none is asked', async () => {
+    await asks('en')
+    asked = []
+    mind = tells(planner, 'Wait until Friday.', '[curious] Which one?')
+    expect(await say('The first one.')).toMatch(/^(?:Sent to|Done, it is with) Site painter/)
+    expect([devices.sends.map(({ agentId }) => agentId), asked]).toEqual([[painter.id], []])
+  })
+  it('and to a question that the model had worded itself: the one it takes has to be that one, else they are asked by its name, and their yes sends it there', async () => {
+    mind = async () => '<say>[curious] Is that for Site painter, or for Site planner?</say>'
+    await say('Tell the site one to wait until Friday')
+    mind = tells(planner, 'Wait until Friday.', '[curious] Which one?')
+    expect(await say('The first one.')).toMatch(/^Shall I tell Site painter: wait until Friday\?$/)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([painter.id])
+  })
+  it('a third of two is nobody, and so is a first of what was not named', async () => {
+    await asks('en')
+    await say('The third one.')
+    expect(devices.sends).toEqual([])
+    mind = async () => '<say>[curious] Which one is it for?</say>'
+    await say('Tell the kitchen to wait')
+    mind = tells(planner, 'Wait.', '[curious] And who is that?')
+    await say('The first one.')
+    expect(devices.sends).toEqual([])
+  })
+})
+
 describe('the same refusal never comes twice', () => {
   it('they are asked by the full name, and their yes to that sends it', async () => {
     mind = tells(ice, 'Work on the fence until Friday.', '[curious] Who is that for?')

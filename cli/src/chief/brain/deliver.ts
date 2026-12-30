@@ -14,7 +14,7 @@ import { endsUnasked } from './ending.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isNo, isPlainYes, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysThere, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
-import { bareName, findAgent, handles, isOfPeople, mentioned, named as whoIsNamed, namesOf, restingIn, saidTo, wholeOf, NAMED, SURE } from './names.js'
+import { bareName, findAgent, handles, inOrder, isOfPeople, mentioned, named as whoIsNamed, namesOf, restingIn, saidTo, whichOf, wholeOf, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { answeredLately, namesOther, theirPart } from './other.js'
@@ -126,7 +126,7 @@ export interface Turn {
   /** Told when they were asked back about an order, and what they say still does not name the one the model takes them for: it goes once they said yes to its whole name. */
   onWhom?: (order: { agent: string; name: string; words: string }) => boolean | void
   /** Told when nobody can say whom they mean, with those it could be. */
-  onWhich?: (agents: string[]) => void
+  onWhich?: (agents: string[], message: string) => void
   /** Told when an answer names something else as well: it is asked whether it is to this one. */
   onOther?: (decision: Decision) => boolean | void
   /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
@@ -247,9 +247,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
    * Whom an order is for, by what they said: those they named, by name, by sound or by its work; the one the talk was just
    * about; or all of them. Never whom the model thinks: "tell them to stop" once stopped the whole team.
    */
-  const whomFor = (turn: Turn, to: ChiefAgent[]): { ok: true; to: ChiefAgent[]; resting?: ChiefAgent[] } | { ok: false; why: string; could?: string[]; /** They named another than the model took them for. */ isOther?: true } => {
+  const whomFor = (turn: Turn, to: ChiefAgent[]): { ok: true; to: ChiefAgent[]; resting?: ChiefAgent[] } | { ok: false; why: string; could?: string[]; /** They named another than the model took them for: [is], where that is sure. */ isOther?: true; is?: ChiefAgent } => {
     const running = reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped')
     const names = handles(reader.agents()), list = (some: string[]): string => some.slice(0, 3).map((id) => names.get(id) ?? '').join(' or ')
+    // "The first one", or "the painter", to a question of Chief's that names some: of those, and by their order in it.
+    const some = inOrder(running, questionsIn(turn.before)), said_ = some.length > 1 ? whichOf(running, some.map(({ id }) => id), turn.heard) : undefined, one = some.find(({ id }) => id === said_)
+    if (one) return to.length === 1 && to[0]!.id === one.id ? { ok: true, to } : { ok: false, isOther: true, is: one, why: `They mean ${names.get(one.id)}, of those in your question. Nothing was sent.` }
     // Where a sentence says whom it is for, the words there are the name, whole, and none further on names anybody: a word of the order itself was heard as
     // another's, four times over (2026-12-30).
     const placed = (text: string): string => { const place = saidTo(reader.agents(), text); return place === undefined ? text : `tell ${place}` }
@@ -561,10 +564,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         if (!whom.ok) {
           // Asked back about this order already, they are not refused the same again: they hear the whole name of the one it takes them for, and their yes sends it.
           if (earlier && to.length === 1 && (whom.isOther || whom.could?.length === 0)) {
-            const its = toldTo(to[0]!, earlier, reader.agents(), true) ?? earlier
-            if (said.turn.onWhom?.({ agent: to[0]!.id, name: namesOf(reader.agents()).get(to[0]!.id)?.full ?? nameOf(to[0]!), words: its }) !== false) return no(`${whom.why} They are asked whether it is for ${nameOf(to[0]!)}.`)
+            const one = whom.is ?? to[0]!, its = toldTo(one, earlier, reader.agents(), true) ?? earlier
+            if (said.turn.onWhom?.({ agent: one.id, name: namesOf(reader.agents()).get(one.id)?.full ?? nameOf(one), words: its }) !== false) return no(`${whom.why} They are asked whether it is for ${nameOf(one)}.`)
           }
-          if (whom.could) said.turn.onWhich?.(whom.could)
+          if (whom.could) said.turn.onWhich?.(whom.could, input.message)
           return no(whom.why)
         }
         to.splice(0, to.length, ...whom.to)

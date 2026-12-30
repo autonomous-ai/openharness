@@ -515,6 +515,20 @@ export function isRatherAnother(agents: ChiefAgent[], place: string, one: ChiefA
   const all = nearestWhole(agents.filter(runs), place), its = all.find(({ agent }) => agent.id === one.id)
   return all[0] !== undefined && all[0].score >= WHOLE_NEAR && all[0].score - (its?.score ?? 0) >= WHOLE_CLEAR
 }
+/** Those of [agents] that [text] names in full, in the order it names them: Chief's own words, so nothing is misheard there. */
+export function inOrder(agents: ChiefAgent[], text: string): ChiefAgent[] {
+  const names = namesOf(agents), forms = agents.flatMap((agent) => { const { say, full: whole } = names.get(agent.id)!; return [say, whole].map((name) => ({ agent, name: ` ${tokens(name).join(' ')} ` })) })
+  let left = ` ${tokens(text).join(' ')} `
+  const found = new Map<ChiefAgent, number>()
+  // The longest first: "Site" stands in "Site planner" as well.
+  for (const { agent, name } of forms.sort((a, b) => b.name.length - a.name.length)) {
+    const at = name.trim() ? left.indexOf(name) : -1
+    if (at < 0) continue
+    if (!found.has(agent)) found.set(agent, at)
+    left = `${left.slice(0, at + 1)}${'·'.repeat(name.length - 2)}${left.slice(at + name.length - 1)}`
+  }
+  return [...found].sort((a, b) => a[1] - b[1]).map(([agent]) => agent)
+}
 /** Some people are a part of it: whoever they are, no agent. "Everybody at the garden" was for one called Garden monitor. */
 export const isOfPeople = (place: string): boolean => /(?<!\p{L})(?:every(?:body|one)|any(?:body|one)|some(?:body|one)|no(?:body| one)|people|guys|folks|mọi người|ai đó)(?!\p{L})/iu.test(place)
 /** What people say around a name that they answer with, and commas beside it. */
@@ -565,7 +579,7 @@ export function named(agents: ChiefAgent[], text: string): { one: Mention[]; eit
 }
 
 const EACH = /^(?:all|both|every one|each|all (?:of (?:them|those)|two|three|four)|both of them|cả (?:hai|ba|bốn|đám)|tất cả|hết)$/u
-const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|number 1|1|đầu|đầu tiên|thứ nhất)$/u, () => 0], [/^(?:second|number 2|2|thứ hai|thứ 2)$/u, () => 1], [/^(?:third|number 3|3|thứ ba|thứ 3)$/u, () => 2], [/^(?:last|cuối|cuối cùng)$/u, (n) => n - 1]]
+const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|former|number 1|số 1|1|đầu|đầu tiên|thứ nhất|thứ 1|trước)(?: [23])?$/u, () => 0], [/^(?:second|number 2|số 2|2|thứ hai|thứ 2)(?: [23])?$/u, () => 1], [/^(?:third|number 3|số 3|3|thứ ba|thứ 3)(?: 3)?$/u, () => 2], [/^(?:last|latter|cuối|cuối cùng|sau)(?: [23])?$/u, (n) => n - 1]]
 /** Which of [some] they say: by its place, by what only its name has, or by where it stood as Chief named them. 'each': all. Undefined: they do not say. */
 export function whichOf(agents: ChiefAgent[], some: string[], heard: string): string | 'each' | undefined {
   const names = namesOf(agents), of = some.flatMap((id) => { const name = names.get(id); return name ? [{ id, words: tokens(name.say).filter((word) => !FUNCTION.has(word)) }] : [] })

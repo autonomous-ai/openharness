@@ -49,9 +49,6 @@ nobody meant. Code never turns their meaning round. Nothing goes because the mod
    no seasons.
 6. **A name of six letters or more is still found by its letters anywhere in a sentence**: "bacon" is one called Beacon. `mentioned` in `names.ts`, wanted so.
 7. **The net's list is to be read by eye** (`brain/testing/net.ts`, above): run it before and after a change to what is sent, and read what differs.
-8. **"The first one." to "Which one, Site painter or Site planner?" gets the same question again**, and so does a yes to that. "The painter" goes. "The first one" is
-   nobody's name (`WHICH` in `names.ts`), as it was once taken for an agent called First, and nobody counts the names in Chief's own question. `whomFor` in
-   `deliver.ts` has that question in `turn.before`: I would take the first or the second name in it.
 
 ## Measured, and dropped
 - A list of the words that may follow a yes ("not", "keep", "if"): 17 of 165 sentences gave an idea away ("Yes, but not now."). Only what is surely a limit passes.

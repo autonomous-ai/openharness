@@ -110,10 +110,10 @@ export function openByModel(talk: Talking): ByModel {
         code.push(`they were asked back about this order, and their words still do not say that it is for ${talk.nameOf(agent)}: they are asked by its whole name, and nothing is sent`)
         void talk.finish(turn, tellSaid(name, words, talk.tongue), { offer: { agent, words }, heardBySession: true })
       }
-      turn.onWhich = (agents) => {
+      turn.onWhich = (agents, message) => {
         if (turn.spoken) return
         code.push(agents.length > 1 ? `they named nobody, and it could be ${agents.map(talk.nameOf).join(' or ')}: they are asked which, and nothing is sent` : 'they named nobody, and nobody was just spoken of: they are asked which, and nothing is sent')
-        void talk.finish(turn, whichSaid(agents.map(talk.nameOf), talk.tongue), { heardBySession: true })
+        void talk.finish(turn, whichSaid(agents.map(talk.nameOf), talk.tongue), { ...(agents.length > 1 && { which: { agents, message, words: turn.earlier ?? turn.heard } }), heardBySession: true })
       }
       turn.onCrowd = (order) => {
         if (turn.spoken) return
