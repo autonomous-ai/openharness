@@ -86,7 +86,7 @@ export class StoryMind {
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.', isPrivate = false } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts, isPrivate })]
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts, isPrivate, ...(!isPrivate && { publicWhy: 'Only the work itself is named.' }) })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
