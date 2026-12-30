@@ -655,7 +655,8 @@ export class ChiefPro {
 
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
-    if (this.talk) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
+    // Not while it says that it is back: the talk was not taken up again yet, and where the voice itself takes the Pro down, each start would bring the next.
+    if (this.talk && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
     this.over('lost')
     clearTimeout(this.quietSaid)
