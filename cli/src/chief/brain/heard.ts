@@ -479,7 +479,8 @@ function turnsRound(parts: string[], question: string): boolean {
       if (HALT.test(its)) isStopped = true; else isOpened = true
       its = its.slice(lead[0].length)
     }
-    const not = DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
+    // "Tháng hai, không phải tháng một" says which one, and calls nothing off.
+    const not = !isStopped && /^không phải \S/u.test(its) ? null : DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
     const turns = (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
     // Why, may stand behind it: "don't, it is not ready". What is an order of its own is the last word then.
     if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))

@@ -236,6 +236,6 @@ const SAYS_NOT = /(?:^| )(?:not|no|never|without|don|doesn|don t|doesn t|không|
 const CALLS_OFF = /(?:^| )(?:cancel|call (?:it )?off|stop|keep|drop|hủy|huỷ|giữ|dừng|bỏ)(?= |$)/u
 const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
 const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
-const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả'))
+const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả nhưng'))
 export const takesIt = (words: string): boolean => /^(?:(?:yes|yeah|ok|okay|ừ|please|just) )*(?:do it|go ahead|go on|làm đi|ừa)$/u.test(plain(words))
 export const keyOf = (agents: string[], words: string, decision?: string): string => `${decision ?? ''}|${[...agents].sort().join()}|${plain(words)}`
