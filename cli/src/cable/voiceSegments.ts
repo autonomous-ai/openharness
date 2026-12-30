@@ -33,9 +33,10 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
-/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech, how loud its loudest second was (voiceLevel.ts),
+/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech, how loud its loudest second was, for how
+ *  many ms somebody spoke (voiceLevel.ts),
  *  its voice and floor, and its gain in dB. */
-export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; voice: number; floor: number; gain: number }
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; spoken: number; voice: number; floor: number; gain: number }
 
 /** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
  *  spoken (VoiceStream, #5666). */
@@ -45,7 +46,13 @@ export interface VoiceRecording {
   finish(isVoice?: boolean): Promise<string>
   abort(): void
   level(): RecordingLevel
-  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
+  /** [isTooFew]: it gave words, but far too few for what was said. */
+  again(ms: number, isTooFew?: boolean): Promise<{ text: string; end: AgainEnd }> | undefined
+  /** For how many ms somebody spoke in it from [fromMs] on, and behind the word that was made out at [wordMs]: where it goes up whole,
+   *  only once it is over. */
+  spokenFrom(fromMs: number, wordMs?: number): number
+  /** For how many ms somebody spoke behind the last word that was made out, where that is known. */
+  spokenAfter?(): number
   counts(): SegmentCounts
   /** The words of what was made out that the transcriber itself doubts. */
   unsure(): string[]
@@ -206,6 +213,8 @@ export class VoiceSegments implements VoiceRecording {
   level(): RecordingLevel {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
+
+  spokenFrom(fromMs: number, wordMs?: number): number { return this.runningLevel.spokenFrom(fromMs, wordMs) }
 
   /**
    * Once, after finish() gave no words, when the recording went up raised (#5173) or its answer offered the backend's

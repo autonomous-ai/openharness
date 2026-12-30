@@ -29,6 +29,7 @@ import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceAhead } from './voiceAhead.js'
 import { loudnessOf } from './voiceGain.js'
+import { AFTER_WORDS_MS, isTooFew, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -260,6 +261,13 @@ const VOICE_WAIT_MS = 65_000
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 /** And a note to Chief, whose microphone is shut meanwhile: it takes 1.3 to 1.8 s. */
 const CHIEF_RETRY_MS = 2_500
+/** The Pro tells of a pause 0.45 s after the last voice that its ear knew of, and the end of that word may be in the first tenth; this
+ *  computer 0.9 s after the last word. Where somebody speaks in the rest of it, they were missed and cut off: more than one short sound.
+ *  The word itself is no speech in it: a Pro may take the first one it is told of for half a second old, and tell of a pause while it
+ *  still sounds. None of 149 made-up plain answers is doubted for it, in a quiet room or an office (2026-12-30). */
+const HUSH_MS = 350, CUT_OFF_MS = 60
+/** Some of what they said to Chief is not in these [words]: there is far more speech than they can take, or more of it behind the last one. */
+const isCutShort = (words: string, of: VoiceRecording): boolean => isTooFew(words, of.spokenFrom(0)) || (of.spokenAfter?.() ?? 0) > AFTER_WORDS_MS
 
 /** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
  *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h:11) the
@@ -1021,7 +1029,11 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
   form?: { command?: FormCommand; pin: Promise<FormResult> };
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
-  chief?: true; /** And the talk it was begun in. */ talk?: object | null }
+  chief?: true; /** And the talk it was begun in. */ talk?: object | null;
+  /** The pause that they are in: who told of it, the Pro, or this computer as no word came for a while, and from where on nobody should speak in it. */
+  pause?: { by: 'pause' | 'over'; fromMs: number }
+  /** How far the transcriber had listened as it made out the last word of it so far. */
+  wordMs?: number }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** The rate at which a Pro records what is said to Chief. */
@@ -1402,6 +1414,14 @@ export class CableSession {
     })
     this.listSlots.set(kind, slot)
     return slot.promise
+  }
+
+  /** In what they say to Chief under way they pause, or no more, as [by] has it. What this computer said stands, as the Pro ends the recording on it. */
+  private pauses(by: 'pause' | 'over', is: boolean): void {
+    const turn = this.voice
+    if (!turn?.chief) return
+    if (!is) { if (turn.pause?.by === by) turn.pause = undefined }
+    else if (by === 'pause' || !turn.pause) turn.pause = { by, fromMs: turn.bytes / 2 / turn.rate * 1_000 - HUSH_MS }
   }
 
   /** What is asked of a transcriber for a recording to [to]. */
@@ -3115,6 +3135,7 @@ export class CableSession {
         return
       }
       default:
+        if (msg.t === 'chief.control' && (msg.op === 'pause' || msg.op === 'resume')) this.pauses('pause', msg.op === 'pause')
         if (this.chief && typeof msg.t === 'string' && msg.t.startsWith('chief.')) return this.chief.frame(msg)
         this.log(`cable: unhandled message '${msg.t}'`)
     }
@@ -3128,7 +3149,11 @@ export class CableSession {
     if (!desk) return
     this.chief ??= desk.connect({
       mac: String(msg.mac ?? ''),
-      send: (frame) => this.send(frame),
+      send: (frame) => {
+        if (frame.t === 'chief.heard' && frame.over) this.pauses('over', true)
+        else if (frame.t === 'chief.heard' && this.voice?.chief) this.voice.wordMs = this.voiceSegments?.soFar?.()?.listenedMs
+        return this.send(frame)
+      },
       sound: async (packet) => {
         if (!this.link?.isOpen || this.transfer) throw new Error(this.transfer ? 'an update has the cable' : 'the port is closed')
         await this.put(this.link, encodeCableFrame(CableType.Pcm, packet))
@@ -3136,7 +3161,10 @@ export class CableSession {
       talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : this.agentNotes > 0 ? 'agent' : undefined,
       words: () => {
         const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
-        return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
+        if (!words?.text) return words
+        if (isLetter(words.text) && !this.voiceSegments!.level().heard) return { ...words, text: '' }
+        // There is more in it than these: they are not all of it.
+        return words.isFinal && isCutShort(words.text, this.voiceSegments!) ? { ...words, isFinal: false } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
@@ -3883,8 +3911,12 @@ export class CableSession {
       chief?.listensOn()
     }
     this.voice = null
-    // Words that are known already are told now, but behind those of a note before it.
-    if (note && !note.before) note.known = chief?.ended()
+    /** [words] are not all of it, by how long they spoke. */
+    const isShort = (words: string | undefined) => !!words && !!segments && isCutShort(words, segments)
+    /** They spoke on in the pause for which it was ended. */
+    const isCutOff = () => turn?.pause !== undefined && (segments?.spokenFrom(turn.pause.fromMs, turn.wordMs) ?? 0) > CUT_OFF_MS
+    // Words that are known already are told now, but behind those of a note before it, and not where they are not all.
+    if (note && !note.before && !isCutOff() && !isShort(segments?.soFar?.()?.text)) note.known = chief?.ended()
     const isVoice = note !== undefined && chief?.hasVoice === true
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
@@ -3954,7 +3986,7 @@ export class CableSession {
     const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
-      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} ` : ''}gain=${level.gain} ` +
+      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} spoken=${level.spoken} after=${segments.spokenAfter?.() ?? 0} ended=${turn.pause?.by ?? 'else'} cut=${isCutOff() ? 1 : 0} ` : ''}gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
     let transcript: string
     try {
@@ -3981,6 +4013,7 @@ export class CableSession {
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
     // a stream before it, is not, as it would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && (level.speech || turn.chief) ? segments.again(turn.chief ? CHIEF_RETRY_MS : VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    let isSecond = retry !== undefined
     if (retry) {
       const again = await retry
       transcript = again.text
@@ -3989,6 +4022,19 @@ export class CableSession {
       if (!current()) return
     }
     if (note && isLetter(transcript) && !level.heard) transcript = ''
+    // Words that are far too few for what was said never count as they are: a "Yes, but not today." was "Yes," to the first transcriber.
+    // The second one hears all of it; where it knows no better, each word is doubted, and Chief asks back.
+    let isDoubted = false
+    if (note && transcript && (retry ? isTooFew(transcript, level.spoken) : isShort(transcript))) {
+      const again = retry ? undefined : await segments.again(CHIEF_RETRY_MS, true)
+      if (!retry) this.log(`cable: voice too few · ${!again ? 'nobody else to ask' : again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+      if (!current()) return
+      // Somebody spoke behind those that were known: no more letters are no more words.
+      isDoubted = !again?.text || isTooFew(again.text, level.spoken) || lettersOf(again.text) <= lettersOf(transcript)
+      if (again?.text) { transcript = again.text; isSecond = true }
+    }
+    // "Yes" may have been "Yes, but …": nobody has the rest, so Chief asks back.
+    isDoubted ||= isCutOff()
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
@@ -4000,7 +4046,7 @@ export class CableSession {
 
     if (note) {
       // Asked for once more, they are another transcriber's, which doubts none.
-      await toChief(transcript, retry ? undefined : segments.unsure())
+      await toChief(transcript, isDoubted ? transcript.split(/\s+/) : isSecond ? undefined : segments.unsure())
       return
     }
     if (turn.search) {

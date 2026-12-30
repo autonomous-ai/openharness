@@ -298,7 +298,7 @@ Pro to computer:
 
 | Frame | Meaning |
 |---|---|
-| `voice.begin {agentId:"@chief"}`, bytes, `voice.end {heard}`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. The recognizer's own last word is waited for, 1.5 s at most, where the stream has been open for less than 2 s, or somebody was heard (`heard`: the Pro's own ear heard a voice's hum in it; one that does not say it tells a pause only after a voice; or they were loud enough for the dial's gate); and only such a voice is asked of the second transcriber, once and for 2.5 s at most. Past 0.3 s of that the note is over on the Pro, with `chief.end {renews}`, so that what they add is heard; a late word is answered by a clip without `answer`, unless they said more. The room's, too, is a lone letter with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. A recording to Chief that no sound came in for 2 s is over at the computer as its `voice.end` would end it: that was lost on the wire, as the Pro sends its sound the whole time it records and holds a second of it at most (`watchChiefSound`). Neither `last` nor `over` ends one: both may come before its `voice.end`. |
+| `voice.begin {agentId:"@chief"}`, bytes, `voice.end {heard}`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. The recognizer's own last word is waited for, 1.5 s at most, where the stream has been open for less than 2 s, or somebody was heard (`heard`: the Pro's own ear heard a voice's hum in it; one that does not say it tells a pause only after a voice; or they were loud enough for the dial's gate); and only such a voice is asked of the second transcriber, or one with far more speech in it than words, once and for 2.5 s at most. Past 0.3 s of that the note is over on the Pro, with `chief.end {renews}`, so that what they add is heard; a late word is answered by a clip without `answer`, unless they said more. The room's, too, is a lone letter with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. A recording to Chief that no sound came in for 2 s is over at the computer as its `voice.end` would end it: that was lost on the wire, as the Pro sends its sound the whole time it records and holds a second of it at most (`watchChiefSound`). Neither `last` nor `over` ends one: both may come before its `voice.end`. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |
@@ -1146,6 +1146,34 @@ has it until a release.
   nothing: it is heard as before.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
+- **Far fewer words than speech never count as they are.** The stream hears one language: "Yes, … but not today." on a Pro set to
+  Vietnamese was "Yes,", and an agent had it (2026-12-30). So the computer counts for how long somebody spoke in a note to Chief
+  (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was
+  sure of, and the whole recording is asked of the fallback transcriber, which hears both; nor are its words sure at a pause. Where that
+  one gives nothing in 2.5 s, or too few as well, or no more letters than were known, every word is doubted and Chief asks back,
+  before any of them goes to an agent: "do it" to an offer of its own too, and the very same said twice
+  (`isAllDoubted` in `cli/src/chief/brain/heard.ts`). A clear yes, or a clear name to "Which one?", says nothing of what may be missing
+  in an order before it: that is said back first, and so is what they had said beside it. After the third time in a row in one talk it asks no
+  more, and what waits stays on the screen. Words that may be somebody
+  else's are asked back each time, and not counted. Of 435 made-up answers and orders in seven
+  voices none is asked again in a quiet room or with others 14 dB under the voice, and 4 with others 10 dB under it; of 50 such halves it
+  finds 50, 50 and 45. Not found: a few words lost off the end of a long sentence with no pause before them, and those said far lower than the rest, or
+  hardly over the room: under a third of the loudest, or three times the room, is no speech here.
+- **Nor do words that they were cut off in.** A recording ends for a pause, of which the Pro tells (`chief.control pause`) or
+  this computer (`chief.heard over`). Where somebody speaks in that very pause, for more than 60 ms from 0.35 s before it was
+  told, their next word was missed: every word is doubted and Chief asks back, and nothing is told at the pause. What is spoken
+  up to the end of the last word that was made out is no speech in it: that word may still sound as the pause is told. What
+  began in the 0.2 s before it was made out is the next word. With no wait for anybody: where the pause is told 0.45 s after the
+  voice, of 149 made-up plain answers none is doubted, in a quiet room or with others under the voice; of 450 with 0.1 s or more
+  of a missed word in them all are in a quiet room, 447 with others 14 dB under it and 425 with them 10 dB under it. A "No"
+  drawn out over more than 0.6 s can be, for its few letters. Somebody who talks on beside them within 10 dB of their voice
+  counts as they do, and a plain "Yes." is asked back. A tap that ends it in no pause is not looked at.
+- **Nor does a yes with a limit go as a yes alone** ("but", "only", "except", "unless", "until", "nhưng", "chỉ", "trừ"): "Yes, but not today." was
+  made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
+  Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
+  stop, which the recognizer writes for a pause, or where nothing whole stands behind the limit's word. "If", "when", "after" and "without" right behind the yes are limits too. The very same garble
+  again is no yes to it. What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
 without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.

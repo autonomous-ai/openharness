@@ -128,6 +128,10 @@ export class VoiceStream implements VoiceRecording {
   private againController?: AbortController
   private retries = 0
   private meter?: RecordingLevel
+  /** Of all of its sound, whoever gives the words. */
+  private readonly heardIn: VoiceLevel
+  /** A takeover made nothing out of the rest, behind words that were sure. */
+  private isRestWordless = false
   // The turn's line (design §7): numbers only.
   private firstChunkAt?: number
   private endAt = 0
@@ -158,6 +162,7 @@ export class VoiceStream implements VoiceRecording {
     this.terms = options.terms ?? []
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
+    this.heardIn = new VoiceLevel(this.rate)
     // Opened at once, so the first audio does not wait for it.
     this.open()
   }
@@ -165,6 +170,7 @@ export class VoiceStream implements VoiceRecording {
   push(chunk: Buffer): void {
     if (this.aborted || this.finishing) return
     this.chunks.push(chunk)
+    this.heardIn.add(chunk)
     this.bytes += chunk.length
     this.firstChunkAt ??= this.now()
     // The backend tells only of what has a word in it, so after a final one the next second is known by its silence.
@@ -217,21 +223,21 @@ export class VoiceStream implements VoiceRecording {
   }
 
   /** The kept clip read as VoiceSegments reads a recording, with no gain: the stream sends it as it came. A takeover's
-   *  is today's path's own. */
+   *  is today's path's own, of the rest alone, but for how long somebody spoke. */
   level(): RecordingLevel {
-    return this.batch?.level() ?? this.meter ?? this.read()
+    return this.batch ? { ...this.batch.level(), spoken: this.spokenFrom(0) } : this.meter ?? this.read()
   }
 
   /**
    * After a whole `done` with no words, for a recording that held speech: the kept clip, as it came, to the backend's
    * fallback transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback
-   * takes. A takeover's is today's path's own.
+   * takes. A takeover's is today's path's own. [isTooFew]: it gave words, but far too few: the whole clip goes, whoever gave them.
    */
-  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
-    if (this.batch) return this.batch.again(ms)
+  again(ms: number, isTooFew = false): Promise<{ text: string; end: AgainEnd }> | undefined {
+    if (this.batch && !isTooFew) return this.batch.again(ms)
     const used = this.againUsed
     this.againUsed = true
-    if (used || !this.emptyDone || this.aborted || ms <= 0 ||
+    if (used || !(this.emptyDone || isTooFew) || this.aborted || ms <= 0 ||
       this.bytes > Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES)) return undefined
     this.retries = 1
     this.end = 'again'
@@ -270,6 +276,13 @@ export class VoiceStream implements VoiceRecording {
     const now = loudest(this.soundMs() - NOW_MS, this.soundMs(), 1 / 4)
     return now > 0 && now >= AS_LOUD * loudest(wordMs - WORD_IN_MS, wordMs, 1 / 10)
   }
+
+  /** Of a stream only: how far it had listened as it was sure of them is known. Speech that it missed before that is not behind them. */
+  spokenAfter(): number {
+    return !this.confirmed || (this.batch ? !this.isRestWordless : this.tentative) ? 0 : this.spokenFrom(this.confirmedMs)
+  }
+
+  spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 
@@ -446,7 +459,7 @@ export class VoiceStream implements VoiceRecording {
   private finishBatch(): void {
     const batch = this.batch!
     batch.finish().then(text => text || !this.confirmed ? text : this.restAgain(batch)).then(
-      text => this.settle([this.confirmed, text].map(part => part.trim()).filter(Boolean).join(this.joiner)),
+      text => { this.isRestWordless = !text.trim(); this.settle([this.confirmed, text].map(part => part.trim()).filter(Boolean).join(this.joiner)) },
       error => this.fail(error))
   }
 
@@ -524,11 +537,9 @@ export class VoiceStream implements VoiceRecording {
 
   private read(): RecordingLevel {
     const pcm = this.clip()
-    const level = new VoiceLevel(this.rate)
-    level.add(pcm)
     const frames = new FrameLevels(Math.floor(this.rate / 50))
     frames.add(pcm)
-    return { ...level.read(), ...voiceOf(frames), gain: 0 }
+    return { ...this.heardIn.read(), ...voiceOf(frames), gain: 0 }
   }
 
   /** The turn's one line, numbers only (design §7). */
