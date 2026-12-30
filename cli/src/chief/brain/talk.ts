@@ -522,7 +522,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.isUncalled = isMany && !isNamed && asksOfItself(turn.heard) !== 'hearsMe' && !(isAsked && (turn.needsName || turn.acting || turn.isSure || turn.isLikely))
     const isTold = isNamed || ((turn.isFresh === true || turn.isAfterTouch === true) && !isBetween)
     const takesUp = [turn.before, ...turn.asked?.options ?? []].some((words) => shares(turn.heard, words))
-    turn.isVague = isMany && !isNamed && (isAsked ? !(isTold && takesUp) : !isTold)
+    // "Yes, twice." has its limit said back with the way to confirm it.
+    turn.isVague = isMany && !isNamed && (isAsked ? !(isTold && takesUp) && yesOrNoIn(turn.heard) === undefined : !isTold)
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
      *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
      *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. But a yes that does not say what it

@@ -91,6 +91,10 @@ describe('where others are about', () => {
     odds = -1; await say('the printer is out of paper again'); odds = 0.5; reply = 'It paints the poster.'
     expect([await say('it should be blue all over'), await say('it should be blue all over')]).toEqual(['', reply])
   })
+  it.each(['Yes, twice.', 'No, in green.'])('"%s" answers what was just asked, with more in it: it does not meet silence', async (words) => {
+    odds = 0.6; await ask(POSTER)
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/\S/), []])
+  })
   it.each([['Print it now.', 'Print it now'], ['Wait with it, please.', 'Wait with it']])('"%s", an answer to what was just asked, goes', async (words, goes) => {
     odds = 0.6; await ask(POSTER); await say(words)
     expect(sent()).toEqual([expect.stringContaining(goes)])
