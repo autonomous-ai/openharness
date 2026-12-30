@@ -58,6 +58,7 @@ afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers()
 describe('a yes', () => {
   it.each([
     'Yes.', 'Yeah, do it.', 'Sure.', 'Go ahead.', 'Good idea.', 'Great idea, do it.', 'Sounds good.', 'Please do.', "Let's do it.", 'Why not.', 'Okay.', 'Do that.', 'Absolutely.', 'Great, go ahead.', "Let's try it.", 'Give it a try.', 'Try it.', 'Make it happen.', "It's worth a try.",
+    'That would be great.', "I'd love that.", 'Sounds like a plan.', 'Be my guest.', 'Go right ahead.', 'Được đấy.', 'Hay đó.',
     'Ừ.', 'Ừ, làm đi.', 'Được.', 'Được đó.', 'Làm đi em.', 'Ok triển đi.', 'Thử đi.', 'Thử xem.', 'Ừ thử đi em.', 'Hay đó, làm đi.', 'Duyệt.', 'Chốt luôn.', 'Đồng ý.', 'Triển luôn.',
   ])('"%s" sends the job to its agent, says that the idea was Chief\'s, and closes it', async (words) => {
     const d = idea(); await put(d)
@@ -66,7 +67,7 @@ describe('a yes', () => {
     expect(said).toMatch(/Timer/)
     expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call, asked]).toEqual(['said', 0, []])
   })
-  it.each(['Yes, but only for the shop.', 'Do it tonight.', 'Yes, after lunch.', 'Okay, tomorrow.', 'Only on Friday.', 'Yes, and tell me when it is done.', 'Yes, but after lunch.', 'Only for the kitchen.', 'Ừ, nhưng chỉ cho nhà bếp thôi.'])('"%s" sends it with all they said', async (words) => {
+  it.each(['Yes, but only for the shop.', 'Do it tonight.', 'Yes, after lunch.', 'Okay, tomorrow.', 'Only on Friday.', 'Yes, but ask me before it goes live.', 'Ừ được, nhưng hỏi anh trước khi làm.', 'Sure, but keep the sound.', 'Yes please, that would help.', 'Yes, and tell me when it is done.', 'Yes, but after lunch.', 'Only for the kitchen.', 'Ừ, nhưng chỉ cho nhà bếp thôi.'])('"%s" sends it with all they said', async (words) => {
     const d = idea(); await put(d)
     mind = (text) => (/^They said/m.test(text) ? '<say></say>' : '<say></say>')
     // Where code leaves it to the model, the model calls the tool with their words.
@@ -97,6 +98,13 @@ describe('a yes', () => {
     expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}"`)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
+  it.each(['I like it.', 'Love it.', 'Nice idea.', 'Interesting.', 'Up to you.', 'If you think so.', 'Sounds interesting.', 'Ý hay đó.', 'Nghe hay đó.', 'Tùy em.', 'Cũng được.'])('"%s" is warm, and no yes yet: it is said back once, and then goes', async (words) => {
+    const d = idea(); await put(d)
+    expect(await say(words)).toMatch(/^Do it, (?:yes|đúng không)\?$/)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
+  })
   it.each(['Yes?', 'Go ahead?', 'Ừ?'])('"%s" is asked rather than said: it is said back, and sends nothing', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/\?$/)
@@ -107,7 +115,7 @@ describe('a yes', () => {
 describe('a no', () => {
   it.each([
     'No.', 'Nah.', 'No, leave it.', 'Leave it.', 'Never mind.', 'Drop it.', 'Forget it.', 'Skip it.', 'We have that already.', "Somebody is on it.", 'Not interested.', "I don't want that.", 'Bad idea.', 'No need.', "That's not worth it.", "It's done already.", 'No, too expensive.', "We don't need that.", 'Not needed.', "Don't.", "No, don't do it.", 'Just leave it.',
-    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.',
+    'Không.', 'Không em.', 'Thôi.', 'Thôi khỏi.', 'Khỏi.', 'Bỏ đi.', 'Không cần đâu.', 'Có rồi.', 'Cái đó có rồi.', 'Làm rồi.', 'Kệ đi.', 'Không đáng đâu.', 'Để đó.', 'Đừng.', 'Đừng làm em.', 'Not a priority.', 'I already asked Timer.', 'Anh nói Timer rồi.',
   ])('"%s" sends nothing to anybody, closes it as said, and gets one short thing', async (words) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
