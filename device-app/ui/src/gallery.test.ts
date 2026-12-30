@@ -83,6 +83,12 @@ describe('gallery', () => {
         drawChief(alone, CHIEF_STATES[i].page)
         expect(frame.innerHTML).toBe(alone.innerHTML)
         expect(frame.querySelector('h1')?.textContent).toBe('Chief models')
+        // Each frame's choices are its own page's, whatever the frames around it hold.
+        for (const mind of ['talk', 'ideas', 'think'] as const) {
+          const choice = CHIEF_STATES[i].page.rows[mind].own ? 'own' : 'harness'
+          const radio = frame.querySelector<HTMLInputElement>(`[data-mind="${mind}"] input[value="${choice}"]`)
+          expect(radio?.checked, `${CHIEF_STATES[i].name} ${mind}`).toBe(true)
+        }
       })
     }
     // Every made-up key stays out of the markup.
