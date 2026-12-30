@@ -1,0 +1,44 @@
+/**
+ * Every helper that reads the person's words or their agents', what it is given, and where it runs (part 14, 9): whoever reads them is
+ * named. A prompt or a session that is in none of these fails helpers.spec.ts. chief.md says the same, by these names.
+ */
+
+/** Where a helper runs. */
+export const PLACES = {
+  ours: 'Harness\'s own model, on Harness\'s servers',
+  talk: 'the talk\'s model: DeepSeek through Harness\'s relay where Harness chose it, else Harness\'s own',
+  ideas: 'the ideas\' model: DeepSeek through Harness\'s relay where Harness chose it, else Harness\'s own',
+  own: 'the model that learned from the person\'s own calls, at the address its key file names',
+  hearing: 'Deepgram, through the Harness server on the person\'s sign-in',
+  speaking: 'ElevenLabs, through the Harness server, or a tester\'s relay',
+} as const
+
+export interface Helper { name: string; given: string; where: keyof typeof PLACES }
+
+export const HELPERS: readonly Helper[] = [
+  { name: 'think', given: 'what the person and every agent wrote, masked, to keep the page and open what needs the person', where: 'ours' },
+  { name: 'think-look', given: 'an agent\'s newest messages, whether they need the person', where: 'ours' },
+  { name: 'think-check', given: 'a decision about to open, and the messages it comes from', where: 'ours' },
+  { name: 'think-still', given: 'what was said since a decision opened, whether it still waits', where: 'ours' },
+  { name: 'think-say', given: 'a decision, to say it aloud', where: 'ours' },
+  { name: 'think-about', given: 'a decision and its messages, what it is about', where: 'ours' },
+  { name: 'think-unlike', given: 'two decisions, whether they are one', where: 'ours' },
+  { name: 'think-passing', given: 'a few messages, whether a question passed by itself', where: 'ours' },
+  { name: 'think-borne', given: 'a question and what was just said, whether that bears on it (one word)', where: 'ours' },
+  { name: 'think-nears', given: 'a time an agent named, whether it is near', where: 'ours' },
+  { name: 'think-ends', given: 'an agent\'s last messages, how its work ended', where: 'ours' },
+  { name: 'think-pick', given: 'a decision beside the person\'s past calls, what they would pick', where: 'ours' },
+  { name: 'think-why', given: 'a decision and a pick, why', where: 'ours' },
+  { name: 'think-proposes', given: 'a decision and its agent\'s message, which option the agent proposes', where: 'ours' },
+  { name: 'ideas-check', given: 'an idea and the messages it rests on, whether it is so', where: 'ours' },
+  { name: 'report', given: 'an order and what its agent did since, one sentence of news', where: 'ours' },
+  { name: 'past-ask', given: 'the last day of messages, at the first read', where: 'ours' },
+  { name: 'past-which', given: 'the last day of messages, which of them need the person', where: 'ours' },
+  { name: 'whom', given: 'what was just said, whether it was to Chief (one word)', where: 'ours' },
+  { name: 'reads', given: 'what was just heard, how it reads', where: 'ours' },
+  { name: 'talk', given: 'what the person says; the page, the decisions, a line for each agent and what it looks up: masked, with no code, a message cut to a few sentences', where: 'talk' },
+  { name: 'ideas', given: 'the page, the decisions, each agent\'s last words and what the person wrote in two days: masked, with no code, cut', where: 'ideas' },
+  { name: 'own', given: 'a decision and its options, which the person would pick', where: 'own' },
+  { name: 'hearing', given: 'their voice while the light listens', where: 'hearing' },
+  { name: 'speaking', given: 'what Chief says aloud', where: 'speaking' },
+]

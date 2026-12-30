@@ -985,6 +985,13 @@ door of their own each (`brain/door.ts`). Of a message they get a few sentences,
 to be cut ("[the rest is cut]"), or they tell half a thing as the whole; of an agent that asks, the start is cut ("[the start is cut]")
 and never its question. Of a search, where the words stand. Think, on Harness's own model, reads it all as it was written, masked.
 
+**Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
+`think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
+`think-still`, `think-say`, `think-about`, `think-unlike`, `think-passing`, `think-borne` and `whom` (one word each), `think-nears`,
+`think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `past-ask`, `past-which`, `reads`. On a model of others
+where Harness chose it: `talk` and `ideas`, as above. `own`: the model of their own calls, at its address. `hearing` and `speaking`: the
+transcriber and the voice, through the Harness server.
+
 **What leaves the computer, where it goes, how long it is kept**
 
 | What | Goes to | Kept |
