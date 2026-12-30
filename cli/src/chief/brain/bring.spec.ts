@@ -72,8 +72,33 @@ describe('a name in a choice the looks marked public', () => {
     expect(privateRow(d, agents)).toBe(false)
   })
   it.each([
+    'It is slow. Shall I have Shop mend it?',
+    'The report is ready. Tomorrow or tonight?',
+    'A new layout? Only the first page?',
+    'The print run: Both copies?',
+    'The draft: Approve it today?',
+    'The queue is full. Book another slot?',
+    'The guide is done. Which version?',
+    'Trang xong rồi. Có nên đăng không?',
+    'Hình đã sửa. Hôm nay gửi nhé?',
+    'Bản nháp: Nhắn Shop kiểm tra nhé?',
+    'Đã in xong? Gọi Shop lấy bản in?',
+    'Tờ bìa: Đặt ở đầu hay cuối?',
+    'Bản mới. Xem lại trước khi đăng?',
+    'Đã thử xong. Sau giờ nghỉ thì đăng nhé?',
+  ])('ordinary openings need no extra question: %s', async text => {
+    const { d, calls, agents } = await open(text, 'unsure')
+    expect(calls).toEqual([])
+    expect(privateRow(d, agents)).toBe(false)
+    expect(privateRow({ ...d, isPrivate: undefined }, agents)).toBe(false)
+  })
+  it.each([
     ['The invite: Omar gets one?', 'Omar'],
     ['Bản nháp: Hạ duyệt chưa?', 'Hạ'],
+    ['The draft is ready. Anna gets a copy?', 'Anna'],
+    ['Bản nháp xong chưa? Lan duyệt nhé?', 'Lan'],
+    ['The draft is ready. Shall I send it to Omar?', 'Omar'],
+    ['Trang xong rồi. Nhắn Hạ xem nhé?', 'Hạ'],
   ])('still checks a name at the start of a clause: %s', async (text, name) => {
     const { d, calls, agents } = await open(text, 'unsure')
     expect(calls).toHaveLength(1)
