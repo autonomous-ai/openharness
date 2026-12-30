@@ -32,6 +32,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'think-proposes', given: 'a decision and its agent\'s message, which option the agent proposes', where: 'ours' },
   { name: 'ideas-check', given: 'an idea and the messages it rests on, whether it is so', where: 'ours' },
   { name: 'report', given: 'an order and what its agent did since, one sentence of news', where: 'ours' },
+  { name: 'asked-for', given: 'what they asked an agent for and what it wrote since, one sentence of how it stands', where: 'ours' },
   { name: 'past-ask', given: 'the last day of messages, at the first read', where: 'ours' },
   { name: 'past-which', given: 'the last day of messages, which of them need the person', where: 'ours' },
   { name: 'whom', given: 'what was just said, whether it was to Chief (one word)', where: 'ours' },

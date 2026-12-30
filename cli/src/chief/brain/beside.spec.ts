@@ -140,10 +140,10 @@ describe('in a talk', () => {
 
   it('stands right before what they said', async () => {
     ago(3, site, 'agent', 'The export is ready: 940 of the 975 rows came over.')
-    const given = await says('is my export ready?')
+    const given = await says('how did my export go?')
     expect(given).toContain(FOUND)
     expect(given.lastIndexOf('940 of the 975')).toBeGreaterThan(given.indexOf(FOUND))
-    expect(given.lastIndexOf('They said: "is my export ready?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
+    expect(given.lastIndexOf('They said: "how did my export go?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
   })
 
   it('also where they ask Chief whether it did it', async () => {

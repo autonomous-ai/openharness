@@ -184,6 +184,17 @@ export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(pla
 /** What is said to one who wants it brought back at [time]: when, as it was understood, and [what] by name, so that one heard wrong is heard. */
 export const thenSaid = (time: number, now: number, tongue: Tongue, what = ''): string => { const when = whenSaid(time, now, tongue); return tongue === 'vi' ? `[cheerful] ${when.charAt(0).toUpperCase()}${when.slice(1)} sẽ hỏi lại${what && ` về ${what}`} nhé.` : `[cheerful] I will ask you ${what && `about ${what} `}${when}.` }
 
+/** "Today at 2:05", "yesterday at 9", "on Monday at 9": when something was. */
+export function wasSaid(time: number, now: number, tongue: Tongue): string {
+  const then = new Date(time), days = Math.round((at(new Date(now), 0) - at(then, 0)) / (24 * HOUR)), hour = then.getHours(), minute = then.getMinutes()
+  if (tongue === 'vi') {
+    const clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''} ${hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối'}`
+    return days === 0 ? `lúc ${clock} nay` : days === 1 ? `lúc ${clock} qua` : days < 7 ? `lúc ${clock} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}`
+  }
+  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`, day = DAYS[then.getDay()]
+  return days === 0 ? `today at ${clock}` : days === 1 ? `yesterday at ${clock}` : days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+}
+
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {
   const then = new Date(time), minutes = Math.round((time - now) / MINUTE), seconds = Math.round((time - now) / 1_000)

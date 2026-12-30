@@ -179,6 +179,8 @@ export interface TalkOptions {
   session: Session
   /** A call with room to think, for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
+  /** The same with no room to think, for whoever waits to hear how it stands (askedFor.ts). */
+  standing?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
