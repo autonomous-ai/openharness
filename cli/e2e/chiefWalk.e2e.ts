@@ -65,7 +65,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const things = new Map<string, { agent: Agent; yes: string; no: string }>()
     // "Door 1" is not in "Door 13".
     const names = (text: string, thing: string) => new RegExp(`\\b${thing}\\b`).test(text)
-    const thingOf = (text: string) => [...things.keys()].find((thing) => names(text, thing))
+    /** What Chief said of a row they picked, by those words: "Painters: Shall it tell them the date?" is of Painters 5, and does not say which. */
+    const picked = new Map<string, string>()
+    const thingOf = (text: string) => picked.get(text) ?? [...things.keys()].find((thing) => names(text, thing))
     /** Those an agent has its answer to: nobody is asked about them again. */
     const settled = new Set<string>()
     /** Who got a word of theirs last. */
@@ -190,7 +192,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [8, () => say(one(WORDS.both))], [34, () => say(one(WORDS.nothing))],
       [14, bring],
       [12, async () => { note('they tap: what waits?'); const since = pro.heard.length, ends = pro.ended; pro.tap(); await until('an answer', () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const told = heard(since); if (pro.waiting && /nothing (?:needs|waits|is left)|all quiet/i.test(told)) amiss(`it said “${told}”, and ${pro.waiting} wait`) }],
-      [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length; pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); heard(since) }],
+      [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length; pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const its = thingOf(world.decisions().find(({ id }) => id === row.id)?.question ?? ''), said = pro.heard.at(-1)?.text; if (its && said && pro.heard.length > since) picked.set(said, its); heard(since) }],
       [2, async () => { note('· the cable is pulled, and in again'); await world.unplug(); await world.plug(); await new Promise((done) => setTimeout(done, 4_000)); await quiet() }],
       [1, async () => {
         note('· Harness starts again')

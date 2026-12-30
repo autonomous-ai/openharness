@@ -765,7 +765,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // Of what it asked otherwise, as "Say that once more?", nothing is asked again: a yes has the question of before put to them.
     // With nothing else before them it is no other question's either: "No." to "Say it once more?" had that very sentence again (chief-check, 2026-12-30).
-    const isAgain = asksThemAgain(turn.question ?? (asked ? '' : turn.before))
+    const isAgain = asksThemAgain(turn.question ?? (asked && !turn.before.endsWith(SAID.instead[talk.tongue]) ? '' : turn.before)) || (!turn.question && (!asked || isIdea(asked)) && asksHalf(turn.before))
     if ((isAgain && isNo(heard)) || ((turn.question || (turn.put && turn.put.how !== 'view')) && !back && drops(plain(heard)) && !isExact)) {
       return did('they turn down what Chief asked last: nothing is before them any more, and what stood before that waits on', () => aside(SAID.okay[talk.tongue]))
     }

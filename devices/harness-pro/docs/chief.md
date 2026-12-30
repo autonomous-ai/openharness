@@ -624,6 +624,16 @@ Chief to devices:
   sends it, or the same words again: of an answer to what Chief itself has just asked no reader is asked, or it would come back for
   ever. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
   `brain/testing/readsScore.ts`.
+- **A yes costs one question more at most.** Where their yes to a short question would only get the whole of it read back, the whole
+  is asked at once ("Should I ask Docs to publish the price page tonight?", and not "Put it up?" before it): `whole` in
+  `brain/deliver.ts` says which those are. Of an idea of Chief's own that is its whole order, as soon as the second reader takes their
+  words for the yes. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
+  does not know their answer, the second reader reads it against just that question, before the model that talks (`talk/standing.ts`): a yes
+  has the same question put once more, unchanged, or with whom they mean; a no or "later" is a no; something of their own is asked for
+  whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
+  reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
+  what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
+  asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -765,7 +775,8 @@ Chief to devices:
     So is a no in words that code does not know ("No, the map first."): "Leave it, yes?" A bare yes to that closes it. "Do it" to that, or one more
     no, is asked about again, and nothing goes before their yes to the idea itself.
   - "Give it to Docs instead" sends it to Docs, and "Docs could do it" is asked back: "Shall I give it to Docs?" What comes of it is told as
-    with any order.
+    with any order. The second reader calls such words a wish of their own, or the yes: both are that. Where it reads anything else in them,
+    whom they named stays in the question.
   - A no, a reason against it ("we have that already") and "never mind" close it as said, with nothing sent to anybody: "I won't bring that
     one up again." "Not yet", "not today" and "tomorrow" put it off, and "just a moment" is one. What is none of these ("no, the page order
     first") is the model's.
