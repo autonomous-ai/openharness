@@ -19,7 +19,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 6. **Press another tile** and they are with that one. What they had said to the first goes, and it goes on working.
 7. Every agent has a voice of its own, and keeps it.
 
-- **It is a phone** (the owner, 2026-12-30: "pick up the phone to talk back and forth. hang up the phone."): a press on a key picks up, and a press on the key whose line is open hangs up,
+- **It is a phone** (2026-12-30): a press on a key picks up, and a press on the key whose line is open hangs up,
   always. What they were saying goes, at once. An agent that speaks stops, and that counts as heard; a green one that has not begun yet is still green. Who presses in the 0.4 s after a
   line has ended by itself, or as it ends, meant to hang up: nothing begins.
 - **The twenty seconds** are real time, from the last word of the last turn that was surely theirs, or from the end of what an agent said. Nothing the room does holds a line beyond them: no
@@ -55,7 +55,7 @@ what was surely theirs on the light. `brain/line/whose.ts`, measured by `brain/t
 ## How it looks
 
 A keypad: one dark plate, nine wells in it, and in each stands a key of black glass under one soft light from above and behind; more agents are a stroke further. Figure, name and ring lie
-under the glass. A key is a figure and a name, and nothing else (jony and steve drew it; the owner on 2026-12-30: "looks fantastic").
+under the glass. A key is a figure and a name, and nothing else (approved on 2026-12-30).
 
 - **Black**: nothing for them. **Green**, the same key in green glass with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
   never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
@@ -68,8 +68,7 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 - **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
   sight comes out under the edge on its side, in its column, and calls with the others.
 - **The key whose line is open** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as the line is open. It moves with whoever
-  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (the owner, 2026-12-30: "Let's
-  just remove the name and give the light the full cell.", and "just press and it stops that animation").
+  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (2026-12-30).
 - **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
   it is at rest, and green again where it still has something.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.

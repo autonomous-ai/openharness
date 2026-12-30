@@ -446,7 +446,7 @@ static int name_rows(const char *name, const char *row[2])
     return n;
 }
 
-// One row where that is enough, else two. It breaks where the longer one is as short as can be, and rather at a space (jony's rule, 2026-12-30). What two rows do not hold ends with the last
+// One row where that is enough, else two. It breaks where the longer one is as short as can be, and rather at a space (2026-12-30). What two rows do not hold ends with the last
 // whole word, and nothing hangs there; no dots.
 static void a_long_name_has_two_rows(void)
 {

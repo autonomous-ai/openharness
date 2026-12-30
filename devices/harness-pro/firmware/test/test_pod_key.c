@@ -147,7 +147,7 @@ static void every_engine_has_its_own(void)
     CHECK(!memcmp(one, nobody, sizeof one));
 }
 
-// Under green glass it stands before the lamp: what it hides is the same whether that is dim or full. The eyes of Muse were holes in its sprite, and shone green (jony, 2026-12-30).
+// Under green glass it stands before the lamp: what it hides is the same whether that is dim or full. The eyes of Muse were holes in its sprite, and shone green (2026-12-30).
 static void a_figure_before_the_lamp(void)
 {
     static uint8_t lit[G * G];
