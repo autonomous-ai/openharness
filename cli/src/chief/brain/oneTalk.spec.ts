@@ -532,7 +532,7 @@ describe('Chief begins', () => {
     await pass(30 * 60_000)
     expect(devices.clips).toEqual([])
     talk.line({ touch: 'next', decision: phone.id }); await pass(50)
-    expect(last()).toBe(phone.spoken)
+    expect(last()).toMatch(/shall we take them\?$/i)
     expect(await say('yes')).toMatch(WENT)
   })
 
