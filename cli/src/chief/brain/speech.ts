@@ -465,7 +465,7 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 export const SAID = {
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
-  oneDecision: { en: "That's the only decision I found.", vi: 'Chỉ tìm thấy một quyết định về việc này.' },
+  oneDecision: { en: "That's the only decision I found.", vi: 'Đó là quyết định duy nhất về việc này.' },
   chose: { en: 'You chose {option}.', vi: 'Đã chọn {option}.' },
   choseAgain: { en: 'You chose {option} both times.', vi: 'Cả hai lần đều chọn {option}.' },
   choseEachTime: { en: 'You chose {option} every time.', vi: 'Lần nào cũng chọn {option}.' },

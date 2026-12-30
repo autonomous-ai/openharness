@@ -344,7 +344,7 @@ describe('what they decided and whether they changed their mind', () => {
     decisions.close(d.id, 'typed', { words: 'Để sau', call: 1 })
     hear('Mình đã quyết gì về cửa hàng, có đổi ý không?')
     await answered()
-    expect(devices.clips.at(-1)?.text).toBe('Đã chọn Để sau. Chỉ tìm thấy một quyết định về việc này.')
+    expect(devices.clips.at(-1)?.text).toBe('Đã chọn Để sau. Đó là quyết định duy nhất về việc này.')
     expect(asked).toEqual([])
   })
 
