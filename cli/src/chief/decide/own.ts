@@ -4,49 +4,28 @@
  * their 154 no's coming (2026-12-30).
  *
  * It is asked what it was trained on, word for word: recalling's text with no past call, and one letter back. A letter may be likely for its place, so
- * it is asked once for each order of the options, and what counts is the mean of the logs. Nobody waits for it: where it is not there, is slow or gives
- * no letter, recalling's pick stands.
+ * every order of the options goes in the one request, and what counts is the mean of the logs. Nobody waits for it: where it is not there, is slow or
+ * makes no sense, recalling's pick stands.
  */
-import type { Decision, OwnAccess } from '../types.js'
+import type { Decision, DecideAccess } from '../types.js'
 import { prompt } from '../brain/prompts.js'
-import { likeliest, PICK_PROMPT, put } from './recall.js'
+import { meanOf, orders, PICK_PROMPT, put } from './recall.js'
 
-export type { OwnAccess }
 export interface OwnPick { pick: number; /** Its share of all the options, 0 to 1. */ sure: number; /** As sure as Chief has to be to take one alone (`Decision.enough`). */ enough?: true }
-/** In all, with every order asked at once. */
+/** Longer than it takes over any network that people have, and shorter than anybody waits for Chief's view. */
 const OWN_MS = 5_000
 const LETTERS = 26
 
-/** `alone`: from how sure on it had nine in ten right, null where there is no such bar (training/serve.py). */
-interface Said { alone?: number | null; choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
-/** One request to it (training/serve.py). Rejects where it gives no answer, with the status alone. */
-export async function askOwn({ url, key, pass }: OwnAccess, path: string, body: object | undefined, signal: AbortSignal, method = body ? 'POST' : 'GET'): Promise<unknown> {
-  const response = await fetch(`${url}${path}`, {
-    method, redirect: 'error', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...(pass !== undefined && { 'xi-api-key': pass }) }, ...(body && { body: JSON.stringify(body) }),
-  })
-  if (!response.ok) { await response.body?.cancel(); throw new OwnFailed(`it answered ${response.status}`) }
-  return response.json()
-}
-/** What went wrong in words that are safe to log. */
-export class OwnFailed extends Error {
-  constructor(readonly kind: string) { super(kind) }
-}
+/** For each order asked how likely it holds A to Z, as logs, and from how sure on it had nine in ten right: null where there is no such bar (training/serve.py). */
+interface Said { letters?: number[][]; alone?: number | null }
 
-export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
+export async function ownPick(d: Parameters<typeof put>[0], decide: DecideAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length
   if (count < 2 || count > LETTERS) return undefined
-  const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), bars: unknown[] = []
-  const ask = async (order: number[]): Promise<number[]> => {
-    const said = await askOwn(own, '/v1/chat/completions', {
-      max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: LETTERS, messages: [{ role: 'system', content: prompt(PICK_PROMPT) }, { role: 'user', content: put(d, [], undefined, order) }],
-    }, until) as Said, top = said.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
-    bars.push(said.alone)
-    const by = order.map((_, place) => top.find(({ token }) => token === String.fromCharCode(65 + place))?.logprob), known = by.filter((one) => one !== undefined)
-    if (!known.length) throw new Error('no letter')
-    // One that is not among the likeliest is at most as likely as the last of those.
-    return by.map((one) => one ?? Math.min(...known))
-  }
-  const found = await likeliest(count, ask).catch(() => undefined)
-  // Each order's answer has to say so: a night that ends in between may have changed the model.
-  return found && { ...found, ...(bars.every((bar) => typeof bar === 'number' && found.sure >= bar) && { enough: true as const }) }
+  const until = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), system = prompt(PICK_PROMPT), all = orders(count)
+  const said = await decide('pick', { asked: all.map((order) => [{ role: 'system', content: system }, { role: 'user', content: put(d, [], undefined, order) }]) }, until).catch(() => undefined) as Said | undefined
+  const logs = said?.letters?.map((one) => one.slice(0, count))
+  if (logs?.length !== all.length || !logs.every((one) => one.length === count && one.every(Number.isFinite))) return undefined
+  const mean = meanOf(count, logs), best = Math.max(...mean), sure = Math.exp(best)
+  return { pick: mean.indexOf(best), sure, ...(typeof said!.alone === 'number' && sure >= said!.alone && { enough: true as const }) }
 }

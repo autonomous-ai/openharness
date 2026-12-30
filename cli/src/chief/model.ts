@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { accountHome } from '../lib/accountHome.js'
 import { AuthSessionManager } from '../lib/authRefresh.js'
 import { AuthSessionError, type TokenOptions } from '../lib/authSession.js'
@@ -21,7 +22,7 @@ import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
 import { chiefFolder } from './folder.js'
 import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
-import type { Log, ModelAccess, OwnPlace, VoiceAccess } from './types.js'
+import type { DecideAccess, Log, ModelAccess, VoiceAccess } from './types.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -78,11 +79,11 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.talk, isOurs: true }, word: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.talk }, ideas: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.ideas, isOurs: true } }, own: () => ownModel(log) }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, minds: { talk: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.talk, isOurs: true }, word: { baseUrl: `${file.url}${DEEPSEEK}`, model: RELAY_MINDS.talk }, ideas: { baseUrl: `${file.url}${AS_MESSAGES}`, model: RELAY_MINDS.ideas, isOurs: true } }, decide: decideAccess(ownSignIn()) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)
-    return { baseUrl: `${backendHttpBase()}/api/chief`, model: first.model, keyHelper: keyHelper(), key: heldToken(accessToken, first) }
+    return { baseUrl: `${backendHttpBase()}/api/chief`, model: first.model, keyHelper: keyHelper(), key: heldToken(accessToken, first), decide: decideAccess(accessToken) }
   })
   if (!access) return null
   const models = theirs(), minds = { ...access.minds }
@@ -96,6 +97,8 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
   }
   // On a model of theirs the talk has none for its one word, which gives odds: ours is asked, and nothing goes to one that they did not choose.
   if (minds.talk?.isTheirs) delete minds.word
+  // What reads and picks for them is a model of their choice: what they decide is sent to none of ours either.
+  if (minds.think?.isTheirs) delete access.decide
   return Object.keys(minds).length ? { ...access, minds } : access
 }
 
@@ -202,21 +205,6 @@ function whyMissing(error: unknown, asked = 'the Harness server'): string {
   return `${asked} cannot be reached (${errorKind(error)})`
 }
 
-const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'
-/** Where the models are that learn from one person's calls each, by the file as it is now: at the relay, or where `own` says. Which one is this person's is told
- *  by a key of theirs (decide/key.ts). An address that is not right is said once. */
-function ownModel(log: Log): OwnPlace | undefined {
-  let file: ReturnType<typeof keyFile>
-  try { file = keyFile() } catch { return undefined }
-  if (!file) return undefined
-  const { key: pass, url, own } = file, there = own === undefined ? undefined : opens({ url: (own as { url: unknown } | null)?.url, key: pass })
-  // Somewhere else the relay's key is nobody's business.
-  const found = own === undefined ? { url: `${url}/own`, pass } : there && { url: there.url }
-  if (found) said.delete('own')
-  else if (said.get('own') !== OWN_WRONG) { log(`[chief] no model of their own: ${OWN_WRONG}`); said.set('own', OWN_WRONG) }
-  return found
-}
-
 /** A key and an address as they may be used, or undefined. A test's server is on this computer. */
 function opens(given: { key: unknown; url: unknown } | null): { key: string; url: string } | undefined {
   try {
@@ -227,7 +215,7 @@ function opens(given: { key: unknown; url: unknown } | null): { key: string; url
 
 /** The tester's key and the relay's root, null when there is no such file. One that is there and is not right is not passed
  *  over: the tester would be using their sign-in without knowing. */
-function keyFile(): { key: string; url: string; own?: unknown } | null {
+function keyFile(): { key: string; url: string } | null {
   let text: string
   try {
     text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)
@@ -237,8 +225,8 @@ function keyFile(): { key: string; url: string; own?: unknown } | null {
   }
   try {
     // Windows PowerShell begins a UTF-8 file with a mark that no JSON has.
-    const { own, ...its } = JSON.parse(text.replace(/^\ufeff/, '')) as { key: unknown; url: unknown; own?: unknown }, found = opens(its)
-    if (found) return { ...found, ...(own !== undefined && { own }) }
+    const found = opens(JSON.parse(text.replace(/^\ufeff/, '')) as { key: unknown; url: unknown })
+    if (found) return found
   } catch { /* said below */ }
   throw new NoKey(KEY_FILE_WRONG)
 }
@@ -265,15 +253,31 @@ const NO_SESSION = 'COMPUTER_SESSION_REQUIRED'
 
 /** A request to one of Chief's routes with the person's sign-in, renewed once when the server says it ran out or is
  *  `NO_SESSION`. Never for another refusal: a renewal that fails signs this computer out (lib/authRefresh.ts). */
-async function signedIn(accessToken: AccessToken, path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+async function signedIn(accessToken: AccessToken, path: string, body: object | undefined, signal: AbortSignal, { method = 'POST', isPacked = false }: { method?: string; isPacked?: boolean } = {}): Promise<Response> {
+  const json = body && JSON.stringify(body), sent = json === undefined ? {} : { type: `application/${isPacked ? 'gzip' : 'json'}`, body: isPacked ? gzipSync(json) : json }
   const send = (token: string) => fetch(`${backendHttpBase()}${path}`, {
-    method: 'POST', redirect: 'error', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+    method, redirect: 'error', signal, headers: { ...(sent.type && { 'content-type': sent.type }), authorization: `Bearer ${token}` }, body: sent.body,
   })
   const token = await accessToken()
   const answer = await send(token)
   if (answer.status !== 401 && !(answer.status === 403 && await codeOf(answer.clone()) === NO_SESSION)) return answer
   await answer.body?.cancel()
   return send(await accessToken({ force: true, failedToken: token }))
+}
+
+/** Why the model of their decisions gave no answer, as safe to log as `NoKey`. */
+export class NotDecided extends Error {
+  constructor(readonly code: string) { super(code) }
+}
+const DECIDE = { state: 'GET', calls: 'PUT', pick: 'POST' }
+/** To the model that learns from what this person decides, through the Harness server (backend/src/routes/chiefDecide.ts), which knows by the sign-in whose that is.
+ *  So a tester with a key file asks there as well: a relay's key says nothing of who they are. */
+function decideAccess(accessToken: AccessToken): DecideAccess {
+  return async (what, body, signal) => {
+    const answer = await signedIn(accessToken, `/api/chief/decide/${what}`, body, signal, { method: DECIDE[what], isPacked: true })
+    if (!answer.ok) throw new NotDecided((await refusal(answer)).code)
+    return answer.json()
+  }
 }
 
 /** The codes of the backend's that say more than its status, each in our words: its own never reach a log. */

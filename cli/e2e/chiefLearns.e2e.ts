@@ -10,7 +10,6 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it, onTestFailed } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
 import { chiefFolder } from '../src/chief/folder.js'
-import { openOwnKey } from '../src/chief/decide/key.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
@@ -78,8 +77,6 @@ function reads(world: ChiefWorld, story: StoryMind, shown: string[]): void {
     return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
   }
 }
-/** Their own key for that server, which nobody hands out: Chief made it by chance. */
-const ownKey = (world: ChiefWorld): string => world.files().map(({ text }) => /"own":"([\w-]{43})"/.exec(text)?.[1]).find(Boolean) ?? 'none was made'
 const past = (world: ChiefWorld, desk?: Desk) => world.decisions(desk).filter(({ imported }) => imported)
 
 /** An agent asks something of today: what Chief would take, and whose pick that is. */
@@ -99,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, read ${past(world).length}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-25).join('\n')}\n---- second\n${second.daemon.log().split('\n').filter((line) => /chief|past/.test(line)).slice(-12).join('\n')}`) })
     try {
       reads(world, story, shown)
-      world.relay.trainer = trainer
+      world.backend.decides = trainer
       trainer.nightMs = 1_500
       trainer.picks = () => ({ option: 'Pine', sure: 0.8 })
       const from = Date.now() - 40 * DAY, here = new Shelf(world.daemon, from), there = new Shelf(second.daemon, from)
@@ -138,18 +135,17 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       expect(words).toEqual(range(1, 110).map(answered).sort())
       expect(past(world).filter(({ question, options, call }) => options[call!] !== wood(Number(/\d+/.exec(question)![0]))), 'read the wrong way round').toEqual([])
 
-      // What left for it: every call of theirs, by its own key, and nothing that names a person, an agent, a computer or a key.
+      // What left for it: every call of theirs, by the sign-in, and nothing that names a person, an agent, a computer or a key.
       expect(trainer.nights).toHaveLength(1)
       const [{ calls, zone }] = trainer.nights as [typeof trainer.nights[number]], sent = JSON.stringify(calls)
       expect(new Set(calls.map(({ id }) => id)).size).toBeGreaterThanOrEqual(110)
       expect(zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
-      expect(trainer.keys).toEqual(new Set([ownKey(world)]))
       expect(sent).not.toMatch(/"(?:agent|machine|topic|saw|message)"|\/Users\/|kim-mac|0b1c2d3e/)
       for (const text of [sent, shown.join('\n'), world.log, ...world.files().map(({ text: kept }) => kept)]) expect(text).not.toContain(SECRET)
       expect(shown.join('\n')).not.toMatch(/shelf 9\d\d|shelf 8\d\d/i)
 
       // It has learned: the next question has its pick, and nobody did a thing for it or was told.
-      await until('its model to be there', () => trainer.isReady(ownKey(world)) || null, 20_000, 50)
+      await until('its model to be there', () => trainer.isReady || null, 20_000, 50)
       await sleep(500)
       expect(await pickOf(world, story, site, 1_002)).toEqual({ by: 'own', pick: 1 })
       expect(pro.heard.map(({ text }) => text)).toEqual([])
@@ -180,13 +176,12 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     onTestFailed(() => { console.log(`---- nights ${JSON.stringify(trainer.nights.map(({ at, calls }) => [new Date(at + ahead).toString(), calls.length]))}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')}`) })
     try {
       reads(world, story, [])
-      world.relay.trainer = trainer
+      world.backend.decides = trainer
       trainer.nightMs = 1_000
       world.later(ahead)
       onRecord(world.daemon, machineId, 130, now())
-      openOwnKey(new Book(chiefFolder(machineId, world.daemon.dataDir)!))()
       // It learned from the first 105 of them last night.
-      trainer.knows(ownKey(world), { at: new Date(now() - 23 * 60 * MINUTE - 30_000).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
+      trainer.knows({ at: new Date(now() - 23 * 60 * MINUTE - 30_000).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
       const begun = Date.now()
       await world.plug()
       world.pro.setQuiet(true)
@@ -207,7 +202,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')}`) })
     try {
       reads(world, story, [])
-      world.relay.trainer = trainer
+      world.backend.decides = trainer
       world.relay.recalls = () => 'Oak'
       trainer.nightMs = 1_000
       trainer.isDown = true
@@ -226,7 +221,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       await world.daemon.start()
       await world.reconnect()
       await until('it to learn', () => trainer.nights.length || null, 90_000, 50)
-      await until('its model to be there', () => trainer.isReady(ownKey(world)) || null, 20_000, 50)
+      await until('its model to be there', () => trainer.isReady || null, 20_000, 50)
       await until('the Pro to have Chief again', () => world.pro.waiting !== null || null, 60_000, 50)
       world.pro.setQuiet(true)
       expect(await pickOf(world, story, site, 1_002)).toEqual({ by: 'own', pick: 1 })
@@ -240,7 +235,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, read ${past(world).length}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-25).join('\n')}`) })
     try {
       reads(world, story, [])
-      world.relay.trainer = trainer
+      world.backend.decides = trainer
       trainer.nightMs = 1_000
       trainer.isDown = true
       const from = Date.now() - 40 * DAY
@@ -270,7 +265,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     const world = await ChiefWorld.start({ mode: 'advice' }), story = new StoryMind(), trainer = new ChiefTrainer(), { machineId } = world.desk
     try {
       reads(world, story, [])
-      world.relay.trainer = trainer
+      world.backend.decides = trainer
       world.relay.recalls = () => 'Oak'
       trainer.nightMs = 1_000
       trainer.isBetter = false

@@ -26,7 +26,7 @@ class AutoWorld {
   private readonly things = new Map<string, Asked>()
   private constructor(readonly world: ChiefWorld) {
     world.relay.mind = this.story.mind
-    world.relay.trainer = this.trainer
+    world.backend.decides = this.trainer
     this.trainer.picks = ({ question }) => { const { options, pick = 0, sure = 0.97 } = this.things.get(question)!; return pick === null ? undefined : { option: options[pick]!, sure } }
     world.relay.proposes = (question) => { const { proposes = 0 } = this.things.get(question)!; return proposes < 0 ? '0' : String.fromCharCode(65 + proposes) }
     world.relay.frees = () => this.small

@@ -40,7 +40,7 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
   beforeAll(async () => {
     world = await ChiefWorld.start({ clock: true, mode: null })
     world.relay.mind = story.mind
-    world.relay.trainer = trainer
+    world.backend.decides = trainer
     trainer.picks = ({ question }) => { const option = takes.get(question); return option === undefined ? undefined : { option, sure: 0.8 } }
     shop = await world.agent('shop')
     await world.plug()

@@ -1,10 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Decision, OwnAccess, Step, Trace } from '../types.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DecideAccess, Decision, Step, Trace } from '../types.js'
 import { isDue, linesOf, openTrainer, type Trainer } from './trainer.js'
 
 /** The calls of somebody who does not exist, one an hour. */
@@ -37,8 +35,8 @@ describe('when it learns', () => {
     ['never within an hour of the last time, whatever came of that', many(600), last(0.5, 0), false, false],
   ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
 
-  // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from. One before today says no `failed`.
-  it.each<[string, number, object]>([['the first', 400, { calls: 0, newest: null }], ['the first, and says so', 400, { calls: 0, newest: null, failed: true }], ['a later one', 600, { calls: 300, newest: at(299), failed: true }]])('a night that failed, %s, is tried again the next night and not each hour', (_, count, last) => {
+  // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from.
+  it.each<[string, number, object]>([['the first', 400, { calls: 0, newest: null, failed: true }], ['a later one', 600, { calls: 300, newest: at(299), failed: true }]])('a night that failed, %s, is tried again the next night and not each hour', (_, count, last) => {
     const calls = many(count)
     let state: Parameters<typeof isDue>[1] = never, nights = 0
     for (let hour = 0; hour < 24; hour++) {
@@ -67,39 +65,36 @@ describe('what it is sent', () => {
 })
 
 describe('at work', () => {
-  let folder: string, server: Server, own: OwnAccess | undefined, asked: Array<{ method: string; path: string; key?: string; body?: { zone: string; calls: Decision[] } }>, state: object, status: number
+  /** Its server as Chief has it: where it stands, or that it cannot be asked. */
+  let folder: string, asked: Array<{ what: string; body?: { zone: string; calls: Decision[] } }>, state: object, fails: Error | undefined
   let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
-  beforeEach(async () => {
-    folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
-    asked = []; status = 200; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
-    server = createServer((request, response) => {
-      let body = ''
-      request.on('data', (part) => { body += part }).on('end', () => {
-        asked.push({ method: request.method!, path: request.url!, key: request.headers.authorization, ...(body && { body: JSON.parse(body) }) })
-        if (request.method === 'PUT' && status === 200) state = { ...state, learning: true }
-        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(state))
-      })
-    })
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-    own = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, key: 'theirs' }
-  })
-  afterEach(async () => { await trainer?.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); rmSync(folder, { recursive: true, force: true }) })
-  const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
-  const open = (againMs = 10): void => {
-    trainer = openTrainer({ book: { folder }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, own: () => own, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now: () => Date.parse('2027-01-20T03:00:00.000Z'), againMs })
+  const decide: DecideAccess = async (what, body) => {
+    asked.push({ what, ...(body && { body: body as { zone: string; calls: Decision[] } }) })
+    if (fails) throw fails
+    if (what === 'calls') state = { ...state, learning: true }
+    return state
   }
-  const sent = () => asked.filter(({ method }) => method === 'PUT')
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
+    asked = []; fails = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
+  })
+  afterEach(async () => { await trainer?.close(); rmSync(folder, { recursive: true, force: true }); vi.useRealTimers() })
+  const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
+  const open = (againMs = 10, now = () => Date.parse('2027-01-20T03:00:00.000Z')): void => {
+    trainer = openTrainer({ book: { folder }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
+  }
+  const sent = () => asked.filter(({ what }) => what === 'calls')
 
   it('learns as soon as there is enough, says what came of it, and asks nobody anything', async () => {
     open(10_000)
     await until(() => asked.length === 1)
-    expect(asked[0]).toEqual({ method: 'GET', path: '/v1/state', key: 'Bearer theirs' })
+    expect(asked[0]).toEqual({ what: 'state' })
     has(many(299))
     await new Promise((done) => setTimeout(done, 30))
     expect(asked).toHaveLength(1)
     has(many(300))
     await until(() => sent().length === 1)
-    expect(sent()[0]).toMatchObject({ path: '/v1/calls', key: 'Bearer theirs', body: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone } })
+    expect(sent()[0]!.body!.zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
     expect(sent()[0]!.body!.calls).toHaveLength(300)
     // While it learns nothing is sent, whatever is new.
     has(many(700))
@@ -127,20 +122,31 @@ describe('at work', () => {
   })
   it('says once that it cannot be asked, tries again by itself, and sends no word of theirs into the log', async () => {
     has(many(300))
-    status = 404
+    fails = Object.assign(new Error('its words'), { code: 'HTTP_404' })
     open(5)
     await until(() => asked.length >= 3)
-    expect(logs).toEqual(['[chief] their own model: it could not be asked (it answered 404)'])
-    status = 200
+    expect(logs).toEqual(['[chief] their own model: it could not be asked (HTTP_404)'])
+    fails = undefined
     await until(() => sent().length === 1)
     expect(logs.join()).not.toMatch(/colour|blue/)
   })
-  it('does nothing where there is no way to one', async () => {
-    own = undefined
-    has(many(400))
+  it('makes nothing of an answer that says not where it stands', async () => {
+    has(many(300))
+    state = { hello: 'there' }
     open(5)
-    has(many(800))
-    await new Promise((done) => setTimeout(done, 40))
-    expect([asked, logs]).toEqual([[], []])
+    await until(() => asked.length >= 2)
+    expect([sent(), logs]).toEqual([[], ['[chief] their own model: it could not be asked (TypeError)']])
+  })
+  it('asks once a night where it stands, and sends all of it again where its server knows nothing of them any more', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00') })
+    has(many(300))
+    // Nothing is new since it learned, so by day there is nothing to ask.
+    state = { ready: true, learning: false, at: new Date('2027-01-20T03:20:00').toISOString(), calls: 300, newest: many(300).at(-1)!.called }
+    open(600_000, Date.now)
+    await vi.advanceTimersByTimeAsync(14 * HOUR)
+    expect(asked).toEqual([{ what: 'state' }])
+    state = { ready: false, learning: false }
+    await vi.advanceTimersByTimeAsync(2 * HOUR)
+    expect([asked.map(({ what }) => what).slice(0, 3), sent()[0]!.body!.calls.length]).toEqual([['state', 'state', 'calls'], 300])
   })
 })

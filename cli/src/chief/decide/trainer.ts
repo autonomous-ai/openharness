@@ -4,17 +4,17 @@
  * person's calls it had 90 in 100 right in the first week after, and 83 after two (2026-12-30).
  *
  * Nobody has to do anything for it, and nothing waits for it: Chief's pick is made with what they chose before until theirs is right more often, which its
- * nights say (`own.ts` asks it as each decision opens). Where it stands is told by its server alone, so there is nothing here that could differ from that.
+ * nights say (`own.ts` asks it as each decision opens). Where it stands is told by its server alone, so there is nothing here that could differ from that:
+ * a server that knows nothing of them is sent all of it again, as where theirs went away and they are on another.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import type { Book } from '../shared/book.js'
 import { parsed } from '../shared/book.js'
-import type { Decision, Log, OwnAccess, Trace } from '../types.js'
+import type { DecideAccess, Decision, Log, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
 import { cannotBeUndone } from './final.js'
-import { askOwn, OwnFailed } from './own.js'
 import type { Past } from './past.js'
 import { known } from './recall.js'
 
@@ -47,8 +47,6 @@ function lastNight(now: number): number {
   if (at.getTime() > now) at.setDate(at.getDate() - 1)
   return at.getTime()
 }
-/** A server of before today says only that it learned from none. */
-const hasFailed = ({ failed, at, calls = 0 }: State): boolean => failed === true || (at !== undefined && calls === 0)
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
 /** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
@@ -57,7 +55,7 @@ export function isDue(calls: readonly Decision[], state: State, isAll: boolean, 
   const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
-  return (calls.length >= MORE * before && !hasFailed(state)) || time(at) < lastNight(now)
+  return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now)
 }
 
 /** What it is sent: every line of [calls] in the file, as a question reworded once they had answered is not what they were asked. The newest, where all are too much. */
@@ -85,11 +83,11 @@ export interface Trainer {
   close(): Promise<void>
 }
 
-export function openTrainer({ book, decisions, past, own, log, trace, now = Date.now, againMs = AGAIN_MS }: {
+export function openTrainer({ book, decisions, past, decide, log, trace, now = Date.now, againMs = AGAIN_MS }: {
   book: Pick<Book, 'folder'>
   decisions: Pick<Decisions, 'all' | 'past' | 'follow'>
   past: Pick<Past, 'isOver'>
-  own(): OwnAccess | undefined
+  decide: DecideAccess
   log: Log
   trace: Trace
   now?: () => number
@@ -101,21 +99,19 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
-  const ask = async (access: OwnAccess, path: string, method: 'GET' | 'PUT', body?: object): Promise<State> => {
-    const state = await askOwn(access, path, body, AbortSignal.any([stop.signal, AbortSignal.timeout(ASK_MS)]), method) as State | null
-    if (typeof state?.learning !== 'boolean') throw new OwnFailed('it gave no state')
+  const ask = async (what: 'state' | 'calls', body?: object): Promise<State> => {
+    const state = await decide(what, body, AbortSignal.any([stop.signal, AbortSignal.timeout(ASK_MS)])) as State | null
+    if (typeof state?.learning !== 'boolean') throw new TypeError('no state')
     return state
   }
 
   const turn = async (): Promise<void> => {
-    const access = own()
-    if (!access) return
     const before = is
-    is = await ask(access, '/v1/state', 'GET')
+    is = await ask('state')
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now())) {
-      is = await ask(access, '/v1/calls', 'PUT', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
+      is = await ask('calls', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, calls: linesOf(readFileSync(join(book.folder, 'decisions.jsonl'), 'utf8'), mine) })
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
     said = undefined
@@ -124,7 +120,7 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
   }
   const learned = (state: State): void => {
     const { ready, calls: from = 0, right = 0, of = 0, recalled = 0 } = state
-    if (hasFailed(state)) {
+    if (state.failed) {
       log('[chief] their own model: a night failed, and is tried again the next one')
       return void trace({ kind: 'think', title: 'Your own model could not learn from your calls this time. It tries again tonight' })
     }
@@ -138,17 +134,17 @@ export function openTrainer({ book, decisions, past, own, log, trace, now = Date
     if (stop.signal.aborted || working) return
     working = turn().catch((error: unknown) => {
       if (stop.signal.aborted) return
-      const kind = error instanceof OwnFailed ? error.kind : errorKind(error)
+      const kind = errorKind(error)
       if (kind !== said) log(`[chief] their own model: it could not be asked (${kind})`)
       said = kind
       later(waits)
       waits = Math.min(2 * waits, LATEST_MS)
     }).finally(() => { working = undefined })
   }
-  /** Asks its server only where something may come of it, and where it is not known yet: the way to it may be new. */
-  const look = (): void => { if (!said && (!is || (!is.learning && isDue(calls(), is, past.isOver(), now())))) begin() }
+  /** Asks its server by day only where something may come of it. */
+  const look = (): void => { if (!said && is && !is.learning && isDue(calls(), is, past.isOver(), now())) begin() }
   const nightly = (): void => {
-    look()
+    begin()
     night = setTimeout(nightly, lastNight(now()) + 24 * HOUR_MS + 60_000 - now())
   }
   const unfollow = decisions.follow(look)

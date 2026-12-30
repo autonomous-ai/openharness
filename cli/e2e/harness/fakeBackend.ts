@@ -72,6 +72,7 @@ import { decodeTerminalHop, encodeTerminalHop, parseTerminalBinaryEnvelope, Term
 import { checkDevAck } from '../../src/lib/e2ee/deviceAck.js'
 import { DESK_MAX_PANES } from '../../src/agentClient/deskTab.js'
 import { applyDevLogEntries, DevLogError, emptyDevLogState, type DevLogEntry, type DevLogHead, type DevLogState } from '../../src/lib/e2ee/deviceLog.js'
+import type { ChiefTrainer } from './chiefTrainer.js'
 
 /** The account every machine and phone of a fake backend belongs to, as its device key log names it. */
 export const FAKE_ACCOUNT = 'e2e-user'
@@ -168,6 +169,8 @@ export class FakeBackend {
   speechOpened = 0
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
   readonly spokenBytes: number[] = []
+  /** `/api/chief/decide/…`, the model that learns from what this account's person decides (backend routes/chiefDecide.ts); null, a 404. */
+  decides: ChiefTrainer | null = null
   /** `POST /api/route/jev`, Harness's hosted Jev. Unset answers 503 JEV_BUSY, which callers treat as unavailable. */
   jev: ((body: Record<string, any>) => Record<string, unknown>) | null = null
   readonly seen: string[] = []
@@ -263,6 +266,8 @@ export class FakeBackend {
       res.setHeader('content-type', 'application/json')
       if (backend.down) { res.statusCode = 503; res.end(json({ success: false, error: { code: 'UNAVAILABLE' } })); return }
       if (!machine) { res.statusCode = 401; res.end(json({ success: false, error: { code: 'UNAUTHORIZED' } })); return }
+      const decide = /^\/api\/chief\/decide\/(\w+)$/.exec(req.url?.split('?')[0] ?? '')
+      if (decide && backend.decides) { void backend.decides.answer(req, res, decide[1]!).catch(() => res.destroy()); return }
       if (backend.echo?.test(req.url?.split('?')[0] ?? '')) {
         let raw = ''
         req.on('data', chunk => { raw += String(chunk) })
