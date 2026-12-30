@@ -88,7 +88,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     expect([given() - before, SAYS_SENT.test(heard)], `heard “${heard}”`).toEqual([1, true])
     expect(heard).not.toMatch(DEVICE)
   }, 60_000)
-  it.each([['Tell the one with the logo to wait until Friday.', 'Docs.'], ['Docs needs the new logo by Friday.', 'Yes.']])('and where Chief had to ask, one answer that is said sends it: %s %s', async (words, answer) => {
+  it.each([['Tell the one with the logo to wait until Friday.', 'Docs.'], ['Docs needs the new logo by Friday.', 'Yes, docs.']])('and where Chief had to ask, one answer that is said sends it: %s %s', async (words, answer) => {
     failure()
     await isLoud()
     const before = given(), asked = await says(words)

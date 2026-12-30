@@ -790,7 +790,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.plug()
       await it.goesOn(site, PHONE.words)
       await it.pro.light(1)
-      mind.hears.unshift({ when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
+      // Said one right behind the other they may be heard as one: both have their answer then.
+      mind.hears.unshift({ when: /pictures.*orders/i, answer: ['Two of them are in. Four came in this morning.'] }, { when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
       it.relay.mind = async (look) => {
         if (look.session === 'talk' && /orders/i.test(said(look))) await sleep(thinksMs)
         return mind.mind(look)

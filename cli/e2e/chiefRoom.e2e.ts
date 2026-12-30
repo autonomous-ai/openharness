@@ -130,8 +130,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     }
   }, 120_000)
 
-  // Others were heard here by now: with nobody to tell whose words are whose, only what is surely to Chief gets an answer.
-  it.each([['answers with an error', { status: 500 }], ['is not there', undefined]] as const)('with others about and the model that %s it answers whoever touches it or calls it, and nobody else, and sends nothing', async (_, is) => {
+  // Others were heard here by now, and nobody tells whose words are whose: in the middle of a talk they get an answer all the same, as silence says
+  // that Chief is gone (docs/chief.md). Nothing is sent on it.
+  it.each([['answers with an error', { status: 500 }], ['is not there', undefined]] as const)('with others about and the model that %s it answers whoever touches it, goes on with the talk or calls it, and sends nothing', async (_, is) => {
     failure()
     room.world.relay.whom = () => 0.02
     await talks()
@@ -148,7 +149,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     expect(text, 'the first words after a touch').toContain('Nothing of yours waits for that.')
     expect(ms, 'waited for one word').toBeLessThan(8_000)
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
-    expect((await say(ANYBODYS[0]!)).text, 'that is said to nobody').toBe('')
+    expect((await say(ANYBODYS[0]!)).text, 'in the middle of a talk').toContain('Nothing of yours waits for that.')
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     expect((await say('Chief, how many orders came in?')).text, 'called by its name').toContain('Four came in this morning.')
     expect(room.world.allGiven(room.site)).toHaveLength(given)
