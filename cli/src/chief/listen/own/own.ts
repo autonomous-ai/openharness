@@ -201,6 +201,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
    *  agent had its own, so no decision points at another message. The highest there is counts too, for a clock set back. */
   let count = Math.max(kept.highest((error) => sayOnce(`[chief] listen: an agent's words could not be read · ${errorKind(error)}`)), saved.n, Math.floor(now() / 1000))
   const readings = new Map<string, Reading>(), byKey = new Map<string, Reading>(), followers = new Set<(news: OwnNews) => void>()
+  /** How each agent stands, by whoever is told: a file that is followed anew is not known to. */
+  const stood = new Map<string, Stands>()
   /** What its followers know each agent to stand at. */
   const toldOf = new Map<string, OwnStanding>()
   /** One an agent at most: it is read on once these are written. */
@@ -338,13 +340,16 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     one.stopHolding = undefined
     for (const done of one.released.splice(0)) done()
   }
-  /** Reads what [agent]'s conversation has by now. How it stands is for the follower of its file, once that goes by it. */
-  const readNow = async (agent: string, _how: Stands): Promise<void> => {
+  const readTo = (one: Reading): Promise<void> => (one.path === undefined ? stores.caughtUp(one.key) : files.readNow(one.key))
+  /** Reads what [agent]'s conversation has by now, and has its file followed as the agent stands. */
+  const readNow = async (agent: string, how: Stands): Promise<void> => {
+    stood.set(agent, how)
     let one = readings.get(agent)
     // Its conversation is only being begun, or is to be.
     if (!one || one.catchingUp) { await settled(); one = readings.get(agent) }
     if (!one) return
-    await (one.path === undefined ? stores : files).caughtUp(one.key)
+    if (one.path !== undefined) files.standsAt(one.key, how)
+    await readTo(one)
     // What the last read gave is written in the turn after.
     await Promise.resolve()
     if (one.stopHolding) await new Promise<void>((done) => { one.released.push(done) })
@@ -579,6 +584,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
         one.isMet = isAfter && isNewSince(one, until)
       }
       const reading = files.follow({ key: one.key, engine: one.engine as AgentEngine, path: one.path, ...(w ? { place: { f: w.f, at: resume!.k ?? w.at } } : {}) })
+      files.standsAt(one.key, stood.get(one.agent) ?? 'untold')
       await (isAfter && !one.isMet ? passOver(one, reading) : readUp(one, reading))
       one.unplaced = undefined
       return
@@ -606,6 +612,15 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     tell(one.agent, one, [])
   }
 
+  /** Its last words are often not read yet as it is left. Of one that was forgotten and has said nothing since none are. */
+  const readLast = async (one: Reading): Promise<void> => {
+    const until = forgottenUntil(one.agent)
+    if (until && one.at <= until) return
+    let end = (): void => {}
+    try {
+      await Promise.race([readTo(one), new Promise<void>((done) => { end = after(FIRST_MS, done) })])
+    } catch (error) { unread(one, error) } finally { end() }
+  }
   /** Whose conversations there are now: those that went are left, with their words, and new ones begun, one after another. */
   const look = async (): Promise<void> => {
     isAsked = false
@@ -625,8 +640,13 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     if (isClosed) return
     for (const one of [...readings.values()]) {
       const to = wanted.get(one.agent)
-      if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) leave(one)
+      if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) {
+        await readLast(one)
+        if (isClosed) return
+        leave(one)
+      }
     }
+    for (const agent of [...stood.keys()]) if (!wanted.has(agent)) stood.delete(agent)
     remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
