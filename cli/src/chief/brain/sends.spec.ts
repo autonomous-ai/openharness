@@ -827,6 +827,19 @@ describe('a yes with a limit behind it', () => {
     await say('Yes.')
     expect(devices.sends.slice(3).map(({ agentId }) => agentId)).toEqual([site.id, docs.id])
   })
+  it.each([['Yes, but not Docs.', 'Both, stop?', ['site', 'shop']], ['Yes, except Docs.', 'Both, stop?', ['site', 'shop']], ['Yes, but not Shop or Docs.', 'Shall I tell Site: stop?', ['site']], ['Yes, but only Docs.', 'Shall I tell Docs: stop?', ['docs']], ['Ừ, trừ Docs.', expect.stringMatching(/^Cả hai, stop/), ['site', 'shop']]] as const)('a name behind it is who does not get it, or who alone does: "%s"', async (words, asks, whose) => {
+    await say('tell Site, Docs and Shop to stop')
+    expect([await say(words), devices.sends]).toEqual([asks, []])
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => agentId).sort()).toEqual(reader.agents().filter(({ name }) => (whose as readonly string[]).includes(name.toLowerCase())).map(({ id }) => id).sort())
+    for (const { text } of devices.sends) expect(text).toMatch(/^Stop\.?(?!,)/)
+  })
+  it('a name and a limit beside it: the one gets nothing, the others get it with the limit', async () => {
+    await say('tell Site, Docs and Shop to stop')
+    expect(await say('Yes, but not Shop and not today.')).toBe('Both, stop, not today?')
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, /^Stop, not today/.test(text)])).toEqual([[site.id, true], [docs.id, true]])
+  })
   it('stays with the order until they said which one', async () => {
     for (const one of ['harbor', 'bakery']) reader.add('web', { id: `web-${one}`, folder: `/w/${one}` })
     await say('tell web to stop'); expect(await say('Yes, but not today.')).toMatch(/^Which one/)
@@ -837,6 +850,38 @@ describe('a yes with a limit behind it', () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 1, why: 'The old one shows a menu that is gone.' })
     await tap(); await say(words)
     expect(firsts()).toEqual([expect.stringContaining(goes)])
+  })
+  it('behind an option that is not its yes, that option is said back and no other', async () => {
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
+    await tap()
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['Use pictures only, yes?', []])
+  })
+  describe("to an idea of Chief's own", () => {
+    const has = async (order = 'Sort the old drafts.'): Promise<void> => {
+      decisions.add({ kind: 'idea', agent: site.id, message: 0, order, question: 'Shall I ask Site to do that?', options: ['Yes, do it', 'No, leave it'], facts: [], spoken: 'The old drafts are a mess. Shall I ask Site to see to them?', pick: 0, yes: 0, no: 1, topic: 'Old drafts', why: 'They are in the way.' })
+      await tap()
+    }
+    it.each(['Yes. Only the ones from May.', 'Yes, but only the ones from May.'])('is said back with it, and stands with the order: "%s"', async (words) => {
+      await has()
+      expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Should I ask Site to sort the old drafts, (?:but )?only the ones from May\?$/), []])
+      await say('Yes.')
+      expect(firsts()).toEqual(['Sort the old drafts.'])
+      expect(devices.sends[0]!.text).toContain('\n\nWith this limit of mine: only the ones from May.\n\n')
+    })
+    it.each([['Được, nhưng dưới năm giây là ổn rồi', 'dưới năm giây là ổn rồi'], ['Ừ, miễn đừng để nó nhắc hai lần', 'miễn đừng để nó nhắc hai lần'], ['Sure, as long as it is quiet at night', 'as long as it is quiet at night']])('is in what is asked back, and in what goes: "%s"', async (words, limit) => {
+      await has()
+      expect([await say(words), devices.sends]).toEqual([expect.stringContaining(limit), []])
+      await say('Yes.')
+      expect(devices.sends.map(({ text }) => text.includes(`With this limit of mine: ${limit}.`))).toEqual([true])
+    })
+    it('that nobody heard sends nothing', async () => {
+      await has(); await say('Yes. But Yes.')
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['Yes.', 'Yes. Thanks.', 'Do it.'])('and "%s" goes at once, with none', async (words) => {
+      await has(); await say(words)
+      expect(devices.sends.map(({ text }) => /limit/.test(text))).toEqual([false])
+    })
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()

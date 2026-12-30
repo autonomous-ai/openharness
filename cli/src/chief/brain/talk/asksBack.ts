@@ -5,14 +5,14 @@ import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, content, doubts, isAllDoubted, isOrder, isQuestion, isYes, isYesOrNo, ordersIt, plain, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
-import { keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
+import { isMore as saysMore, keyOf, limitToIdea, namesSaid, notInSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -134,9 +134,19 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
     const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== text), option = isMore ? undefined : option_
     const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : words_, key = isMore ? keyOf(agents, words, decision) : key_
+    const said = turn.whole ?? turn.heard
+    if (turn.second && plain(text) === plain(turn.before) && !isYes(said) && !agrees_(said) && saysMore(said) && afterYes(said) === said && !isAllDoubted(said, turn.unsure)) {
+      turn.code.push('what they said is not in what would be read back: they are asked for all of it, and no yes sends anything')
+      return talk.finish(turn, notInSaid(talk.tongue), { ...(d && !isIdea(d) && { asks: d.id }) })
+    }
     if (text.length > MOST_WHOLE) return talk.finish(turn, SAID.look[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     const stands: Stands = d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }) } } : { crowd: { agents, message: words, words } }
     return talk.finish(turn, text, { ...stands, second: { key, agents }, ...((d ?? turn.asked) && { asks: (d ?? turn.asked)!.id }), heardBySession: true })
+  }
+  /** An idea with a limit of theirs: the whole order, and the limit in it. */
+  const askLimited = (turn: Answering, d: Decision, limit: string, to?: string): Promise<void> => {
+    const agents = [to ?? d.agent], words = `${talk.tongue === 'vi' ? 'Có' : 'Yes'}, ${limit}`
+    return askSecond(turn, { key: keyOf(agents, words, d.id), agents, words, decision: d.id, ...(to !== undefined && { to }) })
   }
   const askNeeded = (turn: Answering, d: Decision): Promise<void> => {
     const { before, put, isBack, stands } = turn
@@ -147,6 +157,8 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
   const askUnheard = async (turn: Answering, d: Decision, to?: string): Promise<boolean> => {
     const more = unsaidOfIdea(d, toldOf(d, turn))
     if (more === undefined) return false
+    const limit = limitToIdea(turn.whole ?? turn.heard, talk.reader.agents().map(({ name }) => name))
+    if (limit !== undefined) { await askLimited(turn, d, limit, to); return true }
     turn.code.push('its agent would be asked for more than they heard: that is said back first, and nothing is sent')
     if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.look[talk.tongue], { asks: d.id, heardBySession: true })
     else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
@@ -154,7 +166,10 @@ const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIde
   }
   /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
   const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
-    const { text, option } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
+    const heard = turn.whole ?? turn.heard, { text, option, rest = '' } = ideaBack(d, heard, talk.tongue, turn.put)
+    // What is asked back holds what they said beside their yes: "Do it, yes?" had lost it, and the next yes sent all.
+    const limit = option === (d.yes ?? 0) ? limitToIdea(heard, talk.reader.agents().map(({ name }) => name)) ?? (saysMore(rest) ? rest : undefined) : undefined
+    if (limit !== undefined) return askLimited(turn, d, limit, turn.put?.to)
     turn.code.push("it is an idea of Chief's own: what they may have meant is asked back, and nothing is sent")
     await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { option, how: 'back' } }) })
   }

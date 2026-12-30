@@ -481,9 +481,9 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
   })
   it('what is asked back is the idea, and never whether its agent is told their words', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Yes, when we have time.', 'Do it, yes?'], ['Yes, mum.', 'Do it, yes?'], ['Yes, if there is time.', 'Do it, yes?']]) {
+    for (const [words, back] of [['Yes, when we have time.', /, when we have time\?$/], ['Yes, mum.', /^Do it, yes\?$/], ['Yes, if there is time.', /, if there is time\?$/]] as const) {
       await put(idea({ topic: words }))
-      expect(await say(words!)).toBe(back)
+      expect(await say(words)).toMatch(back)
       expect(sent()).toEqual([])
       talk.line({ over: 'silence' })
     }
