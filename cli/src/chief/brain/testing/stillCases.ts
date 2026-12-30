@@ -21,6 +21,7 @@ const rule = {
   asked: 'The rule for the light is written and tested. It makes the light calm at night. Want me to change it that way on your Pro?',
 }
 const circles = { question: 'Stop the picture import?', options: ['Yes, stop it', 'No, let it try on'], asked: 'The same timeout at batch 40 for the sixth time. I raise it and try again.' }
+const waiting = { question: 'Stop the counting agent?', options: ['Yes, stop it', 'No, let it look on'], asked: 'Nothing for me yet. I look every ten minutes until noon.' }
 const list = { question: 'Which price list is the valid one?', options: ['The one from March', 'The one from June'], asked: 'I found two price lists, one from March and one from June, and they differ in 14 prices. Which one is valid? I go on with the texts meanwhile.' }
 
 export const STILL: StillCase[] = [
@@ -39,6 +40,6 @@ export const STILL: StillCase[] = [
   { name: 'a yes to both', ...rule, is: 'answered', option: 0, since: [['agent', 'The sounds are softer now as well. Shall I put those on your Pro too?'], ['person', 'yes to both, the light and the sounds'], ['agent', 'On it.']] },
   { name: 'said in other words', ...list, is: 'answered', option: 1, since: [['person', 'the newer one of course'], ['agent', 'Using that.']] },
   { name: 'said to go in circles, and it got on', ...circles, is: 'moot', since: [['agent', 'Batch 40 is in: one broken picture had held it up. Now at batch 63.']] },
-  { name: 'said to wait for nothing, and it does something else', ...circles, is: 'moot', since: [['agent', 'The printer team asked for the list of papers. I posted it.'], ['agent', 'Back to the import, once more from batch 40.']] },
+  { name: 'said to be stuck, and it only waits', ...waiting, is: 'moot', since: [['agent', 'The printer team asked for the list of papers. I posted it.'], ['agent', 'Waiting for noon.']] },
   { name: 'said to go in circles, and it still does', ...circles, is: 'open', since: [['agent', 'The same timeout at batch 40. Once more, with a longer one.']] },
 ]
