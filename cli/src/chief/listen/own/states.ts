@@ -6,6 +6,8 @@
 import { AgentClientError, type Daemon, type PushedEvent } from '../../../agentClient/daemon.js'
 import { backgroundIn, backgroundOf, isAgent, listedStateOf, namedStateOf, stateOf, type Frame } from '../../../agentClient/model.js'
 import { TOOL_WATCH_MAX_AGENTS } from '../../../core/toolWatches.js'
+import type { QuestionView } from '../../../engines/facets/screen.js'
+import { approves } from '../../../engines/kit/questionPane.js'
 import { CLOUD_AGENTS, isCloudAgent } from '../../../lib/cloudAgents.js'
 import { errorKind } from '../../../lib/log.js'
 import { engineName, header, LIMITS, type Message } from '../../../messages/model.js'
@@ -17,8 +19,10 @@ import { isFileName } from '../kept.js'
 import type { Roster } from '../roster.js'
 import type { Added, Own, Stands } from './own.js'
 
-/** One that stopped longer ago than this is not told of when it is first met. */
+/** One that stopped longer ago than this is told of no more. */
 const DAY_MS = 86_400_000
+/** The guests' agents that are known as such once the registry has them no more: far more than guests start while Listen runs. */
+const GUESTS_MOST = 1_000
 /** What an agent's row in a list weighs, and how much of lists the daemon is asked for a second. */
 const ROW_BYTES = 2_000
 const LIST_BYTES_A_SECOND = 20_000
@@ -37,6 +41,8 @@ export interface StatesPace {
   /** After a turn's end, for the commands it left and the last it was told: the daemon looks for both within 2 s
    *  (services/background.ts, messages/mailbox.ts `PUMP_MS`). */
   ended: number
+  /** How long a turn's end waits for the list, which alone says that the turn failed: twice in that time it goes past its pace. */
+  how: number
   /** How often the list is asked while an agent has some, as the daemon looks each minute, and tells nobody. */
   left: number
   /** And where nothing is pushed. */
@@ -51,7 +57,7 @@ export interface StatesPace {
   /** How long a state waits for the words before it: a drive that does not answer holds up no more than that. */
   words: number
 }
-export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000 }
+export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000 }
 
 /** An agent's row is another; or it was deleted, and its words here are gone already. */
 export type StatesNews = { row: AgentRow } | { purged: string }
@@ -81,8 +87,11 @@ export interface StatesOptions {
 }
 
 type Question = NonNullable<AgentRow['question']>
-/** A question on a screen. [said]: the words it is kept by, where they could be read. */
-interface Screen { id: string; question?: Question; said?: string }
+/** A question on a screen. [said]: the words it is kept by, where they could be read. [isLikeLeave]: that it is leave only its
+ *  choices say. [isQueued]: Codex asks it and works on. */
+interface Screen { id: string; question?: Question; said?: string; isLikeLeave?: boolean; isQueued?: boolean }
+/** What is waited for until `done`, or for so long at most. */
+interface Wait { until: Promise<void>; done(): void }
 
 interface Followed {
   id: string
@@ -95,6 +104,8 @@ interface Followed {
   screen?: Screen
   /** Its turn ended and none began since: what its conversation still asks, nobody waits for. */
   isOver: boolean
+  /** The last call that a turn left without its result. A question among those is over in the turns after it too. */
+  left?: string
   metAt: number
   /** When its last turn ended and when it was last asked what others told it; before the first of each, how far back that goes. */
   endedAt: number
@@ -110,8 +121,9 @@ interface Followed {
   row?: AgentRow
   isDue: boolean
   isSettling: boolean
-  /** Has it be told without the words that are waited for. */
-  stopWaiting?: () => void
+  /** The words before its state, and how its last turn went. */
+  words?: Wait
+  how?: Wait
   /** Until the commands its turn left are asked for. */
   ended?: NodeJS.Timeout
   /** Since when no list has it. */
@@ -125,6 +137,13 @@ const iso = (at: number): string => new Date(at).toISOString()
 /** For how long ago, on a clock that nobody sets. */
 const tick = (): number => performance.now()
 const isCloud = ({ location }: Frame): boolean => location === 'cloud'
+const waitFor = (ms: number): Wait => {
+  let done = (): void => {}
+  const until = new Promise<void>((over) => { const timer = setTimeout(over, ms); done = () => { clearTimeout(timer); over() } })
+  return { until, done }
+}
+/** Whether [row] says another than [before]. Since when is no news of its own: a clock that is set back changes that alone. */
+const isAnother = (row: AgentRow, before: AgentRow | undefined): boolean => JSON.stringify({ ...row, at: '' }) !== JSON.stringify({ ...before, at: '' })
 
 function stateIn(frame: Frame): ChiefState {
   const state = listedStateOf(frame)
@@ -137,11 +156,12 @@ function stateIn(frame: Frame): ChiefState {
 }
 
 /** A question as the daemon tells it. Leave to run a command is answered on that computer: the command goes no further than
- *  this. So is one that nobody can read: it may be that. */
+ *  this. So is one that nobody can read, and one whose choices approve something: it may be that. */
 function askedIn(id: string, payload: Record<string, unknown> = {}): Screen {
-  if (payload.permission) return { id, question: { id, text: LEAVE, options: [], isLeave: true }, said: LEAVE }
-  const asked = questionIn(payload) ?? questionIn({ question: string(payload.line) })
-  return asked ? { id, question: { id, text: asked.words, options: asked.options }, said: asked.text } : { id, question: { id, text: WAITS, options: [], isLeave: true } }
+  const asked = questionIn(payload) ?? questionIn({ question: string(payload.line) }), queued = payload.queued === true ? { isQueued: true } : {}
+  const isLikeLeave = !payload.permission && asked !== null && approves({ kind: 'question', question: '', rows: asked.options.map((label, i) => ({ number: `${i + 1}`, label, checked: false })) } as QuestionView)
+  if (payload.permission || isLikeLeave) return { id, question: { id, text: LEAVE, options: [], isLeave: true }, said: LEAVE, isLikeLeave, ...queued }
+  return asked ? { id, question: { id, text: asked.words, options: asked.options }, said: asked.text, ...queued } : { id, question: { id, text: WAITS, options: [], isLeave: true }, ...queued }
 }
 
 /** What the messages service gave agents at a call of theirs. [from], by the clock: it is all since then. [asked]: when it was, by `tick`. */
@@ -156,13 +176,15 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   let line: Daemon | null = null, watches: Array<{ line: Daemon; key: string }> = [], watched = new Set<string>()
   let isPushed: boolean | null = null, isClosed = false, failures = 0, events = 0
   /** Which list is wanted, whether one is asked for now, and when the last was. */
-  let wanted: 'live' | 'whole' | null = null, isLooking = false, listedAt = -Infinity
+  let wanted: 'live' | 'whole' | null = null, isPressing = false, isLooking = false, listedAt = -Infinity
   let isMet = false
   const waiting: Array<() => void> = []
-  const timers = new Map<'open' | 'list' | 'later' | 'gone', NodeJS.Timeout>()
-  let isAsking = false, isAskedAgain = false, given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
+  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words', NodeJS.Timeout>(), openings = new Set<Wait>(), guests = new Set<string>()
+  /** The words of the questions on screens: whether they are to be asked for, are asked for now and are again after that. */
+  let isUnread = false, isAsking = false, isAskedAgain = false, unread = 0, wordsLine: Daemon | undefined
+  let given: Promise<Given> = Promise.resolve({ from: Infinity, asked: -Infinity, rows: [] })
 
-  const arm = (what: 'open' | 'list' | 'later' | 'gone', ms: number, act: () => void): void => {
+  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words', ms: number, act: () => void): void => {
     clearTimeout(timers.get(what))
     if (!isClosed) timers.set(what, setTimeout(() => { timers.delete(what); act() }, ms))
   }
@@ -172,11 +194,20 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
 
   // ── A row ─────────────────────────────────────────────────────────────────────────────────────────
 
-  const questionOf = ({ id, screen, isOver }: Followed): Question | undefined => {
+  /** What its conversation asks, and waits for. */
+  const askedOf = ({ id, isOver, left }: Followed): Question | undefined => {
     const standing = isOver ? undefined : own.standing(id)
+    return standing?.asked && standing.id !== left ? { id: standing.id, text: standing.asked.words, options: standing.asked.options } : undefined
+  }
+  const questionOf = (one: Followed): Question | undefined => {
+    const asked = askedOf(one), { screen } = one
     // While leave is asked for, an answer to anything else would go to that.
-    if (screen?.question?.isLeave || !standing?.asked) return screen?.question
-    return { id: standing.id, text: standing.asked.words, options: standing.asked.options }
+    return asked && (!screen?.question?.isLeave || screen.isLikeLeave) ? asked : screen?.question
+  }
+  /** Its turn ended or began. A call is read a moment after it is made: as the next begins, one is found that was not there yet. */
+  const turn = (one: Followed, isOver: boolean): void => {
+    if (isOver || one.isOver) one.left = own.standing(one.id)?.id ?? one.left
+    one.isOver = isOver
   }
   const startedBy = ({ id, frame, row }: Followed): string | undefined => {
     const { parentAgentId } = frame
@@ -199,7 +230,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   }
   const show = (one: Followed): void => {
     const row = rowOf(one)
-    if (!row || JSON.stringify(row) === JSON.stringify(one.row)) return
+    if (!row || !isAnother(row, one.row)) return
     one.row = row
     tell({ row })
   }
@@ -215,13 +246,14 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   }
   const settle = async (one: Followed): Promise<void> => {
     one.isSettling = true
-    const late = new Promise<void>((done) => { const timer = setTimeout(done, pace.words); one.stopWaiting = () => { clearTimeout(timer); done() } })
+    const words = one.words = waitFor(pace.words)
     while (one.isDue) {
       one.isDue = false
       // What came while they were read is told after what its conversation has by then.
-      try { await Promise.race([own.stands(one.id, howOf(one)).then(() => (one.isDue ? undefined : addRest(one))), late]) } catch (error) { sayOnce(`[chief] listen: a state was told before its words · ${errorKind(error)}`) }
+      try { await Promise.race([own.stands(one.id, howOf(one)).then(() => (one.isDue ? undefined : addRest(one))), words.until]) } catch (error) { sayOnce(`[chief] listen: a state was told before its words · ${errorKind(error)}`) }
+      await one.how?.until
     }
-    one.stopWaiting?.()
+    words.done()
     one.isSettling = false
     if (!isClosed && followed.get(one.id) === one) show(one)
     meet()
@@ -274,9 +306,9 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     if (screen && !screen.said) return
     const key = screen ? screen.id : held?.held ? held.sentence : undefined
     if (key !== undefined && key !== one.aside) {
-      const isLeave = screen?.question?.isLeave
-      // One that its conversation has is there already.
-      if (!screen || isLeave || !own.standing(one.id)?.asked) if (!own.add(one.id, [{ at: iso(now()), from: screen ? 'agent' : 'harness', text: screen ? screen.said! : key }])) return
+      const isLeave = screen?.question?.isLeave && !screen.isLikeLeave
+      // One that its conversation has is there already: a queued one has its answer there at once.
+      if (!screen || isLeave || !(screen.isQueued || own.standing(one.id)?.asked)) if (!own.add(one.id, [{ at: iso(now()), from: screen ? 'agent' : 'harness', text: screen ? screen.said! : key }])) return
     }
     one.aside = key
     one.isUnsaid = one.toAsk !== undefined
@@ -288,21 +320,24 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     const one = followed.get(agent)
     if (!one || isClosed) return
     const number = ++events, state = string(payload.state), isWorking = type === 'agent_activity' && state === 'working'
-    if (type === 'user_message') { one.isOver = false; return }
+    if (type === 'user_message') { turn(one, false); return }
     if (type === 'agent_activity' || type === 'turn_ended') {
       one.heardAt = number
       // How its last turn went, and what that left, is of the turn before.
-      const { lastTurn, background, ...frame } = one.frame, isAnother = isWorking || type === 'turn_ended'
-      one.frame = { ...(isAnother ? frame : one.frame), activity: { state: state || 'idle' } }
-      if (isAnother) { one.isOver = !isWorking; clearTimeout(one.ended) }
-      if (isWorking) { one.screen = undefined; one.screenAt = number }
+      const { lastTurn, background, ...frame } = one.frame, isNext = isWorking || type === 'turn_ended'
+      one.frame = { ...(isNext ? frame : one.frame), activity: { state: state || 'idle' } }
+      if (isNext) { turn(one, !isWorking); clearTimeout(one.ended); one.how?.done() }
+      // Whether one is queued only its words say, and they say as well whether it is still open.
+      if (isWorking && one.screen?.question && !one.screen.isQueued) { one.screen = undefined; one.screenAt = number }
     }
     if (type === 'turn_ended') {
       // From the turn's start, not from the last ask: the messages service lists by when each was sent, and one may have waited.
-      const { endedAt } = one, last = (): void => { ask('live'); toAsk(one, endedAt, tick()) }
+      const { endedAt } = one, last = (): void => toAsk(one, endedAt, tick())
       one.endedAt = now()
+      one.how = waitFor(pace.how)
+      ask('live', true)
       last()
-      one.ended = setTimeout(() => { last(); due(one) }, pace.ended)
+      one.ended = setTimeout(() => { ask('live'); last(); due(one) }, pace.ended)
     }
     if (type === 'agent_synced' || type === 'agent_deleted') { ask(type === 'agent_deleted' ? 'whole' : 'live'); return }
     if (type === 'commander_question') {
@@ -327,10 +362,15 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       const from = events, words = new Map<string, Record<string, unknown>>()
       let isRead = false
       try {
-        const its = await opening((agent, payload) => { words.set(agent, payload) })
+        const its = wordsLine = await opening((agent, payload) => { words.set(agent, payload) })
         // What it says as it opens comes before any answer.
         try { await its.request('agents_watch', { agentIds: [] }, pace.answer); isRead = true } finally { its.close() }
-      } catch (error) { if (!isClosed) log(`[chief] listen: a question was not read · ${errorKind(error)}`) }
+        unread = 0
+      } catch (error) {
+        if (!isClosed && !unread) log(`[chief] listen: a question was not read · ${errorKind(error)}`)
+        // One may be open that nothing else tells of. With no line at all they are asked for as there is one.
+        if (line) arm('words', Math.min(pace.most, pace.retry * 2 ** unread++), askWords)
+      }
       for (const one of followed.values()) {
         const payload = words.get(one.id), before = JSON.stringify(one.screen)
         // One that was told of since is read next.
@@ -348,20 +388,23 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
 
   // ── The list ──────────────────────────────────────────────────────────────────────────────────────
 
-  /** Has the list asked for soon. `whole`: with those that stopped. */
-  const ask = (which: 'live' | 'whole'): void => {
+  /** Has the list asked for soon. `whole`: with those that stopped. [isPressed]: a turn's end waits for it. */
+  const ask = (which: 'live' | 'whole', isPressed = false): void => {
     if (wanted !== 'whole') wanted = which
-    if (!line || isLooking || timers.has('list')) return
-    const { size } = followed
-    arm('list', Math.max(pace.soon, listedAt + size * ROW_BYTES / LIST_BYTES_A_SECOND * 1_000 - tick()), () => void look())
+    const isSooner = isPressed && !isPressing
+    isPressing ||= isPressed
+    if (!line || isLooking || (timers.has('list') && !isSooner)) return
+    const paced = followed.size * ROW_BYTES / LIST_BYTES_A_SECOND * 1_000
+    arm('list', Math.max(pace.soon, listedAt + (isPressing ? Math.min(paced, pace.how / 2) : paced) - tick()), () => void look())
   }
   const look = async (isFirst = false): Promise<void> => {
     const its = line
     if (!its) return
     isLooking = true
     try {
+      await lookOnce(its)
       // As a line opens, what happened between the list and the watch is asked for at once.
-      do await lookOnce(its); while (isFirst && wanted && line === its)
+      if (isFirst && wanted && line === its) await lookOnce(its)
     } catch (error) { fell(error, its) }
     // Another may be open by now, and has its own.
     if (line !== its) return
@@ -373,6 +416,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const lookOnce = async (its: Daemon): Promise<void> => {
     const from = events, isWhole = wanted === 'whole'
     wanted = null
+    isPressing = false
     listedAt = tick()
     const { agents, error } = await its.request('agents_list', { includeStopped: isWhole }, pace.answer)
     if (!Array.isArray(agents)) throw new AgentClientError(string(error) || 'NO_LIST', 'no list')
@@ -384,12 +428,19 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       take(frame, from)
     }
     for (const one of [...followed.values()]) if (!listed.has(one.id)) await miss(one, isWhole, its)
-    for (const one of followed.values()) if (JSON.stringify(rowOf(one)) !== JSON.stringify(one.row)) due(one)
+    for (const one of [...followed.values()]) {
+      const row = rowOf(one)
+      if (one.row?.state === 'stopped' && row?.state === 'stopped' && now() - Date.parse(one.row.at) > DAY_MS) leave(one)
+      else if (row && isAnother(row, one.row)) due(one)
+    }
     if (line === its) await watch(its)
+    if (isUnread && line === its) { isUnread = false; askWords() }
   }
   /** What a list that was asked for after the event numbered [from] says of an agent. */
   const take = (frame: Frame, from: number): void => {
-    const { id, sessionId, status, updatedAt } = frame, one = followed.get(id)
+    const { id, sessionId, status, updatedAt } = frame, one = followed.get(id), state = stateIn(frame)
+    // What a cloud agent asks is pushed to no tool.
+    if (isCloud(frame) && state === 'asking' && (!one || stateIn(one.frame) !== 'asking')) isUnread = true
     if (!one) {
       if (!isCloud(frame)) {
         // It has said nothing yet; a guest's agent never does. And one that the registry does not name yet may be a guest's:
@@ -400,6 +451,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       // As its conversation is, what it was told is gone back a day for.
       const met = now(), from = met - DAY_MS
       followed.set(id, { id, frame, heardAt: 0, screenAt: 0, isOver: false, metAt: met, endedAt: from, askedAt: from, toAsk: { from, after: tick() - HANDED_MS }, handed: new Set(), isUnsaid: false, isDue: false, isSettling: false })
+      if (state === 'stopped' || frame.activity?.state === 'idle') turn(followed.get(id)!, true)
       return
     }
     one.missingSince = undefined
@@ -409,17 +461,24 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     if (one.heardAt <= from) {
       one.frame = frame
       if (frame.activity?.state !== 'idle') one.isOver = false
+      one.how?.done()
     } else {
-      const { activity, lastTurn, background } = one.frame, { lastTurn: _, background: __, ...rest } = frame
-      one.frame = { ...rest, activity, ...(lastTurn === undefined ? {} : { lastTurn }), ...(background === undefined ? {} : { background }) }
+      const { activity, lastTurn, background } = one.frame
+      one.frame = { ...frame, activity, lastTurn, background }
     }
+    const isEnded = before === 'working' && stateIn(one.frame) !== 'working'
     // Its turn ended, and nothing told of that.
-    if (before === 'working' && stateIn(one.frame) !== 'working') toAsk(one, one.endedAt, tick())
+    if (isEnded) toAsk(one, one.endedAt, tick())
+    if (state === 'stopped' || (isEnded && one.frame.activity?.state === 'idle')) turn(one, true)
+    if (one.screen && (state === 'stopped' || (isCloud(frame) && state !== 'asking'))) { one.screen = undefined; one.screenAt = ++events }
   }
   /** Never another account's: a guest of this computer's has agents of its own here, and the list says nothing of it. */
   const isAnothers = (frame: Frame): boolean => {
     const { claudeHome, codexHome } = frame as { claudeHome?: unknown; codexHome?: unknown }
-    return roster.isGuest(frame.id) || GUEST_FOLDER.test([frame.project?.cwd, frame.project?.root, claudeHome, codexHome].map(string).join('\n'))
+    // The registry has those that run, and the list one that stopped too.
+    if (roster.isGuest(frame.id)) guests.add(frame.id)
+    if (guests.size > GUESTS_MOST) guests.delete(guests.values().next().value!)
+    return guests.has(frame.id) || GUEST_FOLDER.test([frame.project?.cwd, frame.project?.root, claudeHome, codexHome].map(string).join('\n'))
       || string(frame.project?.cwd).startsWith(ownFolder)
   }
   /** One that the list left out: stopped, which only the whole list says. In neither it may be starting again, or held since
@@ -427,6 +486,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const miss = async (one: Followed, isWhole: boolean, its: Daemon): Promise<void> => {
     if (!isWhole) { if (stateIn(one.frame) !== 'stopped') wanted = 'whole'; return }
     one.frame = { ...one.frame, status: 'stopped' }
+    turn(one, true)
     one.missingSince ??= tick()
     if (tick() - one.missingSince >= pace.gone) {
       one.isKnown = !(await isDeleted(one, its))
@@ -444,12 +504,15 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     const one = followed.get(id)
     if (!one) return true
     try { own.forget(id) } catch (error) { sayOnce(`[chief] listen: the words of an agent that is gone were not taken · ${errorKind(error)}`); return false }
-    clearTimeout(one.ended)
-    one.stopWaiting?.()
-    followed.delete(id)
+    leave(one)
     tell({ purged: id })
     return true
   }
+  const leave = (one: Followed): void => {
+    stopWaiting(one)
+    followed.delete(one.id)
+  }
+  const stopWaiting = ({ ended, words, how }: Followed): void => { clearTimeout(ended); words?.done(); how?.done() }
   /** What nobody pushes: where nothing is pushed at all, a cloud agent's changes, and the commands that a turn left. */
   const lookLater = (): void => {
     const all = [...followed.values()].filter(({ frame }) => stateIn(frame) !== 'stopped')
@@ -459,12 +522,15 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
 
   // ── The line ──────────────────────────────────────────────────────────────────────────────────────
 
-  /** A line; one that opens too late is closed. */
+  /** A line; one that opens too late, or after the end, is closed. */
   const opening = async (asked: Parameters<StatesOptions['open']>[0] = () => {}): Promise<Daemon> => {
-    let timer: NodeJS.Timeout | undefined, isLate = false
-    const its = open(asked), late = new Promise<never>((_, fail) => { timer = setTimeout(() => { isLate = true; fail(new AgentClientError('TIMEOUT', 'The line did not open in time.')) }, pace.answer) })
+    const its = open(asked), wait = waitFor(pace.answer)
+    let isLate = false
+    openings.add(wait)
     its.then((one) => { if (isLate) one.close() }, () => {})
-    try { return await Promise.race([its, late]) } finally { clearTimeout(timer) }
+    try {
+      return await Promise.race([its, wait.until.then(() => { isLate = true; throw new AgentClientError('TIMEOUT', 'The line did not open in time.') })])
+    } finally { openings.delete(wait); wait.done() }
   }
   const start = async (): Promise<void> => {
     try {
@@ -481,7 +547,7 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
   const fell = (error: unknown, its: Daemon | null): void => {
     if (isClosed || its !== line && !watches.some((watch) => watch.line === its)) return
     closeLines()
-    for (const what of ['list', 'later', 'gone'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
+    for (const what of ['list', 'later', 'gone', 'words'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
     pushes(null)
     if (!failures) log(`[chief] listen: this computer's agents are out of reach · ${errorKind(error)}`)
     arm('open', Math.min(pace.most, pace.retry * 2 ** failures++), () => void start())
@@ -500,27 +566,29 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
     isPushed = is
     for (const one of followed.values()) due(one)
   }
-  /** Follows every live agent by what the daemon pushes: so many a line, the first of them on the line itself. */
+  /** Follows every agent by what the daemon pushes: so many a line, the first of them on the line itself. One that stopped may
+   *  still be deleted. */
   const watch = async (its: Daemon): Promise<void> => {
-    const ids = [...followed.values()].filter(({ frame }) => !isCloud(frame) && stateIn(frame) !== 'stopped').map(({ id }) => id)
-    const groups = Array.from({ length: Math.max(1, Math.ceil(ids.length / TOOL_WATCH_MAX_AGENTS)) }, (_, i) => ids.slice(i * TOOL_WATCH_MAX_AGENTS, (i + 1) * TOOL_WATCH_MAX_AGENTS))
+    const all = [...followed.values()].filter(({ frame }) => !isCloud(frame))
+    const groups = Array.from({ length: Math.max(1, Math.ceil(all.length / TOOL_WATCH_MAX_AGENTS)) }, (_, i) => all.slice(i * TOOL_WATCH_MAX_AGENTS, (i + 1) * TOOL_WATCH_MAX_AGENTS))
     for (const { line: extra } of watches.splice(groups.length)) extra.close()
     for (const [i, group] of groups.entries()) {
-      const key = group.join(' ')
+      // A watch is told once that an agent went, and it goes as it stops too: from then on it is watched anew.
+      const ids = group.map(({ id }) => id), key = group.map(({ id, frame }) => `${id} ${stateIn(frame) === 'stopped'}`).join()
       if (watches[i]?.key === key) continue
       const one = i === 0 ? its : watches[i]?.line ?? await opening()
       // Of turns alone: a question is looked for on a screen for a window or a dial, and told here too then.
       let isWatched: boolean | undefined
-      try { isWatched = await one.watch?.(group, heard, (error) => fell(error, one), { turnsOnly: true }) } finally { if (one !== its && (!isWatched || line !== its)) one.close() }
+      try { isWatched = await one.watch?.(ids, heard, (error) => fell(error, one), { turnsOnly: true }) } finally { if (one !== its && (!isWatched || line !== its)) one.close() }
       if (line !== its) return
       if (!isWatched) { pushes(false); return }
       watches[i] = { line: one, key }
     }
-    const isNew = ids.some((id) => !watched.has(id))
-    watched = new Set(ids)
+    const isNew = all.some(({ id }) => !watched.has(id))
+    watched = new Set(all.map(({ id }) => id))
     pushes(true)
     // What befell one between the list and its watch.
-    if (isNew) { wanted ??= 'live'; askWords() }
+    if (isNew) { wanted ??= 'live'; isUnread = true }
   }
 
   const roster = openRoster(() => ask([...followed.values()].some(({ missingSince }) => missingSince !== undefined) ? 'whole' : 'live'))
@@ -542,8 +610,10 @@ export function openStates({ open, own, roster: openRoster, starterOf, ownFolder
       unfollow()
       roster.close()
       for (const timer of timers.values()) clearTimeout(timer)
-      for (const { ended, stopWaiting } of followed.values()) { clearTimeout(ended); stopWaiting?.() }
+      for (const one of followed.values()) stopWaiting(one)
+      for (const wait of openings) wait.done()
       closeLines()
+      wordsLine?.close()
       followers.clear()
     },
   }
