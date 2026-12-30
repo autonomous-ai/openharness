@@ -281,8 +281,8 @@ export function openByCode(talk: Talking): ByCode {
     const its = order(rest, talk.reader.agents()), said = plain(answer), choice = said === '' || ((isYes(answer) || isNo(answer)) && !PLAIN_ANSWER.test(said)) ? undefined : understood(d, answer)
     return its?.agents && !its.besides && !its.agents.includes(d.agent) && typeof choice === 'object' && choice.sure ? { answer, order: rest, agents: its.agents, message: its.message } : undefined
   }
-  /** All that they said since what is before them was put to them. */
-  const sinceAsked = (turn: Answering): Exchange[] => talk.past.filter((one) => one.heard !== '' && Date.parse(one.t) >= (turn.tableAt ?? 0))
+  /** All that they said since what is before them was put to them. A yes that only had the name asked for (byName.ts) is none of it. */
+  const sinceAsked = (turn: Answering): Exchange[] => talk.past.filter((one) => one.heard !== '' && one.stands?.byName === undefined && Date.parse(one.t) >= (turn.tableAt ?? 0))
   /** What Chief asked with this was whether to tell others than the one that asks [d]. */
   const isOfOthers = ({ offer, crowd, which, whose }: Stands, d: Decision): boolean => crowd !== undefined || which !== undefined || whose !== undefined || (offer !== undefined && offer.agent !== d.agent)
   /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between: an

@@ -68,6 +68,14 @@ describe('where others are about', () => {
     await say(named)
     expect(sent()).toEqual([goes])
   })
+  it.each([['Yes.', CUE, 'Yes, Shop.', 'Print it now'], ['No.', CUE_NO, 'No, Shop.', 'Wait with it']])('"%s" after they had asked something about it, and heard that, needs the name once and no more', async (bare, cue, named, goes) => {
+    await ask('The poster is ready. Print it?')
+    reply = 'Forty a month.'; expect(await say('What does it cost?')).toBe(reply)
+    odds = -5; expect(await say('are we going for lunch now')).toBe(''); odds = 4
+    expect([await say(bare), sent()]).toEqual([cue, []])
+    await say(named)
+    expect(sent()).toEqual([goes])
+  })
   it('in Vietnamese too', async () => {
     await ask('Xong tấm áp phích rồi. In luôn nhé?', VI)
     expect([await say('Ừ.'), sent()]).toEqual([CUE_VI, []])
