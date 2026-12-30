@@ -16,7 +16,7 @@ import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
 import { chiefFolder } from '../../src/chief/folder.js'
 import { Book } from '../../src/chief/shared/book.js'
-import type { Decision } from '../../src/chief/types.js'
+import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
@@ -53,15 +53,21 @@ export interface WorldOptions {
   build?: string
   /** Run before the computer's daemon first starts: what its home holds already. */
   before?(daemon: IsolatedDaemon): Promise<void> | void
-  /** Nobody has ever spoken with Chief here: its folder is empty, and it says first who it is. */
+  /** Nobody has ever spoken with Chief here: it says first who it is. */
   isNew?: true
+  /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
+   *  where nobody ever chose. */
+  mode?: Mode | null
 }
 
-/** They spoke with Chief two days ago. */
-function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }): void {
+/** What is there of Chief already: they spoke with it two days ago, and said how it goes about what waits. */
+function knowsChief({ daemon, machineId }: { daemon: IsolatedDaemon; machineId: string }, { isNew, mode = 'ask' }: WorldOptions): void {
+  if (isNew && mode === null) return
   const folder = chiefFolder(machineId, daemon.dataDir)!
   mkdirSync(folder, { recursive: true, mode: 0o700 })
-  new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
+  const book = new Book(folder)
+  if (mode !== null) book.write('settings', { mode })
+  if (!isNew) book.write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: 'bye', said: 'Bye.' })
 }
 
 /** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
@@ -135,7 +141,7 @@ export class ChiefWorld {
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
       // Chief starts once a Pro is there.
-      if (!options.isNew) desks.forEach(knowsChief)
+      for (const desk of desks) knowsChief(desk, options)
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.

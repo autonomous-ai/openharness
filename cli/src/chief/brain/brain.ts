@@ -138,7 +138,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const alone = setTimeout(() => thinks(true), ALONE_MS)
 
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, trace, about: last,
+    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
     ideas: { next: async () => think?.ideas.next() },
