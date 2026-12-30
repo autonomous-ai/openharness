@@ -1,0 +1,30 @@
+
+  Muse Code 1.5.5
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read,
+  open /theme and set Terminal background to light.
+
+
+❯ hello there
+
+
+◆ echo: hello there
+
+◆ ! sleep 6 · failed · 11ms
+  └ environment failure: sandbox enforcement unavailable: Linux sandbox helper `/tmp/b/muse-bin-1.5
+    .5-R11585.1` is under unprotected writable ProxyOnly sandbox root `/tmp`; to fix: move the inst
+    all outside `/tmp`; Bubblewrap is unavailable for linux: no capability-valid system bwrap was f
+    ound on PATH and no usable embedded fallback is available; install your distribution's bwrap pa
+    ckage
+    The execution environment is broken: the command was never started and every later command will
+     fail the same way. Do not retry and do not fabricate command output; report this environment f
+    ailure.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Type @ to search and insert workspace file paths
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · /tmp/p2 · Auto-review
+
+
+
+

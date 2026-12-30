@@ -1,0 +1,52 @@
+name: A tap on a console agent
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-raise']
+permissions:
+  contents: read
+jobs:
+  fresh:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Build the terminal host
+        shell: pwsh
+        run: cargo build --release --manifest-path pty/Cargo.toml --bin harness-pty --target aarch64-pc-windows-msvc
+      - name: Install and bundle the CLI
+        working-directory: cli
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          $env:BUNDLE_OUT_DIR = Join-Path $env:RUNNER_TEMP 'way\bundle'
+          node build-bundle.mjs --test-home
+          if ($LASTEXITCODE -ne 0) { throw 'bundle failed' }
+      - name: Unpack a Windows Terminal
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'wt'
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          gh release download --repo microsoft/terminal --pattern '*_arm64.zip' --dir $d
+          Get-ChildItem $d -Filter *.zip | Where-Object { $_.Name -notmatch 'Preview' } | Select-Object -First 1 | Expand-Archive -DestinationPath $d
+          Get-ChildItem $d -Recurse -Filter WindowsTerminal.exe | ForEach-Object { $_.VersionInfo.FileVersion }
+      - name: Opened, listed, spoken to
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-fresh/run.ps1 "$env:GITHUB_WORKSPACE\pty\target\aarch64-pc-windows-msvc\release\harness-pty.exe"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh
+          path: ${{ runner.temp }}/way/out
+          retention-days: 1

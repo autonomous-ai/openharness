@@ -68,6 +68,7 @@ cable/hosts/enginePlace.spec.ts
 cable/hosts/folderWatch.spec.ts
 cable/hosts/kitty.spec.ts
 cable/hosts/lastAnswer.spec.ts
+cable/hosts/museObserved.spec.ts
 cable/hosts/observed.spec.ts
 cable/hosts/orca.spec.ts
 cable/hosts/rex.spec.ts

@@ -112,7 +112,10 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
         adopted: ADOPTED_HOMES,
         hooksLeft: YAML_HOOKS_KEPT,
       }
-      return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
+      // Muse's are the devices' own (devices/museHooks.ts), which have no part here but this one.
+      const { removeMuseHooks } = await import('../../devices/museHooks.js')
+      const muse = await removeMuseHooks()
+      return [...await removeEngineHooks(targets), ...(muse.removed || muse.failed ? [muse] : [])].map((hook) => labelHookRemoval(hook, labels))
     },
     removeDialPlugin: async (keepData, starting) => {
       const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')

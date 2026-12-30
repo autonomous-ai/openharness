@@ -371,6 +371,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
       }
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
+    async owner(id: string) { return (await this.owners()).get(id) ?? null }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
   },
   SessionRows: class {
@@ -2680,6 +2681,80 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     seen.host.watching!(false)
     await vi.advanceTimersByTimeAsync(180_000)
     expect(readers.scans).toBe(2)
+  })
+
+  it('a Muse Code that opens is listed as its record comes, and its hooks are set, only while a dial is attached', async () => {
+    vi.useFakeTimers()
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const records = join(env.MUSE_HOME, 'runtime', 'muse', 'sessions')
+    const settings = join(env.MUSE_CONFIG_DIR, 'settings.json')
+    for (const folder of [records, env.MUSE_CONFIG_DIR]) mkdirSync(folder, { recursive: true })
+    onTestFinished(() => { for (const folder of [env.MUSE_HOME, env.MUSE_CONFIG_DIR]) rmSync(folder, { recursive: true, force: true }) })
+    const own = '{"schema_version":1,"theme":"dark"}'
+    writeFileSync(settings, own)
+    const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+    const watched = () => (watchedFolders.calls as Array<[string[], () => void]>).filter(([folders]) => folders[0] === records)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toEqual([])
+    expect(readFileSync(settings, 'utf8')).toBe(own)
+    seen.host.watching!(true)
+    await eventually(() => expect(watched()).toHaveLength(1))
+    await eventually(() => expect(readFileSync(settings, 'utf8')).toContain('notify.mjs'))
+    readers.known.set(id, 'terminal')
+    readers.owners.set(id, { engine: 'muse', pid: 77 })
+    readers.rows.set(id, { cwd: '/work/web', transcriptPath: null })
+    readers.working.set(id, false)
+    writeFileSync(join(records, `${id}.json`), '{}')
+    watched()[0][1]()
+    await eventually(async () => expect((await machineList(port)).agents).toEqual([expect.objectContaining({ engine: 'muse' })]))
+    // The minute's scan keeps the one watch it has.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toHaveLength(1)
+    const stopped = watchedFolders.stopped
+    seen.host.watching!(false)
+    expect(watchedFolders.stopped).toBeGreaterThan(stopped)
+  })
+
+  it('on Windows a Muse Code that starts is looked for at once, by the file it writes, from before its folder is there', async () => {
+    vi.useFakeTimers()
+    rmSync(env.MUSE_HOME, { recursive: true, force: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    const bootstrap = join(env.MUSE_HOME, 'local-tracing', 'bootstrap')
+    start({ faults: ['fleet'], orca: { ...orca, platform: 'win32' } })
+    const watched = () => (watchedFolders.calls as Array<[string[], () => void]>).filter(([folders]) => folders[0] === bootstrap)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toEqual([])
+    seen.host.watching!(true)
+    await eventually(() => expect(watched()).toHaveLength(1))
+    await eventually(() => expect(readers.scans).toBe(1))
+    // Nothing of Muse's yet: a change near it starts no scan.
+    watched()[0][1]()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(readers.scans).toBe(1)
+    mkdirSync(bootstrap, { recursive: true })
+    writeFileSync(join(bootstrap, 'cli-01.log'), '')
+    watched()[0][1]()
+    await eventually(() => expect(readers.scans).toBe(2))
+    // The minute's scan keeps the one watch, and it goes with the dial.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toHaveLength(1)
+    const stopped = watchedFolders.stopped
+    seen.host.watching!(false)
+    expect(watchedFolders.stopped).toBeGreaterThan(stopped)
+  })
+
+  it('the scan finds a Muse Code its hook told of by the process its hook came from, where Muse keeps no record', async () => {
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const { port } = start({ faults: ['fleet'] })
+    const folder = join(env.MUSE_HOME, 'sessions', '2026', '12', '30', id)
+    mkdirSync(folder, { recursive: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    writeFileSync(join(folder, 'session.jsonl'), `${JSON.stringify({ stream: { id }, recorded_at: Date.now() * 1000, payload: { kind: 'metadata', record: { workspace_root: '/work/web' } } })}\n`)
+    port.observed(hook('turn-start', { engine: 'muse', sessionId: id, callerPid: 77 }))
+    const muse = (readers.open!.providers as ExternalProvider[]).find(({ engine }) => engine === 'muse')!
+    const row: RunningProcess = { pid: 77, ppid: 1, executable: 'muse-bin-1.5.5.exe', args: 'muse-bin-1.5.5.exe', started: Date.now() - 1_000 }
+    const view = { list: async () => [row], alive: () => true, cwds: async () => new Map() } as unknown as ProcessView
+    expect(await muse.owners!(view)).toEqual([expect.objectContaining({ sessionId: id, pid: 77 })])
   })
 
   it('the scan asks which app each session it found runs in, by pid', async () => {
