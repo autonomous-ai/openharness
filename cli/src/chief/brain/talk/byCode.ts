@@ -35,7 +35,7 @@ import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { MOST_LETTERS, awaySaid, anotherSaid, sentences, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid, saysNoAnswer } from '../speech.js'
 import { BYES } from '../../standby.js'
-import { hasAll, insteadSaid, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole } from '../second.js'
+import { hasAll, insteadSaid, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, saysWhole, withLimit } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
@@ -520,7 +520,9 @@ export function openByCode(talk: Talking): ByCode {
     const isIdeaLimited = asked !== undefined && isIdea(asked) && Boolean(held) && !givesTo(heard, talk.reader.agents()) && !['no', 'later'].includes(saysToIdea(heard, asked, turn.put) ?? '') && (limited!.isApart || saysToIdea(heard, asked, turn.put) !== 'yes')
     const isLasting = asked !== undefined && (isIdea(asked) ? isIdeaLimited || lastingOfIdea(asked, ours) !== undefined : limit !== undefined && (/^(?:and|but|và|nhưng) /iu.test(limit) || limited?.isApart === true) && !turn.question && (lastingOf(limit, ours) ?? lastingIn(asked, asked.yes, ours)) !== undefined)
     const isPlainly = isYes(heard) || isYesOrNo(heard) || agrees_(heard) || isQuestion(heard) || stopsShort(heard) || takenBack(heard, asked) || asksLater(heard) || isBusyNow(heard) || ((turn.second || isIdeaLimited) && !beginsNo_ ? ordersNext(heard) || tellsAnother(heard, turn.second?.agents ?? []) || turn.second?.agents.some((id) => plain(afterYes(heard)) === plain(talk.nameOf(id))) : mentioned(talk.reader.agents(), heard).some((one) => one.score >= NAMED))
-    const isLimited = isLasting && isAt(turn, asked!) === 'said' && !turn.stands.offer && !turn.stands.crowd && (isIdea(asked!) ? afterYes(heard) !== heard || limit !== undefined : !turn.put && afterYes(heard) !== heard) && !beginsNo_
+    // A yes behind "I'd say Monday" may be to that, or to the question (decide/yesTo.ts).
+    const yesIs = asked?.advice && !turn.question && !turn.put && !turn.isBack && isAt(turn, asked) === 'said' ? yesTo(asked, heard) : undefined
+    const isLimited = isLasting && yesIs !== 'either' && isAt(turn, asked!) === 'said' && !turn.stands.offer && !turn.stands.crowd && (isIdea(asked!) ? afterYes(heard) !== heard || limit !== undefined : !turn.put && afterYes(heard) !== heard) && !beginsNo_
     const other = beginsNo_ && asked && !isIdea(asked) ? understood(asked, afterYes(heard)) : undefined, isOther = typeof other === 'object' && other.sure && lastingIn(asked!, other.option, ours) === undefined
     // "No, never.", "no, leave them.": that is a no.
     if (turn.second && !(isOther && !isYesOrNo(bareOption(asked!.options[other.option]!))) && !isYesOrNo(heard) && isOnlyNo(heard)) {
@@ -551,12 +553,13 @@ export function openByCode(talk: Talking): ByCode {
         : talk.finish(turn, crowdSaid(agents.length, message, talk.tongue), { ...stands, second: undefined, crowd: { agents, message, words: message } }))
     }
     if (!isPlainly && (turn.second || isLimited)) {
-      const { offer, crowd } = turn.stands, was = (crowd?.message ?? offer?.words ?? (turn.put?.option !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[turn.put.option] ?? 'yes')) ? asked!.options[turn.put.option]! : talk.tongue === 'vi' ? 'Có' : 'Yes')).replace(/[.!…]+$/u, '')
+      const { offer, crowd } = turn.stands, its = turn.put?.option ?? (yesIs === 'advice' ? asked!.advice!.option : undefined)
+      const was = crowd?.message ?? offer?.words ?? (its !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[its] ?? 'yes')) ? asked!.options[its]! : talk.tongue === 'vi' ? 'Có' : 'Yes')
       const rest = afterYes(heard)
       const agents = turn.second?.agents ?? [turn.put?.to ?? asked!.agent]
       // "No, with the video", to "without the video": the two together would say both.
       if (limit !== undefined && !(beginsNo_ && limitOf(was) !== undefined) && !(beginsNo_ && was.includes(', '))) {
-        const decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = `${was}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+        const decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = withLimit(was, limit)
         await talk.askSecond(turn, { key: keyOf(agents, words, decision), agents, words, ...(decision !== undefined && { decision }) })
         return true
       }
@@ -630,7 +633,7 @@ export function openByCode(talk: Talking): ByCode {
     const isAsk = isQuestion(heard) && !(limited && hangs(limited.said))
     if (limited && isAsk && asksIt && (turn.second || stands.offer || stands.crowd || stands.again || stands.leaves) && !ordersNext(heard)) return did('a yes, and a "but" that asks: they are asked again, and nothing goes', () => talk.finish(turn, turn.second ? turn.before : asksIt, stands))
     const isElsewhere = isAsk || isBusyNow(heard) || asksLater(afterYes(heard)) || takenBack(heard, asked) || beforeDoubt(heard) !== undefined || isNo(piecesOf(heard).at(-1) ?? '') || ordersNext(heard)
-    if (limited && held !== undefined && (wasBack || limited.isApart || held === '') && !turn.question && !isElsewhere) {
+    if (limited && held !== undefined && yesIs !== 'either' && (wasBack || limited.isApart || held === '') && !turn.question && !isElsewhere) {
       const why = 'a yes with a limit: it is said back once, and nothing goes', join = (words: string): string => `${words.replace(/[\s.!…,;]+$/u, '')}, ${held.charAt(0).toLowerCase()}${held.slice(1)}`
       if (stands.offer && held) return did(why, () => talk.finish(turn, tellSaid(stands.offer!.decision ? talk.whoHas(stands.offer!.decision) : talk.nameOf(stands.offer!.agent), join(stands.offer!.words), talk.tongue), { ...stands, second: undefined, offer: { ...stands.offer!, words: join(stands.offer!.words) } }))
       if (stands.crowd && held) return did(why, () => talk.finish(turn, crowdSaid(stands.crowd!.agents.length, join(stands.crowd!.message), talk.tongue), { ...stands, second: undefined, crowd: { agents: stands.crowd!.agents, message: join(stands.crowd!.message), words: join(stands.crowd!.message) } }))
@@ -745,8 +748,8 @@ export function openByCode(talk: Talking): ByCode {
       return false
     }
     // "Yes, but only for the team.", where Chief had said that it would keep it closed: to opening it, or to that? No model is asked which.
-    if (asked?.advice && !turn.question && !turn.put && !turn.isBack && !isBack && !isQuestion(heard) && askedBehindYes(heard) === undefined && isAt(turn, asked) === 'said' && yesTo(asked, heard) === 'either') {
-      return did('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which', () => talk.askOptions(turn, asked, true))
+    if (yesIs === 'either' && !isBack && !isQuestion(heard) && askedBehindYes(heard) === undefined) {
+      return did('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which', () => talk.askOptions(turn, asked!, true))
     }
     const elsewhere = (): Promise<true> => did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
     /** Chief says that it is done with this. What they had been asked before it is not before them any more: a yes to that was one to the question. */
@@ -1057,10 +1060,18 @@ export function openByCode(talk: Talking): ByCode {
         if (isTwice(asked.agent, heard)) return false
         return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
       }
-      // "You decide.", once Chief has said what it would do, is a yes to that; where it cannot be taken back, or they only do not mind, it is said back.
+      const isToAdvice = asked.advice !== undefined && !turn.put && !turn.question && !turn.isBack && isAt(turn, asked) === 'said'
+      // "You decide.", once Chief has said what it would do, is a yes to that, and what cannot be taken back is read back at any yes (second.ts).
+      if (isToAdvice && handsOver(heard) && !asked.advice!.isCut && lastingIn(asked, asked.advice!.option, ours) !== undefined) {
+        turn.whole ??= heard
+        const yes = talk.tongue === 'vi' ? 'ừ' : 'yes'
+        Object.assign(turn, { heard: yes }, talk.looksLike(yes, asked, undefined))
+        return await byCode(turn)
+      }
+      // Where it is nearly as grave, or they only do not mind, it is said back.
       // Its own voice, back from the room: nobody else says it in these very words.
       const isOwnVoice = !turn.put && !turn.saidTwice && turn.before !== '' && asked.advice !== undefined && plain(heard).endsWith(plain(asked.advice.said)) && plain(talk.recent()?.full ?? '').endsWith(plain(heard))
-      const theirs_ = isOwnVoice ? { option: asked.advice!.option, sure: false } : asked.advice && !turn.put && !turn.question && !turn.isBack && isAt(turn, asked) === 'said' && (handsOver(heard) || leavesIt(heard)) ? { option: asked.advice.option, sure: handsOver(heard) && !asked.advice.isCut && !isGrave(asked) } : undefined
+      const theirs_ = isOwnVoice ? { option: asked.advice!.option, sure: false } : isToAdvice && (handsOver(heard) || leavesIt(heard)) ? { option: asked.advice!.option, sure: handsOver(heard) && !asked.advice!.isCut && !isGrave(asked) } : undefined
       const choice = turn.question && isYesOrNo(answer_) ? undefined : theirs_ ?? (turn.put || turn.question ? undefined : goesAhead(asked, heard)) ?? understood(asked, answer_, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, answer_)
       // Something else came in between, and they name nothing of it: "why not" and "not tonight" may be about that.
       if (turn.isFar && (typeof choice === 'object' || isTheirAnswer(turn, asked)) && !asked.options.some((one) => plain(bareOption(one)) === plain(bareOption(heard))) && !namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)) {

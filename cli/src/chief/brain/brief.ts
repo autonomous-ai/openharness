@@ -97,7 +97,7 @@ export interface Stands {
   took?: string[]
   tookLeft?: string[]
   /** One of them that they may want another way: it goes so with their yes. */
-  redo?: { id: string; option?: number }
+  redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: { key: string; agents: string[] }
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */

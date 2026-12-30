@@ -66,7 +66,7 @@ export function openTooks(talk: Talking): Tooks {
       }
       const { redo } = stands, again = redo && talk.decisions.get(redo.id)
       if (redo && again?.how === 'auto' && !turn.question) {
-        if (isYes(heard)) return change(turn, again, redo.option === undefined ? {} : { option: redo.option }, did)
+        if (isYes(heard)) return change(turn, again, redo, did)
         if (isNo(heard)) return did('it stays as Chief took it', () => talk.finish(turn, SAID.okay[talk.tongue], keeps))
       }
       if (!isAfter) return false
