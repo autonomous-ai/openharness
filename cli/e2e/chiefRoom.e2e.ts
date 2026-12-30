@@ -48,7 +48,7 @@ const roomOf = () => {
   const brought = async (): Promise<string> => {
     const poster = `poster ${++posters}`
     story.brings.push({ when: `The ${poster}`, open: { kind: 'ship', question: `Print the ${poster} today?`, options: ['Yes, print it', 'No, wait with it'], spoken: `The ${poster} is drawn. Print it today?` } })
-    await world.says(site, `The ${poster} is drawn. Should I print it today?`)
+    await world.goesOn(site, `The ${poster} is drawn. Should I print it today?`)
     await world.pro.light(1)
     return poster
   }

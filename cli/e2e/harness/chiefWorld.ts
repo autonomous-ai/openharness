@@ -236,7 +236,8 @@ export class ChiefWorld {
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk))(text)
   }
-  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. */
+  /** It goes on by itself, with no word of the person's: the agent it works for gave it something to do, and its turn ends with [text]. Chief begins with that by itself, and never
+   *  with what comes from the agent that they are typing to. */
   async goesOn(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
     await (await this.works(agentId, desk, '[from lead · Claude Code · kim-mac, the harness that started you. It reads your answer itself.]\n\n'))(text)
   }

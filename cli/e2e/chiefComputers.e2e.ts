@@ -63,7 +63,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const { desk, pro } = world
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await world.plug()
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The beta is ready. Open it to the testers tonight?')
     await world.decides('Yes')
@@ -72,7 +72,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await heard(world, `From now on ${RULE}.`)
     await until('the rule to be kept', () => holds(world, desk, RULE) || null, 20_000, 50)
     // One that waits as they leave.
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(1, 90_000)
     const had = stand(world, desk)
     expect(had).toHaveLength(2)
@@ -112,10 +112,10 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await Promise.all([world.plug(), world.plug({ desk: second, pro: other })])
     const rows = (one: ChiefPro) => one.rows.map(({ topic, agent }) => `${topic} · ${agent}`)
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     await other.light(1, 1_000)
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(2, 90_000)
     await other.light(2, 1_000)
     expect(rows(other)).toEqual(rows(pro))
@@ -164,7 +164,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await pro.light(0, 60_000)
     other.swipe('decisions')
     const since = other.heard.length
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     expect((await other.says(since, 130_000, 'Chief to begin a talk')).answer).toBe(false)
     expect([pro.waiting, other.waiting]).toEqual([1, 1])
     // They say nothing, so it is over by itself, and what it was about stays in both lists.
@@ -184,7 +184,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     other.swipe('live')
     // Held in the middle of what Chief says there: that Pro's speaker keeps the clip on until it is cut.
     other.hold = true
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await until('Chief to speak at the other computer', () => other.isSpeaking || null, 130_000, 10)
     await new Promise((done) => setTimeout(done, 300))
     expect(other.isSpeaking, 'still speaking as they hold').toBe(true)
@@ -196,7 +196,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(other.dial.messages.filter(({ t }) => t === 'chief.over').length, 'what it said was cut').toBe(overs + 1)
     other.hold = false
     const heard = [pro.heard.length, other.heard.length]
-    await world.says(site, GUIDE, desk)
+    await world.goesOn(site, GUIDE, desk)
     await new Promise((done) => setTimeout(done, 60_000))
     expect([pro.heard.length, other.heard.length]).toEqual(heard)
     expect(ms).toBeLessThan(2_000)
@@ -247,7 +247,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
     await second.daemon.stop()
     await world.plug()
-    await world.says(site, BETA, desk)
+    await world.goesOn(site, BETA, desk)
     await pro.light(1, 90_000)
     await tapped(pro)
     await world.decides('Yes')
@@ -263,7 +263,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.plug({ desk: second })
     await pro.light(0, 60_000)
     expect(await heard(world, 'What needs me?')).toMatch(/^Nothing/)
-    await world.says(docs, GUIDE, second)
+    await world.goesOn(docs, GUIDE, second)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The guide is written. Publish it now?')
     expect(world.relay.of('look').filter(({ text }) => text.includes(GUIDE)).some(({ text }) => text.includes(RULE)), 'a look here that knows their rule').toBe(true)

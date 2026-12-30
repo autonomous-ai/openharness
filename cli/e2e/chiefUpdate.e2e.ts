@@ -47,7 +47,7 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
   /** A thing that waits, asked by [agent]. */
   const asks = async (agent: string, thing: string): Promise<void> => {
     story.brings.push({ when: `The ${thing} is ready`, open: { kind: 'ship', topic: `The ${thing}`, question: `Put the ${thing} up?`, options: ['Yes', 'Not yet'], spoken: `The ${thing} is ready. Put it up?` } })
-    await world.says(agent, `The ${thing} is ready and every check passed. Should I put it up?`)
+    await world.goesOn(agent, `The ${thing} is ready and every check passed. Should I put it up?`)
     await until(`the ${thing} to wait`, () => world.decisions().some((d) => d.question.includes(thing) && !d.how) || null, 60_000, 100)
   }
   /** They sit down in the morning, and write to an agent. */

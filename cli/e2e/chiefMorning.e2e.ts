@@ -26,7 +26,7 @@ describe.skipIf(!REAL_CLAUDE)('A morning', () => {
     await world.daemon.restart()
     await world.reconnect()
     story.brings.push({ when: 'The poster is ready', open: { kind: 'ship', topic: 'The poster', question: 'Put the poster up?', options: ['Yes', 'Not yet'], spoken: 'The poster is ready. Put it up?' } })
-    await world.says(site, 'The poster is ready and every check passed. Should I put it up?')
+    await world.goesOn(site, 'The poster is ready and every check passed. Should I put it up?')
     await until('Chief to have read it', () => world.decisions().some((d) => d.question.includes('poster') && !d.how) || null, 60_000, 100)
     world.later(8 * HOUR)
     // They sit down, and write to an agent.
