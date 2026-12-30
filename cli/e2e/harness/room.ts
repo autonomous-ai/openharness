@@ -46,7 +46,7 @@ const OTHERS_SHORT = new Set([...CHAT, ...SONG, ...LAMP, ...CALL].flatMap((one) 
 /** [words] without what others said. */
 export const withoutOthers = (words: string): string => words.split(/\s+/).filter((word) => !isOthers(word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''))).join(' ')
 
-/** The rooms of the owner's rule of 30 December: "end of 20s window no speech it's auto stops too. make sure background noise doesn't stop it from stopping." */
+/** Whatever these rooms do, a talk in which the person says nothing is over after twenty seconds. */
 export const ROOMS: Readonly<Record<string, Room>> = {
   silence: { name: 'silence' },
   hum: { name: 'a loud hum', noise: hum(1_300) },

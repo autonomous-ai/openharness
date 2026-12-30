@@ -37,6 +37,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const BLOCK_MS = 10, BLOCK = 320
 /** How loud they speak. */
 const LEVEL = 4_000
+const LATE_MS = 150
 /** No more of a recording in one frame of the cable than it holds, however late this computer is. */
 const STEP_MOST_MS = 100
 const DULL = /^(ping|pong|hello|welcome|log|ack|chief\.ack|stats|clock|agents?|agents\..*|apps|usage|swarms?|settings.*|needs.*|notif.*|unread|counts|machines?|machines\..*|models)$/
@@ -45,6 +46,8 @@ export class RealPro {
   readonly heard: Clip[] = []
   readonly frames: Array<{ at: number; from: 'pro' | 'computer'; m: Message }> = []
   readonly log: string[] = []
+  /** When its sound came late, and by how much: this computer stood still, and what is measured then says nothing. */
+  readonly late: Array<{ at: number; ms: number }> = []
   screen: Glass = { dark: false, mic: false, talk: false, light: 'rests', page: 'off', note: '', lit: '', volume: 0, hits: [], rows: [], line: '', news: [] }
   private readonly from = Date.now()
   private zero = Date.now()   // when this start of its firmware was
@@ -202,6 +205,7 @@ export class RealPro {
     while (!this.isClosed) {
       const { proc, zero } = this, due = Math.floor((Date.now() - zero) / BLOCK_MS) * BLOCK_MS, ms = Math.min(STEP_MOST_MS, due - this.t)
       if (ms <= 0) { await sleep(Math.max(1, zero + this.t + BLOCK_MS - Date.now())); continue }
+      if (due - this.t > LATE_MS) this.late.push({ at: Date.now(), ms: due - this.t })
       const at = this.t += ms
       const points = this.finger.filter(([, , , when]) => when <= zero + at)
       this.finger = this.finger.filter(([, , , when]) => when > zero + at)

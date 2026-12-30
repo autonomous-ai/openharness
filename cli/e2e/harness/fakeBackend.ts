@@ -143,6 +143,9 @@ const helloDials = (dials: unknown): number => typeof dials === 'number' && Numb
 const json = (value: unknown): string => JSON.stringify(value)
 const bytes = (raw: RawData): Uint8Array => new Uint8Array(Array.isArray(raw) ? Buffer.concat(raw) : raw instanceof ArrayBuffer ? raw : Buffer.from(raw))
 
+/** From here on a number in a sound is that of a text, and not of a word. */
+const TEXT = 0x4000
+
 export class FakeBackend {
   /** `POST /api/auth/refresh`: each refresh token the backend takes, and what it renews to. Each is taken once, as the
    *  real one rotates them; one it does not know is a 401 `REFRESH_TOKEN_INVALID`. */
@@ -274,10 +277,12 @@ export class FakeBackend {
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
         const all: Buffer[] = []
         let transcript = backend.speech.replaceAll(' … ', ' '), bytes = 0
-        req.on('data', (chunk: Buffer) => { bytes += chunk.length; if (backend.numbered.length > 1) all.push(chunk) })
+        req.on('data', (chunk: Buffer) => { bytes += chunk.length; all.push(chunk) })
         req.on('end', () => {
           backend.spokenBytes.push(bytes)
-          if (backend.numbered.length > 1) transcript = backend.numbersIn(Buffer.concat(all))
+          const whole = Buffer.concat(all)
+          if (backend.numbered.length > 1) transcript = backend.numbersIn(whole)
+          else transcript = (backend.textIn(whole.subarray(whole.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0)) ?? transcript).replaceAll(' … ', ' ')
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           setTimeout(() => res.end(json({ success: true, data: { transcript, lang } })), backend.speechMs)
         })
@@ -776,6 +781,21 @@ export class FakeBackend {
   }
 
   /** The numbered words that a whole recording holds, wherever its sound begins in [body] (a header may stand before it). */
+  /** Which of the texts said so far a voice says, for the lowest bits of its sound: a recording that is read late has its own words, and not what was said since. */
+  textNumber(): number {
+    if (this.speech === null) return 0
+    const at = this.texts.lastIndexOf(this.speech)
+    return TEXT + (at >= 0 ? at : this.texts.push(this.speech) - 1)
+  }
+  private readonly texts: string[] = []
+  private textIn(pcm: Buffer): string | undefined {
+    for (let at = 0; at + 320 <= pcm.length; at += 320) {
+      let number = 0
+      for (let i = 0; i < 16; i++) number |= (pcm.readInt16LE(at + i * 2) & 1) << i
+      if (number >= TEXT && this.texts[number - TEXT] !== undefined) return this.texts[number - TEXT]
+    }
+    return undefined
+  }
   private numbersIn(body: Buffer): string {
     const pcm = body.subarray(body.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0), blocks = new Map<number, number>()
     for (let at = 0; at + 320 <= pcm.length; at += 320) {
@@ -831,7 +851,7 @@ export class FakeBackend {
         let isLoud = this.numbered.length > 1 && hasWord(pcm)
         for (let i = 0; this.numbered.length === 1 && i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
-          if (!isSounding) { said[++part] = (this.speech ?? '').split(' … ')[part] ?? ''; from = at }
+          if (!isSounding) { said[++part] = (this.textIn(pcm) ?? this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true
           still = 0
           until = at + ms

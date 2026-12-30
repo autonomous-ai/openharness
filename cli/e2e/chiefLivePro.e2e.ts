@@ -100,7 +100,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     expect([...world.allGiven(docs), ...world.allGiven(mill)]).toEqual([])
   }, 180_000)
 
-  // The owner, 2026-12-30: "it cuts me off in mid-sentence".
+  // A fixed length of silence had cut people off in the middle of a sentence.
   it.each([
     ['two seconds between its sentences', 'Move the crane to the left. … Paint the boat blue. … Put the lamp on the pier. … And close the gate.', [2_000, 2_000, 2_000]],
     ['five seconds behind half a sentence', 'Put the lighthouse on the … north side, and paint it white.', [5_000]],

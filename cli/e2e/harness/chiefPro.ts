@@ -76,7 +76,7 @@ const ROWS = { pick: 40, page: 12, most: 49, id: 24, words: 48 }
 
 /** What they say, as the fake backend's speech to text has it: a part for each time they begin, with ` … ` between them. A voice takes its time for that, and more words than it can
  *  have said are nobody's. */
-export interface Mouth { readonly speech: string | null }
+export interface Mouth { readonly speech: string | null; textNumber(): number }
 export interface Heard {
   id: number
   text: string
@@ -420,7 +420,7 @@ export class ChiefPro {
     this.isNoting = true
     const uploadId = `note-${++this.uploads}`
     this.dial.send({ t: 'voice.begin', agentId, lang: 'en', sr: 16_000, uploadId })
-    for (const frame of heardClip()) this.dial.audio(frame)
+    for (const frame of heardClip()) this.dial.audio(this.numbered(frame))
     return () => {
       this.isNoting = false
       this.dial.send({ t: 'voice.end', uploadId })
@@ -623,6 +623,12 @@ export class ChiefPro {
     waits(PAUSED_MS)
     return uploadId
   }
+  /** [frame] with the number of what they say in it (fakeBackend.ts). */
+  private numbered(frame: Buffer): Buffer {
+    const pcm = Buffer.from(frame), number = this.backend.textNumber()
+    for (let at = 0; at + 320 <= pcm.length; at += 320) for (let i = 0; i < 16; i++) pcm.writeInt16LE((pcm.readInt16LE(at + i * 2) & ~1) | number >> i & 1, at + i * 2)
+    return pcm
+  }
   /** Their voice, from where they begin until they stop: 0.4 s, and as much again for each twenty letters behind the first thirty. */
   private voice(): Buffer[] {
     const letters = lettersOf((this.backend.speech ?? '').split(' … ')[this.mic!.goes++] ?? '')
@@ -652,7 +658,7 @@ export class ChiefPro {
           return uploadId
         }
       }
-      for (const frame of this.voice()) this.dial.audio(frame)
+      for (const frame of this.voice()) this.dial.audio(this.numbered(frame))
       if (isTold) this.dial.send({ t: 'chief.control', op: 'resume', id: 0 })
       last = Date.now()
     }
@@ -672,14 +678,14 @@ export class ChiefPro {
       clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
-      for (const frame of this.voice()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
+      for (const frame of this.voice()) this.dial.audio(this.numbered(gain === 1 ? frame : raised(frame, gain)))
       if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }
     const uploadId = `chief-${++this.uploads}`
     this.recording = true
     this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
-    for (const frame of heardClip()) this.dial.audio(frame)
+    for (const frame of heardClip()) this.dial.audio(this.numbered(frame))
     return uploadId
   }
   /** The note ends. [last]: when their last word was. */

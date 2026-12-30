@@ -16,7 +16,7 @@ const OTHERS = ['Did you see the match last night?', 'I will get us some coffee.
 const WANTED: Array<[string, string]> = [
   ['Docs needs the new logo by Friday.', 'docs'], ['The site still has the old price.', 'site'], ['That button on the site is too small.', 'site'], ['It would be good if docs had the numbers too.', 'docs'], ['The front page looks too dark.', 'site'], ['Trang site tối quá.', 'site'],
 ]
-/** The owner, 2026-12-30: "the rule is NEVER use UI. always use voice like talking to a person, not using a device." */
+/** Chief is talked to and never used like a device: no sentence of its asks for one of these. */
 const DEVICE = /\b(?:tap|press|swipe|touch|hold|button|screen|key)\b/i
 const UNCLEAR = ['The other thing we had.', 'Like the last time.', 'Some more of that as well.']
 
