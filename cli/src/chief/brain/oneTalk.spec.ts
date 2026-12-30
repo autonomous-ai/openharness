@@ -462,7 +462,7 @@ describe('Chief begins', () => {
   describe('a deadline that passed while Chief was away', () => {
     const friday = new Date(2026, 11, 25, 16, 50)
     const monday = new Date(2026, 11, 28, 9)
-    const prepare = async (outcome: 'chose' | 'waiting' | 'unknown', sleep = false, viWords = false) => {
+    const prepare = async (outcome: 'chose' | 'waiting' | 'unknown' | 'stopped', sleep = false, viWords = false) => {
       vi.setSystemTime(sleep ? new Date(2026, 11, 27, 22, 50) : friday)
       const shop = agents[2]!
       reader.change(shop, { state: 'working' })
@@ -476,9 +476,10 @@ describe('Chief begins', () => {
       if (!sleep) {
         await talk.close()
         decisions.stop()
-        if (viWords) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Em xem giúp anh nhé.', said: 'Dạ.' })
+        if (viWords) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
       }
       vi.setSystemTime(new Date(Date.now() + 12 * 60_000))
+      if (outcome === 'stopped') reader.change(shop, { state: 'idle' })
       if (outcome === 'chose') reader.write(shop, 'agent', 'I went ahead with A.', { state: 'idle' })
       if (outcome === 'waiting') reader.write(shop, 'agent', 'I am still waiting for your answer. A or B?', { state: 'idle' })
       if (outcome === 'unknown') reader.write(shop, 'agent', 'The rest of the work is done.', { state: 'idle' })
@@ -505,6 +506,26 @@ describe('Chief begins', () => {
       if (outcome === 'chose') expect(decisions.open()).toEqual([])
     })
 
+    it('asks on Monday when Shop stopped with its question and wrote nothing else', async () => {
+      const d = await prepare('stopped')
+      expect(last()).toBe('Shop has been waiting for your answer since Friday. Do you want A or B?')
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+      expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+      talk.line({ over: 'silence' })
+      expect(await say('What waits?')).toMatch(/Shop.*A or B/i)
+      expect(last()).not.toContain('In ten minutes')
+    })
+
+    it('keeps an unknown outcome on the list after saying it once', async () => {
+      const d = await prepare('unknown')
+      expect(devices.clips).toHaveLength(0)
+      expect(await say('What waits?')).toContain("I don't know if Shop has decided.")
+      expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+      const again = await say('What waits?')
+      expect(again).toMatch(/Shop colours/i)
+      expect(again).not.toMatch(/deadline|I don't know|In ten minutes/i)
+    })
+
     it('asks only when Shop still waits, and says how long it has waited', async () => {
       const d = await prepare('waiting')
       expect(last()).toBe('Shop has been waiting for your answer since Friday. Do you want A or B?')
@@ -515,13 +536,13 @@ describe('Chief begins', () => {
 
     it.each([
       ['chose', 'Shop đã chọn A.'],
-      ['waiting', 'Shop chờ anh trả lời từ thứ Sáu đến giờ. Anh chọn A hay B?'],
-      ['unknown', 'Hạn chót là hôm thứ Sáu. Em chưa rõ Shop đã quyết định chưa.'],
+      ['waiting', 'Shop vẫn chờ câu trả lời từ thứ Sáu. Chọn A hay B?'],
+      ['unknown', 'Hạn chót là hôm thứ Sáu. Chưa rõ Shop đã quyết định hay chưa.'],
     ] as const)('uses the same evidence for %s in Vietnamese', async (outcome, words) => {
       await prepare(outcome, false, true)
       if (outcome !== 'waiting') {
         expect(devices.clips).toHaveLength(0)
-        await say('Có gì đang chờ anh không?')
+        await say('Có gì đang chờ không?')
       }
       expect(last()).toContain(words)
     })

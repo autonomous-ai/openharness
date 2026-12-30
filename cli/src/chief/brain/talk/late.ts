@@ -39,11 +39,11 @@ function words(d: Decision, name: string, outcome: Outcome, now: number, tongue:
     const since = day(outcome.since, now, tongue)
     const [a, b] = d.options
     const pair = d.options.length === 2 && a && b
-    if (vi) return `${name} chờ anh trả lời${since ? ` từ ${since} đến giờ` : ''}. ${pair ? `Anh chọn ${a} hay ${b}?` : 'Anh muốn chọn gì?'}`
+    if (vi) return `${name} vẫn chờ câu trả lời${since ? ` từ ${since}` : ''}. ${pair ? `Chọn ${a} hay ${b}?` : 'Chọn phương án nào?'}`
     return `${name} has been waiting for your answer${since ? ` since ${since}` : ''}. ${pair ? `Do you want ${a} or ${b}?` : 'What do you choose?'}`
   }
   const when = day(d.due, now, tongue)
-  if (vi) return `Hạn chót ${when ? `là ${when === 'tối qua' ? '' : 'hôm '}${when}` : 'đã qua'}. Em chưa rõ ${name} đã quyết định chưa.`
+  if (vi) return `Hạn chót ${when ? `là ${when === 'tối qua' ? '' : 'hôm '}${when}` : 'đã qua'}. Chưa rõ ${name} đã quyết định hay chưa.`
   return `The deadline ${when ? `was ${when}` : 'has passed'}. I don't know if ${name} has decided.`
 }
 
@@ -55,8 +55,12 @@ export function openLate(talk: Talking) {
     if (!agent || !d.message) return { kind: 'unknown' }
     const messages = await talk.reader.read(d.agent, { after: d.message - 1, limit: LIMIT + 1 }).catch(() => [])
     const asked = messages.find((m) => m.n === d.message && m.from === 'agent')
-    const stillAsks = agent.state === 'asking' && !!d.screen && agent.question?.id === d.screen
-    return result(d, messages.filter((m) => m.n > d.message), stillAsks, d.saw?.at ?? asked?.at)
+    const later = messages.filter((m) => m.n > d.message)
+    const onScreen = agent.state === 'asking' && !!d.screen && agent.question?.id === d.screen
+    // An open question can be the end of the turn. Silence since then is evidence only if it has stopped working.
+    const atRest = !!asked && !later.length && agent.last === d.message && agent.state === 'idle'
+      && await talk.reader.runs(d.agent).catch(() => null) === 0
+    return result(d, later, onScreen || atRest, d.saw?.at ?? asked?.at)
   }
   const active = (d: Decision): boolean => !talk.toldOf(key(d)) && (!d.how || d.how === 'moved_on')
   const check = (): void => {
@@ -93,15 +97,16 @@ export function openLate(talk: Talking) {
     return { d: current, text: words(current, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) }
   }
   /** Never repeat a promise in the future tense once its time has passed, including after another restart. */
-  const has = (id: string): boolean => {
+  const expired = (d: Decision): boolean => !!d.due && Date.parse(d.due) <= talk.now() && !d.isAtKeyboard
+  const unknown = (id: string): boolean => {
     const d = talk.decisions.get(id)
-    return !!d?.due && Date.parse(d.due) <= talk.now() && !d.isAtKeyboard
+    return !!d && expired(d) && found.get(id)?.kind !== 'waiting'
   }
   const say = (d: Decision): string | undefined => {
-    if (!has(d.id)) return undefined
+    if (!expired(d)) return undefined
     return words(d, talk.nameOf(d.agent), found.get(d.id) ?? { kind: 'unknown' }, talk.now(), talk.tongue)
   }
-  return { check, notes, questions, ask, has, say }
+  return { check, notes, questions, ask, unknown, say }
 }
 
 export type Late = ReturnType<typeof openLate>
