@@ -16,7 +16,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 - A press on a tile with nothing new, and 2.5 s without a word: it says where it stands, in a sentence.
 - A press on the tile that speaks: it stops and listens. On the one that listens: what they said until then goes, and the line is closed; with nothing said it is only closed.
-- A stroke up throws away what they are saying. A swipe to another screen closes the line; what they had said goes.
+- A stroke up throws away what they are saying, and closes the line. A swipe to another screen closes the line; what they had said goes.
 - 20 s without a word close the line. The agent's answer still opens it again by itself for a minute after their last word to it, if they are on LIVE and on no
   other line. Later, or from any other line, it is green.
 - Whom the words are for is the tile they pressed, always. No name in them changes it, and no model decides it.
@@ -27,8 +27,8 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 What they said, and nothing else: no model writes a word of it, and nobody asks "shall I send it". Words the recognizer was not sure of go as they are.
 
 The first words after a press are theirs. Later ones, in the 20 s, may be a colleague's: one word of the model (`prompts/line-whom.md`), and how loud their own first
-words were, say whose, and in doubt they are theirs. Never doubted are a yes, a no or one of the ways to what the agent has just asked, and the same words said again
-within 20 s. What is nobody's goes nowhere.
+words were, say whose, and in doubt they are theirs. That holds as well for what was being recorded as they pressed another tile. Never doubted are a yes, a no or one
+of the ways to what the agent has just asked, the same said again within 20 s, and what they sent with a press on the tile. What is nobody's goes nowhere.
 
 An agent with a question on its screen gets them as its answer; where that takes one of its own answers alone, "the blue one" is that one, by code. A permission prompt
 is never answered by voice: the agent says that it waits at the computer. An agent that does not get them says so: "That did not reach me. I'm offline.", or its tile
@@ -63,9 +63,10 @@ hold; only a pause is 2 s, not 1.05, and `pause` is not said.
 | `chief.sent {id, to}` | `to` has their words: "Sent" on its tile for 1.5 s, also while the microphone is open. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that
-shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue.
+shows another page goes there. On LIVE green is news alone: "Sent" is in the light's blue, a working agent's clock is grey, and no other alert makes a sound there. Two quick
+taps on a tile are one.
 
-Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then the agents they talked to last. One that turns green outside
+Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. One that turns green outside
 the glass shows as a short green bar at the edge on its side.
 
 ## Between the processes

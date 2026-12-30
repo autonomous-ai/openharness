@@ -32,12 +32,13 @@ typedef enum {
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_CHIEF,     // chief.control: row holds the op, agent the decision or by what a talk is over
+               POD_FX_LINE,      // the same of a line of Live: agent holds whom it is with
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
                POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
                POD_FX_NEEDS_PICK,    // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CHIEF's op, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; else empty.
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, or "@chief" on a line to that agent, CHIEF's and LINE's op, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; else empty.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; } pod_out_t;
 
 // The Needs you card screen, drawn over what is under it. The Max's feed holds it; the Pro has none.

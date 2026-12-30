@@ -55,15 +55,16 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     const struct pod_chief *c=&m->chief;
     ph_title(s,a->name,75);
     const bool direct=!strcmp(c->direct,a->id);
-    if (direct && c->recording && !c->sending) {
-        ph_note_light(s,360,365,1,now,f->mic_level);
+    if (pod_on_line(m,a->id) || (direct && c->recording && !c->sending)) {
+        ph_line_light(f,m,360,365,1,now);
+        if (pod_told(m,a->id)) centered(s,360,365,&ph_sb_34,PH_LIGHT_INK,"Sent");
     } else {
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
         const pod_state_t state=pod_model_eff(m,a);
         const ht_need_t *request=pod_home_request(m,a);   // what its tile's "?" stands for
         char answer[POD_UNREAD_TEXT];
         pod_model_recap_joined(a,answer,sizeof answer);
-        const char *line=direct && c->sending ? "Sending" : direct && c->sent_until ? "Sent" :
+        const char *line=direct && c->sending ? "Sending" : pod_told(m,a->id) ? "Sent" :
             state==POD_OFFLINE ? "Offline" : request ? request->text : state==POD_WORKING ? a->activity :
             state==POD_ASKING ? a->question : answer;
         if (*line) {
@@ -104,6 +105,14 @@ static int open(const struct pod_chief *c, uint32_t now)
     return STEP + (int)((100 - STEP) * x * x * (3 - 2 * x));
 }
 
+void ph_line_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, int cols, uint32_t now)
+{
+    const struct pod_chief *c = &m->chief;
+    const bool note = c->recording && c->direct[0];   // it stands open until their second tap
+    const ph_motion_t mode = note ? PH_LIGHT_LISTEN : motion(c);
+    ph_tile_light(f->scene, x, y, cols, now, mode, energy(f, mode), note ? 100 : open(c, now));
+}
+
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
@@ -118,6 +127,6 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         ph_sent_light(s, now, now - c->sent_at);
         return;
     }
-    const ph_motion_t mode = motion(c);
+    const ph_motion_t mode = c->talk && c->line[0] ? PH_LIGHT_IDLE : motion(c);   // a line's last words are on their way: his light rests
     ph_light(s, now, rest(c), mode, energy(f, mode), open(c, now));
 }

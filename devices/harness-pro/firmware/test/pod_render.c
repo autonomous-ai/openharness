@@ -7,7 +7,8 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns
+//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty][:news]   every agent, in 3, 2 or 1 columns; :news, one has something new
+//   live|look:<id>…:line[:listen[:low|:loud|:late]|:think|:speak][:told]   they are on the line with one, and it has their words
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
@@ -128,6 +129,23 @@ static void note(const char *screen, const char *id)
     if (c->recording || c->sent_until) snprintf(c->direct, sizeof c->direct, "%s", id);
 }
 
+// A line of Live: they talk with the agent itself.
+static void line(const char *screen, const char *id)
+{
+    struct pod_chief *c = &M.chief;
+    if (has(screen, ":line")) {
+        c->talk = c->lines = true;
+        snprintf(c->line, sizeof c->line, "%s", id);
+    }
+    if (has(screen, ":told")) {
+        snprintf(c->told, sizeof c->told, "%s", id);
+        c->told_until = UINT32_MAX;
+    }
+    if (!has(screen, ":news")) return;
+    pod_model_turn(&M, "be", "done", NULL, 0, T0);
+    snprintf(M.news[M.news_count++], ID_MAX, "be");
+}
+
 // Rows as Chief names them: a topic of two to four words, and whose it is.
 static void decisions(const char *screen)
 {
@@ -219,6 +237,8 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":team")) snprintf(N.team_id, sizeof N.team_id, "s2");
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_swarms(&M, NULL, NULL, NULL, 0, "", NULL, 0); }
         note(screen, "fw");
+        line(screen, "ota");
+        c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }
     if (!strncmp(screen, "look:", 5)) {
@@ -236,6 +256,8 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing tests. The retry now waits for the "
                             "bank's answer, and the double charge is gone. I also added a test for a card that is declined twice.", false);
         note(screen, id);
+        line(screen, id);
+        c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }
     return false;

@@ -29,6 +29,8 @@ void audio_beep_init(void);
 
 // The notification beep: three short ~2 kHz tones. Never blocks, safe from any task; silent while a recording is open.
 void audio_beep(void);
+// One soft tone in its place, for a tile of Live that turns green.
+void audio_chime(void);
 
 // Chief's words, mono at 16 kHz, in a buffer the caller keeps until audio_speaking() clears. They may still be coming as they
 // play: `count` samples are there, and are they all? Each call of audio_speak_more says how many there are now. Run dry, the

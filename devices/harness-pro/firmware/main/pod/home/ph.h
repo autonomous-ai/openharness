@@ -7,7 +7,8 @@ typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } 
 typedef enum { PH_BLUE, PH_DIM, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;   // DIM: the blue at rest and while he thinks
 // rest: its colour at rest. energy, 0..100: how loud who speaks is. open, 0..100: how much of their time to speak is left.
 void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
-void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
+void ph_tile_light(ht_scene_t *, int x, int y, int columns, uint32_t now, ph_motion_t, int energy, int open);   // the same on a tile of Live
+void ph_line_light(pod_out_frame_t *, const pod_model_t *, int x, int y, int columns, uint32_t now);   // … of the agent that they talk with or record a note for
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
 void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
 int ph_no(uint32_t age);
@@ -16,7 +17,8 @@ void ph_chief_agent(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, u
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now);
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
-enum { PH_INK2 = 0xEFE7DE, PH_ROOM_INK = 0xF2F7FF, PH_MUTED = 0x9EADBD,
+enum { PH_LIGHT_INK = 0x88E7FF, PH_NEWS_INK = 0x8DF5BC, PH_NEWS_RIM = 0x3FCB86, PH_NEWS = 0x10402C,
+       PH_INK2 = 0xEFE7DE, PH_ROOM_INK = 0xF2F7FF, PH_MUTED = 0x9EADBD,
        PH_NOTICE1 = 0xFFBD7C, PH_LETTER_INK = 0x1F1A14, PH_PILL_WORK = 0x9DFFC0,
        PH_TINT_CODEX1 = 0x4F6CF2, PH_TINT_CODEX2 = 0x1C2A78, PH_TINT_CLAUDE1 = 0xE0805A, PH_TINT_CLAUDE2 = 0x7A3420,
        PH_TINT_MUSE1 = 0xC2A684, PH_TINT_MUSE2 = 0x56442F, PH_TINT_OTHER1 = 0x55555C, PH_TINT_OTHER2 = 0x1D1D21,

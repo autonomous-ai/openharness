@@ -115,6 +115,16 @@ static bool leaves(void) { CHECK(t_depth == 0); return rnd() % 32 != 0; }
 static atomic_int g_next, g_library = -1;
 static atomic_uint g_library_id;
 bool pro_cable_chief(const char *op, const char *what) { (void)what; if (!strcmp(op, "next")) atomic_store(&g_next, 1); return leaves(); }
+static pthread_mutex_t g_line_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_line[ID_MAX];   // the agent whose tile they pressed last
+bool pro_cable_line(const char *op, const char *to)
+{
+    CHECK(to[0] && strcmp(op, "over"));
+    pthread_mutex_lock(&g_line_lock);
+    snprintf(g_line, sizeof g_line, "%s", to);
+    pthread_mutex_unlock(&g_line_lock);
+    return pro_cable_chief(op, to);
+}
 bool pro_cable_connected(void) { return true; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
 bool pro_cable_send_app_pick(const char *app) { (void)app; return leaves(); }
@@ -133,9 +143,9 @@ static char g_upload[24], g_agent[ID_MAX];
 static atomic_bool g_rec_active, g_recording, g_rec_stop, g_mic, g_mic_tried, g_speaking_now;
 static atomic_int g_replies;   // clips sent whole, waiting for the computer's word on them
 bool pro_rec_init(void) { return true; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply, const char *to)
 {
-    (void)lang; (void)reply;
+    (void)lang; (void)reply; (void)to;
     CHECK(t_depth == 0);
     if (atomic_load(&g_rec_active)) return false;
     pthread_mutex_lock(&g_rec_lock);
@@ -191,6 +201,7 @@ void audio_silence(void) { atomic_store(&g_silenced, true); }
 void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_store(&g_volume, percent); }
 bool audio_beep_active(void) { return atomic_load(&g_busy); }
 void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
+void audio_chime(void) { audio_beep(); }
 unsigned audio_speech_level(void) { return 40; }
 bool audio_speech_waits(void) { return rnd() % 8 == 0; }
 void audio_speak_more(uint32_t count, bool whole) { atomic_store(&g_have, count); atomic_store(&g_whole, whole); }
@@ -299,19 +310,19 @@ static char g_ids[120][ID_MAX];
 static uint32_t g_clip_id;
 static uint8_t g_bytes[4096];
 // In pieces, as the voice makes them: late now and then, at times too late, and the end said with its last sound or alone.
-static void say(bool answer)
+static void say(bool answer, const char *to)   // to: the agent whose line of Live it is, "" for Chief
 {
     const uint32_t id = ++g_clip_id, length = 2u * (1 + rnd() % 24000);
     const bool alone = rnd() % 2;
     char about[8];
     snprintf(about, sizeof about, "d%u", (unsigned)(rnd() % 60));
-    pro_app_chief_say(id, answer, about, rnd() % 4 == 0);
+    pro_app_chief_say(id, answer, about, !to[0] && rnd() % 4 == 0, to);
     const int16_t tone = (int16_t)(id % 30000);
     for (int i = 0; i < 2048; i++) memcpy(g_bytes + i * 2, &tone, 2);
     for (uint32_t at = 0; !atomic_load(&g_stop);) {
         const unsigned n = length - at < sizeof g_bytes ? length - at : (unsigned)sizeof g_bytes;
         const bool last = at + n == length && (!alone || !n);
-        if (last) pro_app_chief_say(id, answer, about, rnd() % 4 == 0);
+        if (last) pro_app_chief_say(id, answer, about, !to[0] && rnd() % 4 == 0, to);
         const int held = pro_app_chief_audio(id, at, last ? length : 0, g_bytes, n);
         CHECK(held == -1 || (held >= 0 && held <= (int)length && held % 2 == 0));
         if (held < 0 || (last && held == (int)length)) return;
@@ -321,6 +332,18 @@ static void say(bool answer)
         if (rnd() % 12 == 0) nap(rnd() % (4500 * 1000 / SPEED));
         if (rnd() % 60 == 0) nap(26000 * 1000 / SPEED);   // too late
     }
+}
+static void somebody_says(bool answer)   // Chief, mostly the agent whose line they are on, now and then another
+{
+    char to[ID_MAX] = "";
+    const uint32_t whose = rnd() % 8;
+    if (whose == 7) snprintf(to, sizeof to, "%s", g_ids[rnd() % 120]);
+    else if (whose > 2) {
+        pthread_mutex_lock(&g_line_lock);
+        snprintf(to, sizeof to, "%s", g_line);
+        pthread_mutex_unlock(&g_line_lock);
+    }
+    say(answer, to);
 }
 static void roster(void)
 {
@@ -377,7 +400,7 @@ static void questions(void)
 static void welcome(void)
 {
     pro_app_needs_on(true, false);
-    if (rnd() % 4) { (void)pro_app_chief_ready(); }
+    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4);
     roster();
 }
 static void *computer(void *seed)
@@ -388,21 +411,22 @@ static void *computer(void *seed)
         const char *over;
         (void)pro_app_chief_played(&ok, &over);   // every turn of the reader
         const char *id = g_ids[rnd() % 120];
-        switch (rnd() % 24) {
+        switch (rnd() % 26) {
         case 0: decide(); break;
-        case 1: case 2: say(false); break;
-        case 3: case 4: case 5: say(true); break;
+        case 1: case 2: somebody_says(false); break;
+        case 3: case 4: case 5: somebody_says(true); break;
         case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0); else pro_app_chief_end(rnd() % 2); break;
         case 7: {
             char took[8];
             snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));
-            pro_app_chief_sent(took);
+            pro_app_chief_sent(rnd() % 2 ? took : "", rnd() % 2 ? "" : id);
             pro_app_chief_volume((int)(rnd() % 101));
             if (rnd() % 8 == 0) pro_app_chief_over();
             break;
         }
         case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
-        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(); break;
+        case 24: case 25: { const char *green[] = {id, g_ids[5], g_ids[rnd() % 120]}; pro_app_chief_news(green, (int)(rnd() % 4)); break; }
+        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4); break;
         case 10: case 11: case 12:
             if (atomic_exchange(&g_replies, 0)) pro_app_voice_result(rnd() % 6 ? PRO_VOICE_OK : PRO_VOICE_ERROR, rnd() % 2 ? "" : id, NULL);
             break;
@@ -486,7 +510,7 @@ int main(int argc, char **argv)
     pro_app_link(false, NULL);
     pro_app_link(true, "Mac");
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
-    (void)pro_app_chief_ready();
+    (void)pro_app_chief_ready(true);
     if (C.quiet) contact(360, 350, 360, 350, 1400);
     // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
     for (int i = 0; i < 6 && !rests(); i++) {
@@ -501,7 +525,7 @@ int main(int argc, char **argv)
     CHECK(until(thinks, "a second tap does not end the words"));
     pro_app_voice_result(PRO_VOICE_OK, "", NULL);
     g_clip_id = 900000;
-    say(true);
+    say(true, "");
     CHECK(until(speaks, "the answer is not spoken"));
     atomic_store(&g_stop, true);
     for (int i = 3; i < 5; i++) pthread_join(t[i], NULL);

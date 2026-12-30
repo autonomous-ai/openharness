@@ -1167,6 +1167,42 @@ int pod_home_keys(const pod_model_t *m)
 }
 
 // Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
+bool pod_on_line(const pod_model_t *m, const char *id) { return m->chief.talk && m->chief.line[0] && !strcmp(m->chief.line, id); }
+
+bool pod_told(const pod_model_t *m, const char *id)
+{
+    const struct pod_chief *c = &m->chief;
+    return (c->told_until && !strcmp(c->told, id)) || (c->sent_until && !strcmp(c->direct, id));
+}
+
+bool pod_has_news(const pod_model_t *m, const char *id)
+{
+    for (int i = 0; i < m->news_count; i++) if (!strcmp(m->news[i], id)) return true;
+    return false;
+}
+
+bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
+{
+    static EXT_RAM_BSS_ATTR char was[POD_NEWS_MAX][ID_MAX];   // under the app's lock, as the model is
+    const int had = m->news_count;
+    memcpy(was, m->news, sizeof was);
+    int count = 0;
+    bool fresh = false;
+    for (int old = 0; old < 2; old++) {   // those that were none before, then the others in their order
+        for (int i = 0; i < (old ? had : n); i++) {
+            const char *id = old ? was[i] : ids[i];
+            bool stays = false;
+            for (int k = 0; k < (old ? n : had) && !stays; k++) stays = !strcmp(old ? ids[k] : was[k], id);
+            if (stays != old || count == POD_NEWS_MAX) continue;
+            pod_copy_str(m->news[count++], ID_MAX, id);
+            fresh |= !old;
+        }
+    }
+    m->news_count = (uint8_t)count;
+    m->revision++;
+    return fresh;
+}
+
 void pod_live_arrange(pod_model_t *m)
 {
     unsigned pos = 0;
@@ -1187,6 +1223,32 @@ void pod_live_arrange(pod_model_t *m)
             if (group == 0 && state != POD_ASKING && !pod_home_request(m, a)) continue;
             if (group == 1 && state != POD_WORKING) continue;
             a->live_order = ++pos;
+        }
+    }
+    if (!m->chief.lines) return;
+    // Where a tile is a line nothing moves while they are on Live, so what is for them stands in front from here on: what is new, the newest first, then who asks.
+    uint8_t was[POD_AGENTS_MAX];
+    const unsigned all = pos;
+    pos = 0;
+    for (int i = 0; i < m->agent_count; i++) {
+        was[i] = m->agents[i].live_order;
+        m->agents[i].live_question = false;
+    }
+    for (int k = 0; k < m->news_count; k++) {
+        for (int i = 0; i < m->agent_count; i++) {
+            if (!was[i] || strcmp(m->agents[i].id, m->news[k])) continue;
+            m->agents[i].live_order = ++pos;
+            was[i] = 0;
+        }
+    }
+    for (int asks = 1; asks >= 0; asks--) {
+        for (unsigned at = 1; at <= all; at++) {
+            for (int i = 0; i < m->agent_count; i++) {
+                const pod_agent_t *a = &m->agents[i];
+                if (was[i] != at || (pod_model_eff(m, a) == POD_ASKING || pod_home_request(m, a)) != asks) continue;
+                m->agents[i].live_order = ++pos;
+                was[i] = 0;
+            }
         }
     }
 }

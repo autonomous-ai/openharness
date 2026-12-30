@@ -192,7 +192,15 @@ bool pro_cable_chief(const char *op, const char *what)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
-    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : !strcmp(op, "mode") ? "mode" : "by", what);
+    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : !strcmp(op, "mode") || !strcmp(op, "screen") ? op : "by", what);
+    return send_json(root);
+}
+
+bool pro_cable_line(const char *op, const char *to)
+{
+    cJSON *root = msg("chief.control");
+    msg_string(&root, "op", op);
+    msg_string(&root, "to", to);
     return send_json(root);
 }
 
@@ -293,6 +301,7 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
     msg_string(&root, "chief", "v5");
+    msg_string(&root, "lines", "v1");   // a tile of Live is a line to its agent (live-talk.md)
     msg_string(&root, "clock", "v1");   // a row of DECISIONS says how long ago it opened
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
@@ -420,7 +429,7 @@ static bool upload_matches(const char *upload_id)
 }
 
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
-                           const char *reply_id)
+                           const char *reply_id, const char *to)
 {
     if (!upload_id || !upload_id[0] || !row_fits(reply_id)) return false;
     remember_upload(upload_id);
@@ -431,6 +440,7 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
     if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
+    if (to && to[0]) msg_string(&root, "to", to);
     return send_voice_json(root);
 }
 
@@ -1227,8 +1237,8 @@ static void session_down(const char *why)
 // ── Chief (chief.md, "On the cable") ────────────────────────────────────────────────────────────────
 
 static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
-// Live's order: a list with an id that does not fit is not this Pro's to cut.
-static void handle_chief_keys(const cJSON *p)
+// Live's order, or the agents with news: a list with an id that does not fit is not this Pro's to cut.
+static void handle_chief_ids(const cJSON *p, void (*take)(const char *const ids[], int n))
 {
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "ids"), *key;
     if (!cJSON_IsArray(list)) { s_bad++; return; }
@@ -1238,7 +1248,7 @@ static void handle_chief_keys(const cJSON *p)
         if (n == POD_FAMILIAR_MAX || !cJSON_IsString(key) || !agent_fits(key->valuestring)) { s_bad++; return; }
         ids[n++] = key->valuestring;
     }
-    pro_app_chief_keys(ids, n);
+    take(ids, n);
 }
 
 // One page of DECISIONS. A row without an id or a topic spoils its page, and with it the list: the glass keeps the one it has.
@@ -1277,14 +1287,15 @@ static void handle_clock(const cJSON *p)
 static void handle_chief(const char *t, const cJSON *p)
 {
     double n;
+    const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", NULL);
+        if (pro_app_chief_ready(flag(p, "lines"))) (void)pro_cable_chief("quiet", NULL);
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {   // how many wait, from a computer before 0.1.6415: the light says nothing of it
     } else if (!strcmp(t, "chief.say")) {
         const char *about = str_of(p, "about");
-        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"));
+        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"), to);
         else s_bad++;
     } else if (!strcmp(t, "chief.end")) {
         pro_app_chief_end(flag(p, "renews"));
@@ -1292,13 +1303,15 @@ static void handle_chief(const char *t, const cJSON *p)
         pro_app_chief_heard(flag(p, "over"));
     } else if (!strcmp(t, "chief.sent")) {
         const char *id = str_of(p, "id");
-        pro_app_chief_sent(id ? id : "");
+        pro_app_chief_sent(id ? id : "", to);
     } else if (!strcmp(t, "chief.over")) {
         pro_app_chief_over();
     } else if (!strcmp(t, "chief.list")) {
         handle_chief_list(p);
     } else if (!strcmp(t, "chief.keys")) {
-        handle_chief_keys(p);
+        handle_chief_ids(p, pro_app_chief_keys);
+    } else if (!strcmp(t, "chief.news")) {
+        handle_chief_ids(p, pro_app_chief_news);
     } else if (!strcmp(t, "chief.control")) {   // the one thing the computer sets on the Pro
         const char *op = str_of(p, "op");
         if (!op || strcmp(op, "volume")) s_unknown++;
