@@ -171,10 +171,10 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
 
   it('learns again in the night where enough is new, and not before that', async () => {
     const world = await ChiefWorld.start({ clock: true }), story = new StoryMind(), { machineId } = world.desk
-    // Half a minute before it begins, by the clock of this computer: at a moment of their own in the hour after three.
+    // A minute and a half before it begins, by the clock of this computer: at a moment of their own in the hour after three.
     const night = new Date()
     night.setHours(3, 0, 0, 0)
-    night.setTime(night.getTime() + momentOf(chiefFolder(machineId, world.daemon.dataDir)!) - 30_000)
+    night.setTime(night.getTime() + momentOf(chiefFolder(machineId, world.daemon.dataDir)!) - 90_000)
     if (night.getTime() < Date.now()) night.setDate(night.getDate() + 1)
     const ahead = night.getTime() - Date.now(), now = (): number => Date.now() + ahead, trainer = new ChiefTrainer(false, now)
     onTestFailed(() => { console.log(`---- nights ${JSON.stringify(trainer.nights.map(({ at, calls }) => [new Date(at + ahead).toString(), calls.length]))}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')}`) })
@@ -185,13 +185,14 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       world.later(ahead)
       onRecord(world.daemon, machineId, 130, now())
       // It learned from the first 105 of them last night.
-      trainer.knows({ at: new Date(now() - 23 * 60 * MINUTE - 30_000).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
+      trainer.knows({ at: new Date(now() - 23 * 60 * MINUTE).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
       const begun = Date.now()
       await world.plug()
       world.pro.setQuiet(true)
-      await sleep(15_000)
+      await until('it to be asked where it stands', () => trainer.states || null, 60_000, 100)
+      await sleep(begun + 90_000 - 5_000 - Date.now())
       expect(trainer.nights, 'by day').toEqual([])
-      await until('the night', () => trainer.nights.length || null, 120_000, 100)
+      await until('the night', () => trainer.nights.length || null, 60_000, 100)
       console.log(`it began ${Math.round((Date.now() - begun) / 1_000)} s after the plug, at ${new Date(trainer.nights[0]!.at + ahead).toTimeString().slice(0, 8)}`)
       expect(new Date(trainer.nights[0]!.at + ahead).getHours()).toBe(3)
       expect(new Set(trainer.nights[0]!.calls.map(({ id }) => id)).size).toBe(130)

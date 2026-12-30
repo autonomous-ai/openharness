@@ -34,6 +34,8 @@ export class ChiefTrainer {
   /** Each night that began, with what was sent for it. */
   readonly nights: Array<{ at: number; zone: string; calls: Call[] }> = []
   readonly asked: Asked[] = []
+  /** How often it was asked where it stands. */
+  states = 0
   /** How often it was told to forget them. */
   forgotten = 0
   private isLearning = false
@@ -55,7 +57,7 @@ export class ChiefTrainer {
     const say = (status: number, said: object): void => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(said)) }
     if (this.status) return say(this.status, { error: 'not now' })
     const as = `${req.method} ${what}`, body: unknown = parts.length ? JSON.parse(gunzipSync(Buffer.concat(parts)).toString('utf8')) : undefined
-    if (as === 'GET state') return say(200, this.state())
+    if (as === 'GET state') { this.states++; return say(200, this.state()) }
     if (as === 'DELETE forget') {
       clearTimeout(this.night)
       this.forgotten++
