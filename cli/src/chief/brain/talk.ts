@@ -940,6 +940,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const also = told.length ? newsAndSaid(leaveText, needs, { isBack, tongue: talk.tongue }).length + 1 : 0
       // As quiet ends, its sentence asks the first question itself: what they say to it is to that question.
       const first = isQuietOver && needs[0] ? talk.decisions.get(needs[0].id)?.spoken : undefined
+      // The agent may have resumed while the welcome waited for a pause or the microphone.
+      if (back?.finished) {
+        talk.finished = talk.finished.filter(({ agent }) => {
+          const current = talk.reader.agent(agent.id)
+          return current && (current.state === 'idle' || current.state === 'stopped') && current.person === agent.person && current.answered === agent.person && current.last === agent.last
+        })
+        if (!ids.length && !talk.finished.length && !lateNews.length) return []
+      }
       const said = again?.text ?? (promised ? talk.decisions.get(needs[0].id)!.spoken : isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length || lateNews.length ? newsAndSaid([told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), answered: [...new Set(talk.finished.map(({ agent }) => talk.nameOf(agent.id)))], times: talk.begun.times, tongue: talk.tongue, by, now: n }))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const { clip, taken } = talk.voice.say({ text: said, from, decision: asks.length === 1 ? talk.decisions.get(asks[0])?.id : undefined })

@@ -1006,6 +1006,95 @@ describe('Chief begins', () => {
     expect(mics.size).toBe(0)
   })
 
+  describe('what still stands at a welcome', () => {
+    const back = async (wentAt: string) => {
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt })
+      await pass(50)
+    }
+    const finished = (agent: ChiefAgent) => {
+      reader.write(agent, 'person', 'Check the poster.', { state: 'working' })
+      reader.write(agent, 'agent', 'The poster is ready.', { state: 'idle' })
+    }
+    it.each(['working', 'gone', 'another order'])('leaves out a finish that turned into %s before the welcome', async (change) => {
+      const wentAt = new Date(Date.now() - 25 * 60_000).toISOString()
+      const site = agents[0]!
+      finished(site)
+      await back(wentAt)
+      if (change === 'another order') reader.write(site, 'person', 'Check the map instead.', { state: 'working' })
+      else reader.change(site, { state: change === 'working' ? 'working' : 'gone' })
+      await pass(5_000)
+      expect(devices.clips).toEqual([])
+    })
+    it('keeps only the agent still finished when another resumes before the welcome', async () => {
+      const wentAt = new Date(Date.now() - 25 * 60_000).toISOString()
+      finished(agents[0]!)
+      finished(agents[1]!)
+      await back(wentAt)
+      reader.change(agents[0]!, { state: 'working' })
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Docs has answered. Want to hear?')
+    })
+    it.each(['end', 'restart'])('a hum at the welcome counts as heard, even after %s', async (how) => {
+      const d = waits('Phone prices')
+      await back(new Date(Date.now() - 25 * 60_000).toISOString())
+      await pass(5_000)
+      expect(last()).toBe('Welcome back. Phone prices came up. Got a minute?')
+      talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+      talk.line({ heard: { id: 'ack', text: 'Mhm.', ms: 400 } })
+      await pass(50)
+      talk.line({ over: 'end' })
+      if (how === 'restart') { await talk.close(); await start() }
+      const before = devices.clips.length
+      const away = new Date().toISOString()
+      reader.goes({ there: false, since: away, lastWord: away })
+      await pass(15 * 60_000)
+      await back(away)
+      await pass(5_000)
+      expect(devices.clips).toHaveLength(before)
+      await pass(2 * 60 * 60_000)
+      expect(devices.clips).toHaveLength(before)
+      expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
+      expect(devices.sends).toEqual([])
+    })
+    it('a changed question can be raised after the old one was heard', async () => {
+      const d = waits('Phone prices')
+      await back(new Date(Date.now() - 25 * 60_000).toISOString())
+      await pass(5_000)
+      await say('Mhm.')
+      talk.line({ over: 'end' })
+      await pass(15 * 60_000)
+      decisions.better(d.id, { topic: 'Tablet prices', spoken: 'Are the tablet prices ready?' })
+      await back(new Date(Date.now() - 15 * 60_000).toISOString())
+      await pass(5_000)
+      expect(last()).toMatch(/tablet prices/i)
+    })
+    it('hearing a question does not cancel a promised reminder', async () => {
+      const d = waits('Phone prices')
+      await back(new Date(Date.now() - 25 * 60_000).toISOString())
+      await pass(5_000)
+      await say('Mhm.')
+      const until = new Date(Date.now() + 15 * 60_000).toISOString()
+      decisions.close(d.id, 'later', { until })
+      talk.line({ over: 'end' })
+      await pass(15 * 60_000 + 100)
+      expect(last()).toBe(d.spoken)
+      expect(devices.clips).toHaveLength(3)
+    })
+    it('a deadline still brings a question that was heard', async () => {
+      const due = new Date(Date.now() + 30 * 60_000).toISOString()
+      const d = waits('Phone prices', { due })
+      await back(new Date(Date.now() - 25 * 60_000).toISOString())
+      await pass(5_000)
+      await say('Mhm.')
+      talk.line({ over: 'end' })
+      const before = devices.clips.length
+      await pass(15 * 60_000)
+      expect(devices.clips).toHaveLength(before + 1)
+      expect(devices.clips.at(-1)?.about).toBe(d.id)
+    })
+  })
+
   it('as they come back to something new, once', async () => {
     talk.line({ locked: true })
     const phone = waits('Phone prices')
