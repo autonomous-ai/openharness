@@ -199,9 +199,138 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a tmux that stops answering', () 
     if (bytes === SMALL) await vi.waitFor(async () => expect(await count()).toMatchObject({ pasted: 1, entered: 1, made: 1 }), { timeout: 5_000 })
     const settled = await count()
     for (const times of Object.values(settled)) expect(times).toBeLessThanOrEqual(1)
+    expect(settled.respawned).toBe(0)
     // Tmux has answered these since: nothing of ours is still on its way.
     expect(await count()).toEqual(settled)
   }, 30_000)
+
+  // From 3.2 to 3.7c a pane's output is held on its control clients while it is replaced (nativePaneHold.ts `outputHold`).
+  describe('a pane replaced under a terminal', () => {
+    /** A control client of the pane's, as tmux speaks to it: this one answers no hold by itself, as a window of ours would. */
+    async function terminal(): Promise<{ child: ChildProcess; said: () => string }> {
+      const child = spawn('tmux', ['-C', 'attach-session', '-t', 'fixture'], { stdio: ['pipe', 'pipe', 'ignore'] })
+      let said = ''
+      child.stdout!.on('data', (bytes: Buffer) => { said += bytes })
+      await vi.waitFor(() => expect(said).toContain('%session-changed'), { timeout: 5_000 })
+      return { child, said: () => said }
+    }
+    const held = (said: string): [number, number] => [said.match(/^%pause /gm)?.length ?? 0, said.match(/^%continue /gm)?.length ?? 0]
+    /** What the pane prints now is heard, and nothing of it is still held. */
+    async function hears(seen: { said: () => string }, word: string): Promise<void> {
+      await tmux.run('send-keys', '-t', pane.paneId, word, 'Enter')
+      await vi.waitFor(() => expect(seen.said()).toMatch(new RegExp(`^%output .*GOT\\[${word}\\]`, 'm')), { timeout: 5_000 })
+      const [paused, went] = held(seen.said())
+      expect(went).toBe(paused)
+    }
+    const into = () => backend.respawn(pane, { command: ['/bin/sh', '-c', 'while read -r line; do echo "GOT[$line]"; done'], server })
+    const paneProcess = () => tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid}')
+    /** The script's client is given its first 20 bytes, then [next] happens, then the rest. */
+    const half = (next: string) => tmuxFirst(`case "$*" in *'source-file -')
+  mkfifo '${join(tmux.root, 'rest')}'; exec 3<&0
+  { dd bs=20 count=1 2>/dev/null; sleep 0.3; ${next}; cat; } <&3 > '${join(tmux.root, 'rest')}' &
+  exec '${resolveBinaryOnPath('tmux')}' "$@" < '${join(tmux.root, 'rest')}'
+esac`)
+
+    it('leaves the server up under a terminal that is behind', async () => {
+      const [behind, seen] = [await terminal(), await terminal()]
+      const flood = { command: ['/bin/sh', '-c', 'while :; do echo 0123456789012345678901234567890123456789; done'], server }
+      expect(await backend.respawn(pane, flood)).toMatchObject({ state: 'succeeded' })
+      for (let round = 0; round < 5; round++) {
+        behind.child.stdout!.pause()
+        // Until tmux can write it no more: what it has for it from then on waits.
+        let written = ''
+        await vi.waitFor(async () => {
+          const last = written
+          written = await tmux.run('list-clients', '-F', '#{client_pid} #{client_written}')
+          written = written.split('\n').find((line) => line.startsWith(`${behind.child.pid} `))!
+          expect(written).toBe(last)
+        }, { timeout: 5_000, interval: 50 })
+        expect(await backend.respawn(pane, flood), `round ${round}`).toMatchObject({ state: 'succeeded' })
+        behind.child.stdout!.resume()
+        expect(await tmux.run('display-message', '-p', '#{pid}'), `round ${round}`).toBe(String(pid))
+      }
+      expect(await into()).toMatchObject({ state: 'succeeded' })
+      await hears(seen, 'after')
+      await hears(behind, 'later')
+    }, 40_000)
+
+    it.each(['its pane moved to another session', 'it went to another session'])('leaves the server up under a terminal that showed it until %s', async (moved) => {
+      await tmux.run('new-window', '-d', '-t', 'fixture', '/bin/cat')
+      await tmux.run('new-session', '-d', '-s', 'theirs', '/bin/cat')
+      const seen = await terminal()
+      await hears(seen, 'before')
+      if (moved.startsWith('its pane')) await tmux.run('move-window', '-d', '-s', pane.paneId, '-t', 'theirs:9')
+      else seen.child.stdin!.write('switch-client -t theirs\n')
+      await vi.waitFor(async () => expect(await tmux.run('list-clients', '-F', '#{session_windows}')).toBe('1'))
+      await tmux.run('send-keys', '-t', pane.paneId, 'unheard', 'Enter')
+      await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', pane.paneId)).toContain('GOT[unheard]'))
+      expect(await into()).toMatchObject({ state: 'succeeded' })
+      await tmux.run('send-keys', '-t', pane.paneId, 'after', 'Enter')
+      await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', pane.paneId)).toContain('GOT[after]'))
+      expect(await tmux.run('display-message', '-p', '#{pid}')).toBe(String(pid))
+    }, 15_000)
+
+    it('goes on in every terminal after it, one gone since the ask or not', async () => {
+      const [stays, goes] = [await terminal(), await terminal()]
+      await tmuxFirst(`case "$*" in *'source-file -')
+  kill -KILL ${goes.child.pid}; while [ "$('${resolveBinaryOnPath('tmux')}' list-clients | wc -l)" -gt 1 ]; do sleep 0.01; done
+esac`)
+      expect(await into()).toMatchObject({ state: 'succeeded' })
+      await hears(stays, 'after')
+      const { clientFlags, controlReplaceGuard } = await tmuxFeatures()
+      expect(held(stays.said())).toEqual(clientFlags && !controlReplaceGuard ? [1, 1] : [0, 0])
+    }, 15_000)
+
+    it('goes on when tmux could not replace it', async () => {
+      const seen = await terminal(), before = await paneProcess()
+      // No `-k`: tmux refuses, its engine still running.
+      await tmuxFirst(`case "$*" in *'source-file -') sed 's/-k/-c\\//' | '${resolveBinaryOnPath('tmux')}' "$@"; exit ;; esac`)
+      expect(await into()).toMatchObject({ ...UNKNOWN, reason: expect.stringContaining('still active') })
+      expect(await paneProcess()).toBe(before)
+      await hears(seen, 'after')
+    }, 15_000)
+
+    it('is done all the same where tmux did not say in time who shows it, held on the terminals of ours', async () => {
+      let replaced = 0
+      const opened = await TmuxControlStream.open(pane.paneId, server, SIZE, { ...sink, onRespawn: () => { replaced++ } })
+      if (opened.state !== 'succeeded') throw new Error(opened.reason)
+      const [own] = clients()
+      const script = join(tmux.root, 'script')
+      await tmuxFirst(`case "$*" in
+*list-clients*) kill -STOP ${pid} ;;
+*'source-file -') tee '${script}' | '${resolveBinaryOnPath('tmux')}' "$@"; exit ;;
+esac`)
+      const done = answers(9_000, into())
+      setTimeout(goesOn, 5_500)
+      expect(await done).toMatchObject({ state: 'succeeded' })
+      expect(replaced).toBe(1)
+      const { clientFlags, controlReplaceGuard } = await tmuxFeatures()
+      expect((await readFile(script, 'utf8')).match(/^refresh-client .*$/gm) ?? []).toEqual(clientFlags && !controlReplaceGuard
+        ? ['pause', 'continue'].map((hold) => `refresh-client -t 'client-${own}' -A '${pane.paneId}:${hold}'`) : [])
+      await tmux.run('send-keys', '-t', pane.paneId, 'after', 'Enter')
+      await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', pane.paneId)).toContain('GOT[after]'))
+      expect(await tmux.run('display-message', '-p', '#{pid}')).toBe(String(pid))
+      await opened.value.close()
+    }, 20_000)
+
+    it('goes on when tmux stops answering in the middle of it, which is done whole or not at all', async () => {
+      const seen = await terminal()
+      await half(`kill -STOP ${pid}`)
+      expect(await answers(12_000, into())).toMatchObject(UNKNOWN)
+      await vi.waitFor(() => expect(clients()).toEqual([seen.child.pid]), { timeout: 4_000, interval: 50 })
+      goesOn()
+      await hears(seen, 'after')
+    }, 25_000)
+
+    it('is as it was when the daemon ends in the middle of it, its own terminal with it', async () => {
+      const seen = await terminal(), own = await terminal(), before = await paneProcess()
+      await half(`kill -KILL ${own.child.pid} $$`)
+      expect(await into()).toMatchObject(UNKNOWN)
+      expect(await paneProcess()).toBe(before)
+      await hears(seen, 'after')
+      expect(held(seen.said())).toEqual([0, 0])
+    }, 15_000)
+  })
 
   describe('a text whose client is killed on the way', () => {
     /** A pane that keeps each byte it is given, in [got]. */

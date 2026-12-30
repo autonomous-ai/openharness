@@ -59,15 +59,23 @@ void main() {
     expect(frames, isEmpty);
     view.say({'t': 'ready'});
     await Future<void>.delayed(Duration.zero);
-    expect(view.posted, [
-      {'t': 'config', 'mac': true},
-    ]);
+    // The config waits for the machine's answer, which says whether it takes text.
+    expect(view.posted, isEmpty);
     stream.handleFrame('agent_browser_open_result', {
       'requestId': frames.single.$2['requestId'],
       'streamId': _id,
+      'text': true,
     });
     await started;
-    expect(view.posted.last, {'t': 'open'});
+    expect(view.posted, [
+      {'t': 'config', 'mac': true, 'text': true},
+      {'t': 'open'},
+    ]);
+  });
+
+  test('a machine that does not say it takes text gets keys', () async {
+    await start();
+    expect(view.posted.first, {'t': 'config', 'mac': true, 'text': false});
   });
 
   test(

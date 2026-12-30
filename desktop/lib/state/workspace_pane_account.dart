@@ -41,6 +41,12 @@ class WorkspacePaneAccount extends ChangeNotifier {
   /// The focused one, while its question has no answer, and how many times its computer had connected when it was
   /// asked.
   ({_Asked asked, int connects})? _asking;
+
+  /// The focused one, where its computer last said that it is on none and can leave that (#6416).
+  _Asked? _leaves;
+
+  /// Whether a switch of the focused one was under way.
+  bool _switching = false;
   bool _disposed = false;
 
   /// What the footer shows of the focused pane's account, or null for nothing: also before its computer has said it,
@@ -104,8 +110,17 @@ class WorkspacePaneAccount extends ChangeNotifier {
   }
 
   void _changed() {
-    final asked = _askedOf(WorkspacePaneContext.focused(app));
-    if (asked == _focused) return;
+    final focused = WorkspacePaneContext.focused(app);
+    final asked = _askedOf(focused);
+    final wasSwitching = _switching;
+    _switching = focused?.agent?.accountState?.isUnderWay ?? false;
+    if (asked == _focused) {
+      // It may be on an account now, also with the same place on its row: System default's can be none, as this was.
+      if (asked != null && asked == _leaves && wasSwitching && !_switching) {
+        unawaited(_read(asked));
+      }
+      return;
+    }
     _focused = asked;
     notifyListeners();
     if (asked != null && _said[asked.agent]?.asked != asked) {
@@ -137,8 +152,11 @@ class WorkspacePaneAccount extends ChangeNotifier {
       asked.place,
     );
     if (_disposed) return;
-    // Not said: the next focus, or its computer connecting again, asks again.
+    // Not said: the next focus, or its computer connecting again, asks again; of one that can leave the folder it is in, the
+    // end of its switch too.
     if (said == null) return;
+    if (_focused == asked) _leaves = said.leaves ? asked : null;
+    if (said.leaves) return;
     if (identical(_asking, asking)) _asking = null;
     _said.remove(asked.agent);
     if (_said.length >= kept) _said.remove(_said.keys.first);

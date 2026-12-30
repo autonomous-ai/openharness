@@ -126,10 +126,15 @@ export const ACCOUNT_VOICE_LENGTHS = ['short', 'middle', 'long'] as const
 /** The language set on the dial for the messages it delivered, never one heard in the words: VOICE_LANGS of lib/deepgram.ts, any
  *  other code, and none told. */
 export const ACCOUNT_VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de', 'other', 'unknown'] as const
+/** Why a dial disconnected (#6454), known once it is back: it crashed, the computer slept, it lost power, it restarted for another
+ *  reason, or it kept running and the link was lost. At most one for each of `disconnects`: what is left of those has no cause
+ *  known, and every disconnect an older CLI counted is among them. */
+export const ACCOUNT_DISCONNECT_CAUSES = ['crash', 'sleep', 'power', 'restart', 'link'] as const
 export const ACCOUNT_DIAL_BUTTONS = ['reply', 'clarify', 'dismiss', 'allow', 'deny'] as const
 /** What is counted for each dial. Each number only grows within its day. */
 export const ACCOUNT_DIAL_COUNTS = [
   ...ACCOUNT_DIAL_FLAGS, 'disconnects',
+  ...ACCOUNT_DISCONNECT_CAUSES.map(c => `disconnected_${c}` as const),
   ...DIAL_VOICE_OUTCOMES.map(o => `voice_${o}` as const),
   ...DIAL_VOICE_FAILURES.map(f => `voice_failed_${f}` as const),
   ...ACCOUNT_VOICE_LENGTHS.map(l => `voice_${l}` as const),

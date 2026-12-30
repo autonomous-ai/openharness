@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs what release-build.sh and release-check.sh need on a fresh macOS, Linux or Windows runner (RELEASE.md).
-# Two jobs need only part of it:
-# - `release-setup.sh tauri-cli`: Rust and the Tauri CLI, for the job that makes the CLI the Windows signing job runs,
-#   where no app code may run.
-# - `release-setup.sh minisign`: minisign, for the job that checks the signed Windows installers.
+# Some jobs need only part of it:
+# - `release-setup.sh tauri-cli`: Rust and the Tauri CLI, for the jobs that make the CLI the macOS and Windows signing
+#   jobs run, where no app code may run.
+# - `release-setup.sh minisign`: minisign, for the jobs that check the signed macOS and Windows files, and the Linux
+#   signing jobs, Desktop's too.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

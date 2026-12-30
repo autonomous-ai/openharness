@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { chmod, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { AgentEngine } from '../engines/types.js'
@@ -64,6 +65,8 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
   /** The processes of this case it stopped, and the servers `tmux.close()` cannot reach. */
   let stopped: number[]
   let unreachable: number[]
+  /** Ended with its case: restore's watch of an engine it brought back reads that pane for 10 s more, in the next case too. */
+  let caseEnds: AbortController
 
   beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -86,6 +89,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     retains = false
     stopped = []
     unreachable = []
+    caseEnds = new AbortController()
     backend = new TmuxBackend(undefined, () => 'daemon-a', () => {})
     terminals = new TerminalBackendCoordinator([backend], ['tmux'], { look: () => { looks++; return reconciler.look() } })
     reconciler = discovery()
@@ -137,6 +141,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     // Here and not in a case's `finally`: one that ran out of time has not come to it, and a stopped server never ends.
     goOn()
     signals(unreachable, 'SIGTERM')
+    caseEnds.abort()
     reconciler.stop()
     paneServers.onMoved = null
     for (const manager of managers) await manager.stop()
@@ -295,9 +300,10 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a terminal window opens on its ow
     agents = registry.list().map((row) => row.agentId)
   }
   async function restores(launches: Partial<RestoreAgentsDeps>): Promise<RestoreSummary> {
+    const { signal } = caseEnds
     const own = restoreTerminals({ backendFor: (runtime) => terminals.backendFor(runtime), serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime), log: (line) => said.push(line), listTmuxPanes: (_owner, waiting) => listTmuxPanes('daemon-a', waiting), cwd: tmux.root, label: () => `harness-shell-${randomUUID()}` })
     return restoreAgents({
-      registry, ...own, surveyRetryMs: [],
+      registry, ...own, surveyRetryMs: [], sleep: (ms) => sleep(ms, undefined, { signal }),
       ...(readable ? {} : { survey: () => ({ livePane: own.survey().livePane!, liveProcess: async () => 'unknown' as const }) }),
       retainStopped: (entry, _alive, authority) => registry.confirmEngineExit(entry.agentId, 'successor', authority),
       buildLaunch: async () => ({ argv: ['/bin/cat'] }), waitingLaunch: (entry, held) => ({ argv: heldPaneArgv(`WAITING FOR ${held.service}`, entry.externalResume?.token ?? held.nativeToken) }),

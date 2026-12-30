@@ -207,6 +207,9 @@ export class FakeBackend {
   deviceLog: { entries: DevLogEntry[]; state: DevLogState; acks: unknown[] } | null = null
   /** Off: a backend from before acknowledgements — their routes answer 404. */
   deviceAcks = true
+  /** Off: the log takes no removal, and goes on naming the device. `removalsRefused` counts them. */
+  deviceRemovals = true
+  removalsRefused = 0
   /** Machines shared across accounts, by machine id, and who added one shared with their domain. */
   readonly shares = new Map<string, FakeShare>()
   readonly shareAdds = new Set<string>()
@@ -517,7 +520,9 @@ export class FakeBackend {
     const entry = payload?.entry as DevLogEntry | undefined
     const signer = entry && this.deviceLog?.state.active[entry.signer]
     const own = !!entry && (entry.op === 'add' ? entry.kind === 'machine' && entry.machineId === machineId : signer?.kind === 'machine' && signer.machineId === machineId)
-    const answer = !entry ? { error: 'BAD_ENTRY' } : !own ? { error: 'WRONG_CHANNEL' } : this.appendDeviceEntry(entry)
+    const refused = entry?.op === 'remove' && !this.deviceRemovals
+    if (refused) this.removalsRefused++
+    const answer = !entry ? { error: 'BAD_ENTRY' } : refused ? { error: 'UNAVAILABLE' } : !own ? { error: 'WRONG_CHANNEL' } : this.appendDeviceEntry(entry)
     this.sendNode(machineId, '', { type: 'devlog_append_result', payload: { requestId, ...answer } })
   }
 

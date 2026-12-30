@@ -444,8 +444,8 @@ const kWait = 'Wait', kNotNow = 'Not now';
 /// at once would only be refused again.
 String busyLine(String agent) => "$agent is still working. Try when it's done.";
 
-/// Restarts the agent, as its pane does: offered where only a restart tells which account it is on (#6005).
-const kRestart = 'Restart';
+/// Of an agent whose account nobody can tell: its folder is none's, and neither a restart nor another try tells it (#6416).
+const kAccountUnknown = "Can't tell which account this agent is on.";
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
@@ -583,9 +583,7 @@ String? switchWhyLine(
     // Something couldn't be read just now, or its history is linked at the next try.
     SwitchWhy.notReady => "Couldn't switch just now. Try again.",
     SwitchWhy.paused => '$first is paused',
-    // Another try won't tell which. One on a removed account goes on in System default once restarted.
-    SwitchWhy.homeUnknown =>
-      "Can't tell which account it's on. Restart the agent.",
+    SwitchWhy.homeUnknown => kAccountUnknown,
     SwitchWhy.newer => "Couldn't switch. Try again.",
   };
 }

@@ -109,6 +109,11 @@ rim. The existing amber waiting-question border takes precedence over the
 focus color. Location uses machine identity, independently of the connection's
 transport mode.
 
+A web page that has the keyboard (a viewer, a web pane or a Browser tile the
+person pressed into) shows the focused pane frame, because the frame shows
+where the keys go. A page's own script never moves the frame. A menu or a
+dialog closed over that page gives it the keyboard back.
+
 ## Input and review
 
 Retain existing commands and their live remapping. Menus and visible controls

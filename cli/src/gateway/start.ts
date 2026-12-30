@@ -254,13 +254,14 @@ export function accountVault(
 
 /** `POST /api/devices/dismiss`. `shared`: an "It's mine" (`confirm`) reached the backend for the account's other devices. One
  *  device named that waits for its link is not marked, and the answer says so; one the word took out of suspension may
- *  wait from then on (`waits`). */
-export async function markDevicesSeen(devlog: Pick<DeviceLogSyncer, 'dismiss' | 'waits'>, body: Parameters<KeyOps['devicesDismiss']>[0]): Promise<HttpAnswer> {
+ *  wait from then on (`waits`). An "It's mine" that found no room for its device is refused too. */
+export async function markDevicesSeen(devlog: Pick<DeviceLogSyncer, 'dismiss' | 'waits' | 'stillOut'>, body: Parameters<KeyOps['devicesDismiss']>[0]): Promise<HttpAnswer> {
   const one = body.pub ?? (body.pubs?.length === 1 ? body.pubs[0] : undefined)
   const waits = (): boolean => one !== undefined && devlog.waits(one)
   const waited = waits()
   const shared = await devlog.dismiss(body)
   if (waited) return { status: 409, body: { error: 'WAITS_FOR_LINK' } }
+  if (body.confirm && one !== undefined && devlog.stillOut(one)) return { status: 409, body: { error: 'NO_ROOM' } }
   return { status: 200, body: { ok: true, ...(body.confirm ? { shared } : {}), ...(waits() ? { waits: true } : {}) } }
 }
 
@@ -294,11 +295,16 @@ export function reportRemovedDevice(events: Pick<GatewayEvents, 'toWindows'>, n:
 }
 
 /** A removal the trust group carried in — typically `harness group remove` on a machine that predates the log — goes into
- *  the log as well, signed by this machine, so a device that only reads the log stops trusting that key too: at once,
- *  whoever told it, and naming who did. A key the log no longer has is left alone. */
-export function signDropped(devlog: Pick<DeviceLogSyncer, 'list' | 'remove'>): (pub: string, teller?: string) => void {
+ *  the log as well, signed by this machine, so a device that only reads the log stops trusting that key too: whoever told
+ *  it, and naming who did. One told by another device may be older than a link this machine has not heard of, as it was off
+ *  meanwhile: the other computers are asked first, as before each later try. A key the log no longer has is left alone. */
+export function signDropped(devlog: Pick<DeviceLogSyncer, 'list' | 'remove'>, group: Pick<GroupSyncer, 'syncAll' | 'tombstoned' | 'toldAgain' | 'isBlocked'>): (pub: string, teller?: string) => void {
   return (pub, teller) => {
-    if (devlog.list().members.some((m) => m.pub === pub && !m.self)) void devlog.remove(pub, teller)
+    if (!devlog.list().members.some((m) => m.pub === pub && !m.self)) return
+    if (teller === undefined) { void devlog.remove(pub); return }
+    void group.syncAll(true).catch(() => { /* nobody to ask */ }).then(() => {
+      if ((group.tombstoned(pub) || group.isBlocked(pub)) && !group.toldAgain().has(pub)) return devlog.remove(pub, teller)
+    }).catch(() => { /* its files cannot be read: kept here, and asked at the next check */ })
   }
 }
 
@@ -437,7 +443,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
     dropSessions: cutRelay,
     dropKey: (pub) => queueMicrotask(() => relayPool.cutKey(pub)),
     suspended: () => new Set([...(devLogSyncer?.suspendedKeys() ?? []), ...ownKeys.former().map((k) => k.pub)]),
-    named: () => devLogSyncer?.named() ?? [],
+    named: () => devLogSyncer?.named() ?? null,
+    listed: () => devLogSyncer?.listed() ?? null,
     // Only a list the backend answered says who is offline; otherwise try every member.
     reachable: () => reachable,
     shared: (pub) => isSharedKey(gateway.pairedPeers(), pub),
@@ -447,6 +454,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
   groupSyncer = syncer
   gateway.groupSync = syncer
   gateway.onPeerLinked = (peer) => syncer.linked(peer)
+  gateway.onLinkedByCode = (pub) => syncer.linkedByCode(pub)
   gateway.onUnpaired = unpairedHandler(syncer, () => devLogSyncer)
   // Started once this machine is signed in: at start, or on the first link-up after a sign-in that the
   // core told it of (`ops.account`).
@@ -510,6 +518,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
       ...syncer.roster().members.map((m) => m.pub),
     ])],
     tombstoned: (pub) => !!syncer.tombstoned(pub),
+    toldAgain: () => syncer.toldAgain(),
+    takeBack: (m) => syncer.takeBack(m),
     teller: (pub) => syncer.teller(pub),
     machineKeys: () => relayPeers.keys(linkedByPerson(gateway.pairedPeers())),
     letGo: (former) => syncer.letGo(former),
@@ -555,7 +565,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
   // A removal of another key under this machine id — the earlier install a reinstall waits behind — is
   // not this machine signed out: the log re-read that follows registers this key (deviceLogSyncer).
   gateway.isOwnDeviceKey = (pub) => pub === b64e(relayIdentityStore.getIdentity().pub)
-  syncer.onDropped = signDropped(devlog)
+  syncer.onDropped = signDropped(devlog, syncer)
+  syncer.onToldAgain = () => devlog.showToldAgain()
   // Only now: which keys the device log holds back is known, and no member is trusted before that.
   if (host.signedIn) { groupStarted = true; syncer.start() }
   gateway.onDeviceKeysChanged = () => { void devlog.refresh() }

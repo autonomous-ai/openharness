@@ -71,6 +71,7 @@ try {
       __BROWSER_CHALLENGE__: JSON.stringify(readFileSync('assets/browser/challenge.mjs', 'utf8')),
       __BROWSER_PROXY_RELAY__: JSON.stringify(readFileSync('assets/browser/proxy-relay.mjs', 'utf8')),
       __BROWSER_DEVICE_INJECT__: JSON.stringify(readFileSync('assets/browser/device-inject.mjs', 'utf8')),
+      __BROWSER_KEYMAP__: JSON.stringify(readFileSync('assets/browser/keymap.mjs', 'utf8')),
       // Claude Code's status line script (src/engines/kit/statusLine.ts), which a launch writes into the data folder.
       __STATUS_LINE_SCRIPT__: JSON.stringify(readFileSync('hook/statusline.mjs', 'utf8')),
       // Harness's VS Code extension (src/devices/vscodeExtension.ts), at this CLI's version: the two ship together.

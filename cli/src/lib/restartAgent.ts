@@ -252,14 +252,16 @@ export async function restartAgent(
   // Told here: everything the transcript holds from now on is the new engine's, and the history, which preparing it can
   // rewrite, is prepared, as where a resume marks it (resumeAgentService.ts).
   if (resumeSessionId) deps.relaunching?.()
-  // Whether the last respawn went out: one refused before it reached the pane started nothing, whatever the pane says.
-  let sent = false
+  // Whether the last respawn went out: one refused before it reached the pane started nothing, whatever the pane says. And
+  // whether it is known to have run: only then does a pane that ended speak of the engine it was to start.
+  let sent = false, ran = false
   const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | 'held' | null> => {
-    sent = false
+    sent = ran = false
     if (!current()) return null
     const argv = deps.buildArgv({ bypassPermission, ...(!withResume ? {} : preparedFork ? { resumeSessionId: preparedFork } : reopen(resumeSessionId)) })
     const spawned = await deps.respawn(argv)
     sent = spawned.ok || !spawned.untouched
+    ran = spawned.ok
     // Dispatched: from here the guard in the new shell judges the evidence, so only the owner is asked.
     if (!owned()) return null
     if (!spawned.ok) {
@@ -280,12 +282,18 @@ export async function restartAgent(
   // when LAUNCH_RESUME_FLAG has no entry for the engine), so `resumed` still degrades correctly.
   let resumed = !!resumeSessionId
   let identity = await spawnAndWait(resumed)
+  // The engine never got its resume (a tmux silent for some seconds): sent once more, and no reason to leave the conversation.
+  // Where it may have run, only once the pane says that nothing does: that is the old engine's end, or this one's.
+  if (!identity && resumed && !ran && current() && (!sent || await deps.engineEnded()) && current()) {
+    deps.log(`[restart] ${session.engine} was not sent its resume — sending it once more`)
+    identity = await spawnAndWait(true)
+  }
   // An engine that starts writes to its own settings: asked for the evidence, a restart that had worked answered "changed",
   // and discovery opened the engine as another agent (#6146).
   if (!owned()) return changed
   // Only over an engine that ended: one that refused its resume. One still coming up in a long conversation is waited
   // for by its row. And a second launch, so its evidence is asked again: stale, nothing more is started either.
-  if (!identity && resumed && !session.resumeOnly && current() && await deps.engineEnded() && current()) {
+  if (!identity && resumed && ran && !session.resumeOnly && current() && await deps.engineEnded() && current()) {
     // Safe degradation: a working agent with a FRESH session under the same agentId/pane beats a dead
     // pane. Retry once with no resume attempt before giving up entirely.
     deps.log(`[restart] ${session.engine} did not come back up resuming its session — retrying fresh`)
@@ -293,7 +301,7 @@ export async function restartAgent(
     identity = await spawnAndWait(false)
     // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is kept as a
     // stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
-    if (identity ? identity !== 'held' : !await deps.engineEnded()) deps.keepAbandoned?.()
+    if (identity ? identity !== 'held' : sent && !await deps.engineEnded()) deps.keepAbandoned?.()
   }
   const failed = `${session.engine} did not come back up after restart`
   if (!owned()) return changed

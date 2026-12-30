@@ -764,6 +764,7 @@ class _WebPanePanelState extends State<WebPanePanel> {
               height: box.maxHeight,
               child: NativeWebViewHost(
                 visible: widget.visible && _viewerLoad.failure == null,
+                pane: widget.pane,
                 child: WebViewWidget(controller: controller),
               ),
             ),

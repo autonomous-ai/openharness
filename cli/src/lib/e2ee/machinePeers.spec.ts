@@ -205,6 +205,13 @@ describe('a computer whose pin went', () => {
     expect(byPerson()).toEqual(['brought'])
   })
 
+  it('back by another device’s word, has the time of the person’s link still', () => {
+    new MachinePeerStore().pin(id(1), 'linked', 'box', 500)
+    new MachinePeerStore().unlink(id(1))
+    expect(new MachinePeerStore().adopt(id(1), 'linked', 'box', 9_000)).toBe(true)
+    expect(new MachinePeerStore().get(id(1))).toMatchObject({ linkedAt: 500, byPerson: true })
+  })
+
   it('let go, takes the next key by the log’s word alone', () => {
     const peers = new MachinePeerStore()
     peers.pin(id(1), 'first', 'box')
@@ -287,10 +294,10 @@ describe('a computer whose pin went', () => {
 
   it('taken out after its pin went, is the person’s no more either', () => {
     const peers = new MachinePeerStore()
-    peers.pin(id(1), 'linked', 'box')
+    peers.pin(id(1), 'linked', 'box', 500)
     peers.unlink(id(1))
     peers.takenOut('other')
-    expect(peers.keys().former.get(id(1))).toEqual({ pub: 'linked', letGo: false, byPerson: true })
+    expect(peers.keys().former.get(id(1))).toEqual({ pub: 'linked', letGo: false, byPerson: true, linkedAt: 500 })
     peers.takenOut('linked')
     expect(peers.keys().former.get(id(1))).toEqual({ pub: 'linked', letGo: false })
   })

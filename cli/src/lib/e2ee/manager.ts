@@ -211,7 +211,8 @@ export class E2eeManager {
       setAt: this.store.remotePasswordSetAt(),
     }
   }
-  /** Trust `pub` as a client of this machine (idempotent; keeps the original pairedAt). Used for the
+  /** Trust `pub` as a client of this machine (idempotent; keeps the original pairedAt, and that the person made
+   *  it, which one with no kind says by having none). Used for the
    *  mutual half of a password link — the machine whose password the joiner proved is trusted back — and
    *  for members learned from a trust-group sync. */
   trustPeer(peer: LinkedPeer, linkedAt = 0): void {
@@ -220,7 +221,7 @@ export class E2eeManager {
     if (existing && existing.label === peer.label && existing.machineId === peer.machineId && existing.kind === peer.kind
       && !!existing.shared === !!peer.shared && existing.sharedWith === peer.sharedWith && (existing.linkedAt ?? 0) === newest) return
     this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? this.now(), existing?.role ?? 'web',
-      { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith, byPerson: existing?.byPerson, linkedAt: newest })
+      { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith, byPerson: existing?.byPerson || (!!existing && !existing.kind && !existing.shared), linkedAt: newest })
   }
   /** Stop trusting `pub` (a no-op when neither this nor paired.json holds it): the same path as `harness unpair`. */
   untrustPeer(pub: string): boolean {

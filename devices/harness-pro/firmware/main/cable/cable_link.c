@@ -22,10 +22,10 @@ static const char *TAG = "cable";
 // Driver FIFOs.
 //
 // ⚠️ RX IS NOT A CONVENIENCE — IT IS THE ONLY THING BETWEEN A SLOW READER AND SILENT DATA LOSS. There is
-// no back-pressure on this peripheral. The IDF driver's ISR (esp_driver_usb_serial_jtag/src/
-// usb_serial_jtag.c) does:
+// no back-pressure on this peripheral. Our copy of the IDF driver (components/
+// esp_driver_usb_serial_jtag/src/usb_serial_jtag.c) does, in its ISR:
 //
-//     rx_fifo_len = usb_serial_jtag_ll_read_rxfifo(buf, USB_SER_JTAG_RX_MAX_SIZE);
+//     rx_fifo_len = usj_fifo_read(buf, USB_SER_JTAG_RX_MAX_SIZE);
 //     xRingbufferSendFromISR(rx_ring_buf, buf, rx_fifo_len, &xTaskWoken);
 //
 // It drains the hardware FIFO unconditionally and ignores the ringbuffer's return value, so a full ring

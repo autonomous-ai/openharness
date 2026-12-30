@@ -380,7 +380,8 @@ const STOPPED_WITHIN_MS = HOME_RESTART_MS.look + HOME_RESTART_MS.record + HOME_R
 const LEAVING_POLL_MS = 250
 /** What of a try a long Codex history's repair may take, as a host move bounds it. Its own bound is 65 s: it could take
  *  both tries whole and leave no engine. Past this the engine starts on the history as it is, with the 24 s its respawn
- *  and its look may need. */
+ *  and its look may need: also those of a respawn sent again after a silent tmux (restartAgent.ts), not after a silent
+ *  pty host, where the way back is taken. */
 const REPAIR_MS = 4_000
 
 export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {

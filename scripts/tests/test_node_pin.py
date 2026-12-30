@@ -18,7 +18,7 @@ PIN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\n")
 READ_THE_PIN = {
     ".github/workflows/codex-hook-trust.yml": 2,
     ".github/workflows/release-node-runtime-windows.yml": 1,
-    ".github/workflows/release.yml": 3,
+    ".github/workflows/release.yml": 5,
     ".github/workflows/windows-desktop.yml": 2,
     ".github/workflows/windows.yml": 2,
 }
