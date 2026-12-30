@@ -152,8 +152,8 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         middle(s, end + 58, &ph_sb_26, c->ready ? PH_MUTED : 0x55606C, more);
     }
     if (!l->rows && l->known && c->ready) {   // a dark glass does not say that all is done
-        middle(s, 346, &ph_sb_40, PH_ROOM_INK, "Well done");
-        middle(s, 398, &ph_sb_26, PH_MUTED, "No outstanding decisions");
+        middle(s, 332, &ph_sb_40, PH_ROOM_INK, "Well done");
+        middle(s, 384, &ph_sb_26, PH_MUTED, "No outstanding decisions");
     }
     ht_pro_rect(s, 0, 0, POD_W, TOP, 0, s->background);
     ph_text(s, LEFT + PAD, 42, WIDTH - 2 * PAD, &ph_sb_34, PH_ROOM_INK, "Decisions");
