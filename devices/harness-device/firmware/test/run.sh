@@ -190,6 +190,11 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,u
    -o "$out/test_needs_asan" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
 "$out/test_needs_asan"
 
+# When the glass rests or goes dark (#6433).
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_glass" "$here/test_glass.c" "$here/../main/ui/habitat/glass.c"
+"$out/test_glass"
+
 python3 "$here/test_search_ui.py"
 python3 "$here/test_draft_ui.py"
 python3 "$here/test_question_ui.py"
@@ -235,5 +240,6 @@ if [[ -n "${IDF_PATH:-}" ]]; then
     python3 "$here/test_cable_models.py"
     python3 "$here/test_cable_outbound.py"
     python3 "$here/test_cable_needs.py"
+    python3 "$here/test_dial_clock.py"
 fi
 

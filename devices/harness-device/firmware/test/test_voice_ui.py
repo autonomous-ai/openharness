@@ -142,6 +142,15 @@ static int xQueueSend(int *q, const action_t *a, int wait) {
 }
 static int wakes;
 void display_wake(void) { wakes++; }
+// The glass's rest and lock are test_touch_ui.py's: here it never rests.
+#include "glass.h"
+static ht_glass_t glass;
+static uint32_t glass_unlocked;
+void ht_glass_link(ht_glass_t *g, bool up, uint32_t now) { (void)now; g->linked = up; }
+static bool clock_up(void) { return false; }
+static void glass_news(void) {}
+static void glass_alert(void) { display_wake(); }
+static void glass_tick(void) {}
 int workspace_index(const char *id) { (void)id; return 0; }
 void tabs_open(void) { assert(false); }
 void apps_open(void) { assert(false); }

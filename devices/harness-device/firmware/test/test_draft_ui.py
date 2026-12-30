@@ -50,6 +50,7 @@ static struct {bool voice_open,voice_waiting,voice_review;int voice_return,view,
     char voice_need[16],selected_tab[64];ht_needs_pulse_t needs_pulse;ht_needs_known_t needs_known;} s;
 static int gesture,changes;
 static uint32_t ms(void){return 1000;}
+static void glass_news(void){}
 static void change(void){changes++;}
 static void input_cancel(void){}
 static void display_lock(void){}

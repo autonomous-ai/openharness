@@ -80,6 +80,48 @@ class _FailsAfter extends _Memory {
   }
 }
 
+/// A store that takes one thing at a time, where [beside] starts before the [at]th.
+class _Beside extends _Memory {
+  void Function()? beside;
+  int at = 0;
+  Future<void> _last = Future.value();
+
+  Future<T> _next<T>(Future<T> Function() op) {
+    if (beside case final starts? when at-- == 0) {
+      beside = null;
+      starts();
+    }
+    final done = _last.then((_) => Future.delayed(Duration.zero, op));
+    _last = done.then<void>((_) {}, onError: (Object _) {});
+    return done;
+  }
+
+  @override
+  Future<String?> read(String key) => _next(() => super.read(key));
+  @override
+  Future<void> write(String key, String value) =>
+      _next(() => super.write(key, value));
+  @override
+  Future<void> delete(String key) => _next(() => super.delete(key));
+}
+
+/// A store where [meanwhile] happens, once, as the trust group is read for the [at]th time since it was set.
+class _Meanwhile extends _Memory {
+  Future<void> Function()? meanwhile;
+  int at = 1;
+
+  @override
+  Future<String?> read(String key) async {
+    final value = await super.read(key);
+    if (key == 'viewer_e2ee_group' && meanwhile != null && --at == 0) {
+      final happens = meanwhile!;
+      meanwhile = null;
+      await happens();
+    }
+    return value;
+  }
+}
+
 /// A store whose device log cannot be read once [broken] is set.
 class _NoLog extends _Memory {
   bool broken = false;
@@ -267,6 +309,9 @@ class _Backend {
   /// Every append is refused with this code while set.
   String? refuse;
 
+  /// The one key whose removal is refused.
+  String? refusePub;
+
   /// No append is answered while set: it is taken all the same, or [late] keeps it, to be taken by [land].
   ({bool taken})? silent;
   DevLogEntry? late;
@@ -280,13 +325,18 @@ class _Backend {
   /// What happens, once, while an append waits for its answer.
   Future<void> Function()? meanwhile;
 
+  /// The keys whose removal was asked for, one for each time.
+  final removalsAsked = <String>[];
+
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    if (entry.op == 'remove') removalsAsked.add(entry.pub);
     final silent = this.silent;
     if (meanwhile case final happens?) {
       meanwhile = null;
       await happens();
     }
     if (refuse case final code?) return (head: null, error: code);
+    if (entry.pub == refusePub) return (head: null, error: 'FORBIDDEN');
     if (silent case (:final taken)) {
       taken ? await _push(entry) : late = entry;
       return null;
@@ -308,6 +358,8 @@ void main() {
   late ViewerKeyStore keys;
   late List<DevLogMember> announced;
   late int signedOut;
+  late int now;
+  late _Memory memory;
   late E2eeIdentity box2, box3;
 
   ViewerDeviceLog makeLog({
@@ -337,7 +389,7 @@ void main() {
     label: () => 'my-phone',
     onAnnounce: (m, {required back}) => announced.add(m),
     onSignedOut: () async => signedOut++,
-    now: () => 5000,
+    now: () => now,
     sleep: (_) async {},
   );
 
@@ -350,9 +402,10 @@ void main() {
 
   setUp(() async {
     backend = _Backend();
-    keys = ViewerKeyStore(storage: _Memory());
+    keys = ViewerKeyStore(storage: memory = _Memory());
     announced = [];
     signedOut = 0;
+    now = 5000;
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     box3 = await E2eeIdentity.fromSeed(List.filled(32, 3));
   });
@@ -414,7 +467,7 @@ void main() {
 
     for (final refused in [false, true]) {
       test(
-        'never made, and the list went on: asked again by itself, ${refused ? 'and refused, an ordinary row again' : 'and done'}',
+        'never made, and the list went on: asked again by itself, ${refused ? 'and refused, not confirmed still' : 'and done'}',
         () async {
           var told = 0;
           log = makeLog(onChanged: () => told++);
@@ -432,24 +485,21 @@ void main() {
           expect(await waits(), isTrue, reason: 'it is being asked again');
           asked.complete();
           await _settle(Completer<void>().future);
-          expect(await waits(), refused ? isFalse : isNull);
-          expect(told, 2);
+          expect(await waits(), refused ? isTrue : isNull);
+          expect(told, refused ? 1 : 2);
         },
       );
     }
 
-    test(
-      'a second one refused says why, and its row no longer waits',
-      () async {
-        backend.silent = (taken: false);
-        expect(await log.remove(gone), 'UNCONFIRMED');
-        backend
-          ..silent = null
-          ..refuse = 'FORBIDDEN';
-        expect(await log.remove(gone), 'FORBIDDEN');
-        expect(await waits(), isFalse);
-      },
-    );
+    test('a second one refused: not confirmed still', () async {
+      backend.silent = (taken: false);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      backend
+        ..silent = null
+        ..refuse = 'FORBIDDEN';
+      expect(await log.remove(gone), 'NOT_TAKEN');
+      expect(await waits(), isTrue);
+    });
 
     test(
       'the list cannot be read: not confirmed, though it was taken',
@@ -516,7 +566,7 @@ void main() {
       expect((await log.list()).frozen, isNull);
       expect(await waits(), isNull);
       expect((await log.list()).off, isNot(contains(gone)));
-      expect(await log.remove(gone), 'UNCONFIRMED');
+      expect(await log.remove(gone), 'NOT_TAKEN');
     });
 
     test(
@@ -525,7 +575,7 @@ void main() {
         expect(await log.remove(gone), isNull);
         expect((await log.list()).off, contains(gone));
         log.beginSignIn(fresh: true);
-        expect(await log.remove(gone), 'UNCONFIRMED');
+        expect(await log.remove(gone), 'NOT_TAKEN');
         expect((await log.list()).off, isNot(contains(gone)));
       },
     );
@@ -538,7 +588,7 @@ void main() {
         ..lie = null
         ..silent = (taken: true);
       expect(await log.remove(gone), 'UNCONFIRMED');
-      expect(await log.remove(gone), 'UNCONFIRMED');
+      expect(await log.remove(gone), 'NOT_TAKEN');
     });
 
     test(
@@ -616,6 +666,1032 @@ void main() {
         expect(await log.remove(gone), 'UNAVAILABLE');
       },
     );
+  });
+
+  group('removed here, its key on the list still:', () {
+    late ViewerDeviceLog log;
+    late E2eeIdentity viewer, third;
+    late List<Object?> acks;
+    late List<Map<String, dynamic>> sent;
+    late int told;
+
+    setUp(() async {
+      viewer = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+      acks = [];
+      sent = [];
+      told = 0;
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await backend.add(viewer, 'viewer', '', 'other');
+      log = makeLog(acks: acks, onChanged: () => told++);
+      await log.register();
+    });
+
+    Future<DeviceLogRow> row(E2eeIdentity of) async => (await log.list())
+        .members
+        .firstWhere((r) => r.member.pub == b64e(of.pub));
+
+    /// Removed here, and the account's list does not take it off.
+    Future<void> refused(E2eeIdentity who) async {
+      backend.refuse = 'FORBIDDEN';
+      expect(await log.remove(b64e(who.pub)), 'NOT_TAKEN');
+      backend.removalsAsked.clear();
+      told = 0;
+    }
+
+    /// Its removal as kept here.
+    Future<Map<Object?, Object?>?> kept(E2eeIdentity who) async =>
+        ((await keys.groupRoster() as Map)['removed'] as List)
+            .cast<Map<Object?, Object?>>()
+            .where((t) => t['pub'] == b64e(who.pub))
+            .firstOrNull;
+
+    GroupMember entry(E2eeIdentity who, int at, {String? machineId}) =>
+        GroupMember(
+          pub: b64e(who.pub),
+          kind: machineId == null ? 'viewer' : 'machine',
+          label: 'told',
+          at: at,
+          machineId: machineId,
+        );
+
+    /// box3 tells this phone of [members] and [removed].
+    Future<void> swap({
+      List<GroupMember> members = const [],
+      List<Map<String, Object?>> removed = const [],
+    }) async {
+      final socket = rosterSwapSocket(
+        box3,
+        (_) => {
+          'members': [for (final m in members) m.toJson()],
+          'removed': removed,
+        },
+        onRequest: sent.add,
+        machineId: _mid3,
+      );
+      await syncTrustGroup(
+        machineId: _mid3,
+        keys: keys,
+        accessToken: 't',
+        wsBaseUrl: 'wss://relay.test',
+        autonomousEnv: 'prod',
+        label: 'my-phone',
+        socket: socket.factory,
+        suspended: log.suspendedPubs,
+        removed: log.removedPubs,
+        named: log.namedPubs,
+        listed: log.listed,
+      );
+    }
+
+    /// "It's mine" for [of], said on [by].
+    Future<Object?> mine(E2eeIdentity of, E2eeIdentity by) async {
+      final m = backend.state.active[b64e(of.pub)]!;
+      return (await signDevAck(
+        DevAck(
+          v: 1,
+          acct: _acct,
+          pub: m.pub,
+          addSeq: m.seq,
+          signer: b64e(by.pub),
+          at: 1000,
+        ),
+        by,
+      )).toJson();
+    }
+
+    /// Something on the list changed: what a removal kept here waits for.
+    Future<void> listGoesOn() async {
+      await backend.add(
+        await E2eeIdentity.fromSeed(List.filled(32, 50 + told % 7)),
+        'viewer',
+        '',
+        'tablet',
+      );
+      await log.refresh();
+      await _settle(Completer<void>().future, 100);
+    }
+
+    /// Whether the viewer's word lets box2's key go, for the next one.
+    Future<bool> itsWordCounts() async {
+      await backend.removeBy(b64e(box2.pub), viewer);
+      await backend.add(third, 'machine', _mid2, 'box2');
+      await log.refresh();
+      return !(await row(third)).waits;
+    }
+
+    final ahead = DateTime.now().millisecondsSinceEpoch + 60000;
+    for (final (how, tell) in [
+      ('as linked later', () => swap(members: [entry(viewer, 9000)])),
+      ('as linked in an hour', () => swap(members: [entry(viewer, ahead)])),
+      (
+        'beside the removal of another',
+        () => swap(
+          removed: [
+            {'pub': b64e(viewer.pub), 'at': 5000, 'again': 9000},
+          ],
+        ),
+      ),
+    ]) {
+      group('told of again $how', () {
+        setUp(() async {
+          await refused(viewer);
+          await tell();
+        });
+
+        test('it is new, and its removal waits for the person', () async {
+          expect((await row(viewer)).pending, isTrue);
+          expect((await row(viewer)).waits, isFalse);
+          await listGoesOn();
+          expect(backend.removalsAsked, isEmpty);
+          expect(await itsWordCounts(), isFalse);
+        });
+
+        test(
+          'it says so once, however often it is told, and over a restart',
+          () async {
+            await log.list();
+            expect(told, 1);
+            await tell();
+            await swap(members: [entry(viewer, ahead + 5)]);
+            await log.list();
+            expect(told, 1);
+            log = makeLog(onChanged: () => told++);
+            expect((await row(viewer)).pending, isTrue);
+            await listGoesOn();
+            expect(backend.removalsAsked, isEmpty);
+          },
+        );
+
+        test('nothing but the person’s word for it answers', () async {
+          expect((await row(viewer)).pending, isTrue);
+          await log.dismiss();
+          await log.dismiss(pubs: [b64e(viewer.pub), b64e(box2.pub)]);
+          await log.dismiss(pubs: [b64e(viewer.pub)]);
+          acks.add(await mine(viewer, box2));
+          await log.refresh();
+          expect((await row(viewer)).pending, isTrue);
+          expect((await row(viewer)).confirmed, isNull);
+          expect(await itsWordCounts(), isFalse);
+        });
+
+        test('it can’t say of another that it is theirs', () async {
+          final tablet = await E2eeIdentity.fromSeed(List.filled(32, 7));
+          await backend.add(tablet, 'viewer', '', 'tablet');
+          acks.add(await mine(tablet, viewer));
+          await log.refresh();
+          expect((await row(tablet)).pending, isTrue);
+        });
+
+        test('“It’s mine”: it is back, and told of as linked since', () async {
+          final was = (await kept(viewer))!['at'] as int;
+          await log.dismiss(pubs: [b64e(viewer.pub)], confirm: true);
+          expect((await row(viewer)).pending, isFalse);
+          await listGoesOn();
+          expect(backend.removalsAsked, isEmpty);
+          await swap();
+          final out = (sent.last['members'] as List).cast<Map>().firstWhere(
+            (m) => m['pub'] == b64e(viewer.pub),
+          );
+          expect(out['at'], greaterThan(was));
+          expect((await row(viewer)).pending, isFalse);
+          expect(await itsWordCounts(), isTrue);
+        });
+
+        test('“It’s mine”, then removed: a removal like the first', () async {
+          await log.dismiss(pubs: [b64e(viewer.pub)], confirm: true);
+          await refused(viewer);
+          expect((await row(viewer)).pending, isFalse);
+          final at = (await kept(viewer))!['at'] as int;
+          await swap(members: [entry(viewer, at + 1)]);
+          expect((await row(viewer)).pending, isTrue);
+        });
+
+        test('removed again: asked again, and done', () async {
+          expect((await row(viewer)).pending, isTrue);
+          backend.refuse = null;
+          expect(await log.remove(b64e(viewer.pub)), isNull);
+          expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+        });
+
+        test(
+          'removed again: no later word asks the person a second time',
+          () async {
+            expect((await row(viewer)).pending, isTrue);
+            await refused(viewer);
+            final tomb = (await kept(viewer))!;
+            expect(tomb['again'], isNull);
+            await log.dismiss();
+            for (final at in [9000, ahead, ahead + 1000]) {
+              await swap(
+                members: [entry(viewer, at)],
+                removed: [
+                  {'pub': b64e(viewer.pub), 'at': 5000, 'again': at + 1},
+                ],
+              );
+            }
+            expect((await row(viewer)).pending, isFalse);
+            log = makeLog(onChanged: () => told++);
+            expect((await row(viewer)).pending, isFalse);
+            await listGoesOn();
+            expect(backend.removalsAsked, contains(b64e(viewer.pub)));
+            expect(await itsWordCounts(), isFalse);
+          },
+        );
+
+        test(
+          'the others hear of the removal with the newer word beside it',
+          () async {
+            await swap();
+            final out = (sent.last['removed'] as List).cast<Map>().single;
+            final tomb = (await kept(viewer))!;
+            expect(out, {
+              'pub': b64e(viewer.pub),
+              'at': tomb['at'],
+              'again': tomb['again'],
+            });
+            expect(out['again'], greaterThan(out['at'] as int));
+            // One from before `again` goes by the entry, and does not ask for the removal by itself.
+            final entries = (sent.last['members'] as List).cast<Map>();
+            expect(entries.first, {
+              'pub': b64e(viewer.pub),
+              'kind': 'viewer',
+              'label': 'other',
+              'at': tomb['again'],
+            });
+            await refused(viewer);
+            await swap();
+            final after = (sent.last['removed'] as List).cast<Map>().single;
+            expect(after.keys, unorderedEquals(['pub', 'at']));
+            expect(after['at'], greaterThan(out['again'] as int));
+          },
+        );
+      });
+    }
+
+    test('the newest word stays, whichever is told first', () async {
+      await refused(viewer);
+      final pub = b64e(viewer.pub);
+      for (final (word, beside) in [(9000, 8000), (9500, 9900)]) {
+        await swap(
+          members: [entry(viewer, word)],
+          removed: [
+            {'pub': pub, 'at': 5000, 'again': beside},
+          ],
+        );
+        expect((await kept(viewer))!['again'], word > beside ? word : beside);
+      }
+      await swap(members: [entry(viewer, 6000)]);
+      expect((await kept(viewer))!['again'], 9900);
+    });
+
+    for (final (what, removed) in [
+      ('not newer', {'at': 9000, 'again': 5000}),
+      (
+        'further off than a removal’s own time may be',
+        {'at': 5000, 'again': 1 << 52},
+      ),
+      ('no time', {'at': 5000, 'again': 'soon'}),
+      ('none', {'at': 9000}),
+    ]) {
+      test('a word beside a removal that is $what changes nothing', () async {
+        await refused(viewer);
+        final before = await kept(viewer);
+        await swap(
+          removed: [
+            {'pub': b64e(viewer.pub), ...removed},
+          ],
+        );
+        expect(await kept(viewer), before);
+        expect((await row(viewer)).pending, isFalse);
+        await listGoesOn();
+        expect(backend.removalsAsked, contains(b64e(viewer.pub)));
+      });
+    }
+
+    test(
+      'of one not removed here, a word beside a removal changes nothing',
+      () async {
+        await swap(
+          removed: [
+            {'pub': b64e(viewer.pub), 'at': 8000, 'again': 9000},
+          ],
+        );
+        expect((await row(viewer)).pending, isFalse);
+        expect(await kept(viewer), isNull);
+        expect(await itsWordCounts(), isTrue);
+      },
+    );
+
+    group('a computer', () {
+      setUp(() async {
+        await refused(box2);
+        expect(await keys.peer(_mid2), isNull);
+        await swap(members: [entry(box2, 9000, machineId: _mid2)]);
+      });
+
+      test(
+        'told of again waits for its link, and its removal for the person',
+        () async {
+          expect(await keys.peer(_mid2), isNull);
+          expect((await row(box2)).pending, isTrue);
+          expect((await row(box2)).waits, isTrue);
+          expect(await log.linkAsk(_mid2), LinkAsk.notLinked);
+          await log.dismiss(pubs: [b64e(box2.pub)], confirm: true);
+          expect((await row(box2)).waits, isTrue);
+          await listGoesOn();
+          expect(backend.removalsAsked, isEmpty);
+          expect(await keys.peer(_mid2), isNull);
+        },
+      );
+
+      test(
+        'linked by the person is back, and told of as linked since',
+        () async {
+          final at = (await kept(box2))!['at'] as int;
+          await keys.pin(_mid2, box2.pub);
+          expect((await row(box2)).waits, isFalse);
+          await log.dismiss(pubs: [b64e(box2.pub)], confirm: true);
+          expect((await row(box2)).pending, isFalse);
+          await swap();
+          final out = (sent.last['members'] as List).cast<Map>().firstWhere(
+            (m) => m['pub'] == b64e(box2.pub),
+          );
+          expect(out['at'], greaterThan(at));
+          await listGoesOn();
+          expect(backend.removalsAsked, isEmpty);
+          expect((await keys.peer(_mid2))!.pub, box2.pub);
+        },
+      );
+
+      test('removed again is asked for again', () async {
+        backend.refuse = null;
+        expect(await log.remove(b64e(box2.pub)), isNull);
+        expect(backend.state.active, isNot(contains(b64e(box2.pub))));
+        // Signed in on it again: its new key comes in with no scan.
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).waits, isFalse);
+        expect((await keys.peer(_mid2))!.pub, third.pub);
+      });
+    });
+
+    // The same cases as the computer's (trustGroup.ts `mergeRoster`).
+    group('one in the group here is told of as removed:', () {
+      Map<String, Object?> removal(int at) => {'pub': b64e(box2.pub), 'at': at};
+
+      Future<void> stays() async {
+        expect((await keys.peer(_mid2))!.pub, box2.pub);
+        expect((await row(box2)).pending, isFalse);
+        expect((await row(box2)).waits, isFalse);
+        await listGoesOn();
+        expect(backend.removalsAsked, isEmpty);
+      }
+
+      test(
+        'linked by the person before this build, and an older removal',
+        () async {
+          await keys.pin(_mid2, box2.pub);
+          await swap(removed: [removal(50)]);
+          await stays();
+        },
+      );
+
+      test(
+        'linked by the person after a removal here, and any word since',
+        () async {
+          await refused(box2);
+          final at = (await kept(box2))!['at'] as int;
+          await keys.pin(_mid2, box2.pub);
+          await swap(
+            members: [entry(box2, ahead, machineId: _mid2)],
+            removed: [
+              {...removal(at + 1), 'again': ahead + 1},
+            ],
+          );
+          await stays();
+        },
+      );
+
+      test('an older removal and a newer link together', () async {
+        await swap(
+          members: [entry(box2, 9000, machineId: _mid2)],
+          removed: [removal(8000)],
+        );
+        await stays();
+      });
+
+      test(
+        'back here before this build, with its removal still kept',
+        () async {
+          await keys.writeGroupRoster(
+            GroupRoster(
+              [entry(box2, 100, machineId: _mid2)],
+              [GroupTombstone(b64e(box2.pub), 50)],
+            ).toJson(),
+          );
+          await swap(removed: [removal(60)]);
+          await stays();
+          // One that is over is told to nobody: they would ask about a device that is back.
+          expect(sent.single['removed'], isEmpty);
+        },
+      );
+    });
+
+    test('a removal is newer than the entry it takes out, whenever that says it is from', () async {
+      await swap(members: [entry(third, ahead)]);
+      await backend.add(third, 'viewer', '', 'third');
+      await log.refresh();
+      await refused(third);
+      expect((await kept(third))!['at'], greaterThan(ahead));
+      expect(
+        GroupRoster.parse(await keys.groupRoster()).members.map((m) => m.pub),
+        isNot(contains(b64e(third.pub))),
+      );
+    });
+
+    for (final (what, during) in [
+      ('while the list is read', () => listGoesOn()),
+      ('while a computer is asked', () => swap(members: [entry(third, 9000)])),
+    ]) {
+      test('a removal made $what stays', () async {
+        for (var at = 1; at <= 12; at++) {
+          backend = _Backend();
+          final disk = _Meanwhile();
+          keys = ViewerKeyStore(storage: disk);
+          for (final (who, kind, id, name) in [
+            (box2, 'machine', _mid2, 'box2'),
+            (box3, 'machine', _mid3, 'box3'),
+            (viewer, 'viewer', '', 'other'),
+          ]) {
+            await backend.add(who, kind, id, name);
+          }
+          log = makeLog();
+          await log.register();
+          backend.refuse = 'FORBIDDEN';
+          Future<String?>? removing;
+          disk
+            ..at = at
+            ..meanwhile = () =>
+                _settle(removing = log.remove(b64e(box2.pub)), 60);
+          await during();
+          if (removing == null) break;
+          await removing;
+          expect(await kept(box2), isNotNull, reason: 'at read $at');
+          expect(await keys.peer(_mid2), isNull, reason: 'at read $at');
+        }
+      });
+    }
+
+    test('gone from the list and back by a review, it is new', () async {
+      final entries = [...backend.entries];
+      final state = backend.state;
+      expect(await log.remove(b64e(viewer.pub)), isNull);
+      backend
+        ..entries.replaceRange(0, backend.entries.length, entries)
+        ..state = state;
+      await log.refresh();
+      expect((await log.list()).frozen, isNotNull);
+      await log.rebaseline(confirm: true);
+      expect((await row(viewer)).pending, isTrue);
+    });
+
+    test(
+      'a removal made before this phone’s clock was set back stays',
+      () async {
+        now = DateTime.now().millisecondsSinceEpoch + 3 * 24 * 3600 * 1000;
+        await refused(viewer);
+        now = DateTime.now().millisecondsSinceEpoch;
+        await listGoesOn();
+        expect(await kept(viewer), isNotNull);
+        expect(await itsWordCounts(), isFalse);
+      },
+    );
+
+    test(
+      'kept by the build before this one, it is asked for as it was',
+      () async {
+        await refused(viewer);
+        await swap(members: [entry(viewer, 9000)]);
+        expect((await row(viewer)).pending, isTrue);
+        // That build reads a removal's key and time, and writes those back.
+        final roster = Map<String, Object>.from(
+          await keys.groupRoster() as Map,
+        );
+        await keys.writeGroupRoster({
+          ...roster,
+          'removed': [
+            for (final t in (roster['removed'] as List).cast<Map>())
+              {'pub': t['pub'], 'at': t['at']},
+          ],
+        });
+        await listGoesOn();
+        expect(backend.removalsAsked, contains(b64e(viewer.pub)));
+      },
+    );
+
+    test(
+      '“It’s mine” of a new one whose removal was refused: it is back',
+      () async {
+        final tablet = await E2eeIdentity.fromSeed(List.filled(32, 7));
+        await backend.add(tablet, 'viewer', '', 'tablet');
+        await log.refresh();
+        expect((await row(tablet)).pending, isTrue);
+        await refused(tablet);
+        await log.dismiss(pubs: [b64e(tablet.pub)], confirm: true);
+        expect((await row(tablet)).pending, isFalse);
+        await listGoesOn();
+        expect(backend.removalsAsked, isEmpty);
+      },
+    );
+
+    test(
+      'removed before the clock was set back, and “It’s mine”: it is back',
+      () async {
+        now = DateTime.now().millisecondsSinceEpoch + 3 * 24 * 3600 * 1000;
+        await refused(viewer);
+        await swap(members: [entry(viewer, 9000)]);
+        now = DateTime.now().millisecondsSinceEpoch;
+        final group = Map<String, Object>.from(await keys.groupRoster() as Map);
+        final tomb = (group['removed'] as List).single as Map;
+        tomb['again'] = (tomb['at'] as int) + 1;
+        await keys.writeGroupRoster(group);
+        expect((await row(viewer)).pending, isTrue);
+        await log.dismiss(pubs: [b64e(viewer.pub)], confirm: true);
+        expect((await row(viewer)).pending, isFalse);
+        await listGoesOn();
+        expect(backend.removalsAsked, isEmpty);
+        await swap();
+        expect(
+          (sent.last['members'] as List).cast<Map>().map((m) => m['pub']),
+          contains(b64e(viewer.pub)),
+        );
+      },
+    );
+
+    test(
+      'removed before the clock was set back, and linked: it is back',
+      () async {
+        now = DateTime.now().millisecondsSinceEpoch + 3 * 24 * 3600 * 1000;
+        await refused(box2);
+        now = DateTime.now().millisecondsSinceEpoch;
+        await keys.pin(_mid2, box2.pub);
+        await listGoesOn();
+        expect(backend.removalsAsked, isEmpty);
+        await swap();
+        final pubs = {
+          for (final what in ['members', 'removed'])
+            what: (sent.last[what] as List).cast<Map>().map((m) => m['pub']),
+        };
+        expect(pubs['removed'], isNot(contains(b64e(box2.pub))));
+        expect(pubs['members'], contains(b64e(box2.pub)));
+      },
+    );
+
+    test(
+      'back by a word the build before this one took, found as it is: known',
+      () async {
+        final old = _Memory();
+        keys = ViewerKeyStore(storage: old);
+        old.values['viewer_e2ee_group'] = jsonEncode({
+          'members': [entry(viewer, 9000).toJson()],
+          'removed': [
+            {'pub': b64e(viewer.pub), 'at': 5000},
+          ],
+        });
+        log = makeLog();
+        await log.register();
+        expect((await row(viewer)).pending, isFalse);
+        await listGoesOn();
+        log = makeLog();
+        expect((await row(viewer)).pending, isFalse);
+        expect(backend.removalsAsked, isEmpty);
+        expect(await itsWordCounts(), isTrue);
+      },
+    );
+
+    test('back by a word such a build took after this one: new', () async {
+      await refused(viewer);
+      final disk = _Memory()..values.addAll(memory.values);
+      final roster = await keys.groupRoster() as Map;
+      disk.values['viewer_e2ee_group'] = jsonEncode({
+        'members': [...roster['members'] as List, entry(viewer, 9000).toJson()],
+        'removed': [
+          {'pub': b64e(viewer.pub), 'at': 5000},
+        ],
+      });
+      keys = ViewerKeyStore(storage: disk);
+      log = makeLog();
+      expect((await row(viewer)).pending, isTrue);
+      await listGoesOn();
+      expect(backend.removalsAsked, isEmpty);
+      expect(await itsWordCounts(), isFalse);
+      // The person's word for it holds from then on.
+      await log.dismiss(pubs: [b64e(viewer.pub)], confirm: true);
+      log = makeLog();
+      expect((await row(viewer)).pending, isFalse);
+    });
+
+    test(
+      'a new computer whose removal was refused waits for its link',
+      () async {
+        final box4 = await E2eeIdentity.fromSeed(List.filled(32, 7));
+        await backend.add(box4, 'machine', _mid4, 'box4');
+        await log.refresh();
+        expect((await row(box4)).pending, isTrue);
+        expect((await row(box4)).waits, isFalse);
+        await refused(box4);
+        expect((await row(box4)).waits, isTrue);
+        expect((await row(box4)).removed, isTrue);
+        await log.dismiss(pubs: [b64e(box4.pub)], confirm: true);
+        expect((await row(box4)).pending, isTrue);
+        await keys.pin(_mid4, box4.pub);
+        expect((await row(box4)).waits, isFalse);
+        await listGoesOn();
+        expect(backend.removalsAsked, isEmpty);
+      },
+    );
+
+    test(
+      'asked again by itself, a removal keeps its time: a word since is heard',
+      () async {
+        await refused(viewer);
+        now = 10000;
+        await listGoesOn();
+        expect(backend.removalsAsked, contains(b64e(viewer.pub)));
+        expect((await kept(viewer))!['at'], 5000);
+        await swap(members: [entry(viewer, 9000)]);
+        expect((await row(viewer)).pending, isTrue);
+      },
+    );
+
+    test('a computer set up again by a device not confirmed, removed and told of again: it says who still', () async {
+      await backend.removeBy(b64e(box2.pub), box3);
+      await backend.add(third, 'machine', _mid2, 'box2');
+      final stranger = await E2eeIdentity.fromSeed(List.filled(32, 7));
+      await backend.add(stranger, 'viewer', '', 'stranger');
+      await log.refresh();
+      await backend.removeBy(b64e(third.pub), stranger);
+      final fourth = await E2eeIdentity.fromSeed(List.filled(32, 8));
+      await backend.add(fourth, 'machine', _mid2, 'box2');
+      await log.refresh();
+      expect((await row(fourth)).heldBy, 'stranger');
+      await refused(fourth);
+      await swap(members: [entry(fourth, 9000, machineId: _mid2)]);
+      expect((await row(fourth)).waits, isTrue);
+      expect((await row(fourth)).removed, isFalse);
+      expect((await row(fourth)).heldBy, 'stranger');
+    });
+
+    test(
+      'the app closed while it is asked for: it says so, and asks again',
+      () async {
+        backend.meanwhile = () => Completer<void>().future;
+        log.remove(b64e(box2.pub)).ignore();
+        await _settle(Completer<void>().future, 100);
+        log = makeLog();
+        expect((await row(box2)).unconfirmed, isTrue);
+        await log.refresh();
+        await _settle(Completer<void>().future, 100);
+        expect(backend.state.active, isNot(contains(b64e(box2.pub))));
+      },
+    );
+
+    test('its computer linked by the person while it is asked again: the link stays', () async {
+      backend.silent = (taken: false);
+      expect(await log.remove(b64e(box2.pub)), 'UNCONFIRMED');
+      backend
+        ..silent = null
+        ..meanwhile = () async {
+          await keys.pin(_mid2, box2.pub);
+          await backend.removeBy(b64e(viewer.pub), viewer);
+        };
+      await log.refresh();
+      await _settle(Completer<void>().future, 100);
+      expect(backend.state.active, contains(b64e(box2.pub)));
+      expect((await keys.peer(_mid2))!.pub, box2.pub);
+    });
+
+    test('cut short at any write: never both removed and linked', () async {
+      for (var writes = 0; writes < 8; writes++) {
+        final disk = _FailsAfter()..values.addAll(memory.values);
+        keys = ViewerKeyStore(storage: disk);
+        backend.refuse = 'FORBIDDEN';
+        log = makeLog();
+        disk.left = writes;
+        try {
+          await log.remove(b64e(box2.pub));
+        } on StateError catch (_) {}
+        keys = ViewerKeyStore(storage: _Memory()..values.addAll(disk.values));
+        if (await kept(box2) != null)
+          expect(await keys.peer(_mid2), isNull, reason: 'after $writes');
+      }
+    });
+
+    test(
+      'many asked for while nobody answered: one after another, once each',
+      () async {
+        final many = [
+          for (var i = 0; i < 8; i++)
+            await E2eeIdentity.fromSeed(List.filled(32, 100 + i)),
+        ];
+        for (final one in many) {
+          await backend.add(one, 'viewer', '', 'many');
+        }
+        await log.refresh();
+        backend.silent = (taken: false);
+        for (final one in many) {
+          expect(await log.remove(b64e(one.pub)), 'UNCONFIRMED');
+        }
+        backend.removalsAsked.clear();
+        log = makeLog();
+        await log.refresh();
+        await _settle(Completer<void>().future, 100);
+        expect(backend.removalsAsked, hasLength(1));
+        backend
+          ..silent = null
+          ..removalsAsked.clear();
+        await log.refresh();
+        await _settle(Completer<void>().future, 600);
+        expect(backend.removalsAsked, hasLength(many.length));
+        for (final one in many) {
+          expect(backend.state.active, isNot(contains(b64e(one.pub))));
+        }
+      },
+    );
+
+    for (final code in ['RATE_LIMITED', 'HTTP_503', 'STALE_HEAD']) {
+      test('pressed, and not taken ($code): asked for, not failed', () async {
+        backend.refuse = code;
+        expect(
+          await log.remove(b64e(viewer.pub)),
+          code == 'RATE_LIMITED' ? 'UNCONFIRMED' : 'NOT_TAKEN',
+        );
+        expect((await row(viewer)).unconfirmed, isTrue);
+      });
+    }
+
+    test(
+      '"It\'s mine" cut short at any write: never both seen and asked to go',
+      () async {
+        final tablet = await E2eeIdentity.fromSeed(List.filled(32, 7));
+        await backend.add(tablet, 'viewer', '', 'tablet');
+        await log.refresh();
+        await refused(tablet);
+        final before = {...memory.values};
+        for (var writes = 0; writes < 6; writes++) {
+          final disk = _FailsAfter()..values.addAll(before);
+          keys = ViewerKeyStore(storage: disk);
+          log = makeLog();
+          disk.left = writes;
+          try {
+            await log.dismiss(pubs: [b64e(tablet.pub)], confirm: true);
+          } on StateError catch (_) {}
+          keys = ViewerKeyStore(storage: _Memory()..values.addAll(disk.values));
+          log = makeLog();
+          if (!(await row(tablet)).pending)
+            expect(await kept(tablet), isNull, reason: 'after $writes');
+        }
+      },
+    );
+
+    test(
+      'pressed at any moment of a read that names it: never linked still',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2, renamed');
+        final before = {...memory.values};
+        var ran = 0;
+        for (var at = 0; ; at++) {
+          final disk = _Beside()..values.addAll(before);
+          keys = ViewerKeyStore(storage: disk);
+          log = makeLog();
+          backend.refuse = 'FORBIDDEN';
+          Future<String?>? removing;
+          disk
+            ..at = at
+            ..beside = () => removing = log.remove(b64e(box2.pub));
+          await log.refresh();
+          if (removing == null) break;
+          ran++;
+          await removing;
+          await log.refresh();
+          expect(await keys.peer(_mid2), isNull, reason: 'at $at');
+          expect(await kept(box2), isNotNull, reason: 'at $at');
+        }
+        expect(ran, greaterThan(10));
+      },
+    );
+
+    test(
+      'said to be done, and on the list still: not confirmed, and asked again',
+      () async {
+        log = ViewerDeviceLog(
+          keys: keys,
+          fetch: backend.fetch,
+          append: (_) async => (head: null, error: null),
+          label: () => 'my-phone',
+        );
+        await log.remove(b64e(box2.pub));
+        expect((await row(box2)).unconfirmed, isTrue);
+        log = makeLog();
+        await log.refresh();
+        await _settle(Completer<void>().future, 100);
+        expect(backend.state.active, isNot(contains(b64e(box2.pub))));
+      },
+    );
+
+    test('a new computer whose removal was refused, said to be theirs elsewhere: it is new still', () async {
+      final box4 = await E2eeIdentity.fromSeed(List.filled(32, 7));
+      await backend.add(box4, 'machine', _mid4, 'box4');
+      await log.refresh();
+      await refused(box4);
+      log = makeLog(acks: [await mine(box4, box3)]);
+      await log.refresh();
+      expect((await row(box4)).pending, isTrue);
+    });
+
+    test('linked again before the clock was set back, its removal kept beside: it stays', () async {
+      final at = DateTime.now().millisecondsSinceEpoch + 3 * 24 * 3600 * 1000;
+      final group = await keys.groupRoster() as Map;
+      memory.values
+        ..remove('viewer_e2ee_group_marked')
+        ..['viewer_e2ee_group'] = jsonEncode({
+          'members': [
+            for (final m in group['members'] as List)
+              if ((m as Map)['pub'] != b64e(viewer.pub)) m,
+            entry(viewer, at).toJson(),
+          ],
+          'removed': [
+            {'pub': b64e(viewer.pub), 'at': at - 1000},
+          ],
+        });
+      log = makeLog();
+      await listGoesOn();
+      expect(backend.removalsAsked, isEmpty);
+      expect(await itsWordCounts(), isTrue);
+    });
+
+    group('and nobody answered:', () {
+      setUp(() async {
+        backend.silent = (taken: false);
+        expect(await log.remove(b64e(viewer.pub)), 'UNCONFIRMED');
+        backend.removalsAsked.clear();
+      });
+
+      Future<void> read() async {
+        await log.refresh();
+        await _settle(Completer<void>().future, 100);
+      }
+
+      test('it says so after a restart, and asks once more', () async {
+        log = makeLog();
+        expect((await row(viewer)).unconfirmed, isTrue);
+        for (var i = 0; i < 3; i++) {
+          await read();
+        }
+        expect(backend.removalsAsked, [b64e(viewer.pub)]);
+        expect((await row(viewer)).unconfirmed, isTrue);
+        log = makeLog();
+        backend.silent = null;
+        await read();
+        expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+      });
+
+      test('and once more when the network is back', () async {
+        await read();
+        backend.removalsAsked.clear();
+        backend.offline = true;
+        await read();
+        expect(backend.removalsAsked, isEmpty);
+        backend.offline = false;
+        for (var i = 0; i < 3; i++) {
+          await read();
+        }
+        expect(backend.removalsAsked, [b64e(viewer.pub)]);
+      });
+
+      for (final busy in [false, true]) {
+        test(
+          'the list goes on while it is asked again${busy ? ', and the answer is none' : ''}: once more on that list${busy ? ', and as it goes on' : ''}',
+          () async {
+            backend.meanwhile = () async {
+              backend
+                ..silent = null
+                ..refuse = busy ? 'RATE_LIMITED' : null;
+              await backend.add(
+                await E2eeIdentity.fromSeed(List.filled(32, 60)),
+                'viewer',
+                '',
+                'tablet',
+              );
+            };
+            log = makeLog();
+            await log.refresh();
+            await _settle(Completer<void>().future, 300);
+            if (busy) {
+              expect((await row(viewer)).unconfirmed, isTrue);
+              backend.refuse = null;
+              await listGoesOn();
+            }
+            expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+          },
+        );
+      }
+
+      for (final code in ['RATE_LIMITED', 'HTTP_503', 'STALE_HEAD']) {
+        test(
+          'an answer that is none ($code): it goes on, after a restart too',
+          () async {
+            backend
+              ..silent = null
+              ..refuse = code;
+            log = makeLog();
+            await read();
+            expect((await row(viewer)).unconfirmed, isTrue);
+            backend.refuse = null;
+            log = makeLog();
+            await read();
+            expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+          },
+        );
+      }
+
+      test('said to be theirs while it is asked again: it stays', () async {
+        backend
+          ..silent = null
+          ..meanwhile = () async {
+            await log.dismiss(pubs: [b64e(viewer.pub)], confirm: true);
+            await backend.removeBy(b64e(box2.pub), box2);
+          };
+        await read();
+        expect(backend.state.active, contains(b64e(viewer.pub)));
+        expect((await row(viewer)).unconfirmed, isFalse);
+        expect(await kept(viewer), isNull);
+      });
+
+      test('off a list that waits for its review, and on the reviewed one: it goes on', () async {
+        final entries = [...backend.entries], state = backend.state;
+        await keys.writeDeviceLog({
+          ...(await keys.deviceLog() as Map).cast<String, Object?>(),
+          'frozen': {
+            'reason': 'invalid',
+            'at': 1,
+            'lastGoodHead': backend.state.head.toJson(),
+          },
+        });
+        await backend.removeBy(b64e(viewer.pub), viewer);
+        await log.refresh();
+        backend
+          ..entries.replaceRange(0, backend.entries.length, entries)
+          ..state = state
+          ..silent = null;
+        await log.rebaseline(confirm: true);
+        await _settle(Completer<void>().future, 100);
+        expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+      });
+
+      test('refused then: not confirmed still, and asked again as the list goes on', () async {
+        backend
+          ..silent = null
+          ..refuse = 'FORBIDDEN';
+        log = makeLog();
+        await read();
+        await read();
+        expect(backend.removalsAsked, [b64e(viewer.pub)]);
+        expect((await row(viewer)).unconfirmed, isTrue);
+        log = makeLog();
+        expect((await row(viewer)).unconfirmed, isTrue);
+        backend.refuse = null;
+        await listGoesOn();
+        expect(backend.state.active, isNot(contains(b64e(viewer.pub))));
+      });
+
+      test('one refused holds up no other', () async {
+        for (final one in [box2, box3]) {
+          now += 1000;
+          expect(await log.remove(b64e(one.pub)), 'UNCONFIRMED');
+        }
+        backend
+          ..silent = null
+          ..refusePub = b64e(box3.pub);
+        log = makeLog();
+        await read();
+        expect(backend.state.active, contains(b64e(box3.pub)));
+        for (final one in [viewer, box2]) {
+          expect(backend.state.active, isNot(contains(b64e(one.pub))));
+        }
+      });
+
+      test('told of again, it is new and no longer asked for', () async {
+        await swap(members: [entry(viewer, 9000)]);
+        log = makeLog();
+        await read();
+        expect(backend.removalsAsked, isEmpty);
+        expect((await row(viewer)).unconfirmed, isFalse);
+        expect((await row(viewer)).pending, isTrue);
+      });
+    });
   });
 
   test('a refusal to register is kept for the listing until a register lands; no answer is no refusal', () async {
@@ -1335,7 +2411,7 @@ void main() {
         await log.dismiss(pub: b64e(viewer.pub), confirm: true);
         expect((await row()).heldByKnown, isTrue);
         backend.refuse = 'FORBIDDEN';
-        expect(await log.remove(b64e(viewer.pub)), 'FORBIDDEN');
+        expect(await log.remove(b64e(viewer.pub)), 'NOT_TAKEN');
         await log.refresh();
         expect(backend.state.active, contains(b64e(viewer.pub)));
         expect((await row()).waits, isTrue);
@@ -1405,6 +2481,109 @@ void main() {
           expect((await row(third)).heldBy, isNull);
         },
       );
+
+      for (final (how, before, after) in [
+        (
+          'as many come and go in one read',
+          () async {},
+          () async {
+            backend.page = 1000;
+            now = 6000;
+            for (var i = 0; i < 300; i++) {
+              final one = await E2eeIdentity.fromSeed(
+                List.filled(32, 20)
+                  ..[0] = i & 255
+                  ..[1] = 100 + (i >> 8),
+              );
+              await backend.add(one, 'viewer', '', 'v$i');
+              await backend.removeBy(b64e(one.pub), one);
+            }
+            await log.refresh();
+          },
+        ),
+        (
+          'where as many as are kept came later',
+          () async {
+            final roster = GroupRoster.parse(await keys.groupRoster());
+            await keys.writeGroupRoster(
+              GroupRoster(roster.members, [
+                for (var i = 0; i < 256; i++)
+                  GroupTombstone(
+                    b64e(
+                      List.filled(32, 9)
+                        ..[0] = i
+                        ..[1] = 1,
+                    ),
+                    6000 + i,
+                  ),
+              ]).toJson(),
+            );
+          },
+          () async {},
+        ),
+        (
+          'where a new device comes in after',
+          () async {
+            now = 6000;
+            for (var i = 0; i < 256; i++) {
+              final one = await E2eeIdentity.fromSeed(
+                List.filled(32, 21)
+                  ..[0] = i
+                  ..[1] = 90,
+              );
+              await backend.add(one, 'viewer', '', 'v$i');
+              await backend.removeBy(b64e(one.pub), one);
+            }
+            await log.refresh();
+            now = 5000;
+          },
+          () async {
+            await backend.add(
+              await E2eeIdentity.fromSeed(List.filled(32, 22)),
+              'viewer',
+              '',
+              'tablet',
+            );
+            await log.refresh();
+          },
+        ),
+      ]) {
+        test(
+          'a removal stays as long as the list names its key: $how',
+          () async {
+            await keys.pin(_mid2, again.pub);
+            await log.refresh();
+            await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+            await before();
+            backend.refuse = 'FORBIDDEN';
+            expect(await log.remove(b64e(viewer.pub)), 'NOT_TAKEN');
+            await after();
+            final removed = GroupRoster.parse(await keys.groupRoster()).removed;
+            expect(removed.map((t) => t.pub), contains(b64e(viewer.pub)));
+            expect(removed, hasLength(257));
+
+            // Its word lets no other key in for a computer linked here.
+            await backend.removeBy(b64e(again.pub), viewer);
+            final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+            await backend.add(third, 'machine', _mid2, 'box2');
+            await log.refresh();
+            expect((await row(third)).waits, isTrue);
+            expect(await keys.peer(_mid2), isNull);
+          },
+        );
+      }
+
+      test('and one not removed here lets the next key in', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        await backend.removeBy(b64e(again.pub), viewer);
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).waits, isFalse);
+        expect((await keys.peer(_mid2))!.pub, third.pub);
+      });
 
       for (final (how, seen) in [
         ('named', () => log.dismiss(pub: b64e(again.pub), confirm: true)),
@@ -1537,7 +2716,7 @@ void main() {
           await log.refresh();
           await log.dismiss(pub: b64e(viewer.pub), confirm: true);
           backend.refuse = 'UNAVAILABLE';
-          expect(await log.remove(b64e(viewer.pub)), 'UNAVAILABLE');
+          expect(await log.remove(b64e(viewer.pub)), 'NOT_TAKEN');
           if (how == 'in a review') await freeze();
           await backend.removeBy(
             b64e(box2.pub),
@@ -1920,7 +3099,7 @@ void main() {
       'a removal here that never landed, then linked again: the link stays',
       () async {
         backend.refuse = 'UNAVAILABLE';
-        expect(await log.remove(b64e(box2.pub)), 'UNAVAILABLE');
+        expect(await log.remove(b64e(box2.pub)), 'NOT_TAKEN');
         expect(await pinned(), isNull);
         await keys.pin(_mid2, box2.pub);
         backend.refuse = null;
@@ -2464,7 +3643,7 @@ void main() {
 
     test('the person’s own Remove that has not landed is asked again after a review', () async {
       backend.refuse = 'BUSY';
-      expect(await log.remove(b64e(tablet.pub)), 'BUSY');
+      expect(await log.remove(b64e(tablet.pub)), 'NOT_TAKEN');
       backend.refuse = null;
       expect(await log.rebaseline(confirm: true), isNotNull);
       await pumpEventQueue(times: 400);
@@ -4410,6 +5589,7 @@ void main() {
           GroupRoster.parse(await keys.groupRoster()),
           GroupRoster(const [], [GroupTombstone(b64e(evil.pub), 5000)]),
           b64e((await keys.identity()).pub),
+          named: const {},
         );
         await keys.writeGroupRoster(group.roster.toJson());
         await backend.add(box2, 'machine', _mid2, 'renamed');
@@ -4663,6 +5843,56 @@ void main() {
         expect(await keys.signInEpoch(), minted);
         expect((await file())['owner'], minted);
       });
+
+      test(
+        'a read asked under the last sign-in is not the next one’s list',
+        () async {
+          final last = backend;
+          var current = last;
+          final log = at(() => current);
+          await last.add(box2, 'machine', _mid2, 'box2');
+          log.beginSignIn(fresh: true);
+          await log.signedInAs(_acct);
+          await log.register();
+          final hold = last.holdFetch = Completer<void>();
+          last.fetchHeld = Completer<void>();
+          final asked = log.refresh();
+          await last.fetchHeld!.future;
+          current = _Backend('acct-2');
+          await current.add(box3, 'machine', _mid3, 'box3');
+          log.beginSignIn(fresh: true);
+          final named = log.signedInAs('acct-2');
+          final registered = log.register();
+          hold.complete();
+          await asked;
+          await named;
+          await registered;
+          expect(((await file())['state'] as Map)['acct'], 'acct-2');
+          expect((await file())['frozen'], isNull);
+          expect(
+            current.state.active,
+            contains(b64e((await keys.identity()).pub)),
+          );
+        },
+      );
+
+      test(
+        'a Review asked for under the last sign-in changes nothing',
+        () async {
+          final log = at(() => backend);
+          await log.register(freshSignIn: true);
+          final hold = backend.holdFetch = Completer<void>();
+          backend.fetchHeld = Completer<void>();
+          final reviewed = log.rebaseline(confirm: true);
+          await backend.fetchHeld!.future;
+          log.beginSignIn(fresh: true);
+          final before = await file();
+          hold.complete();
+          expect(await reviewed, isNull);
+          expect(await file(), before);
+          expect(await log.ownsLog(), isFalse);
+        },
+      );
 
       test('a sign-in id that could not be kept is not judged by: no read starts the list over on it', () async {
         final store = _LostSignIn();

@@ -81,9 +81,9 @@ class _DevicesPageState extends State<DevicesPage> {
   /// [_error] is advice rather than a failure (amber, not red).
   bool _errorWarns = false;
 
-  /// The unused app whose removal is not confirmed yet, and the [_error] that says it, until the list
-  /// settles it.
-  ({String pub, String line})? _asked;
+  /// The unused apps whose removal is not confirmed yet, until the list settles them. [_askedLine] says it, beside
+  /// any [_error].
+  List<DevLogMember> _asked = const [];
 
   /// "Already on your account" was dismissed on this visit, saved or not.
   bool _baselineHidden = false;
@@ -128,21 +128,20 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   void _settleAsked(DeviceLogListing listing) {
-    final asked = _asked;
-    if (asked == null) return;
-    final row = [
-      for (final r in listing.members)
-        if (r.member.pub == asked.pub) r,
-    ].firstOrNull;
-    if (row == null ? !listing.off.contains(asked.pub) : row.unconfirmed) {
-      return;
-    }
-    _asked = null;
-    // Something else said since stays.
-    if (_error != asked.line) return;
-    _error = null;
-    _errorWarns = false;
+    final rows = {for (final r in listing.members) r.member.pub: r};
+    _asked = [
+      for (final m in _asked)
+        if (rows[m.pub]?.unconfirmed ?? !listing.off.contains(m.pub)) m,
+    ];
   }
+
+  String? get _askedLine => switch (_asked) {
+    [] => null,
+    [final one] => removalAskedLine(
+      one.label.trim().isEmpty ? 'an unnamed device' : one.label.trim(),
+    ),
+    final several => removalAskedLine('${several.length} of them'),
+  };
 
   Future<void> _gotIt() async {
     // Hidden here whether or not it could be saved: it was read.
@@ -185,6 +184,7 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _removeUnused(List<DeviceLogRow> rows) async {
+    final account = _app.accountGeneration;
     final confirmed = await confirmPhoneAction(
       context,
       title: 'Remove ${rows.length} unused app${rows.length == 1 ? '' : 's'}?',
@@ -194,40 +194,38 @@ class _DevicesPageState extends State<DevicesPage> {
       confirmLabel: 'Remove',
       icon: LucideIcons.shieldOff300,
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted || _app.accountGeneration != account) return;
     setState(() {
       _removingUnused = true;
       _error = null;
       _errorWarns = false;
-      _asked = null;
+      _asked = const [];
     });
     var failed = 0;
-    DevLogMember? asked;
+    final asked = <DevLogMember>[];
     for (final row in rows) {
       final error = await _app.removeDevice(row.member.pub);
-      // Nobody answers: each one after it would only wait as long.
-      if (error == 'UNCONFIRMED') {
-        asked = row.member;
-        break;
+      // The rest would be asked of another account, and what was said is not about it.
+      if (_app.accountGeneration != account) {
+        if (mounted) setState(() => _removingUnused = false);
+        return;
       }
-      if (error != null) failed++;
+      if (removalAsked(error)) {
+        asked.add(row.member);
+      } else if (error != null) {
+        failed++;
+      }
+      // Nobody answers, or not now: the ones after it would fare no better.
+      if (error == 'UNCONFIRMED') break;
     }
     if (!mounted) return;
     setState(() {
       _removingUnused = false;
-      _error = null;
+      _error = failed > 0
+          ? 'Couldn’t remove $failed of them. Try again.'
+          : null;
       _errorWarns = false;
-      if (failed > 0) {
-        _error = 'Couldn’t remove $failed of them. Try again.';
-      } else if (asked != null) {
-        final name = asked.label.trim();
-        final line = removalAskedLine(
-          name.isEmpty ? 'an unnamed device' : name,
-        );
-        _error = line;
-        _errorWarns = true;
-        _asked = (pub: asked.pub, line: line);
-      }
+      _asked = asked;
     });
   }
 
@@ -421,6 +419,10 @@ class _DevicesPageState extends State<DevicesPage> {
                         color: _errorWarns ? tty.yellow : tty.red,
                       ),
                     ),
+                  ],
+                  if (_askedLine case final asked?) ...[
+                    const SizedBox(height: 12),
+                    Text(asked, style: tty.style(color: tty.yellow)),
                   ],
                   if (listing != null && _unused(listing).isNotEmpty) ...[
                     const SizedBox(height: 12),

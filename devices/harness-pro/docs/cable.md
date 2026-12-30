@@ -40,9 +40,9 @@ Full key list, in the order the Pro sends it:
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
 | `needsRows` | `"v1"` | capability, beside `needs`: the dial keeps 20 rows and takes a list in several frames (#5826, section 2). A dial without it is sent 8, in one frame |
-| `clock` | `"v1"` | capability: the Pro alone, by which a row of DECISIONS says how long ago it opened; a round dial says it only on firmware from before #6330 |
-| `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
-| `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
+| `clock` | `"v1"` | capability: the Pro, by which a row of DECISIONS says how long ago it opened; the Max takes it and ignores it; a round dial shows it at rest (#6433), and one from before #6330 dates its pets by it |
+| `wake` | `"v1"` | capability: the Pro (#5553) and the round dial (#6433) light a dark glass quietly; the Max takes it and ignores it |
+| `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the round dial takes `sleep` too, by its own rules (#6433, below); the Max takes it and ignores it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
@@ -283,8 +283,9 @@ welcome, from a dial whose welcome did not name `ask`, or for a malformed frame,
 
 **`clock: "v1"`: the computer's wall clock** (#4962). The daemon sends it to a device whose hello says `clock`: at
 session up, every 600 s, and when the offset changes. The Pro reads `epochS`, and says by it how long ago a decision opened
-(chief.md); a frame whose `epochS` is no whole number in its range changes nothing. A round dial's firmware from before #6330
-asks for it too.
+(chief.md); a frame whose `epochS` is no whole number in its range changes nothing. The Max takes it and ignores it. The
+round dial shows it at rest (#6433) and checks it as the Pro does; one from before #6330 asks for it too, for its pets, and
+is still sent it.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -323,6 +324,23 @@ the locked minute, never because nobody touched it.
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass and
 the `sleep`s a voice held off: `glass sleeps=lock:N,button:N,locked:N deferred=N`.
 The Max takes both frames and ignores them.
+
+**The round dial's glass** (#6433; `devices/harness-device/firmware/main/ui/habitat/glass.h`). It says `clock`, `wake` and
+`glass`, and follows the Pro's rules above: dark at `sleep` (after a voice or an update), the locked minute, lit without a
+beep at `wake` with a Needs you card that waits first, and the clock after 10 min with nothing new, or the first card that
+waits. Its own:
+
+- The panel is an OLED, so at rest it is at 15 % brightness, or at the person's where that is lower, and the clock moves up
+  to 12 px at each minute. A card in the clock's place is as dim, and stays where it is.
+- The computer gone for 5 min turns it dark. The first `wake` of the next session lights it; a `sleep` leaves it dark.
+- Turned off with the button on an unlocked computer, it stays off at the first `wake` of a session, which repeats the
+  state, unless the computer had been gone for 5 min. Any later `wake` lights it, a second repeat too.
+- A dial that has heard neither `wake` nor `sleep` since its session began (nobody tells this computer's lock: no app that
+  does is running, or an older daemon) turns its glass off 5 min after the last touch, as it always did, and
+  shows no clock. The first of the two starts the rules above.
+- The daemon's replay needs no lock to have happened: the Desktop tells the state as it starts and as the devices do, so on
+  an unlocked computer the dial hears `wake` as its session starts. A round dial that starts again with its port open hears
+  the replay from the daemon of #6433 on; an older one leaves it at the 5 min sleep until the next lock or unlock.
 
 **A Talk turn or a card's Reply streams** (#5666, #5916, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
 The daemon streams every cable dial's Talk turn or card's Reply to its transcriber, the Pro's, the Max's and the round

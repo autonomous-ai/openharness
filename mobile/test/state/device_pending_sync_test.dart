@@ -30,6 +30,7 @@ import 'package:harness_mobile/viewer/device_ack.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart';
+import 'package:harness_mobile/viewer/group_sync.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import 'package:xterm/xterm.dart';
 
@@ -128,6 +129,12 @@ class _Backend {
   bool dropAppends = false;
   String refuseWith = 'FORBIDDEN';
 
+  /// Called as an append comes in.
+  void Function()? onAppend;
+
+  /// What a removal of these keys is refused with.
+  final refusePubs = <String, String>{};
+
   /// No append is answered while set: it is taken all the same, or [late] keeps it, to be taken by [land].
   ({bool taken})? silent;
   DevLogEntry? late;
@@ -135,12 +142,16 @@ class _Backend {
   Future<void> land() async => _push(late!);
 
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    onAppend?.call();
     if (silent case (:final taken)) {
       taken ? await _push(entry) : late = entry;
       return null;
     }
     if (dropAppends) return (head: state.head, error: null);
     if (refuseAppends) return (head: null, error: refuseWith);
+    if (refusePubs[entry.pub] case final code? when entry.op == 'remove') {
+      return (head: null, error: code);
+    }
     if (entry.seq != state.head.seq + 1 || entry.prev != state.head.hash) {
       return (head: state.head, error: 'STALE_HEAD');
     }
@@ -173,6 +184,12 @@ class _Api extends FakeApi {
   /// What this phone shared.
   final posted = <DevAck>[];
 
+  /// When each app was last seen, by key.
+  final seen = <String, int>{};
+
+  @override
+  Future<Map<String, int>> deviceKeysSeen() async => {...seen};
+
   @override
   Future<List<Object?>?> deviceAcks(int since) async => [...acks];
 
@@ -198,6 +215,12 @@ class _Disk implements LocalKeyValueStore {
 
   /// Reads of the device log file fail while set.
   bool failDevLogReads = false;
+
+  /// Reads of the links fail while set.
+  bool failLinkReads = false;
+
+  /// The next read of the links waits for it.
+  Completer<void>? holdLinkRead;
 
   void holdDevLogRead({int skip = 0}) {
     _skip = skip;
@@ -236,6 +259,22 @@ class _Disk implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => values.remove(key);
+}
+
+/// The phone's key store, on [_disk].
+class _Keys extends ViewerKeyStore {
+  _Keys(this._disk) : super(storage: _disk);
+
+  final _Disk _disk;
+
+  @override
+  Future<List<MachinePeer>> peers() async {
+    if (_disk.failLinkReads) throw StateError('unreadable');
+    final hold = _disk.holdLinkRead;
+    _disk.holdLinkRead = null;
+    await hold?.future;
+    return super.peers();
+  }
 }
 
 /// A viewer whose key store — the phone's disk — outlives one launch.
@@ -289,6 +328,7 @@ void main() {
     Completer<void>? layoutGate,
     String? profileId,
     bool fresh = false,
+    GroupSync? groupSync,
   }) async {
     final session = AuthSession(storage: MemoryKeyValueStore());
     final app = AppNotifier(
@@ -297,9 +337,10 @@ void main() {
       configStore: null,
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
-      viewer: _Viewer(session, ViewerKeyStore(storage: disk)),
+      viewer: _Viewer(session, _Keys(disk)),
       connectionForTest: (id) => lines[id] ??= _Line(),
       paneLayoutStore: layoutGate == null ? null : _GatedLayout(layoutGate),
+      groupSync: groupSync,
     );
     final api = _Api(backend);
     app.api = api;
@@ -836,6 +877,255 @@ void main() {
 
     /// The phone's own key store, whose pins it holds in memory.
     ViewerKeyStore keysOf(AppNotifier app) => app.viewer.keys;
+
+    group('a scan is the person’s word for the key it proved:', () {
+      Future<bool> isNew(AppNotifier app, E2eeIdentity key) async =>
+          (await app.deviceListing()).members
+              .firstWhere((r) => r.member.pub == b64e(key.pub))
+              .pending;
+
+      test(
+        'scanned before this phone has read the list, it is not new after',
+        () async {
+          final app = await withMachine();
+          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+          expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+          await settle();
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await app.deviceLog!.refresh();
+          await settle();
+          expect(await isNew(app, box2), isFalse);
+        },
+      );
+
+      test('the links unreadable just then: linked all the same', () async {
+        final app = await withMachine();
+        disk.failLinkReads = true;
+        expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+        await settle();
+      });
+
+      test('another key it has by then stays new', () async {
+        final app = await withMachine();
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await app.deviceLog!.refresh();
+        await settle();
+        expect(await isNew(app, box2), isTrue);
+        expect((await keysOf(app).peer(_mid2))!.byPerson, isFalse);
+        expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+        await settle();
+        expect(await isNew(app, box2), isTrue);
+      });
+    });
+
+    group('every other computer is told at once, and one that can’t hear it at its next session:', () {
+      late AppNotifier app;
+      late List<String> told;
+      late Set<String> silent, broken;
+      final late = <String, Completer<void>>{};
+      final mid4 = 'd' * 32;
+
+      setUp(() async {
+        told = [];
+        late.clear();
+        silent = {};
+        broken = {};
+        app = await launch(
+          groupSync: (id, {required label}) async {
+            told.add(id);
+            if (late[id] case final gate?) {
+              await gate.future;
+              return GroupSyncOutcome(pinned: [_mid2]);
+            }
+            if (broken.contains(id)) throw StateError('locked');
+            return silent.contains(id)
+                ? GroupSyncOutcome.none
+                : const GroupSyncOutcome();
+          },
+        );
+        (app.api as _Api).onMachines = () async => [
+          for (final id in [_mid2, _mid3, mid4]) remoteMachine(id),
+        ];
+        await app.refreshMachines();
+        await settle();
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        final other = await E2eeIdentity.fromSeed(List.filled(32, 5));
+        await backend.add(other, 'machine', mid4, 'box4');
+        await keysOf(app).pin(_mid3, box3.pub);
+        await keysOf(app).pin(mid4, other.pub);
+        // Each compared notes a moment ago.
+        for (final id in [_mid3, mid4]) {
+          app.connectionStatusForTest(id, ConnectionStatus.connected);
+          await until(() => told.contains(id));
+        }
+        await settle();
+        app.connectionStatusForTest(mid4, ConnectionStatus.disconnected);
+        app.stateOf(mid4)!.nodeOnline = false;
+        silent = {_mid3};
+        told.clear();
+      });
+
+      Future<void> signInAgain({bool out = false}) async {
+        if (!out) await app.logout();
+        await app.viewer.auth.signIn(const IssuedTokens(token: 'tok'));
+        await app.bootstrap();
+        await app.refreshMachines();
+        await settle();
+        expect(app.machineStates, hasLength(3));
+      }
+
+      Future<void> atNextSession() async {
+        await settle();
+        silent = {};
+        told.clear();
+        app.connectionStatusForTest(_mid3, ConnectionStatus.disconnected);
+        for (final id in [_mid3, mid4]) {
+          app.connectionStatusForTest(id, ConnectionStatus.connected);
+        }
+        await settle();
+        expect(told, unorderedEquals([_mid3, mid4]));
+        told.clear();
+        app.connectionStatusForTest(_mid3, ConnectionStatus.disconnected);
+        app.connectionStatusForTest(_mid3, ConnectionStatus.connected);
+        await settle();
+        expect(told, isEmpty);
+      }
+
+      test(
+        'of a computer linked by a scan, one that fails before the others',
+        () async {
+          app.connectionStatusForTest(mid4, ConnectionStatus.connected);
+          await settle();
+          silent = {_mid2};
+          broken = {_mid3};
+          told.clear();
+          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+          expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+          await until(() => told.length > 2);
+          expect(told, [_mid2, _mid3, mid4]);
+          await settle();
+          silent = {};
+          broken = {};
+          told.clear();
+          for (final id in [_mid2, _mid3, mid4]) {
+            app.connectionStatusForTest(id, ConnectionStatus.disconnected);
+            app.connectionStatusForTest(id, ConnectionStatus.connected);
+          }
+          await settle();
+          expect(told, [_mid2, _mid3]);
+        },
+      );
+
+      test('of a computer linked by a scan', () async {
+        await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+        expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+        await until(() => told.length > 1);
+        expect(told, [_mid2, _mid3]);
+        await atNextSession();
+      });
+
+      for (final again in [false, true]) {
+        test(
+          'what an answer brought${again ? ', but not once signed in again since' : ''}',
+          () async {
+            final gate = late[_mid2] = Completer<void>();
+            app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+            await until(() => told.isNotEmpty);
+            expect(told, [_mid2]);
+            told.clear();
+            late.clear();
+            if (again) {
+              await signInAgain();
+            }
+            gate.complete();
+            await settle();
+            expect(told, again ? isEmpty : [_mid3]);
+          },
+        );
+      }
+
+      test(
+        'signed out as one is asked, then in again: its next session asks',
+        () async {
+          disk.holdDevLogRead();
+          app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+          await disk.held!.future;
+          await app.logout();
+          disk.release();
+          await settle();
+          await signInAgain(out: true);
+          told.clear();
+          app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+          await settle();
+          expect(told, contains(_mid2));
+        },
+      );
+
+      test('signed in again before the others are told: none is', () async {
+        await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+        final gate = late[_mid2] = Completer<void>();
+        expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+        await until(() => told.isNotEmpty);
+        await settle();
+        final hold = disk.holdLinkRead = Completer<void>();
+        gate.complete();
+        await until(() => disk.holdLinkRead == null);
+        late.clear();
+        await signInAgain();
+        told.clear();
+        hold.complete();
+        await settle();
+        expect(told, isEmpty);
+      });
+
+      test(
+        'signed in again while one is told: the ones after it are not',
+        () async {
+          app.stateOf(mid4)!.nodeOnline = true;
+          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+          final gate = late[_mid3] = Completer<void>();
+          expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+          await until(() => told.length > 1);
+          expect(told, [_mid2, _mid3]);
+          late.clear();
+          await signInAgain();
+          told.clear();
+          gate.complete();
+          await settle();
+          expect(told, isEmpty);
+        },
+      );
+
+      test('of an app removed here that is the person’s after all', () async {
+        final tablet = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        final pub = b64e(tablet.pub);
+        await backend.add(tablet, 'viewer', '', 'Tablet');
+        await app.deviceLog!.refresh();
+        await settle();
+        final at = DateTime.now().millisecondsSinceEpoch;
+        await changeRoster(
+          keysOf(app),
+          (stored) => GroupRoster(
+            [
+              for (final m in stored.members)
+                if (m.pub != pub) m,
+            ],
+            [GroupTombstone(pub, at - 2, again: at - 1)],
+          ),
+        );
+        await app.deviceLog!.refresh();
+        await settle();
+        told.clear();
+        app.dismissNewDevice(pub);
+        await until(() => told.isNotEmpty);
+        expect(told, [_mid3]);
+        expect(
+          (await readRoster(keysOf(app))).members.map((m) => m.pub),
+          contains(pub),
+        );
+        await atNextSession();
+      });
+    });
 
     test(
       'the log names it: pinned and dialled again, no password asked',
@@ -1698,7 +1988,7 @@ void main() {
               () => app.removeDevice(b64e(box2.pub)),
             );
             await turn(tester);
-            expect(error, reached ? isNull : 'UNAVAILABLE');
+            expect(error, reached ? isNull : 'NOT_TAKEN');
             expect(lines[_mid2]!.ended, 1);
             expect(onScreen(tester), 'a3');
             expect(find.text(removed), reached ? findsOneWidget : findsNothing);
@@ -1910,6 +2200,72 @@ void main() {
         matching: find.textContaining(waits),
       );
 
+      testWidgets(
+        'its file unreadable: Remove ends its wait and says so, and works after',
+        (tester) async {
+          final app = await open(tester);
+          await then(tester, app, () async {
+            await backend.add(box2, 'machine', _mid2, 'box2');
+          });
+          await openDevices(tester, app);
+          await tap(tester, rowOf(box2));
+          disk.failDevLogReads = true;
+          await tap(tester, find.byKey(const Key('device-detail-remove')));
+          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          await turn(tester);
+          expect(find.text('Removing…'), findsNothing);
+          expect(
+            find.text('Couldn’t remove this key. Try again.'),
+            findsOneWidget,
+          );
+          disk.failDevLogReads = false;
+          await removeOpen(tester);
+          expect(rowOf(box2), findsNothing);
+        },
+      );
+
+      testWidgets(
+        'noted, then its file unreadable: its row says it waits once it is read',
+        (tester) async {
+          final app = await open(tester);
+          await then(tester, app, () async {
+            await backend.add(box2, 'machine', _mid2, 'box2');
+          });
+          await openDevices(tester, app);
+          await tap(tester, rowOf(box2));
+          backend
+            ..refuseAppends = true
+            ..refuseWith = 'STALE_HEAD'
+            ..onAppend = () {
+              disk.failDevLogReads = true;
+              backend.onAppend = null;
+            };
+          await tap(tester, find.byKey(const Key('device-detail-remove')));
+          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          for (
+            var i = 0;
+            i < 20 && find.text('Removing…').evaluate().isNotEmpty;
+            i++
+          ) {
+            await tester.pump(const Duration(seconds: 1));
+            await turn(tester);
+          }
+          expect(find.text('Removing…'), findsNothing);
+          expect(
+            find.text('Couldn’t remove this key. Try again.'),
+            findsOneWidget,
+          );
+          disk.failDevLogReads = false;
+          Navigator.of(tester.element(find.byType(DeviceDetailPage))).pop();
+          await then(
+            tester,
+            app,
+            () => backend.add(box3, 'machine', _mid3, 'box3'),
+          );
+          expect(rowWaits(), findsOneWidget);
+        },
+      );
+
       testWidgets('taken: the page closes and the row is gone', (tester) async {
         await removeBox2(tester, taken: true);
         expect(find.byType(DeviceDetailPage), findsNothing);
@@ -1945,7 +2301,7 @@ void main() {
       );
 
       testWidgets(
-        'never made, and refused when asked again: the row is as before, and Remove works',
+        'never made, and refused when asked again: it says so still, and Remove works',
         (tester) async {
           final app = await removeBox2(tester, taken: false);
           expect(find.text(asked), findsOneWidget);
@@ -1954,13 +2310,75 @@ void main() {
             ..refuseAppends = true;
           await then(tester, app, () => backend.removeBy(b64e(box3.pub), box3));
           await turn(tester);
-          expect(find.text(asked), findsNothing);
+          expect(find.text(asked), findsOneWidget);
           backend.refuseAppends = false;
           await removeOpen(tester);
           expect(rowOf(box2), findsNothing);
           expect(backend.state.active, isNot(contains(b64e(box2.pub))));
         },
       );
+
+      group('unused apps, removed at once,', () {
+        /// Three of them, added one after another, and Remove pressed for all.
+        Future<List<String>> removeUnused(
+          WidgetTester tester,
+          Map<int, String> refused,
+        ) async {
+          final app = await open(tester);
+          final olds = <String>[];
+          await then(tester, app, () async {
+            for (final i in [0, 1, 2]) {
+              final old = await E2eeIdentity.fromSeed(List.filled(32, 40 + i));
+              olds.add(b64e(old.pub));
+              await backend.add(old, 'viewer', '', 'Old browser $i');
+              (app.api as _Api).seen[olds.last] = 1000;
+            }
+          });
+          for (final MapEntry(key: i, value: code) in refused.entries) {
+            backend.refusePubs[olds[i]] = code;
+          }
+          await openDevices(tester, app);
+          await tap(tester, find.byKey(const Key('account-devices-unused')));
+          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          for (var i = 0; i < 6; i++) {
+            await turn(tester);
+          }
+          return [
+            for (final pub in olds)
+              if (backend.state.active.containsKey(pub)) pub,
+          ];
+        }
+
+        testWidgets('the first refused: the others are gone', (tester) async {
+          expect(await removeUnused(tester, {0: 'FORBIDDEN'}), hasLength(1));
+          expect(
+            find.text('Asked to remove Old browser 0. Not confirmed yet.'),
+            findsOneWidget,
+          );
+        });
+
+        testWidgets('two refused: how many wait is said', (tester) async {
+          expect(
+            await removeUnused(tester, {0: 'FORBIDDEN', 1: 'HTTP_503'}),
+            hasLength(2),
+          );
+          expect(
+            find.text('Asked to remove 2 of them. Not confirmed yet.'),
+            findsOneWidget,
+          );
+          // A refused one looks up to five seconds whether the list has it all the same: its timer runs out here.
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 5));
+        });
+
+        testWidgets('a busy server is asked for no more', (tester) async {
+          expect(await removeUnused(tester, {0: 'RATE_LIMITED'}), hasLength(3));
+          expect(
+            find.text('Asked to remove Old browser 0. Not confirmed yet.'),
+            findsOneWidget,
+          );
+        });
+      });
 
       testWidgets(
         'a computer in Computers: its row says so, and once the list has it the app says it was removed',
@@ -1992,6 +2410,67 @@ void main() {
         },
       );
     });
+
+    testWidgets(
+      'a computer set up again and removed here, refused: its page and the open one say it is not linked; scanned, it is new no more',
+      (tester) async {
+        final app = await open(tester);
+        final keys = app.viewer.keys;
+        await then(
+          tester,
+          app,
+          () => backend.add(box2, 'machine', _mid2, 'Desk'),
+        );
+        (app.api as _Api).onMachines = () async => [remoteMachine(_mid2)];
+        await during(tester, () async {
+          await app.refreshMachines();
+          await keys.pin(_mid2, box2.pub, label: 'Desk');
+          await keys.unlink(_mid2);
+          await app.removeDevice(b64e(box2.pub));
+        });
+        final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+        await then(
+          tester,
+          app,
+          () => backend.add(again, 'machine', _mid2, 'Desk'),
+        );
+        await openDevices(tester, app);
+        await tap(tester, rowOf(again));
+        final mine = find.byKey(const Key('device-detail-mine'));
+        expect(mine, findsOneWidget);
+        backend.refuseAppends = true;
+        await tap(tester, find.byKey(const Key('device-detail-remove')));
+        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        await turn(tester);
+        await turn(tester);
+        expect(mine, findsNothing);
+        expect(find.text('Desk isn’t linked to this phone.'), findsOneWidget);
+        expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        await turn(tester);
+        final machine = app.stateOf(_mid2)!;
+        expect(machine.needsLink, isTrue);
+        expect(machine.linkAsk, LinkAsk.notLinked);
+
+        // What a scan leaves on the phone: the key the computer proved.
+        await during(tester, () async {
+          await keys.pin(_mid2, again.pub, label: 'Desk');
+          expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+        });
+        await turn(tester);
+        final row = (await during(
+          tester,
+          app.deviceListing,
+        )).members.firstWhere((r) => r.member.pub == b64e(again.pub));
+        expect(
+          (row.pending, row.waits, row.unconfirmed),
+          (false, false, false),
+        );
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 40));
+      },
+    );
 
     testWidgets(
       'a computer removed here, another device a moment before: it says so',
@@ -2266,7 +2745,11 @@ void main() {
         await openDevices(tester, first);
         await tap(tester, find.text('The device list froze'));
         await tap(tester, find.text('Trust again').last);
-        expect(find.text('The device list froze'), findsNothing);
+        final froze = find.text('The device list froze');
+        for (var i = 0; i < 40 && froze.evaluate().isNotEmpty; i++) {
+          await turn(tester);
+        }
+        expect(froze, findsNothing);
         expect(first.deviceListNeedsReview, isFalse);
         expect((isNew(box3), rowOf(box2).evaluate().length), (true, 1));
       },

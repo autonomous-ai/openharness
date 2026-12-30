@@ -33,6 +33,9 @@ class DirectLink implements PeerLinkClient {
   /// machine shown a different log than this phone is found out (`device_log_sync.dart`).
   ViewerDeviceLog? deviceLog;
 
+  /// The sign-in the app is under, by number: a computer's answer counts for the one it was asked under.
+  int Function()? signIn;
+
   @override
   Future<CliLinkConnectResult> connectWithCode(
     String machineId,
@@ -40,6 +43,7 @@ class DirectLink implements PeerLinkClient {
     required String label,
     String? displayName,
   }) async {
+    final asked = signIn?.call();
     final start = await _start(machineId);
     if (start.failed != null) return start.failed!;
     final result = await linkWithCode(
@@ -52,13 +56,13 @@ class DirectLink implements PeerLinkClient {
       autonomousEnv: config.autonomousEnv,
       socket: socket,
     );
+    final name = displayName == null || displayName.isEmpty
+        ? 'the computer'
+        : displayName;
     switch (result) {
       case CodeLinked(:final peerPub, :final fingerprint):
-        return _pin(machineId, peerPub, fingerprint);
+        return _pin(machineId, peerPub, fingerprint, name, asked);
       case CodeLinkFailed(:final code):
-        final name = displayName == null || displayName.isEmpty
-            ? 'the computer'
-            : displayName;
         return CliLinkConnectResult(error: _codePairingError(code, name));
     }
   }
@@ -109,9 +113,20 @@ class DirectLink implements PeerLinkClient {
     String machineId,
     List<int> peerPub,
     String fingerprint,
+    String name,
+    int? asked,
   ) async {
     try {
-      await keys.pin(machineId, peerPub);
+      final kept = await keys.pin(
+        machineId,
+        peerPub,
+        still: () => signIn?.call() == asked,
+      );
+      if (!kept) {
+        return CliLinkConnectResult(
+          error: _codePairingError('SIGNED_IN_AGAIN', name),
+        );
+      }
     } catch (_) {
       return const CliLinkConnectResult(
         error: 'Linked, but this phone couldn’t save it. Try again.',
@@ -131,29 +146,39 @@ class DirectLink implements PeerLinkClient {
     required String label,
   }) async {
     final log = deviceLog;
+    final asked = signIn?.call();
     // Until the log is this sign-in's, the pins and the roster may still be the account just left's:
     // none of it goes to this account's machines, and nothing they say is taken in beside it.
     if (log != null && !await log.ownsLog()) return GroupSyncOutcome.none;
-    final String token;
     try {
-      token = await auth.accessToken();
+      final outcome = await syncTrustGroup(
+        machineId: machineId,
+        keys: keys,
+        accessToken: await auth.accessToken(),
+        wsBaseUrl: config.wsBaseUrl,
+        autonomousEnv: config.autonomousEnv,
+        label: label,
+        socket: socket,
+        devlog: await log?.gossip(),
+        suspended: log?.suspendedPubs,
+        removed: log?.removedPubs,
+        named: log?.namedPubs,
+        listed: log?.listed,
+        onDevlog: log?.heard,
+        still: () => signIn?.call() == asked,
+      );
+      if (outcome.again) {
+        try {
+          await log?.toldAgain();
+        } catch (_) {
+          // The next read of the list says it.
+        }
+      }
+      return outcome;
     } catch (_) {
+      // Signed out, or the list can't be read just now.
       return GroupSyncOutcome.none;
     }
-    return syncTrustGroup(
-      machineId: machineId,
-      keys: keys,
-      accessToken: token,
-      wsBaseUrl: config.wsBaseUrl,
-      autonomousEnv: config.autonomousEnv,
-      label: label,
-      socket: socket,
-      devlog: await log?.gossip(),
-      suspended: log?.suspendedPubs,
-      removed: log?.removedPubs,
-      named: log?.namedPubs,
-      onDevlog: log?.heard,
-    );
   }
 
   @override

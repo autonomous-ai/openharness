@@ -79,6 +79,7 @@ static void cable_machines_clear(int *m) { (void)m; }
 static void cable_link_set_log_framing(bool on) { (void)on; }
 static unsigned disconnects, machines_asked, agents_asked;
 static void ui_set_connected(bool on) { disconnects += !on; }
+static void ui_glass_session(void) {}
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
 static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }

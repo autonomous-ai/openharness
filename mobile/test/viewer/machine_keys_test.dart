@@ -101,6 +101,63 @@ void main() {
     });
   }
 
+  for (final c in (vectors['removals'] as List).cast<Map<String, dynamic>>()) {
+    test('a removal: ${c['name']}', () async {
+      final teller = await E2eeIdentity.generate();
+      final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+      final pub = b64e(List.filled(32, 1)), id = 'a' * 32;
+      Map<String, Object?> group(Map<Object?, Object?> says) => {
+        'members': [
+          if (says['entry'] case final int at)
+            GroupMember(
+              pub: pub,
+              kind: 'machine',
+              label: 'x',
+              at: at,
+              machineId: id,
+            ).toJson(),
+        ],
+        'removed': [
+          if (says['removal'] case final int at)
+            {'pub': pub, 'at': at, 'again': ?says['again']},
+        ],
+      };
+      final was = c['was'] as Map;
+      // As the version before had it.
+      await keys.writeTrust({'group': jsonEncode(group(was))});
+      if (was['linked'] != null) await keys.pin(id, b64d(pub));
+      await keys.pin('f' * 32, teller.pub);
+      for (final says in (c['told'] as List).cast<Map>()) {
+        await syncTrustGroup(
+          machineId: 'f' * 32,
+          keys: keys,
+          accessToken: 't',
+          wsBaseUrl: 'wss://relay.test',
+          autonomousEnv: 'prod',
+          label: 'phone',
+          socket: rosterSwapSocket(
+            machineId: 'f' * 32,
+            teller,
+            (_) => group(says),
+          ).factory,
+        );
+      }
+      final now = await readRoster(keys);
+      final removal = now.standing[pub];
+      // Nothing told takes one here out on the phone; one it has not heard of is the device list's to bring.
+      expect(
+        removal == null
+            ? 'known'
+            : removal.again == null
+            ? 'out'
+            : 'new',
+        c['phone'],
+      );
+      if (removal != null)
+        expect(now.members.map((m) => m.pub), isNot(contains(pub)));
+    });
+  }
+
   for (final c in (vectors['others'] as List).cast<Map<String, dynamic>>()) {
     test('another computer\'s key: ${c['name']}', () {
       final had = MachineKeys((c['pinned'] as Map).cast<String, String>(), {
