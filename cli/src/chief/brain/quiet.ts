@@ -41,8 +41,9 @@ const NOT_ALONE = new RegExp(`^${LED}(?:${THERE})(?: ${GOES_ON})*(?: ${TIME})?$`
 /** What Chief asked about may be this, and their words are the answer: "No sound." But not where they say it of themselves, or for a time. */
 const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|someone|boss|manager|team|family|friends?|quiet|silent|silence|sounds?|noise|talk\p{L}*|speak\p{L}*|say|read\p{L}*|interrupt\p{L}*|disturb\p{L}*|khách|sếp|người|im lặng|yên lặng|nói|đọc)(?= |$)/gu
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
-/** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." */
-const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa)$/u
+/** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." And a song sings them: they are a wish only where they are all
+ *  that was said. */
+const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa|(?:giữ )?(?:im lặng|yên lặng))$/u
 /** "I'm with the boss." answers only who they are with, or side with. To "for the client or the team?" it may as well mean that the client is there. */
 const isWay = (said: string, asked: string): boolean => /(?:^| )(?:(?:are )?you with|(?:you|whose|which|your) side|(?:do )?you agree)(?= |$)/u.test(asked) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`))
 const WITH_THEM = /^(?:i m|i am|we re|we are) with the .+$/u
@@ -94,7 +95,7 @@ function untilWhen(words: string, now: number): number {
 
 const OKAY = /^(?:ok|okay|được|rồi)$/u, CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
 export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true }
-/** Undefined where they want none. [before]: what they were asked, which their words may answer. */
+/** Undefined where they want none, or where only the model can tell (`quiet`, tools.ts). [before]: what they were asked, which their words may answer. */
 export function quietWish(heard: string, now: number, before = ''): QuietWish | undefined {
   const all = pieces(heard), its = new Set<Piece>(), calls = new Set<Piece>()
   let isThere = false, isOurs = false
@@ -108,6 +109,8 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
     its.add(piece)
     isThere ||= is
   }
+  // "How many boats came in? whisper": that was the song's, and they got quiet for an hour in place of an answer (2026-12-31).
+  if ([...its].every(({ text }) => BARE.test(plain(text.replace(JOINS, '')))) && all.some((one) => !its.has(one) && !calls.has(one))) return undefined
   // All of it may be their answer; beside "be quiet for an hour" none of it is.
   if (!isOurs) return undefined
   const rest = all.filter((one) => !its.has(one) && !calls.has(one)).map(({ text, behind }) => text + behind).join('').replace(/(?:[,;\s]+|\s(?:and|but|và|nhưng))+$/iu, '').replace(JOINS, '').trim()

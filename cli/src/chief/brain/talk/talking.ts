@@ -184,6 +184,8 @@ export interface Answering extends Turn {
   whole?: string
   /** It stopped in the middle, and nothing more came of it. */
   isHalf?: true
+  /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */
+  quietAfter?: number
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
   /** It failed once, and was asked again. */

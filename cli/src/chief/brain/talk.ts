@@ -833,6 +833,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
       }
       // Whatever way it went, they hear that it is quiet.
+      turn.hush ??= turn.isHushTold ? undefined : turn.quietAfter
       if (turn.hush !== undefined && !turn.isHushTold && !turn.signal.aborted) {
         turn.spoken = false
         await talk.finish(turn, '')

@@ -39,6 +39,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
+import { needsBy } from './needed.js'
 import { through } from './through.js'
 import { whose } from './line/whose.js'
 import { toWhom } from './toWhom.js'
@@ -96,7 +97,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }), needs: needsBy({ ...model, ...model.minds?.word }, log) })
   let think: { think: Think; session: Session; ideas: IdeaMind } | undefined
   let learning: { past: Past; trainer: Trainer; stop: AbortController } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */

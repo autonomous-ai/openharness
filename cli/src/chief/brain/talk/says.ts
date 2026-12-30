@@ -315,7 +315,14 @@ export function openSays(talk: Talking): Says {
       }
     }
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.second, stands.again].some((one) => one !== undefined))
-    const isQuiet = talk.isQuiet()
+    const isQuiet = talk.isQuiet(), after = turn.quietAfter, bye = after === undefined ? '' : hushSaid(after, talk.now(), talk.tongue)
+    if (after !== undefined) {
+      turn.isHushTold = ends = true
+      busy = quiet = after
+      goesOn = undefined
+      stands = {}
+      talk.queue = []
+    }
     const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined, back = bare && ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
     if (bare && back?.limit !== undefined) return talk.askOptions(turn, bare)
     turn.spoken = true
@@ -398,8 +405,9 @@ export function openSays(talk: Talking): Says {
         turn.code.push(`it is quiet, and this is not for aloud: ${text}`)
         text = keepsPrivate(turn)
         stands = {}
-        talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, stands: {} }, heardBySession)
-        return void await speak({ text, answers: turn.id, from: [turn.step] }, on)
+        text = [text, bye].filter(Boolean).join(' ')
+        talk.keep({ ...exchange(turn, text), ms: talk.now() - turn.since, ...(after !== undefined && { busy: talk.iso(after), hush: true }), stands: {} }, heardBySession)
+        return void await speak({ text, answers: turn.id, from: [turn.step], ...(after !== undefined && { isLookedAt: true, ends: true, quiet: talk.iso(after) }) }, on)
       }
     }
     if (up) turn.code.push(`${first ? 'its agent asks this first, and their order waits behind it' : cameFor.length ? 'Chief had come for this' : turn.declined ? 'an agent waits for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
@@ -429,13 +437,13 @@ export function openSays(talk: Talking): Says {
     const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
     const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
     // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
-    const behind = (said: string): string => [said, took?.said, advice?.said, comes].filter(Boolean).join(' ')
+    const behind = (said: string): string => [said, took?.said, advice?.said, comes, bye].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
-    talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(told.length && { told }), stands: its }, heardBySession)
+    talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
-    if (!text && !on) return await talk.listenOn(true)
+    if (!text && !bye && !on) return await talk.listenOn(true)
     const more = { ...(isQuiet && { isLookedAt: true as const }), ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }), ...(quiet !== undefined && { quiet: talk.iso(quiet) }) }
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
