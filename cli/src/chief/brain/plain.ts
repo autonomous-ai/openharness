@@ -126,6 +126,15 @@ const IS_THE_ONE = /^(?:(?:không phải|not) (?<not>.+?),? (?:mà|but) )?(?<who
 /** "Not Docs, Site is the one to wait", without all that only says whom: "Site wait". */
 export const withoutWhom = (words: string): string => { const one = IS_THE_ONE.exec(words.trim())?.groups; return one ? `${one.who} ${one.does}` : words }
 const OI = /^ơi[, ]+/iu, ASKS_IT = /(?:^(?:hãy|cứ|đừng|nhớ|làm ơn) )|(?: (?:nhé|nha|nghe|đi|giúp|giùm|dùm|hộ)(?: (?:anh|em|chị|tôi|mình|với))*)$/iu
+const NOT_THEM = /^(?:no,? )?(?:not|không phải) /iu, SHOULD = /^(?:(?:is the one (?:who |that )?)?(?:should|must|has to|needs to)|is the one to|(?:mới )?là (?:người|đứa|con|bên)(?: phải| sẽ)?|mới phải) /iu
+/** What stands behind "not Kite" and "không phải Tre", where that is somebody else's: "Rook should move the tray", "tell Rook to wait". */
+function behindNot(text: string, agents: ChiefAgent[]): { rest: string; not: string[] } | undefined {
+  if (!NOT_THEM.test(text)) return undefined
+  // With a comma the two names are not one list.
+  const [, one, other] = /^([^,;.]+)[,;.] (.+)$/u.exec(text.replace(NOT_THEM, '')) ?? [], isApart = one !== undefined && namesAt(one, agents)?.rest === ''
+  const not = namesAt(isApart ? one : text.replace(NOT_THEM, ''), agents), rest = (isApart ? other : not?.rest)?.trim().replace(/^(?:but|mà) /iu, '')
+  return not && rest ? { rest, not: not.ids } : undefined
+}
 /** "Docs work fine" says how they are. */
 const HOW_IT_IS = set('work look cost need rest'), STATES = /(?:^| )(?:yet|fine|well|great|now|already)$/u
 
@@ -250,6 +259,12 @@ export function saidFor(heard: string, agents: ChiefAgent[]): { agents: string[]
 
 /** The order in [heard] that code can carry out as it is, or nothing. [agents]: all there are. */
 export function order(heard: string, agents: ChiefAgent[], isNext = false): Order | undefined {
+  const behind = behindNot(heard.trim(), agents)
+  if (behind) {
+    const whom = namesAt(behind.rest, agents), does = whom && SHOULD.test(whom.rest) ? whom.rest.replace(SHOULD, '').replace(/[.!…\s]+$/u, '') : '', its = whom ? undefined : order(behind.rest, agents)
+    const [agent] = whom?.ids ?? its?.agents ?? [], message = does ? ended(does) : its?.message
+    return agent && message && !whom?.isMaybe && (whom?.ids ?? its!.agents!).length === 1 && !behind.not.includes(agent) && !/\?\s*$/u.test(behind.rest) ? { asks: agent, message } : undefined
+  }
   const all = clean(heard), led = all.replace(LEAD, ''), asked = led.replace(ASKED_KINDLY, ''), isAsked = asked !== led
   const [head, begun] = HEADS.find(([one]) => one.test(asked)) ?? []
   if (!head || !begun) {

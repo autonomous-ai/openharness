@@ -1685,12 +1685,12 @@ describe('the model never puts a decision in its own words', () => {
     expect(asked).toEqual([])
   })
 
-  it('by its agent\'s name alone they are asked, and a no with a reason is a no: "Noted.", and nothing is said after them', async () => {
+  it('by its agent\'s name alone they are asked, and a no with a reason is a no: it is not sent, and nothing is said after them', async () => {
     await begin()
     expect(await say('for Site, use the blue key')).toMatch(/^(?:Sent|Done|It is with|Shall I tell Site)/)
     const sends = devices.sends.length
     expect(await say('Docs, use the blue paper')).toBe('Shall I tell Docs: use the blue paper?')
-    expect(await say('no, Docs is fine')).toBe('Noted.')
+    expect(await say('no, Docs is fine')).toBe("I won't send that to Docs.")
     expect(devices.sends).toHaveLength(sends)
   })
 })

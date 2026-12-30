@@ -543,7 +543,14 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('yes')).toMatch(/Coral PM.*The price page is live since ten\.$/)
     expect(firsts()).toEqual(['Coral PM: Stop.'])
     expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
-    expect(await say('no')).toBe('Noted.')
+    expect(await say('no')).toBe("I won't send that to Docs.")
+    // Chief's own offer to ask is another thing: nothing of theirs is let go of.
+    for (const [order, no, left] of [['ask Docs to delete the old list', 'Never mind.', "I won't send that to Docs."], ['ask Docs to delete the old list', 'No, leave it.', "I won't send that to Docs."],
+      ['ask Docs to delete the old list', 'No, say it differently.', "I won't send that to Docs. What should I say instead?"], ['nhờ Docs xoá danh sách cũ', 'Không.', 'Sẽ không gửi câu đó cho Docs.'],
+      ['nhờ Docs xoá danh sách cũ', 'Không, nói khác đi.', 'Sẽ không gửi câu đó cho Docs. Vậy nói sao?']]) {
+      await say(order!)
+      expect(await say(no!), `${order} / ${no}`).toBe(left)
+    }
     for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
     expect(devices.sends).toHaveLength(1)
   })
@@ -706,7 +713,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe('Noted. Remove the old photos, or keep them for now?')
+    expect(await say('no')).toBe("I won't send that to Docs. Remove the old photos, or keep them for now?")
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -780,7 +787,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
+    expect(await say('no')).toBe("I won't send that to Docs. Open it to the testers tonight?")
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
@@ -922,7 +929,7 @@ describe('a yes with a limit behind it', () => {
   it('behind an option that is not its yes it is asked for, as behind a yes', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Which one?').n, question: 'Keep the old video, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'Keep the old video, or use pictures only?', pick: 0, yes: 0, no: 1, why: 'The old one is known.' })
     await tap()
-    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Use pictures only. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe("to an idea of Chief's own", () => {
     const has = async (order = 'Sort the old drafts.'): Promise<void> => {
@@ -953,7 +960,7 @@ describe('a yes with a limit behind it', () => {
   })
   it('behind the option itself is one as behind a yes', async () => {
     beta(); await tap()
-    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Say the whole thing again?', []])
+    expect([await say('Open it. But Yes.'), devices.sends]).toEqual(['But what? Could you say the whole message again?', []])
   })
   describe('to what cannot be taken back', () => {
     const photos = async (): Promise<void> => {

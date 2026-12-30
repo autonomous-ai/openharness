@@ -317,7 +317,7 @@ describe('what has gone when all of it is said', () => {
   })
   it('its contrary is not put behind a limit', async () => {
     await ask('Publish the guide?'); await say('Yes, but without the video.')
-    expect(await say('No, with the video.')).toBe('Nothing goes to Docs. What should I say instead?')
+    expect(await say('No, with the video.')).toBe("I won't send that to Docs. What should I say instead?")
     expect(await played(['Yes.'])).toEqual([])
   })
   it('letting go of it on its screen never picks what deletes', async () => {
@@ -452,7 +452,7 @@ describe('there is one door, and every sender goes through it', () => {
   it('what cannot be put into it is said not to be in it, and a yes to that sends nothing', async () => {
     const d = await ask('Delete the old list?', { kind: 'delete' }); await say('Yes.')
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: 'Yes', words: turn.heard, clear: true }) }
-    expect(await say('The doubles are enough.')).toBe("That isn't in it yet. Say the whole thing again?")
+    expect(await say('The doubles are enough.')).toBe("I only got part of that. Could you say the whole message again?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -476,7 +476,7 @@ describe('a limit that breaks off, or says nothing', () => {
   it.each([['Yes. When shop', 'I only heard: when shop.'], ['Yes, when shop', 'I only heard: when shop.'], ['Yes. Unless Shop', 'I only heard: unless Shop.'],
     ['Yes. But.', 'But what?'], ['Yes. But Yes.', 'But what?'], ['Yes. Until', 'Until what?']])('half of a limit is none yet: "%s" is asked for, and a yes to that sends nothing', async (half, said) => {
     await ask('Make the background pale?')
-    expect([await say(half), sent()]).toEqual([`${said} Say the whole thing again?`, []])
+    expect([await say(half), sent()]).toEqual([`${said} Could you say the whole message again?`, []])
     expect([await say('Yes.'), sent()]).toEqual(['Make the background pale?', []])
   })
   it.each(['When Shop is done.', 'Yes, when Shop is done.'])('and with the rest of it ("%s") it is read back whole, and goes so', async (rest) => {
@@ -494,7 +494,7 @@ describe('a limit that breaks off, or says nothing', () => {
   })
   it('a limit that says nothing is not read back: a yes to that would only be refused', async () => {
     await ask('Add the ginger cake?')
-    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["That isn't in it yet. Say the whole thing again?", 'Add the ginger cake?', []])
+    expect([await say('Yes. But it for me.'), await say('Yes.'), sent()]).toEqual(["I only got part of that. Could you say the whole message again?", 'Add the ginger cake?', []])
     await say('Yes, but hold it back for me.'); await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^Yes, but hold it back for me/)])
   })
@@ -544,7 +544,7 @@ describe('a yes sends only what the question itself said', () => {
   })
   it('in the talk: "wrong one" is for somebody else: nothing goes, they are asked, and a yes to that sends nothing', async () => {
     await say('Docs could wait with the pictures')
-    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe('Nothing goes to Docs. What should I say instead?')
+    expect(await say("Good idea, wrong one though, that's more a Shop thing.")).toBe("I won't send that to Docs. What should I say instead?")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
