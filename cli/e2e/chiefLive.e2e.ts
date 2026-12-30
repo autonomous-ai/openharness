@@ -155,8 +155,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   /** What was said since the clip [heard], by whom. That a stand-in for an agent thinks aloud before it answers is left out. */
   const saidSince = (heard: number): string[] => pro.heard.slice(heard).filter(({ text }) => !text.startsWith('considering: ')).map(({ to, text }) => `${to === undefined ? 'Chief' : to === harbor ? 'harbor' : to === docs ? 'docs' : to === mill ? 'mill' : 'another'}: ${text}`)
 
-  // The owner, 2026-12-30: "i feel like a back and forth is the most natural … after agents speak we have 20s renewable window for convo. if i don't want to have a convo i can
-  // just leave it there and it ends."
+  // The line is open for both of them: each answer gives twenty seconds more, and left alone it is over.
   it('back and forth with one agent and one press: it gets their words as they said them, answers by itself in a voice of its own, and listens; left alone it ends after twenty seconds', async () => {
     failure()
     const lines = pro.talks.length, voices = world.relay.voiced.length
@@ -185,7 +184,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect([...live.given(docs), ...live.given(mill)]).toEqual([])
   }, 150_000)
 
-  // The owner, 2026-12-30: "it cuts me off in mid-sentence", with a fixed length of silence.
+  // A fixed length of silence had cut people off in the middle of a sentence.
   it.each([
     ['two seconds between its sentences', 'Move the crane to the left. … Paint the boat blue. … Put the lamp on the pier. … And close the gate.', [2_000, 2_000, 2_000]],
     ['five seconds behind half a sentence', 'Put the lighthouse on the … north side, and paint it white.', [5_000]],
@@ -418,7 +417,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect([live.given(mill).length, pro.news.includes(mill)]).toEqual([had, false])
   }, 150_000)
 
-  // The owner, 2026-12-30: "it's like a phone call. pick up the phone to talk back and forth. hang up the phone."
+  // As with a phone: one key picks up, and the same key hangs up.
   it('a press on the one that speaks hangs up: it stops, the line is over, and what was cut off is not said again; one more picks up', async () => {
     failure()
     await live.heardAll(harbor)
