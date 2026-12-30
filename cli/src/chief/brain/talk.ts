@@ -156,7 +156,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   const stayOn = (): void => {
     if (!talk.talking) return
-    // "I'm reading your 30 agents. Give me a minute.": it does, and gives way only while it answers them.
+    // Chief reads while the introduction is open, and gives way only while it answers them.
     if (talk.owesRest()) return letGo()
     clearTimeout(talk.holding?.idle)
     talk.holding = { release: talk.holding?.release ?? holdLooks(), idle: setTimeout(letGo, TALK_IDLE_MS) }
@@ -573,7 +573,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn) turn.spoken = true
     // Once: each sentence from the next desk had the same question put to them again (2026-12-30). What they say now is to that, or to somebody else.
     if (talk.talking) talk.talking.isFresh = false
-    await talk.bring(open, intro ?? '', { ...(turn && { answers: turn.id }), from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: talk.toldFirst('who'), ...(open.length && { first: intro }) }) })
+    await talk.bring(intro ? [] : open, intro ?? '', { ...(turn && { answers: turn.id }), from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: talk.toldFirst('who') }) })
     return true
   }
 
@@ -670,7 +670,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     },
     now: talk.now, isIdea: isAnIdea, isStill, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined,
-      // "Give me a minute." was said: what comes after that is waited for.
+      // They heard the introduction and are waiting for the count.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
     begun: () => talk.begun,
     isMicHeld,

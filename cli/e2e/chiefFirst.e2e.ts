@@ -50,9 +50,9 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     for (let at = 0; at < 90 && !pro.heard.length; at++) { await sleep(1_000); listen() }
     note(`on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic, agent }) => `${topic} (${agent})`).join(', ')}`)
     const first = pro.heard[0]
-    // They take it up: a yes, a no, one put off, and what comes after the first three.
+    // They ask for the first three: a yes, a no, one put off, and what comes after them.
     const given = () => all.reduce((sum, { id, desk }) => sum + world.allGiven(id, desk).length, 0), before = given()
-    for (const words of ['Yes.', 'Yes.', 'Not yet.', 'Later.', 'What else?', 'Enough for now.']) {
+    for (const words of ['The first three.', 'Yes.', 'Not yet.', 'Later.', 'What else?', 'Enough for now.']) {
       await until('to be heard', () => pro.isListening || !pro.talk || null, 15_000, 20)
       const from = pro.heard.length
       world.tell(words)

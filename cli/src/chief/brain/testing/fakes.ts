@@ -18,6 +18,7 @@ export const folder = (letters = 'aaaaaaaa'): string => {
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
   readonly said = new Map<string, ChiefMessage[]>()
+  readsOutside = false
   away: string[] = []
   private readonly followers = new Set<(change: ChiefChange) => void>()
 

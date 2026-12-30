@@ -162,14 +162,14 @@ The owner's words, 2026-12-29.
 agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
 biggest feature"). `brain/opening.ts`:
 
-- To who has never said a word to it, first of all who it is (`introSaid`), two seconds after the Pro is there: "Hi, I'm Chief. I've
-  read your 30 agents. Three things need you, phone prices first. Got a minute?" Where it has not read them all by then, after five
-  seconds at the latest: "Hi, I'm Chief. I'm reading your 30 agents. Give me a minute." (`helloSaid`), and what it found once it
-  has, or after three minutes: "I've read all 30. Three things need you, …" (`restOfFirst`). That comes once the talk of the first is over, and not where they asked for it
-  meanwhile. In the language they write to
-  their agents in; once more as they come back where nobody had answered. A tap with no word, or "hello?", gets it too. Of more
-  than five things it asks for a minute for the first three, says after the last of these how many are on DECISIONS, and the others
-  come an hour later.
+- To someone new, two seconds after the Pro is there, Chief says “Hi, I'm Chief. I read your conversations with agents in Harness.”
+  Only when Listen reads conversations in other apps too (`Reader.readsOutside`) does it add “and in other apps.”
+  Then it gives the count, “Three things need you.” The introduction names no project or customer and asks no question.
+  A tap with no word or “hello?” gets the same introduction. A yes to the count sends nothing. They can ask for the list
+  or a specific choice. If Chief is still reading, it introduces itself within five seconds and gives the count when it
+  finishes or after three minutes, with “so far” if the read is incomplete. It waits for the first talk to end and skips
+  the count if they already asked for it. Chief uses the language they write to their agents in and introduces itself
+  once more on their return if nobody answered.
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
 - At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
@@ -549,7 +549,7 @@ Chief to devices:
   19 were answered wrong from the page, and none so (`testing/freshReplay.spec.ts`, 30 Dec). Of three talks in which an agent
   mended or failed a minute after the page, code had none right in three runs, the model all, its first word after 0.5 to 0.9 s
   (talkScore, 30 Dec): no sentence by code goes before it. A computer it does not hear from is named: what is there is as it
-  last was.
+  last was. Asked about that computer by name, Chief says it cannot reach it now.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with
@@ -1000,6 +1000,8 @@ it are held by code (`brain/back.ts`), as a model forgets them:
 
 - It is opened only where the person's words name a time that is over: "last month", "two weeks ago", "when did", "tháng trước". Asked how
   something is now, the tool refuses.
+- When the question is about a past period and neither a lookup nor the messages found for it give an answer, Chief names
+  the gap. “I have no record of last week.” An empty search cannot tell Chief the work is done.
 - Whatever Talk says out of it has its day: "On 12 November: …" goes before a sentence that names none, or another. A sentence that tells it as
   if it were so now is not said. What the page has as much of is of now, and stays as it is.
 

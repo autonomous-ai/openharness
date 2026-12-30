@@ -132,6 +132,8 @@ export interface PastAnswer {
 
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
 export interface Reader {
+  /** Listen also reads conversations in other apps. Only then can Chief say so. */
+  readonly readsOutside?: boolean
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
   /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */

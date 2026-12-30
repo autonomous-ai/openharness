@@ -37,7 +37,7 @@ export function openByList(talk: Talking): ByList {
     const go = (ids: string[], line: string): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
-      talk.some = opens && ids.length > 1 && ids.length < all.length ? ids.length : undefined
+      talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
       await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step })
     })
