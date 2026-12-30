@@ -344,6 +344,8 @@ export interface State {
   /** They paused, and this may be all they say (early.ts). Nothing is said, sent or kept on it: "yes" may go on "but not Europe". [tongue]: the
    *  language of the talk before it. */
   guess?: { turn: Answering; tongue: Tongue }
+  /** The last pause that had words of theirs in it. That the microphone is open tells of none. */
+  newest?: string
   /** What the model was asked, and nobody heard its answer to: it is told so. */
   unsaid: string[]
   readonly unfollow: () => void
