@@ -82,11 +82,12 @@ it('counts shared turns once, keeps other computers and tells how many days actu
     decision(5, 'd3-x', 'agent-two', { kind: 'idea', how: 'said', call: 0, yes: 0, no: 1, called: at(2) }),
     decision(6, 'd4-x', 'agent-two', { imported: true, how: 'said', called: at(4) }),
     decision(7, 'd5-x', 'agent-two', { how: 'moved_on', called: at(4) }),
+    decision(8, 'd6-x', 'agent-two', { how: 'auto', called: at(4), call: 0 }),
   ])
   const before = readFileSync(join(folder, 'talk.jsonl'))
   expect(await run()).toMatchObject({
     days: 1, openings: 3, invitations: 2, questions: 3, repeats: 1, readbacks: 1, confirmations: 1,
-    ideas: { raised: 1, yes: 1, no: 0 }, calls: { said: 1, typed: 0, later: 1, movedOn: 1 },
+    ideas: { raised: 1, yes: 1, no: 0 }, calls: { said: 1, typed: 0, auto: 1, later: 1, movedOn: 1 },
     useful: 'unknown', wrong: 'unknown', firstSeconds: 'unknown',
   })
   expect(await run('week')).toMatchObject({ days: 2, openings: 4, questions: 4, ideas: { raised: 2 } })

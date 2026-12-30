@@ -124,7 +124,7 @@ void pod_ui_apps_switch(pod_ui_t *, bool on);
 // every POD_SWEEP_MS while linked; one that has run longer than POD_SWEEP_MS is stalled and starts over.
 // pro_app.c owns the request (pinning, the 3 s retry); this owns the walk.
 #define POD_SWEEP_MS 30000
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pod_library_row_t;
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pod_library_row_t;
 bool pod_ui_sweep_due(const pod_ui_t *, uint32_t now_ms);
 void pod_ui_sweep_begin(pod_ui_t *, uint32_t now_ms);   // the caller then requests offset 0
 void pod_ui_sweep_abort(pod_ui_t *);                    // the link dropped
@@ -216,8 +216,6 @@ bool pod_ui_return(pod_ui_t *, bool seen, uint32_t now_ms);
 void pod_ui_tell_screen(pod_ui_t *);
 // They come to Live, or back to it as the glass is lit again: its tiles take their places.
 void pod_ui_live_enter(pod_ui_t *);
-// An agent begins on its own line, to an answer or to what it has for them.
-void pod_ui_line_begins(pod_ui_t *, const char *agent_id);
 // A note to an agent has gone (`sent`) or came to nothing. A talk that waited for it goes on.
 void pod_ui_note_over(pod_ui_t *, bool sent, uint32_t now_ms);
 

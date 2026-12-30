@@ -1,8 +1,9 @@
 // Live, a switchboard: nine keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Black, it has nothing new; green and
-// blinking, it has; the one they are on is in, and has the light of who speaks. Dim are all of them while the Pro has no computer.
+// blinking, it has; the one on which somebody talks has the light alone. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_key.h"
 #include "pod/pod_pet.h"
@@ -41,11 +42,11 @@ uint32_t ph_blink_ms(uint32_t now)
 
 // ---- a key ---------------------------------------------------------------------------------------------------
 
-// How far in it is: under the finger at once and all the way, while they are on its line a little less. Let go it comes up in a tenth of a second.
-static int key_in(pod_out_frame_t *f, const char *id, bool on, uint32_t now)
+// How far in it is: under the finger at once and all the way. Let go it comes up in a tenth of a second.
+static int key_in(pod_out_frame_t *f, const char *id, uint32_t now)
 {
     enum { RISES = 100, SLOTS = sizeof f->keys / sizeof f->keys[0] };
-    const int to = !strcmp(f->finger, id) ? POD_KEY_DEEP : on ? POD_KEY_LINE : 0;
+    const int to = !strcmp(f->finger, id) ? POD_KEY_DEEP : 0;
     int k = 0, spare = 0;
     while (k < SLOTS && strcmp(f->keys[k].id, id)) k++;
     if (k < SLOTS) f->keys[k].seen = true;
@@ -118,34 +119,30 @@ static void print(ht_scene_t *s, const char *name, int cx, int y, unsigned ink, 
 
 // ---- above and around the keys -------------------------------------------------------------------------------
 
-enum { STRIP = POD_LIVE_TOP - 8 };   // the names have it to themselves: keys that are scrolled go under it
+enum { STRIP = POD_LIVE_TOP - 8 };   // the line has it to itself: keys that are scrolled go under it
 
-static void filter(pod_out_frame_t *f, const char *name, int x, int w, bool chosen, pod_action_t action, const char *id)
+// All, and the apps that have agents. It runs on to the edge of the glass, which cuts it: that there are more needs no dots.
+static void line(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
 {
-    enum { ROOM = 19 };
-    const int left = x - ROOM, right = x + w + ROOM;
-    if (right <= 0 || left >= POD_W) return;
-    ph_text(f->scene, x, 40, w + 2, &ph_sb_26, chosen ? INK : GREY, name);   // it runs on to the edge of the glass, which cuts it: that there are more needs no dots
-    const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
-    pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, action, hidden, id);
-}
-
-static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
-{
-    enum { LEFT = 34, APART = 38 };
-    int rows[POD_TABS_MAX + POD_APPS_MAX], wide[POD_TABS_MAX + POD_APPS_MAX];
-    const int n = pod_teams(m, rows), all = ht_pro_width(&ph_sb_26, "All");
-    int total = LEFT + all + APART;
-    for (int i = 0; i < n; i++) total += APART + (wide[i] = ht_pro_width(&ph_sb_26, rows[i] < POD_TEAM_APP ? m->tabs[rows[i]].name : m->apps[rows[i] - POD_TEAM_APP].name));
-    if (!n) return;
-    f->filters_max = total > POD_W ? total - POD_W : 0;
-    int x = LEFT - (nav->filters_x > f->filters_max ? f->filters_max : nav->filters_x);
-    filter(f, "All", x, all, !nav->team_id[0], POD_A_OPEN_TAB, "");
-    x += all + APART;
-    for (int i = 0; i < n; x += wide[i++] + APART) {
-        const bool app = rows[i] >= POD_TEAM_APP;
-        const char *id = app ? m->apps[rows[i] - POD_TEAM_APP].id : m->tabs[rows[i]].id, *name = app ? m->apps[rows[i] - POD_TEAM_APP].name : m->tabs[rows[i]].name;
-        filter(f, name, x, wide[i], app == nav->team_app && !strcmp(id, nav->team_id), app ? POD_A_PICK_APP : POD_A_OPEN_TAB, id);
+    enum { LEFT = 34, APART = 38, ROOM = APART / 2 };
+    uint8_t rows[POD_APPS_MAX];
+    const int n = pod_line(m, rows);
+    const char *id[POD_APPS_MAX + 1] = {""}, *name[POD_APPS_MAX + 1] = {"All"};
+    int wide[POD_APPS_MAX + 1], total = LEFT;
+    for (int i = 1; i <= n; i++) {
+        const pod_app_t *a = &m->apps[rows[i - 1]];
+        id[i] = a->id;
+        name[i] = strcmp(a->id, POD_APP_HARNESS) ? a->name : pod_host_name(a->id);   // whatever an older Harness calls itself
+    }
+    for (int i = 0; i <= n; i++) total += APART + (wide[i] = ht_pro_width(&ph_sb_26, name[i]));
+    f->apps_max = total > POD_W ? total - POD_W : 0;
+    int x = LEFT - (nav->apps_x > f->apps_max ? f->apps_max : nav->apps_x);
+    for (int i = 0; i <= n; x += wide[i++] + APART) {
+        const int left = x - ROOM, right = x + wide[i] + ROOM;
+        if (right <= 0 || left >= POD_W) continue;
+        ph_text(f->scene, x, 40, wide[i] + 2, &ph_sb_26, !strcmp(id[i], nav->app) ? INK : GREY, name[i]);
+        const int hidden = right > POD_W ? right - POD_W : left < 0 ? left : 0;   // a tap on it brings it into sight
+        pod_hit_add_id(f, left < 0 ? 0 : left, 0, (right > POD_W ? POD_W : right) - (left < 0 ? 0 : left), POD_LIVE_TOP, POD_A_PICK_APP, hidden, id[i]);
     }
 }
 
@@ -164,9 +161,8 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
 {
     enum { LEFT = 18, ACROSS = 228 };   // a key's place, all of which is the finger's: no gap between two
     ht_scene_t *s = f->scene;
-    const struct pod_chief *c = &m->chief;
     const pod_agent_t *list[POD_AGENTS_MAX];
-    const int n = pod_members(nav, m, list), offset = nav->team_id[0] ? nav->members_y : nav->live_y, limit = pod_live_max(n);
+    const int n = pod_members(nav, m, list), offset = nav->app[0] ? nav->app_y : nav->live_y, limit = pod_live_max(n);
     const int scroll = offset > limit ? limit : offset, partial = scroll % POD_LIVE_STEP, first = scroll / POD_LIVE_STEP * POD_LIVE_COLS;
     const int end = first + POD_LIVE_COLS * (POD_LIVE_COLS + (partial ? 1 : 0));
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) f->keys[k].seen = false;
@@ -174,20 +170,23 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     for (int i = first; i < end && i < n; i++) {
         const pod_agent_t *a = list[i];
         const pod_state_t state = pod_model_eff(m, a);
-        const bool talks = pod_on_line(m, a->id) || (c->recording && !strcmp(a->id, c->direct));   // they or the agent, or a note
-        const bool green = !talks && pod_is_green(m, a), works = m->linked && (state == POD_WORKING || pod_told(m, a->id));
-        const pod_key_look_t look = talks ? POD_KEY_GLASS : green ? POD_KEY_GREEN : POD_KEY_BLACK;
+        const bool talks = pod_talks_on(m, a->id), awaited = pod_is_awaited(m, a->id);   // a green one that they pressed stays lit until its agent speaks
+        const bool green = awaited || (!talks && pod_is_green(m, a)), works = m->linked && state == POD_WORKING;
+        const pod_key_look_t look = green ? POD_KEY_GREEN : POD_KEY_BLACK;
         const int x = LEFT + ACROSS * ((i - first) % POD_LIVE_COLS), y = POD_LIVE_TOP - partial + POD_LIVE_STEP * ((i - first) / POD_LIVE_COLS), cx = x + ACROSS / 2;
-        const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, lamp(now_ms), key_in(f, a->id, talks, now_ms));   // its top edge
-        if (talks) ph_agent_light(f, m, cx, cap + 71, true, now_ms);   // the ring alone, for as long as somebody talks there; then the figure is back
-        else pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
-        print(s, a->name, cx, cap + (talks ? 151 : 142), m->linked ? INK : GONE_INK, green);
-        f->blinks |= green;
+        const int cap = y + 10 + pod_key(s, cx - POD_KEY_W / 2, y + 10, look, awaited ? POD_KEY_LAMPS - 1 : lamp(now_ms), key_in(f, a->id, now_ms));   // its top edge
+        if (talks) ph_agent_light(f, m, cx, cap + (POD_KEY_H - POD_KEY_DEEP) / 2, true, now_ms);   // the ring has the key to itself for as long as somebody talks there
+        else {
+            pod_key_figure(s, cx, cap + 64, a->engine, works, look, m->linked ? 255 : 96, now_ms);
+            print(s, a->name, cx, cap + 142, m->linked ? INK : GONE_INK, green);
+        }
+        f->moves |= talks;
+        f->blinks |= green && !awaited;
         f->works |= works && !talks;
         if (!partial) pod_hit_add_id(f, x, y, ACROSS, POD_LIVE_STEP, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) if (!f->keys[k].seen) f->keys[k].id[0] = 0;
     pod_board(s, 0, STRIP);
-    filters(f, nav, m);
+    if (pod_home_keys(m)) line(f, nav, m);
     further(s, m, list, n, first, end);
 }

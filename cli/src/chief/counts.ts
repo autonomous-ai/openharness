@@ -100,7 +100,7 @@ async function readBook(folder: string, window: Window, forgot?: Forgot) {
 
 type BookRows = Awaited<ReturnType<typeof readBook>>
 function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
-  const calls = { said: 0, typed: 0, later: 0, moved_on: 0 }
+  const calls = { said: 0, typed: 0, auto: 0, later: 0, moved_on: 0 }
   const ideas = { raised: 0, yes: 0, no: 0 }
   const sends = { attempts: 0, taken: 0, failed: 0, lost: 0, pending: 0, unknown: 0 }
   const notices: Notice[] = [], openings: Turn[] = []
@@ -154,7 +154,7 @@ function speech({ turns, decisions, landed, days }: BookRows, window: Window) {
       openings: number(openings.length, seen), invitations: number(invitations, seen), questions: number(questions, seen),
       repeats: number(repeats, seen), reminders: number(reminders, seen && known), readbacks: number(readbacks, seen),
       confirmations: number(confirmations, seen), retryOffers: number(retryOffers, seen),
-      calls: known ? { said: calls.said, typed: calls.typed, later: calls.later, movedOn: calls.moved_on } : unknown,
+      calls: known ? { said: calls.said, typed: calls.typed, auto: calls.auto, later: calls.later, movedOn: calls.moved_on } : unknown,
       ideas: known && seen ? { ...ideas, new: unknown, overlooked: unknown } : unknown,
       sends: seen ? sends : unknown,
     },

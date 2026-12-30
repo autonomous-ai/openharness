@@ -319,7 +319,7 @@ for (const what of ['a tap ends the talk', 'a hold sets it quiet', 'his voice is
 
 // ── a day ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A Chief by chance: it answers most of what it hears, now at once and now late, whole or in pieces. On a line of Live the agent does. */
+/** A Chief by chance: it answers most of what it hears, now at once and now late, whole or in pieces. On Live an agent turns green, and says what it has for a press. */
 function chance(world: World): void {
   let id = 1_000, asked = 0
   const says = (more: { answers?: string; about?: string; to?: string }): void => {
@@ -341,15 +341,14 @@ function chance(world: World): void {
     })
   }
   world.hears = (line) => {
-    if ('heard' in line && line.heard.to) {   // the agent has it, the microphone opens again, and it says something later
+    if ('heard' in line && line.heard.to) {   // the agent has it, and has something for them later. By itself it speaks by mistake, and is refused
       const { id: answered, text, to } = line.heard
       world.works(world.int(100, 1_500), () => { if (text) world.desk.sent(`s${++id}`, to); world.desk.end(text !== '', answered) })
-      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => says({ to }))
+      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { if (world.is(0.2)) says({ to }); green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
     } else if ('heard' in line) answers({ answers: line.heard.id })
     else if ('perhaps' in line && world.is(0.6)) answers({ answers: line.perhaps.id })
     else if ('touch' in line && 'to' in line) { green = green.filter((one) => one !== line.to); if (line.touch === 'next') says({ to: line.to }); world.desk.news(green) }
     else if ('touch' in line && line.touch === 'next' && 'decision' in line) answers({ about: line.decision })
-    else if ('nothing' in line && line.to) says({ to: line.to })
     else if ('nothing' in line) { if (world.rows.length) answers({ about: world.rows[0]!.id }); else world.later(100, () => world.desk.end()) }
   }
   begin = () => { if (world.rows.length) says({ about: world.rows[0]!.id }) }

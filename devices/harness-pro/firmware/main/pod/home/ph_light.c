@@ -4,10 +4,11 @@
 #include <math.h>
 #include <string.h>
 #include "pod/home/ph.h"
+#include "pod/pod_draw.h"
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=400, TILE=148, CUT=6, NIGHT=0x03060B };   // CUT: dark rows above and below the ring on a key, which has no room for them
+enum { LARGE=400, TILE=184, NIGHT=0x03060B };
 enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
 // the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
@@ -65,9 +66,9 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring->open=open;
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
-    const int cut = side==TILE ? CUT : 0;
-    const ht_pro_bitmap_t image = { frame+cut*side, NULL, side, side-2*cut, revision, NULL };
-    ht_pro_image(s,x-side/2,y-side/2+cut,&image);
+    const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
+    if (side==TILE) pod_glow(s,x-side/2,y-side/2,&image,ht_rgb(NIGHT));   // on the key's own black
+    else ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
@@ -101,10 +102,12 @@ void ph_off_light(ht_scene_t *s, uint32_t now, uint32_t age)   // nobody is ther
 
 // The rim's radius at a shift of 0. The large picture has room around it, for a ring that a voice drives out and its glow.
 static float unit(int side) { return side==LARGE ? 133.6f : side*.365f; }
+static int reach(int side) { return side==LARGE ? 255 : 223; }   // how far along its spokes a picture goes
 
 static void map_ring(uint16_t *map, span_t *spans, int side)
 {
     if (spans[side/2].to) return;
+    const int last=reach(side);
     for (int y=0; y<side; y++) {
         span_t *span=&spans[y];
         *span=(span_t){(int16_t)side,(int16_t)side,(int16_t)side,(int16_t)side};
@@ -112,7 +115,7 @@ static void map_ring(uint16_t *map, span_t *spans, int side)
         for (int x=0; x<side; x++) {
             const float dx=x+.5f-side*.5f, dy=y+.5f-side*.5f;
             const int distance = (int)(sqrtf(dx*dx+dy*dy) * (256.f/unit(side)) - 127.5f);
-            const bool in=distance>0 && distance<=255;
+            const bool in=distance>0 && distance<=last;
             if (in) {   // of 512 spokes the lower half of the picture has the first 256, the upper half the others
                 const int angle=(int)(atan2f(dy,dx)*(512.f/TAU)+.5f+(y<side/2 ? 256 : 0));
                 map[y*side+x]=(uint16_t)((angle<0 ? 0 : angle>255 ? 255 : angle)*256+distance);
@@ -299,7 +302,7 @@ static void paint(ring_t *ring)
     for (int i=0; i<STATES; i++) all+=much[i]=ease(ring->state[i]);
     for (int i=0; i<STATES; i++) much[i]/=all;
     shape(ring,much);
-    const int last=side==LARGE ? 255 : 223;
+    const int last=reach(side);
     spin(ring,much,last);
     for (int i=0; i<256; i++) {
         const uint32_t *a=(const uint32_t *)(spun+i*512), *b=(const uint32_t *)(spun+((i+1)&255)*512);

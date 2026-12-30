@@ -47,7 +47,7 @@ static bool on_line(const struct pod_chief *c) { return c->talk && c->line[0]; }
 
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 static uint32_t talk_of(const pod_ui_t *u);
-static bool at_top(const pod_ui_t *u) { return !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y); }
+static bool at_top(const pod_ui_t *u) { return !(u->nav.app[0] ? u->nav.app_y : u->nav.live_y); }
 
 // A key of Live that a finger is on goes in at once. It comes up again as that turns into a stroke or a swipe, or the finger leaves.
 static bool on_key(const pod_ui_t *u)
@@ -90,7 +90,7 @@ static void reveal(pod_ui_t *u)
     u->nav.agent[0] = 0;
     for (int all = 0; all < 2; all++) {
         const int n = pod_members(&u->nav, &u->model, list);
-        int *offset = u->nav.team_id[0] ? &u->nav.members_y : &u->nav.live_y;
+        int *offset = u->nav.app[0] ? &u->nav.app_y : &u->nav.live_y;
         *offset -= *offset % POD_LIVE_STEP;   // a stroke under way ends on a whole row
         for (int i = 0; i < n; i++) {
             if (strcmp(list[i]->id, id)) continue;
@@ -99,9 +99,8 @@ static void reveal(pod_ui_t *u)
             else if (row >= top + POD_LIVE_COLS) *offset = (row - POD_LIVE_COLS + 1) * POD_LIVE_STEP;
             return;
         }
-        u->nav.team_id[0] = 0;   // not among these: all of them
-        u->nav.team_app = false;
-        u->nav.filters_x = 0;
+        u->nav.app[0] = 0;   // not among these: all of them
+        u->nav.apps_x = 0;
     }
 }
 
@@ -215,7 +214,7 @@ void pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
     // Every row named before any is sent: on a full roster a new one then takes the place of one this list does not name
     // (pod_model.c make_room), never of one it names further on, which would come back blank.
     for (int i = 0; i < n; i++) pod_model_agents_name(&u->model, rows[i].id);
-    for (int i = 0; i < n; i++) {   // the app and caps before the sync: an app's ring is the agents whose host it is
+    for (int i = 0; i < n; i++) {
         pod_model_agent(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine);
         pod_model_agent_app(&u->model, rows[i].id, rows[i].host, POD_CAPS_ALL & ~rows[i].caps_off);
     }
@@ -227,15 +226,8 @@ void pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
 void pod_ui_apps(pod_ui_t *u, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms)
 {
     pod_model_clock(&u->model, now_ms);
-    char was[sizeof u->model.app_shown];
-    memcpy(was, u->model.app_shown, sizeof was);
+    u->sweep.restart = true;   // somebody came or went, also where the counts are as before: the library says who
     pod_model_apps(&u->model, rows, n, shown);
-    // Once the Mac replaces a selected app's list, do not leave an empty filter over All.
-    if (u->nav.team_app && !strcmp(was, u->nav.team_id) && strcmp(was, u->model.app_shown)) {
-        u->nav.team_id[0] = 0;
-        u->nav.team_app = false;
-        u->nav.filters_x = 0;
-    }
     synced(u);
 }
 
@@ -249,8 +241,8 @@ void pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const cable_s
                         const char *selected, const cable_tile_t *tiles, int tile_count)
 {
     if (n < 0 || !items) n = 0;
-    // During a Desktop handover the window sends an empty snapshot. Live filters
-    // keep the last membership on this link, intersected with the current roster.
+    // During a Desktop handover the window sends an empty snapshot. Who is in a tab stays as it was on this link: the
+    // cap keeps those first.
     if (!n && u->model.linked && u->sw_said && u->sw_n) return synced(u);
     if (n > SWARMS_MAX) n = SWARMS_MAX;
     if (tile_count < 0 || !tiles) tile_count = 0;
@@ -323,8 +315,8 @@ void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
 static uint32_t talk_of(const pod_ui_t *u)
 {
     const struct pod_chief *c = &u->model.chief;
-    const char *const whom[] = {c->talk ? c->line : "", c->recording || c->sent_until ? c->direct : "", c->told_until ? c->told : "", c->heard_by ? c->line : ""};
-    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2;
+    const char *const whom[] = {c->talk ? c->line : "", c->recording ? c->direct : ""};
+    uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2 | (uint32_t)c->speaking << 3 | (uint32_t)c->thinking << 4 | (uint32_t)c->fresh << 5;
     for (size_t i = 0; i < sizeof whom / sizeof whom[0]; i++) {
         for (const char *p = whom[i]; *p; p++) all = (all ^ (unsigned char)*p) * 16777619u;
         all = (all ^ 0x100u) * 16777619u;
@@ -571,8 +563,6 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     put(u, POD_FX_LINE, a->id, "next");
 }
 
-void pod_ui_line_begins(pod_ui_t *u, const char *agent_id) { set_id(u->model.chief.line, agent_id); }
-
 // They leave Live, or its tile: the line is closed. What they had said goes, and what the agent was saying stops.
 static void line_closes(pod_ui_t *u, uint32_t now)
 {
@@ -622,7 +612,7 @@ static bool still(const pod_ui_t *u, int x, int y)
 void pod_ui_live_enter(pod_ui_t *u)
 {
     pod_live_arrange(&u->model);
-    if (u->model.chief.lines && u->model.news_count) u->nav.live_y = u->nav.members_y = 0;   // what is new stands first, and is seen
+    if (u->model.chief.lines && u->model.news_count) u->nav.live_y = u->nav.app_y = 0;   // what is new stands first, and is seen
     u->dirty = true;
 }
 
@@ -679,9 +669,9 @@ bool pod_ui_return(pod_ui_t *u, bool seen, uint32_t now)
 // A closer look at an agent. It stays behind the light while a talk is on.
 static bool looks(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && u->nav.agent[0]; }
 static bool live_grid(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && !u->nav.agent[0]; }
-static bool sliding_filters(const pod_ui_t *u) { return live_grid(u) && u->start_y < POD_LIVE_TOP && u->frame.filters_max > 0; }
+static bool sliding_apps(const pod_ui_t *u) { return live_grid(u) && u->start_y < POD_LIVE_TOP && u->frame.apps_max > 0; }
 
-// What a stroke moves on this screen: the names over Live, its grid, or the rows of DECISIONS.
+// What a stroke moves on this screen: the apps over Live, its grid, or the rows of DECISIONS.
 static int *travels(pod_ui_t *u, int *limit, int *step)
 {
     if (u->nav.screen == POD_DECISIONS) {
@@ -689,18 +679,17 @@ static int *travels(pod_ui_t *u, int *limit, int *step)
         *step = DEC_PITCH;
         return &u->model.decisions.offset;
     }
-    if (sliding_filters(u)) {
-        *limit = u->frame.filters_max;
+    if (sliding_apps(u)) {
+        *limit = u->frame.apps_max;
         *step = 0;
-        return &u->nav.filters_x;
+        return &u->nav.apps_x;
     }
-    const bool members = u->nav.team_id[0];
-    *limit = pod_live_max(members ? pod_members(&u->nav, &u->model, NULL) : pod_home_keys(&u->model));
+    *limit = pod_live_max(pod_members(&u->nav, &u->model, NULL));
     *step = POD_LIVE_STEP;
-    return members ? &u->nav.members_y : &u->nav.live_y;
+    return u->nav.app[0] ? &u->nav.app_y : &u->nav.live_y;
 }
 
-// Only the names travel sideways. A stroke up or down ends on a whole row.
+// Only the line of the apps travels sideways. A stroke up or down ends on a whole row.
 static bool drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *changed)
 {
     int limit, step, *current = travels(u, &limit, &step);
@@ -829,23 +818,15 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         }
         break;
     }
-    case POD_A_OPEN_TAB:
-    case POD_A_PICK_APP: {
-        const bool app = h->action == POD_A_PICK_APP;
-        bool there = !h->id[0];
-        for (int i = 0; !app && i < u->model.tab_count; i++) there |= !strcmp(u->model.tabs[i].id, h->id);
-        for (int i = 0; app && i < u->model.app_count; i++) there |= u->model.apps[i].count && !strcmp(u->model.apps[i].id, h->id);
-        if (!there) break;
+    case POD_A_PICK_APP:   // nothing on the computer changes by it: whom each app holds is known here
         u->moved = true;
-        u->nav.team_app = app;
-        pod_copy_str(u->nav.team_id, sizeof u->nav.team_id, h->id);
-        u->nav.members_y = 0;
-        u->nav.filters_x += h->arg;   // the whole name is seen
-        if (u->nav.filters_x < 0) u->nav.filters_x = 0;
-        if (app && strcmp(u->model.app_shown, h->id)) put(u, POD_FX_APP_PICK, h->id, "");
+        pod_copy_str(u->nav.app, sizeof u->nav.app, h->id);
+        u->nav.app_y = 0;
+        u->nav.apps_x += h->arg;   // the whole name is seen
+        if (u->nav.apps_x < 0) u->nav.apps_x = 0;
+        pod_nav_sync(&u->nav, &u->model);   // it may have gone under the finger
         if (on_line(c) && !shown(u, c->line)) line_closes(u, now);
         break;
-    }
     default:
         break;
     }
@@ -902,7 +883,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         light_hold(u, now_ms);
         return;
     }
-    if (u->down && !u->cancelled && !note && !(line && !sliding_filters(u)) && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&
+    if (u->down && !u->cancelled && !note && !(line && !sliding_apps(u)) && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&
         drag(u, down, x, y, now_ms, changed)) return;
     if (down) {
         if (!u->down || u->cancelled) return;
@@ -1032,9 +1013,9 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
     enum { TALKS_MS = 33 };
     const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
     const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
-    const bool live = live_grid(u);   // it stands still, but for a line, a key that comes up and a figure at work; and the lamps have a clock of their own
-    const bool fast = live ? on_line(c) || u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
-    const bool rests = live ? !fast && !u->frame.works && !(c->recording && c->direct[0]) : light && !c->ready && !c->talk && !goes && !shakes;
+    const bool live = live_grid(u);   // it stands still, but for the light on a key, a key that comes up and a figure at work; and the lamps have a clock of their own
+    const bool fast = live ? u->frame.moves : u->nav.screen == POD_LIVE ? on_line(c) : light && ((c->talk && !c->line[0]) || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS));
+    const bool rests = live ? !fast && !u->frame.works : light && !c->ready && !c->talk && !goes && !shakes;
     const uint32_t step = fast ? TALKS_MS : POD_PH_ANIM_MS;
     uint32_t edge = rests ? 1000 : step - now_ms % step;
     if (live && u->frame.blinks && ph_blink_ms(now_ms) < edge) edge = ph_blink_ms(now_ms);
@@ -1086,8 +1067,8 @@ void pod_ui_sweep_abort(pod_ui_t *u) { u->sweep.active = false; }
 void pod_ui_library_rows(pod_ui_t *u, const pod_library_row_t *rows, int count, uint32_t now_ms)
 {
     for (int i = 0; i < count; i++)
-        pod_model_library_row(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine, rows[i].status,
-                              rows[i].age_s, now_ms);
+        pod_model_library_app_row(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine, rows[i].status,
+                                  rows[i].age_s, rows[i].app, POD_CAPS_ALL & ~rows[i].caps_off, now_ms);
     rebuild_tabs(u);   // new agents may be members of a tab
     synced(u);
 }

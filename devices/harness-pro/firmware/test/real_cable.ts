@@ -17,6 +17,7 @@ import { CableDecoder, CableType } from '../../../../cli/src/cable/cableFrame.js
 import { CableSession, type CableHost, type CablePort } from '../../../../cli/src/cable/cableSession.js'
 import { ChiefDesk } from '../../../../cli/src/cable/chiefPro.js'
 import { DialLog } from '../../../../cli/src/cable/dialLog.js'
+import type { AppList } from '../../../../cli/src/cable/hosts/types.js'
 import type { ChiefLine, ChiefRow, VoiceAccess } from '../../../../cli/src/chief/types.js'
 
 export class Broken extends Error {}
@@ -93,6 +94,8 @@ function numbersIn(pcm: Buffer): Array<{ word: number; blocks: number; last: num
   return heard
 }
 
+const OURS = ['a1', 'a2', 'a3'].map((id) => ({ id, name: `agent ${id}`, engine: 'claude' }))
+
 export class World {
   readonly r: () => number
   private starts = 0
@@ -130,6 +133,8 @@ export class World {
   /** Clips that were taken, and not told yet what came of them. */
   readonly taken = new Set<number>()
   readonly atAgents: Array<{ agentId: string; text: string }> = []
+  /** Agents in other apps of the computer than Tim, beside its own three. */
+  others: Array<{ id: string; app: string }> = []
   /** The agents whose pane came up on the computer. */
   readonly focused: string[] = []
 
@@ -233,12 +238,23 @@ export class World {
       await new Promise((resolve) => setTimeout(resolve, this.is(0.04) ? 900 : this.int(20, 160)))
     }
   }
+  /** Somebody in another app comes or goes. */
+  has(...others: Array<{ id: string; app: string }>): void { this.others = others; void this.session.syncAgents() }
+  /** The line over LIVE: Tim, and an app for each of the others; none where he is alone. */
+  private line(): AppList {
+    const of = new Map([['harness', 3]])
+    for (const { app } of this.others) of.set(app, (of.get(app) ?? 0) + 1)
+    return { shown: '', who: this.others.map(({ id }) => id).join(), apps: of.size < 2 ? [] : [...of].map(([id, count]) => ({ id, name: id === 'harness' ? 'Tim' : id, count, waiting: 0, working: 0 })) }
+  }
   private host(): CableHost {
     const nothing = (): void => {}
     return {
       localMachine: () => ({ id: 'm1', name: 'Mac' }), listMachines: async () => ({ machines: [], source: 'backend' as const }), selectedMachine: () => 'm1', selectMachine: async () => ({ ok: true as const }),
       listSwarms: () => ({ selected: '', swarms: [], tiles: [] }), selectSwarm: nothing, listUnread: () => [], appName: () => 'harness', voiceLang: () => 'en', agentTotal: () => 3, activeSwarm: () => '',
-      listAgents: async () => ['a1', 'a2', 'a3'].map((id) => ({ id, name: `agent ${id}`, engine: 'claude' })), describe: () => undefined, stopTurn: nothing, scrolled: nothing, answer: nothing,
+      listAgents: async () => OURS,
+      listAgentSnapshot: async () => ({ agents: OURS, tab: 't1', total: OURS.length, apps: this.line() }),
+      playerLibrary: async () => [...OURS, ...this.others.map(({ id, app }) => ({ id, name: `agent ${id}`, engine: 'codex', app, caps: 'sv' }))].map((one) => ({ ...one, machineId: 'm1', status: 'idle' as const, lastActivityAt: null })),
+      describe: () => undefined, stopTurn: nothing, scrolled: nothing, answer: nothing,
       focus: (agentId: string) => { this.focused.push(agentId) }, openAgent: nothing, updateAgent: nothing, listModels: async () => [], recentSummaries: async () => [], forkAgent: async () => ({ ok: false as const, error: 'no' }), route: nothing,
       routeInWindow: nothing, appFocus: nothing, voiceEnded: nothing, spoke: nothing, voiceRefusal: nothing, isKnownPro: () => true, glassState: () => this.isLocked ? 'sleep' : 'wake', chief: this.desk,
       onFault: (error: unknown) => { this.note(`  FAULT ${String(error)}`); throw error }, log: (line: string) => { this.note(`  log ${line.slice(0, 170)}`) },

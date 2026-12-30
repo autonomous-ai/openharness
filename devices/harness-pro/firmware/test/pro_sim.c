@@ -713,7 +713,7 @@ static void answer(void)
 
 static const char *const ACTION[] = {
     [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_MODE] = "mode", [POD_A_FOLLOW] = "follow",
-    [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app",
+    [POD_A_PICK_APP] = "pick_app",
 };
 #define NAME_OF(names, v) ((unsigned)(v) < sizeof names / sizeof names[0] && names[v] ? names[v] : "?")
 static const char *const STATE[] = {
@@ -728,7 +728,7 @@ static void put_action(pod_action_t a)
 // Live's keys as they are drawn: each is a picture, and in front of it the light or a figure.
 static void put_keys(const pod_ui_t *u)
 {
-    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green", [POD_KEY_GLASS] = "glass"};
+    static const char *const LOOK[] = {[POD_KEY_BLACK] = "black", [POD_KEY_GREEN] = "green"};
     bool first = true;
     fputs(",\"keys\":{", g_out);
     for (int i = 0; i < g_scene.count; i++) {
@@ -763,15 +763,17 @@ static void put_screen(void)
             c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
-    fputs(",\"line\":", g_out);   // whom the talk is with on Live, and the green tiles
+    fputs(",\"line\":", g_out);   // whom the talk is with on Live, what is awaited there, and the green tiles
     put_str(c->talk ? c->line : "", sizeof c->line);
-    fputs(",\"news\":[", g_out);
+    fprintf(g_out, ",\"awaits\":\"%s\",\"news\":[", !c->talk || !c->line[0] || !c->thinking ? "" : c->fresh ? "its voice" : "their words");
     for (int i = 0; i < m->news_count; i++) {
         if (i) fputc(',', g_out);
         put_str(m->news[i], ID_MAX);
     }
     fputc(']', g_out);
     put_keys(u);
+    fputs(",\"app\":", g_out);   // the one chosen in the line over Live
+    put_str(u->nav.app, sizeof u->nav.app);
     fprintf(g_out, ",\"chimes\":%u,\"look\":", g_chimes);
     put_str(u->nav.agent, sizeof u->nav.agent);
     fputs(",\"lit\":", g_out);
@@ -788,19 +790,21 @@ static void put_screen(void)
     put_str(m->app_shown, sizeof m->app_shown);
     fputs(",\"apps\":[", g_out);
     for (int i = 0; i < m->app_count; i++) {
-        const pod_agent_t *ring[POD_AGENTS_MAX];
-        const int n = pod_app_agents(m, m->apps[i].id, ring, POD_AGENTS_MAX);
         fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
         put_str(m->apps[i].id, sizeof m->apps[i].id);
         fprintf(g_out, ",\"count\":%d,\"agents\":[", m->apps[i].count);
-        for (int k = 0; k < n; k++) {
-            fputs(k ? ",{\"id\":" : "{\"id\":", g_out);
-            put_str(ring[k]->id, sizeof ring[k]->id);
+        bool first = true;
+        for (int k = 0; k < m->agent_count; k++) {
+            const pod_agent_t *a = &m->agents[k];
+            if (!pod_in_app(a, m->apps[i].id)) continue;
+            fputs(first ? "{\"id\":" : ",{\"id\":", g_out);
+            first = false;
+            put_str(a->id, sizeof a->id);
             fputs(",\"name\":", g_out);
-            put_str(ring[k]->name, sizeof ring[k]->name);
+            put_str(a->name, sizeof a->name);
             // failed beside the state: a failed turn leaves the agent idle, and only the flag tells the two apart.
-            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, ring[k])),
-                    ring[k]->failed ? "true" : "false");
+            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, a)),
+                    a->failed ? "true" : "false");
         }
         fputs("]}", g_out);
     }

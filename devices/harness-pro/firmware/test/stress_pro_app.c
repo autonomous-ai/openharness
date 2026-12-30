@@ -127,7 +127,6 @@ bool pro_cable_line(const char *op, const char *to)
 }
 bool pro_cable_connected(void) { return true; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
-bool pro_cable_send_app_pick(const char *app) { (void)app; return leaves(); }
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return leaves(); }
 bool pro_cable_request_library(int offset, uint32_t request) { atomic_store(&g_library_id, request); atomic_store(&g_library, offset); return leaves(); }
 bool pro_cable_library_supported(void) { return true; }
@@ -365,6 +364,8 @@ static void roster(void)
         tabs[t].agents = tabs[t].panes = members.count[t];
     }
     pro_app_swarms(tabs, (int)(rnd() % 5), &members, "tab-1", NULL, 0);
+    static const cable_app_t line[] = {{"harness", "Harness", 9, 0, 0}, {"codex", "Codex", 3, 0, 0}, {"orca", "Orca", 1, 0, 0}};
+    pro_app_apps(line, (int)(rnd() % 4), "");
 }
 static void decide(void)   // a list as long as it may be, in pages, some of it new, some of it gone, in another order
 {
@@ -416,7 +417,7 @@ static void *computer(void *seed)
         case 0: decide(); break;
         case 1: case 2: somebody_says(false); break;
         case 3: case 4: case 5: somebody_says(true); break;
-        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0); else pro_app_chief_end(rnd() % 2); break;
+        case 6: if (rnd() % 2) pro_app_chief_heard(rnd() % 4 == 0, rnd() % 3 == 0); else pro_app_chief_end(rnd() % 2); break;
         case 7: {
             char took[8];
             snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));
@@ -440,7 +441,8 @@ static void *computer(void *seed)
         case 19: pro_app_focus(id); break;
         case 20: {
             const int at = atomic_exchange(&g_library, -1);
-            pro_library_row_t row = {id, "Lib", "claude", "Mac", "working", 30};
+            static const char *const apps[] = {"", "codex", "orca", NULL};
+            pro_library_row_t row = {id, "Lib", "claude", "Mac", "working", 30, apps[rnd() % 4], rnd() % 9 ? 0 : POD_CAP_V};
             if (at >= 0) pro_app_library(&row, 1, at, at + 1);
             break;
         }

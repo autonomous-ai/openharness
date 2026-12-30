@@ -9,62 +9,32 @@ void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
     if (n->agent[0] && !pod_model_find(m, n->agent)) n->agent[0] = 0;
     const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
-    if (!n->team_id[0]) return;
-    const int count = pod_members(n, m, NULL);
-    // The apps list arrives before the matching agents. Keep the selected filter during that gap.
-    bool present = count > 0;
-    for (int i = 0; n->team_app && !present && i < m->app_count; i++) present = m->apps[i].count && !strcmp(n->team_id, m->apps[i].id);
-    if (!present) { n->team_id[0] = 0; n->team_app = false; }
-    if (n->members_y > pod_live_max(count)) n->members_y = pod_live_max(count);
+    if (!n->app[0]) return;
+    // The line comes before the agents of a new app: what is in it stays chosen, whoever of them is there yet.
+    uint8_t rows[POD_APPS_MAX];
+    bool listed = false;
+    for (int i = pod_line(m, rows) - 1; i >= 0; i--) listed |= !strcmp(n->app, m->apps[rows[i]].id);
+    if (!listed) n->app[0] = 0;
+    const int last = pod_live_max(pod_members(n, m, NULL));
+    if (n->app_y > last) n->app_y = last;
 }
 
-// Harness tabs first, then the other apps. Skip empty tabs, including terminal-only work.
-int pod_teams(const pod_model_t *m, int *rows)
+int pod_line(const pod_model_t *m, uint8_t rows[POD_APPS_MAX])
 {
-    int n = 0;
-    for (int i = 0; i < m->tab_count; i++) {
-        const pod_tab_t *t = &m->tabs[i];
-        for (int j = 0; j < t->count && j < POD_PANES_MAX; j++) {
-            const int k = t->agent[j];
-            if (k < 0 || k >= m->agent_count || !pod_home_key(m, &m->agents[k])) continue;
-            if (rows) rows[n] = i;
-            n++;
-            break;
-        }
-    }
-    for (int i = 0; i < m->app_count; i++) {
-        if (!m->apps[i].count || !strcmp(m->apps[i].id, POD_APP_HARNESS)) continue;
-        if (rows) rows[n] = POD_TEAM_APP + i;
-        n++;
-    }
-    return n;
+    const int n = pod_apps_cards(m, rows, POD_APPS_MAX);
+    return n > 1 ? n : 0;
 }
 
 int pod_members(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t **out)
 {
     int n = 0;
-    if (!nav->team_id[0]) {
-        for (int i = 0; i < m->agent_count; i++) {
-            if (!pod_home_key(m,&m->agents[i])) continue;
-            if (out) out[n] = &m->agents[i];
-            n++;
-        }
-    } else if (nav->team_app) {
-        n = pod_app_agents(m,nav->team_id,out,POD_AGENTS_MAX);
-    } else {
-        for (int i = 0; i < m->tab_count; i++) {
-            if (strcmp(nav->team_id,m->tabs[i].id)) continue;
-            const pod_agent_t *people[POD_PANES_MAX];
-            const int count = pod_model_tab_agents(m,i,people,POD_PANES_MAX);
-            for (int k = 0; k < count; k++) {
-                if (!pod_home_key(m,people[k])) continue;
-                if (out) out[n] = people[k];
-                n++;
-            }
-            break;
-        }
+    for (int i = 0; i < m->agent_count; i++) {
+        const pod_agent_t *a = &m->agents[i];
+        if (!pod_home_key(m, a) || (nav->app[0] && !pod_in_app(a, nav->app))) continue;
+        if (out) out[n] = a;
+        n++;
     }
-    // Keep personal order inside each group, including tabs and app filters.
+    // The personal order, also inside an app.
     if (out) for (int i = 1; i < n; i++) {
         const pod_agent_t *a = out[i];
         int j = i;

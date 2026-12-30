@@ -771,6 +771,33 @@ static void kept_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     }
 }
 
+bool pod_glow(ht_scene_t *s, int x, int y, const ht_pro_bitmap_t *picture, uint16_t night)
+{
+    ht_run_t *r = new_run(s, POD_GLOW, x, y, picture->width, picture->height);
+    if (!r) return false;
+    r->bitmap = *picture;
+    r->fg = night;
+    return true;
+}
+static void glow_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    const int x0 = imax(clip.x - r->x, 0), x1 = imin(clip.x + clip.w - r->x, r->w);
+    for (int y = imax(clip.y, r->y); y < imin(clip.y + clip.h, r->y + r->pro_height); y++) {
+        const uint16_t *light = r->bitmap.pixels + (size_t)(y - r->y) * r->bitmap.width;
+        uint16_t *d = out + (y - clip.y) * clip.w + r->x - clip.x;
+        for (int x = x0; x < x1; x++) {
+            const unsigned more = light[x] - r->fg;
+            if (!more) continue;
+            // Red and blue in one sum, green in another: a colour that is full stays full.
+            uint32_t rb = (d[x] & 0xF81Fu) + (more & 0xF81Fu), g = (d[x] & 0x07E0u) + (more & 0x07E0u);
+            if (rb & 0x10000u) rb |= 0xF800u;
+            if (rb & 0x0020u) rb |= 0x001Fu;
+            if (g & 0x0800u) g = 0x07E0u;
+            d[x] = (uint16_t)((rb & 0xF81Fu) | (g & 0x07E0u));
+        }
+    }
+}
+
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     if (r->w <= 0 || r->pro_height <= 0) return;
@@ -783,6 +810,7 @@ void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     case POD_FADE: fade_raster(r, clip, out); break;
     case POD_BOARD: board_raster(r, clip, out); break;
     case POD_KEPT: kept_raster(r, clip, out); break;
+    case POD_GLOW: glow_raster(r, clip, out); break;
     default: break;
     }
 }

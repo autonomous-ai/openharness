@@ -39,6 +39,9 @@
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #define PRO_CHIEF 1
+#define CABLE_HELLO_APPS "all"   // every app's agents are in the library, each with its app: a tap on one over Live asks for nothing
+#else
+#define CABLE_HELLO_APPS "v1"    // the ring of one app at a time, the one picked
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
@@ -287,7 +290,7 @@ static void send_hello(void)
     msg_string(&root, "stats", "turn-v1");
     msg_string(&root, "player", "library-v1");
     if (CABLE_HELLO_OTA) msg_string(&root, "ota", "v1");
-    msg_string(&root, "appFilter", "v1");
+    msg_string(&root, "appFilter", CABLE_HELLO_APPS);
     msg_string(&root, "questionTier", "v1");
     msg_string(&root, "appCards", "v1");
     char mac[24] = "";
@@ -538,7 +541,7 @@ typedef struct {
     uint8_t caps_off;
 } agent_store_t;
 static EXT_RAM_BSS_ATTR agent_store_t s_agent_store[POD_AGENTS_MAX];
-static pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
+static EXT_RAM_BSS_ATTR pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
 static int  s_agent_count;
 
 // As the round dial's caps_of: no `caps` grants all four; a string grants exactly its letters (s v f a, others nothing).
@@ -1027,8 +1030,8 @@ static void handle_clarify_result(const cJSON *p)
 
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
 
-#define LIB_ROWS 6   // the page size
-typedef struct { char id[ID_MAX], machine_id[ID_MAX], name[96], engine[16], status[16]; int32_t age; } lib_store_t;
+#define LIB_ROWS 12   // the most that a page holds
+typedef struct { char id[ID_MAX], machine_id[ID_MAX], name[96], engine[16], status[16], app[CABLE_APP_ID_MAX]; int32_t age; uint8_t caps_off; } lib_store_t;
 static lib_store_t s_lib_store[LIB_ROWS];
 static pro_library_row_t s_lib_rows[LIB_ROWS];
 
@@ -1061,7 +1064,6 @@ static void handle_library(const cJSON *p)
     if (!whole_number(p, "machines", 0, 1000000, &n)) return;
     // Only the answer to the latest request: an older reply is a page nobody is waiting for.
     if (!atomic_load(&s_lib_requested) || request != atomic_load(&s_lib_request)) return;
-    if (offset > (total > LIB_ROWS ? total - LIB_ROWS : 0)) return;
     const cJSON *rows = cJSON_GetObjectItemCaseSensitive(p, "rows");
     if (!cJSON_IsArray(rows) || cJSON_GetArraySize(rows) > LIB_ROWS) return;
     static const char *const states[] = { "idle", "working", "question", "finished", "failed", "paused", "offline" };
@@ -1076,17 +1078,19 @@ static void handle_library(const cJSON *p)
             !exact_string(r, "status", row->status, sizeof row->status) ||
             !whole_number(r, "ageSeconds", -1, 315360000, &n)) return;
         row->age = (int32_t)n;
+        if (!exact_string(r, "app", row->app, sizeof row->app)) row->app[0] = 0;   // left out: one of our own
+        row->caps_off = POD_CAPS_ALL & ~caps_of(str_of(r, "caps"));
         bool known = false;
         for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++) known = known || !strcmp(row->status, states[i]);
         if (!known) return;
         for (int i = 0; i < count; i++) if (!strcmp(s_lib_store[i].id, row->id)) return;
         count++;
     }
-    if (count != (total - offset < LIB_ROWS ? total - offset : LIB_ROWS)) return;
+    if (offset + count > total || (!count && offset < total)) return;
     for (int i = 0; i < count; i++) {
         const lib_store_t *row = &s_lib_store[i];
         const cable_machine_t *m = cable_machines_find(&s_machines, row->machine_id);
-        s_lib_rows[i] = (pro_library_row_t){ row->id, row->name, row->engine, m ? m->name : "", row->status, row->age };
+        s_lib_rows[i] = (pro_library_row_t){ row->id, row->name, row->engine, m ? m->name : "", row->status, row->age, row->app, row->caps_off };
     }
     pro_app_library(s_lib_rows, count, offset, total);
 }
@@ -1300,7 +1304,7 @@ static void handle_chief(const char *t, const cJSON *p)
     } else if (!strcmp(t, "chief.end")) {
         pro_app_chief_end(flag(p, "renews"));
     } else if (!strcmp(t, "chief.heard")) {
-        pro_app_chief_heard(flag(p, "over"));
+        pro_app_chief_heard(flag(p, "over"), flag(p, "hold"));
     } else if (!strcmp(t, "chief.sent")) {
         const char *id = str_of(p, "id");
         pro_app_chief_sent(id ? id : "", to);

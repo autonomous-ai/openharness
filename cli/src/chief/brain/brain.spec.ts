@@ -276,8 +276,13 @@ describe('LIVE, where they talk with an agent themselves', () => {
     brain.line({ heard: { id: 'n1', text: 'Is the page ready?', to: site.id } })
     await pass(10)
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'Is the page ready?' }])
+    brain.line({ over: 'tap' })
     reader.write(site, 'person', 'Is the page ready?')
     reader.write(site, 'agent', 'It is ready.')
+    await pass(10)
+    // Nothing speaks there by itself: its tile is green, and says it with a press.
+    expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
+    brain.line({ touch: 'next', to: site.id })
     await pass(10)
     expect(devices.clips).toEqual([expect.objectContaining({ text: 'It is ready.', to: site.id, voice: expect.any(String) })])
     brain.line({ said: { id: devices.clips[0]!.id, ok: true } }); brain.line({ over: 'silence' })

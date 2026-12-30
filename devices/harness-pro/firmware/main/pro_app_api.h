@@ -63,10 +63,11 @@ void pro_app_apps_switch(bool on);
 
 // ---- library ----
 // Same layout as pod_library_row_t (pod_glue.h). `machine` is the machine NAME ("" when the machine list does not
-// hold the id), `status` one of idle working question finished failed paused offline.
-typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; } pro_library_row_t;
+// hold the id), `status` one of idle working question finished failed paused offline. `app` as an agent row's `host`, "" for one of our
+// own, and `caps_off` as there.
+typedef struct { const char *id, *name, *engine, *machine, *status; int32_t age_s; const char *app; uint8_t caps_off; } pro_library_row_t;
 // One page of the player library, only for the latest request pro_cable_request_library made (an older reply is
-// dropped). A page the parser rejects is not delivered. count is 0..6.
+// dropped). A page the parser rejects is not delivered. count is 0..12.
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total);
 
 // player.context. Parsed and delivered; pro_app ignores it for now (owner decision 4). Strings are "" when absent.
@@ -156,8 +157,8 @@ void pro_app_chief_end(bool renews);
 // The computer's clock, in seconds since 1970.
 void pro_app_wall(uint32_t epoch_s);
 // chief.heard: the computer made out a word, or one more, in the recording that is open. over: it listened on and there was no
-// more, so what they said is over, whatever hums in the room.
-void pro_app_chief_heard(bool over);
+// more, so what they said is over, whatever hums in the room. hold: no word, but their sentence is not finished, and the pause begins anew.
+void pro_app_chief_heard(bool over, bool hold);
 // chief.sent: an agent took the person's words, for this decision ("" none), or on its own line, `to`.
 void pro_app_chief_sent(const char *decision, const char *to);
 // chief.over: the talk goes on at another Pro of theirs.

@@ -34,7 +34,7 @@ import type { ForkResult, RuntimeChange } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
-import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
+import { playerLabel, type PlayerSession, type PlayerStatus } from './playerLibrary.js'
 import { CHIEF, type ChiefDesk } from './chiefPro.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
@@ -63,7 +63,7 @@ import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
 import type { ToastLine } from './toastLine.js'
-import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
+import { APP_LIMIT, AppRings, DialRing, appOf, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
@@ -310,6 +310,9 @@ function isPlaceholder(id: string): boolean {
 }
 
 /** A Harness agent's state, in the library's words. */
+/** The most agents outside Harness that a Pro's library has: it keeps two hundred in all. */
+export const OUTSIDE_MAX = 128
+
 const LIBRARY_STATUS: Record<HostAgentState, PlayerStatus> = {
   idle: 'idle', working: 'working', 'needs-you': 'question', done: 'finished', error: 'failed',
 }
@@ -930,12 +933,17 @@ export class DaemonCableHost implements CableHost {
     return held && this.staysOutside(held) ? held : undefined
   }
 
-  private staysOutside({ agent, source }: HostEntry): boolean {
+  private staysOutside({ agent, source }: HostEntry, sessions = this.wiring.sessions()): boolean {
     if (source.id === 'harness') return false
     // The Harness source learns which session each Harness agent runs only when a machine list is read, which a dial on a
     // window's tab never does: a session moved into a Harness pane since then is a Harness agent's, asked of the core now.
     const session = agent.sessionId
-    return !session || !this.wiring.sessions().some((s) => s.sessionId === session)
+    return !session || !sessions.some((s) => s.sessionId === session)
+  }
+
+  private outsiders(): HostEntry[] {
+    const sessions = this.wiring.sessions()
+    return (this.registry?.entries() ?? []).filter((entry) => this.staysOutside(entry, sessions))
   }
 
   /** Whether the dial's id is another app's agent: the test `focus`, a tap and a swipe already make. */
@@ -1237,7 +1245,12 @@ export class DaemonCableHost implements CableHost {
     return (await this.listAgentSnapshot()).agents
   }
 
-  async listAgentSnapshot(opts: { apps?: boolean; withHarness?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
+  async listAgentSnapshot(opts: { apps?: boolean; withHarness?: boolean; everyApp?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
+    if (opts.everyApp) {
+      const snapshot = await this.listAgentSnapshot(), outside = this.outsiders(), apps = new Map(outside.map(({ agent }) => [agent.id, appOf(agent)]))
+      // Its library says the app, and so does a row here.
+      return { ...snapshot, agents: snapshot.agents.map((a) => apps.has(a.id) ? { ...a, host: apps.get(a.id) } : a), apps: this.everyApp(await this.listAgentsFlat(), outside) }
+    }
     // One registry read serves a tab read: the view's rule and the tab's list of apps.
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
@@ -1384,6 +1397,20 @@ export class DaemonCableHost implements CableHost {
     return { shown: 'harness', apps: [...harness, ...others.map((a) => this.appRow(a, agents))] }
   }
 
+  /** What a Pro filters its agents by at the top of LIVE: Tim, and each other app in the order they appeared, every agent in the one app the
+   *  person sees it in. With one alone there is nothing to filter. How many wait or work there is not drawn, so a change of that is not told. */
+  private everyApp(tims: readonly CableAgent[], outside: readonly HostEntry[]): AppList {
+    this.rings.update(this.agentsNow(), this.ranks)
+    const inApp = (id: string): number => outside.filter(({ agent }) => appOf(agent) === id).length
+    const apps = [['harness', tims.length + inApp('harness')] as const, ...this.rings.apps().filter(({ id }) => id !== 'harness').map(({ id }) => [id, inApp(id)] as const)]
+      .filter(([, count]) => count > 0).slice(0, APP_LIMIT)
+    return {
+      shown: '', who: [...tims, ...outside.map(({ agent }) => agent)].map(({ id }) => id).join(),
+      // On this line it is called by what runs there (the owner, 2026-12-30), and everywhere else as the app calls itself.
+      apps: apps.length < 2 ? [] : apps.map(([id, count]) => ({ id, name: id === 'codex' ? 'Codex' : appDisplayName(id), count, waiting: 0, working: 0 })),
+    }
+  }
+
   /** The agents of every tab of the window, once each, that a machine lists: what Tabs and the Pro's Harness card show,
    *  across machines. */
   private windowAgents(byId: ReadonlyMap<string, CableAgent>): string[] {
@@ -1433,12 +1460,21 @@ export class DaemonCableHost implements CableHost {
    * again at each change and every 10 s, and an `idle` there undid the Done the Pro had just been shown (2026-12-07).
    * Another machine's cards are noted too, as they reach the dial through the fleet. An agent with no card since the
    * devices started is `idle`. A local agent's age is its last activity, which the Pro's Recent list is ordered by;
-   * another machine's is unknown.
+   * another machine's is unknown. With `everyApp` those of this computer's other apps follow, OUTSIDE_MAX at most: the
+   * ones that were at work last, in the order in which they are listed, as a page is asked for by its place.
    */
-  async playerLibrary(): Promise<PlayerSession[]> {
+  async playerLibrary(opts: { everyApp?: boolean } = {}): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
-    return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
+    const tims = agents.map((a): PlayerSession => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+    if (!opts.everyApp) return tims
+    const outside = this.outsiders(), machineId = this.localMachine().id
+    const kept = new Set(outside.toSorted((a, b) => b.agent.lastActivityAt - a.agent.lastActivityAt).slice(0, OUTSIDE_MAX))
+    // Cut to what the Pro takes: one row that is too long costs the page that it is on.
+    return [...tims, ...outside.filter((one) => kept.has(one)).map(({ agent, source }): PlayerSession => ({
+      id: agent.id, name: playerLabel(agent.name, 95), engine: playerLabel(agent.engine, 15), machineId, status: LIBRARY_STATUS[agent.state],
+      lastActivityAt: agent.lastActivityAt || null, ...(appOf(agent) !== 'harness' && { app: appOf(agent) }), caps: capsLetters(source.capabilities(agent)),
+    }))]
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */

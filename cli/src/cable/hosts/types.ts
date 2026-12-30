@@ -60,10 +60,12 @@ export interface AppEntry {
   working: number
 }
 
-/** The apps the dial can show; `shown` is '' with no agents. */
+/** The apps the dial can show; `shown` is '' with no agents. `who`: the agents they are of, for a dial that has those another way
+ *  (`everyApp`) and is told again as somebody comes or goes. It is not sent. */
 export interface AppList {
   shown: string
   apps: AppEntry[]
+  who?: string
 }
 
 /** What a pick on the dial did. `tabs`: with a window open, Harness was picked on an app's ring, and the dials hold the

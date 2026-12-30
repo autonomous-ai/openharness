@@ -17,8 +17,7 @@ typedef enum {
     POD_A_DECISION,     // the hit's id: a decision's row
     POD_A_MODE,         // what Chief does with the decisions: on from the hit's arg, a dec_mode_t
     POD_A_FOLLOW,       // the hit's id: an agent's tile, or its closer look
-    POD_A_OPEN_TAB,     // the names over Live: the hit's id the tab, "" for everyone
-    POD_A_PICK_APP,     // the same, the hit's id an app
+    POD_A_PICK_APP,     // the line over Live: the hit's id the app, "" for everyone
     // The Max's card (pod_card_act).
     POD_A_TALK,         // its Reply, sent
     POD_A_NEED_ASIDE,   // its cross: sets the page aside
