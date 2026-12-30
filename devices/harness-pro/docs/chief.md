@@ -677,14 +677,20 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
 - **Right after a talk** the page's top names it for two minutes, `You talked with Chief at 13:20: 4 turns, 2 sent.`, and a click goes to
-  its rows. Each turn ends with where the person's wait went, `heard 0.3 s · thought 2.1 s · voice 0.3 s`: `thought` is all from
-  their words made out to its first word. A part that took more than twice the middle of their last 50 answers, and 0.3 s more, stands out.
+  its rows. Each turn says where the person's wait went, as a bar and in words, `2.7 s: heard 0.3 s · thought 2.1 s · voice 0.3 s`:
+  `thought` is all from their words made out to its first word. A part that took more than twice the middle of their last 50 answers,
+  and 0.3 s more, is red and says `slower than usual`.
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
 - **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 40 of 200".
-- **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
-  is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
+- **The page is one stream** in three columns: what came in, what it thought, what it did. All that matters of an event stands on
+  its row, with no click. One that reached the person has a colour at its side and its word: each vote with its reason, the
+  options with the one Chief would pick and why, and Right and Wrong. One with nothing for them is small, with its whole words and
+  reason. What runs now stands on top, with the words as they are written, and goes to its time's place as it ends. A click opens
+  an event in place, with all that was given, thought and written.
+- **What waits for the person** is one strip under the page's top: each question, whose it is and for how long. One that was put off
+  is not in it.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
   end (`ended`, `ms`); every step in it names it as `talk`. For a decision that came while the person was there and began no
   talk, a `held` step says why in one line.
