@@ -36,6 +36,19 @@ afterEach(() => {
 })
 
 describe('what waits for the person', () => {
+  it('replaces only the reported plan even when two plans share the same instruction', async () => {
+    const against = 'Wait for my review.'
+    const cards = ask(site, 'Turn on gift cards?', { topic: 'Gift cards', warning: { against, plan: 'I will turn on gift cards.' } })
+    const prices = ask(site, 'Publish prices?', { topic: 'Prices', warning: { against, plan: 'I will publish prices.' } })
+    const report = ask(site, 'I turned on gift cards.', { topic: 'Gift cards', warning: { against, did: 'I turned on gift cards.' } })
+    expect(decisions.rows().map((d) => d.id)).toEqual([prices.id, report.id])
+    decisions.close(report.id, 'moved_on', { outcome: 'Left alone.' })
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.rows().map((d) => d.id)).toEqual([prices.id])
+    expect(decisions.rows()).not.toContainEqual(cards)
+  })
+
   it('reads an older answer without a view mark as it was', async () => {
     const before = ask(site, 'Open the beta?')
     decisions.called(before.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })

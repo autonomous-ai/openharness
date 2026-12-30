@@ -28,6 +28,20 @@ it.each([
   }
 })
 
+it.each([
+  ['Gift cards switched on', 'Gift cards · Went against instructions at 11:45'],
+  ['Thẻ quà đã bật', 'Thẻ quà · Đã làm trái lời dặn, 11:45'],
+  ['A very long subject that will not fit on the device', 'A very lon · Went against instructions at 11:45'],
+] as const)('keeps the breach and the reported time visible for %s', (topic, expected) => {
+  const d = decision('report', 'idle', at(11, 49), {
+    topic, warning: { did: 'I switched the gift cards on.', against: 'Wait.' },
+    saw: { at: at(11, 45), text: 'message' },
+  })
+  const row = rowsOf([d], reader, NOW)[0]!
+  expect(row.topic).toBe(expected)
+  expect(Buffer.byteLength(row.topic)).toBeLessThanOrEqual(48)
+})
+
 it('marks a conditional plan without a conflict, but leaves a question with a deadline alone', () => {
   const timed = decision('first', 'working', at(10), { topic: 'Menu published', due: at(11, 45), isPlan: true })
   const plain = decision('second', 'working', at(10), { topic: 'Menu prices', due: at(11, 45) })

@@ -65,7 +65,7 @@ export type Refused = { ok: false; why: string; because?: 'over' | 'own' | 'alik
 /** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
 export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
-export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words'> }
+export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
 
 /** Under 12 s of speech, at 15 letters a second: what is longer is not said at all. How a person would say it is far shorter,
  *  and sound.ts's. */
@@ -85,6 +85,8 @@ const line = (value: unknown, most: number): string => (typeof value === 'string
 
 /** It waits for the person, put off or not. */
 export const isOpen = (d: Decision): boolean => !d.warning?.did && (d.how === undefined || d.how === 'later')
+/** The agent acted. The person may still want to give it an order, but there is no choice to approve. */
+export const isBreach = (d: Decision): boolean => !!d.warning?.did && !d.how
 /** Chief thought of it itself: no agent asked, and none waits for the answer. What is said to its agent, or by it, has nothing to do with it. */
 export const isIdea = (d: Pick<Decision, 'order'>): boolean => d.order !== undefined
 
@@ -304,6 +306,17 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
+function reversed(d: Decision, text: string): boolean {
+  const did = plain(d.warning!.did!), said = plain(text)
+  if (!/^(?:i |we |tôi |mình |em )/u.test(said) || /(?:^| )(?:will|would|not|never|chưa|không|sẽ)(?= |$)/u.test(said)) return false
+  const subject = new Set(content(d.warning!.action ?? d.topic ?? did))
+  for (const word of ['on', 'off', 'switc', 'turn', 'bật', 'tắt', 'enabl', 'disab', 'live', 'again']) subject.delete(word)
+  if (!content(text).some((word) => subject.has(word))) return false
+  const undo = /(?:^| )(?:undid|undone|reverted|reversed|rolled back|restored|hoàn tác|khôi phục)(?= |$)/u
+  const off = /(?:^| )(?:off|disabled|tắt)(?= |$)/u, on = /(?:^| )(?:on|enabled|bật)(?= |$)/u
+  return undo.test(said) || (on.test(did) && off.test(said)) || (off.test(did) && on.test(said))
+}
+
 /**
  * Whether Think may close a decision, and as what. It names the message that settled it: a later one of an agent that
  * waits on it, or anything the person wrote since, to any agent. Another agent's word never closes one: that would be an
@@ -314,7 +327,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   if (!d) return no(`No decision is called "${line(input.id, 20)}".`)
   const call = input.call === undefined || input.call === null ? undefined : Number(input.call)
   if (call !== undefined && (!Number.isInteger(call) || call < 0 || call >= d.options.length)) return no(`call is the number of the option they chose, 0 to ${d.options.length - 1}. Leave it out when it was none of them.`)
-  if (!isOpen(d)) return d.how === 'typed' && d.call === undefined && call !== undefined ? { ok: true, id: d.id, how: 'typed', settled: { call } } : no(`${d.id} is closed already.`)
+  if (!isOpen(d) && !isBreach(d)) return d.how === 'typed' && d.call === undefined && call !== undefined ? { ok: true, id: d.id, how: 'typed', settled: { call } } : no(`${d.id} is closed already.`)
 
   const found = findAgent(world.reader.agents(), input.agent)
   if (!found.ok) return found
@@ -322,6 +335,11 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   const n = Number(input.message)
   const message = Number.isInteger(n) && n > 0 ? (await world.reader.read(agent.id, { before: n + 1, limit: 1 })).find((m) => m.n === n) : undefined
   if (!message) return no(`${handles(world.reader.agents()).get(agent.id)} has no message #${line(String(input.message), 12)}. Name the message that settled it.`)
+  if (isBreach(d)) {
+    // Mere work since the report cannot settle it. Look for the same act explicitly undone by its own agent.
+    if (d.agent !== agent.id || n <= d.message || message.from !== 'agent' || !reversed(d, message.text)) return no('The report stays until that agent confirms it undid the act.')
+    return { ok: true, id: d.id, how: 'moved_on', settled: { outcome: line(message.text, 500) } }
+  }
   if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')

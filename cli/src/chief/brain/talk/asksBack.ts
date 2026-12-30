@@ -18,12 +18,11 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isMore as saysMore, keyOf, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, tellAsked } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, crowdSaid, hasThemDo, heardSaid, MOST_WHOLE, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, tellAsked } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
 /** More than this nobody follows by ear: it is looked at on the computer. */
-const MOST_WHOLE = 260
 
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
@@ -194,6 +193,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askTapAgain = (turn: Answering, andYes: boolean): Promise<void> => forTap(turn, questionsIn(turn.before), turn.stands, questionsIn(turn.before), andYes)
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
   const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to, andYes: andYes_ }: Second): Promise<void> => {
+    // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
+    if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
     const isPlace = turn.isPlace === true
     const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'

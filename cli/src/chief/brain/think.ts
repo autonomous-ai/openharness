@@ -17,7 +17,7 @@ import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
-import { alike, isOpen } from './check.js'
+import { alike, isBreach, isOpen } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { describe, flat, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { openHolds, type Holds, type Over } from './holds.js'
@@ -1083,6 +1083,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const name = (d: Decision) => [d.agent, ...(d.also ?? []).map((a) => a.agent)].map((id) => names.get(id) ?? 'an agent that is gone').join(' and ')
     const all = decisions.all()
     parts.push(`Open now, already brought to the person:\n${all.filter(isOpen).map((d) => `- ${d.id}, ${name(d)}: ${d.question}`).join('\n') || 'none'}`)
+    const reports = all.filter((d) => isBreach(d) && reading.has(d.agent))
+    if (reports.length) parts.push(`Reported acts awaiting a response. Use close_decision only if the same agent explicitly reports undoing that act in a later message. A new task or a promise is no reversal.\n${reports.map((d) => `- ${d.id}, ${name(d)}: ${flat(d.warning!.did!, 200)}`).join('\n')}`)
     const decided = all.filter((d) => (d.how === 'said' || d.how === 'typed') && reading.has(d.agent) && d.outcome === undefined).slice(-12)
     if (decided.length) {
       parts.push(`Decided by the person, for the agents below; what came of it is not written down yet:\n${decided.map((d) => {

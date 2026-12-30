@@ -23,7 +23,7 @@ it('is the Chief that this checkout\'s firmware says it has: a Pro that says ano
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   let world: ChiefWorld, site = ''
-  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) })
+  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) }, { clock: true })
 
   it('tells what the agents really wrote, soon after it was asked', async () => {
     tellIfFailed()
@@ -85,7 +85,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
     expect(world.decisions().at(-1)).toMatchObject({
-      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday.', sent: [{ agent: site, ok: true }],
+      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday', sent: [{ agent: site, ok: true }],
     })
     await new Promise((done) => setTimeout(done, 1_500))
     expect(world.allGiven(site).slice(given)).toEqual([words])
@@ -246,6 +246,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
 
   it('begins nothing while another app has the computer\'s microphone, and once that is free what waited comes as after quiet', async () => {
     tellIfFailed()
+    // A story before it tapped its talk shut: past the ten minutes Chief then begins nothing. They are at their desk all the while,
+    // so that it is no coming back.
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
+    world.later(5.5 * 60_000)
+    await world.elsewhere()
     const since = world.pro.heard.length
     await world.daemon.microphone(true)
     try {
@@ -286,7 +292,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(2)
     since = world.pro.heard.length
     world.pro.tap(0)
-    expect((await world.pro.says(since)).text).toBe('Banner: Red or green?')
+    expect((await world.pro.says(since)).text).toBe('The banner is drawn. Red or green?')
     // The next one, without an answer to this.
     since = world.pro.heard.length
     world.tell('Next.')
@@ -294,7 +300,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // That cannot be taken back: it goes at their yes to the whole of it.
     since = world.pro.heard.length
     world.tell('Publish it')
-    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish it now\?$/i)
+    expect((await world.pro.says(since)).text).toMatch(/should I ask docs to publish the guide now\?$/i)
     expect(world.allGiven(docs)).toEqual([])
     world.tell('Yes')
     expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)
