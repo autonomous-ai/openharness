@@ -75,7 +75,7 @@ describe('where others are about', () => {
     odds = 0.6; reply = 'Shall I tell Shop to do that?'
     await ask(POSTER)
     expect(await say(words)).toBe('')
-    talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); reply = 'It paints the poster.'; await say('How is Shop?'); reply = 'Shall I tell Shop to do that?'
+    talk.line({ over: 'silence' }); clock += 120_000; talk.line({ touch: 'talk' }); reply = 'It paints the poster.'; await say('How is Shop?'); reply = 'Shall I tell Shop to do that?'
     expect([await say(words), sent()]).toEqual(['', []])
   })
   it('and what nobody can tell in time is met with silence too', async () => {
@@ -103,6 +103,24 @@ describe('where others are about', () => {
   it.each(['Right, shop, and the curtains in white.', 'Yeah, a little shop and it is perfect.', 'Yes, see you at three.'])('"%s", with a name in it that is a word there: the judge is asked before anything is asked back', async (words) => {
     await ask(POSTER); odds = -4; reply = 'Shall I tell Shop to do that?'
     expect([await say(words), sent()]).toEqual(['', []])
+  })
+  it.each(['Docs, stop the tests.', 'Hey Docs, stop the tests.', 'Docs, use the blue one.', 'Docs, dừng test đi.'])('"%s", with an agent called first, never meets silence, to a question of another or to none', async (words) => {
+    odds = undefined; await ask(POSTER)
+    expect(await say(words)).not.toBe('')
+    talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); await say('How is Shop?'); odds = 0.6
+    expect(await say(words)).not.toBe('')
+  })
+  it.each(['On Friday.', 'Not before Monday.', 'The first one.'])('"%s", an answer of their own, is said back, and where the judge was in doubt once it is said again', async (words) => {
+    await ask(POSTER); odds = 1.2
+    expect(await say(words)).not.toBe('')
+    talk.line({ over: 'silence' }); await ask('The label is ready. Print it?'); odds = 0.4
+    expect(await say(words)).toBe('')
+    expect(await say(words)).not.toBe('')
+  })
+  it.each(['Cancel that.', "Don't send that.", 'No, wait.'])('"%s", right after something went, never meets silence', async (words) => {
+    await say('Tell Shop to print the poster.'); expect(sent()).toHaveLength(1)
+    odds = 0.6
+    expect(await say(words)).not.toBe('')
   })
   it.each([['Print it now.', 'Print it now'], ['Wait with it, please.', 'Wait with it']])('"%s", an answer to what was just asked, goes', async (words, goes) => {
     odds = 0.6; await ask(POSTER); await say(words)

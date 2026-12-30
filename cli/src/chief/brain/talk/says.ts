@@ -21,7 +21,7 @@ import { nextOf } from '../oneEach.js'
 import { asksToLeave, tappedSaid } from '../sound.js'
 import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
-import { SURELY } from '../toWhom.js'
+import { LIKELY } from '../toWhom.js'
 import { asksThemAgain, behindSaid, bothSaid, crowdSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, tellSaid } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -275,7 +275,8 @@ export function openSays(talk: Talking): Says {
       && (said_.includes('?') || [notSentSaid(turn.whole ?? turn.heard, talk.tongue), SAID.cannot[talk.tongue]].includes(said_))) {
       const odds = await talk.oddsOf(turn)
       if (turn.spoken || turn.signal.aborted) return
-      if (turn.vague === 'much' ? odds === undefined || odds < SURELY : odds !== undefined && odds < 0) {
+      if (turn.vague === 'much' ? odds === undefined || odds < LIKELY : odds !== undefined && odds < 0) {
+        talk.passesOver(turn, odds === undefined || odds >= 0)
         turn.spoken = true
         turn.code.push(`others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back`)
         return await talk.listenOn()

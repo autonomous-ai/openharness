@@ -113,6 +113,8 @@ export function openRoom(now: () => number): Room {
 
 /** From this much of the judge's odds on, words where others are about are the person's to Chief. */
 export const SURELY = 2
+/** And from this much on Chief may ask back what they mean. */
+export const LIKELY = 1
 
 /** They are heard as loud as this many dB under what they mostly are, where the room's voices and theirs meet. */
 const FURTHER = 4

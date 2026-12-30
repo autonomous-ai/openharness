@@ -487,6 +487,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { before } = talk, others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
     return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(others.length && { room: others }), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
   }
+  talk.passesOver = (turn, isMaybe) => { passed = { heard: turn.heard, at: talk.now(), isMaybe } }
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
   /** Where a yes counts with the agent's name (byName.ts): `() => false` here turns that off, and nothing else. */
@@ -516,15 +517,23 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     /** By name, or the first words after a touch: nothing of the room is that, but where somebody else has spoken since. */
     // "Chief?" is all of it: nothing was taken off.
     const isNamed = turn.isNamed === true || callsChief(turn.heard, turn.whole) || /^(?:\S+ )?chief$/.test(plain(turn.heard))
-    // Where others are about Chief speaks to who calls it or says an agent's name, and to an answer to what it has asked. All else there has to be
-    // surely theirs: "Then I am in.", to a colleague, had been answered fifty times a day (2026-12-31).
-    const isAsked = turn.before.endsWith('?') || turn.stands.byName !== undefined || turn.stands.reads !== undefined
-    turn.isUncalled = isMany && !isNamed && asksOfItself(turn.heard) !== 'hearsMe' && !(isAsked && (turn.needsName || turn.acting || turn.isSure || turn.isLikely))
-    const isTold = isNamed || ((turn.isFresh === true || turn.isAfterTouch === true) && !isBetween)
+    // Where others are about Chief speaks to who calls it or says an agent's name, to an answer to what it has asked, and to "Cancel that." right after it
+    // sent something. All else there has to be surely theirs: "Then I am in.", to a colleague, had been answered fifty times a day (2026-12-31).
+    const isAsked = turn.before.endsWith('?') || turn.stands.byName !== undefined || turn.stands.reads !== undefined, hasSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0
+    const names = isMany ? mentioned(talk.reader.agents(), turn.heard).filter(({ score }) => score >= NAMED) : []
+    // "Docs, stop the tests." calls it; "Right, shop, and the curtains in white." may not.
+    const head = /[,:]/.test(turn.heard) ? plain(turn.heard.split(/[,:]/)[0]!).split(' ') : []
+    const isCalled = isNamed || names.some((one) => head.join(' ').endsWith(plain(one.heard)) && head.length <= plain(one.heard).split(' ').length + 1 && !isYes(head[0]!) && !isNo(head[0]!))
+    const answers = turn.needsName || turn.acting || turn.isSure || turn.isLikely
+    turn.isUncalled = isMany && !isCalled && !names.length && asksOfItself(turn.heard) !== 'hearsMe' && !((isAsked || hasSent) && answers)
+    const isTold = isCalled || ((turn.isFresh === true || turn.isAfterTouch === true) && !isBetween)
     // "Shop asks: ..." is Chief's own frame, and a shop is a word as well.
     const takesUp = (turn.asked ? [turn.asked.question, turn.asked.spoken, ...turn.asked.options] : [turn.before]).some((words) => shares(turn.heard, words))
     // "Yes, twice." has its limit said back with the way to confirm it. And a name is a word, too: "Yeah, a little pepper and it is perfect."
-    if (isMany && !callsChief(turn.heard, turn.whole)) turn.vague = turn.isNamed || (isAsked && yesOrNoIn(turn.heard) !== undefined) ? 'little' : !isNamed && !(isTold && (takesUp || !isAsked)) ? 'much' : undefined
+    if (isMany && !callsChief(turn.heard, turn.whole) && !(passed?.isMaybe && isSaidAgain(turn.heard))) {
+      if (names.length || turn.isNamed || (hasSent && answers) || (isAsked && yesOrNoIn(turn.heard) !== undefined)) turn.vague = isCalled && !turn.isNamed ? undefined : 'little'
+      else if (!isNamed && !(isTold && (takesUp || !isAsked))) turn.vague = 'much'
+    }
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
      *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
      *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. But a yes that does not say what it
