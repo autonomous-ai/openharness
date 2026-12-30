@@ -199,7 +199,8 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     expect(auto.given(mill)[3]).toMatch(/That is my answer to/)
     await auto.asks(mill, things[4]!, { goesOn: true })
     await until('the next to be answered for them', () => auto.given(mill).length === 5 || null, 45_000, 20)
-    expect(auto.given(mill)[4]).toBe(forThem(things[4]!.options[0]!, spokenOf(things[4]!)))
+    // Behind one that they settled Chief says so, also here.
+    expect(auto.given(mill)[4]).toMatch(/^Do the gate first\n\nMy answer to "(?:This came after the one you settled\. )?The gate can wait or not\. First, or last\?", given for me by Chief\.$/)
   }, 200_000)
 
   it('waits while they talk with Chief, and answers once that is over', async () => {

@@ -1169,6 +1169,12 @@ int pod_home_keys(const pod_model_t *m)
 // Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
 bool pod_on_line(const pod_model_t *m, const char *id) { return m->chief.talk && m->chief.line[0] && !strcmp(m->chief.line, id); }
 
+bool pod_has_tile(const pod_model_t *m, const char *id)
+{
+    const pod_agent_t *a = pod_model_find(m, id);
+    return a && pod_home_key(m, a);
+}
+
 bool pod_told(const pod_model_t *m, const char *id)
 {
     const struct pod_chief *c = &m->chief;

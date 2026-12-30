@@ -83,6 +83,7 @@ static void reveal(pod_ui_t *u)
     for (int all = 0; all < 2; all++) {
         const int n = pod_members(&u->nav, &u->model, list), cols = pod_live_cols(&u->nav), step = pod_live_step(cols);
         int *offset = u->nav.team_id[0] ? &u->nav.members_y : &u->nav.live_y;
+        *offset -= *offset % step;   // a stroke under way ends on a whole row
         for (int i = 0; i < n; i++) {
             if (strcmp(list[i]->id, id)) continue;
             const int row = i / cols, top = *offset / step;
@@ -158,7 +159,7 @@ static void synced(pod_ui_t *u)
 {
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
-    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_model_find(&u->model, c->line)) {
+    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) {   // gone, or a plain terminal by now
         pod_ui_talk_over(u, "tap");
         pod_ui_notice(u, "That agent is gone", u->model.clock_ms);
     }
@@ -525,6 +526,7 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
     if (!strcmp(c->line, a->id) && u->down_ms - c->ended_at < c->late_ms) return;   // it ended under the finger
+    if (!pod_has_tile(&u->model, a->id)) return;   // a closer look at a plain terminal
     if (!pod_has_news(&u->model, a->id)) {
         begin_talk(u, a->id, now);
         return;
