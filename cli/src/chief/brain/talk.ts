@@ -939,7 +939,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (heard && talk.isGuessed(line.heard.id, heard)) return talk.stand(heard, line.heard.ms, unsure, line.heard.loud, said === heard ? undefined : said)
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
-        if (!heard) { heardNothing(); return void spoke()?.() }
+        if (!heard) {
+          heardNothing()
+          spoke()?.()
+          if (!line.heard.tooMany) return
+          if (room.hasOthers() || room.saidSince(talk.now() - 60_000)) return go(talk.listenOn(true, line.heard.id))
+          // The recognizer's words never reach a turn. A reply to the request to repeat cannot answer the old question.
+          talkBegins('person', 'the words could not be made out')
+          talk.forget(talk.askedLast)
+          const text = questionsIn(SAID.unsent[talk.tongue])
+          return go(talk.speak({ text, answers: line.heard.id, from: [] }).then((clip) => {
+            if (clip !== undefined) talk.keep({ t: iso(talk.now()), heard: '', said: text }, false)
+          }))
+        }
         const later = overtaken(heard, line.heard.ms)
         if (later) {
           // A hum, or somebody else's words, add nothing to it. An answer counts by itself, as it would have if it had come in time.

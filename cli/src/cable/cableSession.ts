@@ -3890,12 +3890,12 @@ export class CableSession {
     }
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
-    const toChief = async (words: string, unsure?: string[]): Promise<boolean> => {
+    const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
       const ms = performance.now() - arrived
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().loud), note?.talk, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -4036,13 +4036,15 @@ export class CableSession {
     }
     // "Yes" may have been "Yes, but …": nobody has the rest, so Chief asks back.
     isDoubted ||= isCutOff()
-    if (note && isMadeUp(transcript)) transcript = ''
+    const tooMany = !!note && isMadeUp(transcript)
+    if (tooMany) transcript = ''
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
       decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       cancelOthers()
-      await reply({ t: 'voice.error', message: "Didn't catch that" })
+      if (tooMany) await toChief('', undefined, true)
+      else await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }
 

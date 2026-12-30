@@ -186,8 +186,9 @@ export type ChiefLine =
   | { perhaps: { id: string; text: string; unsure?: string[]; loud?: number } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
-   *  at the Pro is louder than the room, most of the time. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number } }
+   *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
+   *  The words are discarded. Only the request to repeat may follow. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; tooMany?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
    *  a pause had ended that a moment before. */
