@@ -34,6 +34,8 @@ class Computer {
   /** Chief's own process: its Book, while it runs. */
   chief: Book | null = null
   starts = 0
+  /** Until when each forgetting here was. */
+  readonly untils: string[] = []
   /** How often a talk here was taken over elsewhere. */
   overs = 0
   share = this.start()
@@ -42,6 +44,7 @@ class Computer {
   start(): Share {
     return new Share({
       folder: () => this.folder, computers: () => (this.isKnown ? net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })) : null),
+      forgot: (until) => { this.untils.push(until) },
       without: async (body) => {
         const ran = this.chief !== null
         this.chief = null
@@ -886,6 +889,9 @@ describe('forget', () => {
     await quiet()
     for (const one of [desk, laptop]) expect(one.all).not.toContain('SECRET')
     expect([desk.starts, laptop.starts, mini.starts]).toEqual([2, 2, 0])
+    // Each is told until when: words on their way to an agent are kept beside the folder.
+    expect(desk.untils).toEqual([JSON.parse(readFileSync(join(desk.folder, 'book.json'), 'utf8')).forgot.w])
+    expect(laptop.untils).toEqual(desk.untils)
     expect(mini.all).toContain('SECRET')
     // It comes back with all of it, and asks first.
     mini.isOn = true

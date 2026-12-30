@@ -825,7 +825,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
-| `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
+| `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -973,7 +973,9 @@ so, and never before.
 3. **Chief starts over,** from the agents' last day.
 4. **Each other computer that is on does the same** before the command ends. One that could not be told is named, `MacBook is told
    when it is back`, and is: by the computer where it was said, or by any where Chief works. What was forgotten is the first
-   thing two computers tell each other, so nothing of it is given or taken before. What was written there after it stays.
+   thing two computers tell each other, so nothing of it is given or taken before. What was written there after it stays,
+   but for what goes on about something from before: a decision they answered since, a rule they dropped, and a call of theirs from before that
+   Chief looked back at only then. The words that are on their way to an agent are followed no more: their digests are kept beside the folder.
 
 - *It breaks off* (a crash, a file another program holds): `book.json` says so, and the folder is deleted before anything in it
   is read again. The command says that it may not be done.

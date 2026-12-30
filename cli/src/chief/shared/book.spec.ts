@@ -203,23 +203,75 @@ describe('a long log', () => {
 })
 
 describe('talk', () => {
-  it('goes after a month, but for the last of each computer, so it is not given again', () => {
+  const DAY = 86_400_000
+  /** The last line of a computer, once its words are gone: Talk's own form of a talk that is over. */
+  const wordless = ({ on, n, w }: Line) => `{"on":"${on}","n":${n},"w":"${w}","t":"${w}","heard":"","said":"","over":true}`
+
+  it('goes after a month, words and all; how far each computer was had stays, so it is not given again', () => {
     const [a, b] = [book(), book()]
-    a.write('talk', talk('old')); a.write('talk', talk('old too'))
+    a.write('talk', talk('old')); const last = a.write('talk', talk('old too')) as unknown as Line
     give(a, b)
-    clock += (TALK_DAYS + 1) * 86_400_000
+    clock += (TALK_DAYS + 1) * DAY
     b.write('talk', talk('new'))
     const chief = new Book(b.folder, now)
     news(chief)
     b.prune()
-    expect(said(b)).toEqual(['old too', 'new'])
+    expect(file(b, 'talk').split('\n')[0]).toBe(wordless(last))
+    expect(said(b)).toEqual(['', 'new'])
     // A process that had read it before hears nothing twice.
     expect(news(chief)).toEqual([])
     expect(chief.have()).toEqual(b.have())
     give(a, b)
-    expect(said(b)).toEqual(['old too', 'new'])
+    expect(said(b)).toEqual(['', 'new'])
+    const before = statSync(join(b.folder, 'talk.jsonl')).ino
     b.prune()
-    expect(said(b)).toEqual(['old too', 'new'])
+    // With nothing past its month the file is left as it is: each process reads one that was written anew from its start.
+    expect(statSync(join(b.folder, 'talk.jsonl')).ino).toBe(before)
+    // What is written there after it goes on from its number.
+    a.prune()
+    expect(a.write('talk', talk('later'))).toMatchObject({ n: 3 })
+    give(a, b)
+    expect(said(b)).toEqual(['', 'new', 'later'])
+  })
+
+  it('of a computer that is no longer there stops no other from going', () => {
+    const [gone, b] = [book(), book()]
+    gone.write('talk', talk('from the old laptop'))
+    give(gone, b)
+    clock += DAY
+    b.write('talk', talk('one')); b.write('talk', talk('two'))
+    clock += (TALK_DAYS + 1) * DAY
+    b.prune()
+    expect(said(b)).toEqual(['', ''])
+    clock += DAY
+    b.write('talk', talk('three'))
+    clock += (TALK_DAYS + 1) * DAY
+    b.write('talk', talk('four'))
+    b.prune()
+    expect(said(b)).toEqual(['', 'four'])
+  })
+
+  it('from a computer that was off for weeks comes without its words, and what is not a month old with them', () => {
+    const [a, b] = [book(), book()]
+    a.write('talk', talk('SECRET')); a.write('talk', talk('SECRET too'))
+    clock += (TALK_DAYS + 1) * DAY
+    a.write('talk', talk('today'))
+    give(a, b)
+    expect(said(b)).toEqual(['', '', 'today'])
+    expect(b.have()).toEqual(a.have())
+  })
+
+  it('that a crash cut goes too, and the line that has its number since stays', () => {
+    const a = book()
+    a.write('talk', talk('one')); a.write('talk', talk('SECRET'))
+    const path = join(a.folder, 'talk.jsonl'), bytes = readFileSync(path)
+    truncateSync(path, bytes.length - 12)
+    clock += (TALK_DAYS + 1) * DAY
+    const again = new Book(a.folder, now)
+    expect(again.write('talk', talk('two')).n).toBe(2)
+    again.prune()
+    expect(said(again)).toEqual(['two'])
+    expect(news(new Book(a.folder, now)).map(({ n, heard }) => [n, heard])).toEqual([[2, 'two']])
   })
 })
 
@@ -305,6 +357,31 @@ describe('forget', () => {
     expect(again.forget(a.forgot)).toBe(false)
     expect(said(again)).toEqual(['said since'])
     expect(again.write('talk', talk('and this')).n).toBe(1)
+  })
+
+  it('takes what went on after it about something from before, on a computer that was off', () => {
+    const [a, late] = [book(), book()]
+    late.write('decisions', decision('d1-old', { question: 'SECRET' })); late.write('rules', { rule: 'SECRET', kept: true }); late.write('rules', { rule: 'Speak slowly.', kept: true })
+    clock += 1_000
+    a.forget()
+    clock += 1_000
+    // They answered it there, dropped a rule, and Chief looked back at what they had typed the week before.
+    late.write('decisions', decision('d1-old', { question: 'SECRET', call: 0, how: 'said' })); late.write('rules', { rule: 'secret', kept: false })
+    late.write('decisions', decision('dpast', { t: '2026-12-22T03:00:00.000Z', question: 'SECRET', imported: true }))
+    late.write('decisions', decision('d2-new')); late.write('rules', { rule: 'Speak slowly.', kept: true })
+    expect(late.forget(a.forgot)).toBe(true)
+    for (const kind of ['decisions', 'rules']) expect(file(late, kind)).not.toMatch(/secret/i)
+    expect(news(new Book(late.folder, now)).map(({ id, rule }) => id ?? rule)).toEqual(['d2-new', 'Speak slowly.'])
+  })
+
+  it('takes nothing that a computer of before looked back at, from before it', () => {
+    const [a, other] = [book(), book()]
+    a.forget()
+    clock += 1_000
+    other.write('decisions', decision('dpast', { t: '2026-12-22T03:00:00.000Z', question: 'SECRET', imported: true })); other.write('decisions', decision('d2-new'))
+    const again = new Book(a.folder, now)
+    give(other, again)
+    expect(news(new Book(a.folder, now)).map(({ id }) => id)).toEqual(['d2-new'])
   })
 
   it('that broke off is finished as the folder is next opened, and until it is nothing there is read', () => {

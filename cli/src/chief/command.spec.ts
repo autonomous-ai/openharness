@@ -47,7 +47,10 @@ it('starts the devices for the other computers, and waits until they can be aske
 
 it('with no devices process deletes this account\'s folder itself, and no other\'s', async () => {
   keep('a', 'b')
+  writeFileSync(join(root, 'chief-held.json'), '{"held":[]}')
   expect(await run(['forget'])).toBe(0)
+  // What was on its way to an agent is kept beside the folder.
+  expect(existsSync(join(root, 'chief-held.json'))).toBe(false)
   expect([left('a'), left('b')]).toEqual([[], ['decisions.jsonl', 'steps']])
   expect(said).toEqual(['Chief has forgotten everything.'])
   expect(await run(['forget'])).toBe(0)

@@ -163,6 +163,8 @@ export interface ShareDeps {
   tell(line: ChiefLine): unknown
   /** Runs [body] with this computer's Chief ended, or ending, and starts it again after where it ran. */
   without<T>(body: () => Promise<T>): Promise<T>
+  /** All until [until], ISO, is forgotten here, and Chief's process is still down: what is kept beside its folder goes with it. */
+  forgot(until: string): void
   /** What `isWaiting` says may be another answer now. */
   changed?(): void
   /** How loud a Pro is to speak, as the person asked for last at any of their computers. */
@@ -637,7 +639,10 @@ export class Share {
 
   private async forgetHere(folder: string, said?: Pick<Forgot, 'w' | 'have'>): Promise<void> {
     try {
-      await this.deps.without(() => holding(folder, () => { new Book(folder, this.now).forget(said) }, HOLD_MS))
+      await this.deps.without(() => holding(folder, () => {
+        new Book(folder, this.now).forget(said)
+        this.deps.forgot(new Book(folder, this.now).forgot!.w)
+      }, HOLD_MS))
     } finally {
       this.open = null
       this.to = this.farthest = undefined
