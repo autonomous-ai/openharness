@@ -159,7 +159,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
   it('never silences a yes to "Got a minute?", what waits by its name, an order by a name, or "Chief", whatever the model says of it', async () => {
     failure()
     world.relay.whom = () => 0.01
-    await sleep(1_000)
+    // The one before was shut with a tap, and for ten minutes after that Chief begins none: this one ends by itself.
+    await talks()
+    await until('the talk to be over', () => world.pro.talk === null || null, 30_000, 20)
     world.pro.swipe('light')
     const since = world.pro.heard.length
     await brought()
