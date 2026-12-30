@@ -509,3 +509,18 @@ describe('a limit they gave, asked back in the model\'s own words', () => {
     expect([n < 2, first, ...heard_]).toEqual([true, first, ...heard_])
   })
 })
+
+describe('a yes, and behind it words for somebody in the room', () => {
+  it.each([['bảo Docs thanh toán hoá đơn in', 'Ừ, chị để chìa khóa trên bàn kìa.', 'Ừ.', 'Docs: Thanh toán hoá đơn in'], ['bảo Docs gửi thư mời cho tất cả khách', 'Được, chiều gặp ở quán cũ nha.', 'Ừ.', 'Docs: Gửi thư mời cho tất cả khách'], ['tell Docs to delete the old guest list', 'Yes, the coffee is in the kitchen.', 'Yes.', 'Docs: Delete the old guest list'], ['tell Docs to delete the old guest list', "Yeah, there are seats over here.", 'Yes.', 'Docs: Delete the old guest list']])('after "%s": "%s" never stands in the order', async (order, words, yes, goes) => {
+    const question = await say(order)
+    expect(question).toMatch(/\?$/)
+    expect([await say(words), sent()]).toEqual([question, []])
+    await say(yes)
+    expect(sent().map((one) => one.replace(/\.$/, ''))).toEqual([goes])
+  })
+  it.each([['Yes, but only the breakfast menu.', /only the breakfast menu/], ['Yes, and put the coffee on page one.', /put the coffee on page one/], ['Yes, the ones from last night.', /the ones from last night/], ['Yes, the breakfast one.', /the breakfast one/], ['Yes, put the coffee on page one.', /put the coffee on page one/], ['Ừ, trừ hai người bên quán cũ ra.', /trừ hai người bên quán cũ/]])('but a limit stays, whatever it speaks of: "%s"', async (words, limit) => {
+    await say(/[ừ]/iu.test(words) ? 'bảo Docs xoá danh sách khách cũ' : 'tell Docs to delete the old guest list')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(limit), []])
+  })
+})
+
