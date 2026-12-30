@@ -156,12 +156,13 @@ export class RealPro {
     this.touch(1, from, 330, 0); this.touch(1, 360, 330, 80); this.touch(0, end, 330, 160)
   }
   side(): void { this.note('> the side button'); this.button = 'press' }
-  /** They say [words] into whatever microphone is open. Over with the last word. */
-  async says(words: string): Promise<void> {
+  /** They say [words] into whatever microphone is open. Over with the last word. [part]: only that one of what stands between " … ", each a go of its own, as long as it takes. */
+  async says(words: string, part?: number): Promise<void> {
     this.world.backend.speech = words
-    this.note(`> they say "${words}"`)
+    const now = part === undefined ? words : words.split(' … ')[part]!
+    this.note(`> they say "${now}"`)
     let at = Date.now() + 40
-    for (const _ of words.split(/\s+/)) { this.voice.push({ from: at, to: at + 260 }); at += 320 }
+    for (const _ of now.split(/\s+/)) { this.voice.push({ from: at, to: at + 260 }); at += 320 }
     await sleep(at - 60 - Date.now())
   }
 

@@ -41,6 +41,8 @@ const DRY_MS = 25_000
 /** A pause this long ends what the person says to Chief, and one of the first length is told, as it may (firmware/main/app/pro_app.c
  *  CHIEF_PAUSE_MS, CHIEF_HUSH_MS). */
 const PAUSE_MS = 1_050
+/** Told to go on listening, in a pause, it does for so long (CHIEF_PAUSE_MS less the half second that such a word is late). */
+const HELD_MS = 550
 /** `CHIEF_PAUSE=250`: whatever they say has a pause at its end, as with a real Pro, which tells of it half a second after their last word and ends
  *  the note half a second later: here so many ms, with the sound of the whole pause in it. Else the note ends with their last word. */
 const PAUSED_MS = Number(process.env.CHIEF_PAUSE ?? 0)
@@ -140,6 +142,8 @@ export class ChiefPro {
   readonly chimes: string[] = []
   readonly sentTo: Array<{ to: string; at: number }> = []
   private isNews?: NodeJS.Timeout
+  /** The computer has it listen on until then. */
+  private heldUntilThen = 0
   /** Whose green key they pressed, until it says what is new. */
   private wants: string | null = null
   readonly decided: string[] = []
@@ -564,33 +568,44 @@ export class ChiefPro {
     this.pausing = mic
     for (let ms = 0; ms < HUSH_MS; ms += 50) this.dial.audio(Buffer.alloc(50 * 32))
     this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
-    setTimeout(() => { if (this.mic === mic) ends() }, PAUSED_MS)
+    // The computer may know that they are not through, and has it listen on: to the room, while they think.
+    if (mic) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
+    const waits = (ms: number): void => void setTimeout(() => {
+      if (this.mic !== mic) return
+      const left = this.heldUntilThen - Date.now()
+      if (left > 0) waits(left); else ends()
+    }, ms)
+    waits(PAUSED_MS)
     return uploadId
   }
   /** The recording in which they have said it, and which is about to end. */
   private pausing: unknown = null
   get isPausing(): boolean { return this.mic !== null && this.mic === this.pausing }
-  /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open
-   *  through it. [stops]: how long they stop on the way, for each time they do. */
+  /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open through it, or until the computer says
+   *  that they are through. [stops]: how long they stop on the way, for each time they do: with one too long for it their words are cut there. */
   async speakOut(...stops: number[]): Promise<string> {
-    const uploadId = this.press()
+    const uploadId = this.press(), { mic } = this
     let last = Date.now()
-    for (const stop of [...stops, PAUSE_MS]) {
+    for (const stop of [...stops, Infinity]) {
       let isTold = false
       for (let ms = 50; ms <= stop; ms += 50) {
         await sleep(Math.max(0, last + ms - Date.now()))
+        if (this.mic !== mic) return uploadId
         this.dial.audio(Buffer.alloc(50 * 32))
-        if (ms < HUSH_MS || isTold) continue
-        isTold = true
-        this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
+        if (ms >= HUSH_MS && !isTold) {
+          isTold = true
+          this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
+        }
+        if (ms >= PAUSE_MS && Date.now() >= this.heldUntilThen) {
+          this.release(uploadId, last)
+          this.paused = Date.now()
+          return uploadId
+        }
       }
-      if (stop === PAUSE_MS) break
       for (const frame of heardClip()) this.dial.audio(frame)
       if (isTold) this.dial.send({ t: 'chief.control', op: 'resume', id: 0 })
       last = Date.now()
     }
-    this.release(uploadId, last)
-    this.paused = Date.now()
     return uploadId
   }
   /** The microphone opens, and what it hears goes out. In a talk it is open already, and where Chief is speaking or none is on they
@@ -727,7 +742,12 @@ export class ChiefPro {
       if (isDue && by) this.ends(by)
       else if (isDue) this.goesOn(message.renews === true && this.hasWords ? TALK_MS : this.until - Date.now())
     }
-    if (message.t === 'chief.heard') {
+    if (message.t === 'chief.heard' && message.hold === true) {
+      // No word: their sentence is not finished, and the pause begins anew.
+      if (this.line) this.broken.push('chief.heard hold on a line: only a press ends what they say there')
+      else if (!this.hasWords) this.broken.push('chief.heard hold, and no word of theirs was made out in this recording')
+      else if (this.mic) this.heldUntilThen = Date.now() + HELD_MS
+    } else if (message.t === 'chief.heard') {
       this.hasWords = true
       if (this.line && this.mic) this.forgets(FORGOTTEN_MS)
       if (this.line && message.over !== undefined) this.broken.push('chief.heard over on a line: only a press ends what they say there')

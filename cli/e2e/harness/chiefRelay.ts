@@ -105,6 +105,9 @@ export class ChiefRelay {
   /** How likely it is a small thing, that can be made the other way tomorrow, where Chief asks the model for that one word before it takes one alone
    *  (decide/final.ts). Without it the server has no such question, and Chief takes nothing. */
   frees?: (question: string) => number | { status: number }
+  /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
+  throughs: (said: string) => number | { status: number } = () => 1
+  throughMs = 0
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
