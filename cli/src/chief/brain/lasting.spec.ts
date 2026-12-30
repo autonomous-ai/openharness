@@ -69,3 +69,16 @@ describe('a plain order that can be undone', () => {
 })
 it.each(['save the new list over the old one', 'copy the draft over the current guide', 'Record over it', 'save it over the previous version'])('"%s": what was there is gone', (words) => { expect(lastingOf(words)).toBe('delete') })
 it.each(['save a copy over the weekend', 'copy the numbers over the last two weeks', 'record the calls over the next month', 'copy the title over to the new page'])('"%s" loses nothing', (words) => { expect(lastingOf(words)).toBeUndefined() })
+it.each([
+  ["This month's wages for all nine staff are lined up at the bank. Hold them back?", 'Yes, hold them', 'No, let them go through'], ['Hold the letters back?', 'Yes', 'No, let it go'],
+  ['Clip của lớp múa đang để riêng tư. Có giữ vậy không ạ?', 'Có, giữ vậy', 'Không, để công khai'],
+])('"%s": the no is what cannot be taken back', (question, keeps, goes) => {
+  const asked = d(question, [keeps, goes])
+  expect([lastingIn(asked, 0), lastingIn(asked, 1)]).toEqual([undefined, 'publish'])
+})
+describe('what is cancelled', () => {
+  it.each(['cancel all bookings', 'Cancel all the bookings for May', 'cancel the order', 'cancel both orders', 'cancel our subscriptions', 'cancel the cleaning contract', 'cancel the flights', 'cancel the hotel', 'cancel my appointment', 'please cancel the delivery',
+    'huỷ hết các đơn đặt', 'hủy đơn hàng', 'huỷ hợp đồng thuê', 'hủy đặt phòng', 'huỷ gói đăng ký', 'huỷ vé'])('"%s" cannot be taken back', (words) => { expect(lastingOf(words)).toBe('delete') })
+  it('nor can it as an answer or an idea', () => { expect([lastingIn(d('Cancel all bookings for May?'), 0), lastingIn(d('Cancel all bookings for May?'), 1), lastingOf('Harbor could cancel the bookings')]).toEqual(['delete', undefined, 'delete']) })
+  it.each(['cancel that', 'cancel it', 'Cancel.', 'cancel the test run', 'cancel the build', 'cancel the timer', "don't cancel the bookings", 'add a cancel button to the booking page', 'huỷ đi', 'huỷ cái đó', 'đừng huỷ đơn hàng', 'thêm nút huỷ đơn hàng'])('"%s" is not that', (words) => { expect(lastingOf(words)).toBeUndefined() })
+})
