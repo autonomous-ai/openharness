@@ -644,6 +644,9 @@ Chief to devices:
   reader hears is asked back. "Shall I tell Shop to add the cake?" in the model's own words is such a question too: a plain yes sends
   what it says, where it names one agent and what to do. A part of what was read back, said as a yes ("right, just those two"), has it
   asked once more too. A bare yes to "Say the whole thing again?" or "What should I say instead?" is to nothing.
+- **What ends their sentence counts** (`takenBack` in `brain/heard.ts`). "Sure, delete them. Actually, keep them.", "Ừ, gửi đi. À thôi, đừng
+  gửi." turn the yes round, and nothing goes: it is never read back as a limit. "Actually, keep the ones from May" is a limit, and "open the
+  other one" another order.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened

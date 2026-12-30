@@ -313,3 +313,18 @@ describe('what the second reader has said already', () => {
     expect(sent()).toEqual(['Docs: Blue'])
   })
 })
+
+describe('a yes that they take back in the same breath', () => {
+  it.each(['sure, send it. Actually, don\'t send it.', 'yes, send it. No, just leave it alone.', 'yes, go on. Oh, hang on, don\'t.'])('to an offer ("%s"): nothing of it is read back as a limit, and no yes behind it sends anything', async (words) => {
+    await say('tell Docs to send the letter to all guests')
+    expect(await say(words)).not.toMatch(/^S(?:hould|hall) I/)
+    await say('Yes.')
+    await say('Yes.')
+    expect(sent()).toEqual([])
+  })
+  it('nor to a question of an agent', async () => {
+    await put({ question: 'Delete the old list?', options: ['Yes, delete it', 'No, keep it'], kind: 'delete' })
+    expect(await say('Sure, delete it. Actually, keep it.')).not.toMatch(/^Should I/)
+    expect(sent().join()).not.toContain('Yes, delete it')
+  })
+})
