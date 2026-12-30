@@ -129,7 +129,7 @@ A clip of the line's agent is taken as long as they are saying nothing, whatever
 | `chief.control {op:"talk", to}` | A press on a tile that is not green, or that speaks. `voice.begin {agentId:"@chief", to}` comes with it. |
 | `chief.control {op:"next", to}` | A press on a green one: it stays lit until its clip. After 10 s with none it is at rest again. |
 | `voice.begin {agentId:"@chief", to}` | One turn of theirs. Its words are for `to`, whatever is pressed meanwhile. |
-| `chief.heard {hold?, over?}` | As on the light. `over`: what they said goes now, and the line stays open. |
+| `chief.heard {hold?, over?}` | As on the light. `over`: what they said goes now, and the line stays open. With neither the Pro ends the turn by itself after a pause of 2.5 s, where the light waits one: a computer that is slow with its `hold` cuts nobody off. |
 | `voice.end {heard}` | That turn is over, by a pause, by time, or as they press another tile. Never `voice.abort`: a low word that the Pro's own ear missed may still be made out, and goes. That one is for a stroke up, and for the empty recording that gives way to a clip. The twenty seconds begin anew here. |
 | `chief.end {to, renews?}` | One for each `voice.end` of the open line, in order, once it is known whose words they were. Without `renews` they were not theirs: what was left of the twenty seconds before that recording is left again. One whose `to` is not the open line means nothing. After a `next`: nothing is new after all, and the microphone opens. |
 | `chief.control {op:"last", by:"tap"}` | A press on the tile whose line is open, or a swipe away: `voice.end` comes with it, and `over` by `tap` right behind, without waiting for anything. |

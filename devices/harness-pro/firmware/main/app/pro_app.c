@@ -67,6 +67,7 @@ static const char *TAG = "pro";
 #define LINE_SETTLES_MS 3000u
 #define LINE_TOLD_MS 1500u          // from a chief.ready to the green tiles, where there are any
 #define LINE_NEWS_MS 10000u         // a green tile was pressed and its agent says nothing: it rests again
+#define LINE_PAUSE_MS 2500u         // on a line the computer says when they are through, and never sooner: where it is slow or says nothing the Pro waits as long
 #define LINE_WORD_MS 200u           // on a line no word of a recording is made out so soon after it began: it is the last one's
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
@@ -1737,7 +1738,7 @@ void pro_app_tick(void)
         if (!chief->heard_at) {
             // Noise ends nothing: who begins to speak while the microphone is shut for its sake is not heard.
             if (pause >= CHIEF_NOISE_MS) chief->first_sound = 0;
-        } else if (pause >= CHIEF_PAUSE_MS) {
+        } else if (pause >= (on_line() ? LINE_PAUSE_MS : CHIEF_PAUSE_MS)) {
             pod_ui_said(&s_pod, now);
         } else if (pause >= CHIEF_HUSH_MS && !chief->hushed) {
             chief->hushed = true;
