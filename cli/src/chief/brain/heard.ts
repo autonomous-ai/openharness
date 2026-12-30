@@ -199,6 +199,9 @@ export const saysWhat = (words: string): boolean => content(words).some((word) =
 /** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
  *  `other` one, after their no to the first. */
 export interface Put { /** Undefined: its own view, and nobody can tell which of them that is. */ option?: number; how: 'view' | 'back' | 'other'; /** An idea of Chief's own, and whether this agent is to have it. */ to?: string }
+/** What Chief would do of what is before them, as they heard it behind the question (decide/advice.ts): "I'd keep it closed." A bare yes takes it. [isCut]:
+ *  they cut in on it, and may not have heard it. */
+export interface Advice { option: number; said: string; isCut?: true }
 /** What they chose, as code understands it. Not [sure]: it is said back to them first, and their next yes is to that. */
 export interface Choice {
   option: number
@@ -246,12 +249,26 @@ const TELLS_OF = has(`${OF_OTHERS}|it s|it is|is|are|was|were|thought|nó đang|
  * itself. Where neither is known, or the question had an "or" in it, it could be to either: one of them is said back, then the
  * other (both at once were asked three times over, and nothing was ever sent). "Do it", to "do this, or not?", is to do it.
  * `neither`: a no, and nothing says what instead. Undefined: for the model.
+ *
+ * Where Chief had said what it would do ([d].advice), a yes takes that. "Open it tonight? I'd keep it closed.": a no may be to either then, and
+ * so may "do it".
  */
 /** None of what was put to them: "neither", "không cái nào". To whether something is done it is no answer that code can tell. */
 const NEITHER = whole('(?:(?:um|oh|well|hmm?|no|sorry|không|thôi) )*(?:neither(?: one| of (?:them|those|these|the two))?|none(?: of (?:them|those|these|the two|it))?|not either(?: one)?|(?:i )?(?:don t|do not) (?:really )?(?:like|want) (?:either(?: of (?:them|those))?|any of (?:them|those))|(?:không|chẳng) (?:cái|màu|phương án) nào|(?:cả hai|hai cái)(?: đều)? không)(?: (?:please|thanks|thank you|really|actually|cả|hết|nhé))*')
+/** They see it as Chief does, or not: of what it said that it would do, and of nothing else. */
+const LEADS_IT = '(?:(?:um|oh|well|hmm?|yes|yeah|yep|ok|okay|right|sure|alright|no|dạ|ừ|vâng|không|thôi) )*'
+const WITH_IT = whole(`${LEADS_IT}(?:me too|same(?: here)?|(?:i )?agree(?:d)? with (?:you|that|it)|good (?:call|thinking|point|one)|fair (?:enough|point)|so (?:would|do) i|(?:i m|i am) with you(?: (?:on|there)(?: that| this)?)?|my thoughts? exactly|exactly (?:my thoughts?|what i (?:think|thought|d do|would do|d say))|(?:that s |that is )?what i(?: d| would)? (?:think|thought|do|say|said)|i(?: d| would)? (?:think|say|do) (?:so|the same|that) too|(?:anh|em|chị|tôi|mình|tui) cũng (?:nghĩ|thấy|định|tính|muốn) (?:vậy|thế|như vậy|như thế)|(?:(?:cứ|vậy|thì) )*(?:nghe|theo|làm theo) (?:ý )?(?:em|chief)|cứ (?:vậy|thế|như vậy|như thế)(?: mà làm)?)(?: (?:then|there|totally|completely|đi|nhé|nha|luôn))*`)
+const AGAINST_IT = whole(`${LEADS_IT}(?:i (?:really )?(?:disagree|don t agree|do not agree|wouldn t|would not|see it differently)(?: with (?:you|that|it))?|i don t see it that way|you re wrong|that s wrong|(?:anh|em|chị|tôi|mình|tui) (?:không|chẳng) (?:đồng ý|nghĩ vậy|nghĩ thế|thấy vậy)|(?:anh|em|chị|tôi|mình|tui) (?:nghĩ|thấy) khác)(?: (?:there|really|at all|đâu))*`)
+const IF_YOU_SAY = whole(`${LEADS_IT}(?:if (?:you|that s what you) (?:say|think|insist)(?: so)?|if you(?: re| are) sure|em chắc thì (?:được|ok|làm đi)|nếu em (?:thấy vậy|nói vậy|chắc))(?: (?:then|đi))*`)
+/** "Do that." is to what Chief would do, and "do it" to what the question is about. */
+const THAT_WAY = /(?:^| )(?:that|so|vậy|thế|như vậy|như thế|cái đó)(?= |$)/u
+/** Not to do it, said of the thing itself: a "no" by itself may be to Chief. */
+const NOT_IT = whole('(?:(?:um|oh|well|no|please|không|thôi) )*(?:(?:don t|do not|đừng)(?: (?:do it|open it|làm))?|(?:i d |i would |we d )?(?:rather|better) not|let s not|not yet|hold off|chưa(?: được)?)(?: (?:please|then|đi|nhé|nha))*')
+const JUST_WHEN = whole('(?:(?:yes|yeah|no|nope|right|do it|let s do it|ừ|không|thôi|làm) )*(now|today|tonight|bây giờ|hôm nay|tối nay)')
+const THE_OTHER = whole('(?:(?:um|oh|well|hmm?|no|không|thôi) )*(?:(?:rather|i d (?:rather|say|take|prefer)|take|let s (?:take|do)|lấy|chọn|làm) )?(?:the other(?: one| way| option)?|cái kia|cái còn lại|cách kia|ngược lại)(?: (?:please|then|instead|đi|nhé))*')
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
-export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
-  const { options } = d
+export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'> & { advice?: Advice }, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
+  const { options } = d, advice = put || isBack ? undefined : d.advice
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
@@ -265,24 +282,31 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const offered = offers(d.spoken)
   if (!offered.one && NEITHER.test(plain(words))) return 'neither'
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
-  const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
+  const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option)), says = (one: RegExp): boolean => forms(words).some((form) => one.test(form))
+  if (advice && says(WITH_IT)) return { option: advice.option, sure: !advice.isCut }
+  if (advice && says(IF_YOU_SAY)) return { option: advice.option, sure: false }
+  if (advice && says(AGAINST_IT)) { const left = other(advice.option); return left === undefined ? 'neither' : { option: left, sure: false, how: 'other' } }
   // "Great.", "I think so.", "not really": said back.
   // "Chắc không." is "probably not", and with its mark "are you sure?".
   const [mayBe, mayNot] = IS_MAYBE.map((one) => one.test(plain(words)) && !(MARK.test(words) && asksByNo(words)))
   if (!isYesOrNo(words) && (mayBe || mayNot || isGladYes(words))) {
     if (put?.option !== undefined) return mayNot ? 'neither' : { option: put.option, sure: true }
-    const takes = !offered.one || isBack ? undefined : mayNot ? d.no ?? no ?? other(yes) : d.yes ?? yes ?? other(no)
+    const takes = advice && (!mayNot || !offered.one) ? (mayNot ? other(advice.option) : advice.option) : !offered.one || isBack ? undefined : mayNot ? d.no ?? no ?? other(yes) : d.yes ?? yes ?? other(no)
     if (takes !== undefined) return { option: takes, sure: false }
   }
-  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || saysHowItStands(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
+  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || saysHowItStands(words, options) || (!put && !advice && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   // What a yes to that is to, only who said it can tell.
   if (put && put.option === undefined && isYesOrNo(words)) return undefined
   if (isYes(words)) {
     if (put?.option !== undefined) return { option: put.option, sure: true }
     // "Put a primer first, or skip it?": what is skipped is a primer too, so that one is found first, and the other is to do it.
     const skips = no ?? (offered.orNot && offered.second !== undefined ? fitting(options, offered.second) : undefined)
-    const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips)
-    if (doing !== undefined && offered.orNot && !isBack && forms(words).some((form) => DOES.test(form))) return { option: doing, sure: true }
+    const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips), isDoing = forms(words).some((form) => DOES.test(form))
+    if (advice) {
+      if (isDoing && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
+      return { option: advice.option, sure: !advice.isCut || (offered.one && (d.yes ?? yes ?? other(no)) === advice.option) }
+    }
+    if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
     if (takes !== undefined) return { option: takes, sure: true }
     // "Fix it, or leave it?": a yes is to fixing it. "Dark green, or light green?": it is to neither, and the first of them had been put
@@ -295,9 +319,18 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (isBack) return 'neither'
     const takes = offered.one ? d.no ?? no ?? other(yes) : undefined
+    if (advice) {
+      const left = takes ?? other(advice.option)
+      return left === undefined ? 'neither' : { option: left, sure: takes !== undefined && (takes !== advice.option || says(NOT_IT)), ...(takes === undefined ? { how: 'other' } : { not: true }) }
+    }
     const skips = takes === undefined && options.length === 2 && offered.orNot ? skips_(options, offered) : undefined
     return takes !== undefined ? { option: takes, sure: true, not: true } : skips !== undefined ? { option: skips, sure: false } : 'neither'
   }
+  const left = advice && forms(words).some((form) => THE_OTHER.test(form)) ? other(advice.option) : undefined
+  if (left !== undefined) return { option: left, sure: false, how: 'other' }
+  // "Now.", of "open it now, or on Monday?": too common a word to tell anything elsewhere.
+  const when = forms(words).map((form) => JUST_WHEN.exec(form)?.[1]).find((one) => one !== undefined), then = when === undefined ? undefined : only(options, (option) => ` ${option} `.includes(` ${when} `))
+  if (then !== undefined) return { option: then, sure: true }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
   const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
   if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
@@ -752,6 +785,10 @@ const LEFT = whole([
 /** They leave what they were just asked to Chief. It never decides: they hear its view, and their next yes takes that. */
 export const leavesIt = (text: string): boolean => (LEFT.test(meant(text).join(' ')) || LEFT.test(plain(text))) && (!doubts(text) || TO_YOU.test(plain(text)))
 /** "I don't know" alone is a doubt; with "you decide" it is left to Chief. */
+/** In so many words: "you decide", "up to you", "em quyết đi". "I don't mind" and "either is fine" only may. */
+export const handsOver = (text: string): boolean => YOUR_CALL.test(plain(text)) || (leavesIt(text) && HANDS_OVER.test(plain(text)))
+const HANDS_OVER = /(?:^| )(?:you (?:decide|choose|pick)|up to you|(?:to|trust) you|(?:em|chief|bạn|cậu) (?:(?:tự|cứ) )?(?:quyết|chọn|lo)|(?:tùy|tuỳ) (?:em|chief|bạn|cậu))(?= |$)/u
+const YOUR_CALL = /^(?:(?:it s |that s |ok |okay |well )*)your (?:call|choice|decision|pick)(?: chief| then)?$/u
 const TO_YOU = /(?:^| )(?:you (?:tell me|decide|choose|pick)|up to you|(?:em|chief) (?:tự |cứ )?(?:quyết|chọn))(?= |$)/u
 
 

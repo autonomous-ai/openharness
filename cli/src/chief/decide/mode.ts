@@ -54,16 +54,20 @@ const GO = '(?:(?:go|switch|change|turn|set|put|move|be)(?: (?:it|you|yourself|b
 const AUTO = `(?:auto(?:matic|pilot)?|tự động)`, HEARD_AUTO = `(?:${AUTO}|otto|oto|ô tô|ôtô)`
 const SAYS: ReadonlyArray<[Mode | 'mine', RegExp]> = [
   ['auto', all(`${GO} ${THE}${HEARD_AUTO}`, `${THE}${AUTO}(?: mode)?(?: on)?`, '(?:decide|answer|handle|take care of|do) (?:it|them|that|things|everything|this|all of it|all that)? ?(?:for me|by yourself|yourself|on your own) from now on', '(?:em |chief )?(?:cứ )?tự (?:quyết|trả lời|lo)(?: (?:hết|giúp|cho (?:anh|chị|tôi|mình)))* từ (?:giờ|nay)')],
-  ['ask', all(`${GO} ${THE}ask(?:ing)?`, 'ask mode', '(?:just|only|simply) ask(?: me)?(?: (?:the question|questions))?', '(?:just|only) the questions?', '(?:no|without|skip|stop|drop) (?:the |your |giving (?:me )?)?(?:advice|advising(?: me)?)', '(?:keep|leave out) (?:your|the) advice(?: to yourself)?', '(?:don t|do not|stop) (?:tell|telling) me what you (?:would|d) do', '(?:chỉ |cứ )?hỏi (?:anh |chị |tôi |mình )?thôi', 'chỉ (?:cần )?hỏi(?: (?:anh|chị|tôi|mình))?', '(?:khỏi|đừng|không cần) (?:khuyên|góp ý|gợi ý)', `${GO} ${THE}hỏi`)],
+  ['ask', all(`${GO} ${THE}ask(?:ing)?`, 'ask(?: mode)?', '(?:just|only|simply) ask(?: me)?(?: (?:the question|questions))?', '(?:just|only) the questions?', '(?:no|without|skip|stop|drop) (?:the |your |giving (?:me )?)?(?:advice|advising(?: me)?)', '(?:keep|leave out) (?:your|the) advice(?: to yourself)?', '(?:don t|do not|stop) (?:tell|telling) me what you (?:would|d) do', '(?:chỉ |cứ )?hỏi (?:anh |chị |tôi |mình )?thôi', 'chỉ (?:cần )?hỏi(?: (?:anh|chị|tôi|mình))?', '(?:khỏi|đừng|không cần) (?:khuyên|góp ý|gợi ý)', `${GO} ${THE}hỏi`)],
   ['advice', all(`${GO} ${THE}advi[cs]e`, `${THE}advice(?: mode)?`, '(?:give|tell) me (?:your|some) advice', '(?:always )?(?:tell|say) (?:me )?what you (?:would|d) do from now on', 'advise me', `${GO} ${THE}(?:tư vấn|khuyên|góp ý|gợi ý)`, '(?:cho|xin) (?:(?:anh|chị|tôi|mình) )?(?:lời khuyên|ý kiến)(?: của em)?', '(?:góp ý|tư vấn|khuyên)(?: (?:cho|giúp))?(?: (?:anh|chị|tôi|mình))')],
   // Out of Auto, and they have said nothing against its advice.
   ['mine', all('(?:don t|do not|stop|never) (?:decide|deciding|answer|answering)(?: (?:anything|things|it|them|that))?(?: (?:for me|by yourself|yourself|on your own|without me|any ?more|alone))+', 'always ask(?: me)?', '(?:always )?ask me (?:first|everything|every time|always|about everything)', '(?:turn|switch) (?:off )?auto(?: (?:off|mode off))?', 'auto off', 'no (?:more )?auto', 'tắt (?:auto|tự động)', '(?:đừng|không được|thôi) (?:có )?tự (?:quyết|trả lời)(?: nữa)?', '(?:luôn |cứ )?hỏi (?:anh|chị|tôi|mình) trước', 'đừng quyết (?:thay|giùm|giúp|hộ)(?: (?:anh|chị|tôi|mình))?(?: nữa)?')],
 ]
 const WHICH = new RegExp(`^${LEADS}(?:(?:which|what) mode(?: (?:are you|is (?:it|this|that)|am i|do i have|you re|it s))?(?: (?:in|on|at|now|right now|currently))*|what(?: s| is) (?:the|your) mode(?: (?:now|right now))?|(?:are you|is it|am i) (?:still )?(?:in|on) (?:the )?(?:${HEARD_AUTO}|advice|ask)(?: mode)?(?: (?:now|right now))?|is auto (?:still )?on|(?:(?:em|chief|mình|đang|nó) )*(?:ở |là |bật )?(?:chế độ|mode) (?:nào|gì)(?: (?:vậy|thế|đó|rồi|đây))?|(?:(?:em|chief) )?đang (?:ở |bật )?(?:chế độ )?(?:auto|tự động|advice|ask)(?: (?:hả|à|không|phải không))?)$`, 'u')
 
-/** They want another mode, or to know which it is. Undefined for all else. [mode]: as it is now. */
-export function asksMode(words: string, mode: Mode): Mode | 'which' | undefined {
+/** Nothing but the word for it: in an office that may be a car. */
+const ALONE = /^(?:(?:ok|okay|yes|ừ|thôi) )?(?:auto(?:matic)?|advi[cs]e|ask|tự động|tư vấn)$/u
+/** They want another mode, or to know which it is. Undefined for all else. [mode]: as it is now. [before]: what Chief said last, as one word is enough where that
+ *  was about just this. */
+export function asksMode(words: string, mode: Mode, before = ''): Mode | 'which' | undefined {
   const said = plain(words)
+  if (ALONE.test(said) && !IS_SAID.some((one) => plain(before).includes(one))) return undefined
   if (WHICH.test(said)) return 'which'
   // "Your advice?" is of what stands before them, and "can you go to auto?" is none of that.
   if (/\?\s*$/.test(words) && !/^(?:\S+ ){0,2}(?:can|could|would) you /u.test(said)) return undefined
@@ -77,3 +81,4 @@ export const MODE_SAID: Record<Mode, Record<Tongue, string>> = {
   advice: { en: "[cheerful] Advice. I ask, and say what I'd do.", vi: '[cheerful] Có hỏi, và nói luôn Chief thấy sao.' },
   ask: { en: '[cheerful] Just the question, then.', vi: '[cheerful] Vậy chỉ hỏi thôi.' },
 }
+const IS_SAID = Object.values(MODE_SAID).flatMap((one) => Object.values(one)).map((said) => plain(said.replace(/\[\w+\] /, '')))

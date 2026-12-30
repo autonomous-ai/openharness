@@ -1,5 +1,7 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { Book } from '../../shared/book.js'
+import type { Advised } from '../../decide/advice.js'
+import type { Modes } from '../../decide/mode.js'
 import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Decisions } from '../decisions.js'
@@ -70,7 +72,7 @@ export interface Answering extends Turn {
   /** Stops the model alone. */
   over: AbortController
   abort: AbortController
-  asked?: Decision
+  asked?: Advised
   /** Its answer was given, or there is none to give. */
   spoken: boolean
   /** The clip its answer has begun in, while more of it comes, and what of that the model wrote. [taken]: whether the Pro has the first of it. */
@@ -161,11 +163,11 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; at: number; step: string; was?: Before }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, advice, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, offer, isBack, later, crowd, which, again, leaves, left, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -188,6 +190,8 @@ export interface TalkOptions {
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
+  modes?: Pick<Modes, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */

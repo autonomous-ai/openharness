@@ -135,7 +135,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
     /** They ask why Chief would do that, and code had no reason that they have not heard. */
-    const isWhy = asked !== undefined && turn.put?.how === 'view' && asksWhy(heard)
+    const would: Put | undefined = turn.put?.how === 'view' ? turn.put : !turn.put && asked?.advice ? { option: asked.advice.option, how: 'view' } : undefined, isWhy = asked !== undefined && would !== undefined && asksWhy(heard)
     /** They speak of none of their work: a song, the day, how Chief is. What waits is not brought up in a moment like that: they had asked
      *  for a song, and heard that a note was still waiting (2026-12-29). */
     const isChat = !acting && !maybe && !asksPicture(heard) && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
@@ -153,7 +153,7 @@ export function openByModel(talk: Talking): ByModel {
     talk.unsaid = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
     /** Its own view, once it has said it: what a "do that" is to. */
-    const itsView = (said: string): Put | undefined => (isWhy ? turn.put : told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
+    const itsView = (said: string): Put | undefined => (isWhy ? would : told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** It puts the question again that is before them, or brings up in small talk what waits. */

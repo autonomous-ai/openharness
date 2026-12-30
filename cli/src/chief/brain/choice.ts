@@ -3,11 +3,11 @@
  * model that did nothing with one left it unsent, and what a model does not do is never done for it (deliver.ts, byModel.ts).
  */
 import type { Decision } from '../types.js'
-import { type Choice, content, isNo, isQuestion, isYes, plain, saysHowItStands, saysNot, tellsOf, understood, wantsForMe } from './heard.js'
+import { type Advice, type Choice, content, isNo, isQuestion, isYes, plain, saysHowItStands, saysNot, tellsOf, understood, wantsForMe } from './heard.js'
 import { led } from './words.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
-type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'>
+type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'> & { advice?: Advice }
 
 const only = (d: Asked, words: string): number | undefined => {
   const said = content(words), own = d.options.map((option) => new Set(content(option))), asks = new Set(content(`${d.question} ${d.spoken}`))
@@ -22,8 +22,9 @@ export function choiceOf(d: Asked, heard: string): Choice | undefined {
   const [head, word] = HEAD.exec(heard) ?? [], rest = head ? heard.slice(head.length) : heard, exact = understood(d, rest)
   const option = typeof exact === 'object' && exact.sure && !isYes(rest) && !isNo(rest) ? exact.option : only(d, rest)
   if (option === undefined || plain(rest) === '') return undefined
-  const led = word === undefined ? undefined : understood(d, word)
-  return { option, sure: typeof led !== 'object' || !led.sure || led.option === option }
+  // The yes or no before it is to the question, or to what Chief said it would do: "Yes, open it" to "I'd keep it closed" is one.
+  const isSo = [d, { ...d, advice: undefined }].some((one) => { const led = word === undefined ? undefined : understood(one, word); return typeof led !== 'object' || !led.sure || led.option === option })
+  return { option, sure: isSo }
 }
 
 const FORWARD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$`, 'u')
@@ -35,5 +36,5 @@ export function goesAhead(d: Asked, heard: string): Choice | undefined {
   const all = heard.split(/[.,;!?…]+(?:\s+|$)/u).filter((one) => plain(one) !== '')
   if (!all.length || !all.every((one) => FORWARD.test(plain(one)) || (all.length > 1 && isYes(one))) || !all.some((one) => FORWARD.test(plain(one)))) return undefined
   const yes = understood(d, 'yes'), rests = d.options.flatMap((option, index) => RESTS.test(plain(option).replace(/^(?:yes|no|có|không) /u, '')) ? [index] : [])
-  return d.options.length === 2 && rests.length === 1 && typeof yes === 'object' && yes.sure ? { option: 1 - rests[0]!, sure: true } : undefined
+  return d.options.length === 2 && rests.length === 1 && typeof yes === 'object' && yes.sure ? { option: 1 - rests[0]!, sure: d.advice?.option !== rests[0] } : undefined
 }

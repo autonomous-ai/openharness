@@ -30,8 +30,8 @@ export interface AsksBack {
   sayBack(turn: Answering, d: Decision, choice: Choice, isHeard?: boolean): Promise<void>
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
-  /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. */
-  askOptions(turn: Answering, d: Decision): Promise<void>
+  /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. [isAll]: whatever the model took it for. */
+  askOptions(turn: Answering, d: Decision, isAll?: true): Promise<void>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
   /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
@@ -121,11 +121,11 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
-  const askOptions = async (turn: Answering, d: Decision): Promise<void> => {
+  const askOptions = async (turn: Answering, d: Decision, isAll?: true): Promise<void> => {
     if (talk.lean.has(d.id)) return askNeeded(turn, d)
-    if (turn.meant !== undefined) return sayBack(turn, d, { option: turn.meant, sure: false })
+    if (turn.meant !== undefined && !isAll) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.
-    if (saysNot(turn.heard) && !isYesOrNo(turn.heard)) return await askWhether(turn, d)
+    if (saysNot(turn.heard) && !isYesOrNo(turn.heard) && !isAll) return await askWhether(turn, d)
     const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), all = d.options.map(bareOption).join()
     const both = !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : all.length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
     const text = both ?? (d.options.length === 2 && tongueOf(d.spoken) === talk.tongue ? undefined

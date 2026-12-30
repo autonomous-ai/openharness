@@ -11,6 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
+import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
 import { newSince } from '../listen/presence.js'
 import { redact } from '../listen/redact.js'
@@ -117,9 +118,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, bears, ideas, isElsewhere = false, tryNow = () => {}, modes = { get: () => 'ask', set: () => {} } }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, bears, ideas, isElsewhere, tryNow, modes,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -244,7 +245,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
       || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
-    const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
+    const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || asksMode(heard, talk.modes.get(), talk.before?.text) !== undefined || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))
     // What people say in another language than the talk's has the same words in it, and is mostly theirs among each other; but a bare yes
@@ -366,7 +367,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const saidHere = (): Exchange[] => talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
   talk.oddsOf = (turn) => {
     const { before } = talk
-    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.full ?? before.text, ago: talk.now() - before.at } }) }, turn.signal)
   }
   talk.isCrowded = () => room.lean() <= 0
   const isForUs = async (turn: Answering): Promise<boolean> => {
@@ -473,7 +474,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Their words, or the rest of them, to a decision: each is read once.
     const read = new Map<string, Promise<Reading | undefined>>()
     if (talk.reads) turn.reading = (d) => {
-      const key = `${d.id} ${turn.heard}`, known = read.get(key) ?? talk.reads!({ d, before: turn.before, heard: turn.heard }, turn.signal).catch(() => undefined)
+      const key = `${d.id} ${turn.heard}`, advice = turn.asked?.id === d.id ? turn.asked.advice?.said : undefined, known = read.get(key) ?? talk.reads!({ d, before: turn.before, heard: turn.heard, ...(advice && { advice }) }, turn.signal).catch(() => undefined)
       read.set(key, known)
       return known
     }
@@ -481,6 +482,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
       turn.asking = talk.askUnread(turn, d, goes, mostly(reading))
+      turn.asking.catch(() => { /* told where it is waited for */ })
+    }
+    turn.onEither = (d) => {
+      if (turn.spoken || turn.asking) return
+      turn.code.push('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which')
+      turn.asking = talk.askOptions(turn, d, true)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     talk.current = turn

@@ -4,7 +4,7 @@
  * one place that tells it.
  */
 import { isIdea } from '../brain/check.js'
-import { offers, plain, tongueOf, understood, type Tongue } from '../brain/heard.js'
+import { offers, plain, tongueOf, understood, type Advice, type Tongue } from '../brain/heard.js'
 import { bareOption, inSentence, startsDoing } from '../brain/speech.js'
 import type { Decision, Mode } from '../types.js'
 
@@ -13,6 +13,11 @@ const PICKED_MS = 20_000
 const ROW_LETTERS = 40
 /** So much is heard behind a question, and so much of a reason: a longer one is for when they ask. */
 const MOST_WORDS = 8, REASON = { words: 6, letters: 45 }
+
+/** A decision that is before them, with what Chief said behind it that it would do. */
+export type Advised = Decision & { advice?: Advice }
+/** What they heard: [text] is without that, as the question is what they answer, and what most rules read. */
+export const asHeard = (said: string, advice: Advice | undefined): { text: string; full?: string } => (advice && said.endsWith(` ${advice.said}`) ? { text: said.slice(0, -advice.said.length).trimEnd(), full: said } : { text: said })
 
 type Asked = Pick<Decision, 'options' | 'spoken' | 'yes' | 'no' | 'pick' | 'why'>
 
@@ -42,9 +47,9 @@ function inWords(d: Asked, option: number): string | undefined {
   // A yes or a no by itself comes last: "I'd open it" says which.
   return ways.sort((a, b) => Number(ONLY_SAYS.test(plain(a))) - Number(ONLY_SAYS.test(plain(b))) || count(a) - count(b))[0]
 }
-/** The option that a bare yes to the question itself takes, where it takes one. */
-export function takes(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>): number | undefined {
-  const yes = understood(d, 'yes')
+/** The option that a bare yes to the question itself takes, where it takes one: whatever Chief said that it would do. */
+export function takes(d: Pick<Advised, 'options' | 'spoken' | 'yes' | 'no' | 'advice'>): number | undefined {
+  const yes = understood({ ...d, advice: undefined }, 'yes')
   return typeof yes === 'object' && yes.sure ? yes.option : undefined
 }
 

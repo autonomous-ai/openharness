@@ -4,13 +4,14 @@
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
 import { errorKind } from '../../lib/log.js'
+import type { Advised } from '../decide/advice.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Put, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Advice, type Put, type Tongue } from './heard.js'
 import { asSaid } from './lead.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
@@ -71,8 +72,10 @@ export interface Stands {
   put?: Put
   /** The decision its question is about. */
   asks?: string
+  /** What Chief would do of that, as it said behind the question: it stands as long as the question does. */
+  advice?: Advice
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What is before them comes once more after it. */ goesOn?: true }
+  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
@@ -106,7 +109,7 @@ export const took = (one: Exchange): string[] => [...new Set(one.sent?.filter((t
 /** Where the talk stands. */
 export interface Talked {
   /** What they were just asked. */
-  asked?: Decision
+  asked?: Advised
   past: Exchange[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
@@ -284,7 +287,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
       // What this turn needs stands right before what they said, where a small model heeds it.
-      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
       else if (turn.before.includes('?')) text += `You have just asked them: "${turn.before}"\n`
       if (background) {

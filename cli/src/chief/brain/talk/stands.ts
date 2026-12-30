@@ -1,5 +1,6 @@
 /** What the talk stands on: what was said, on every computer of theirs, what their next words are to, and what comes next. */
 import { errorKind } from '../../../lib/log.js'
+import { asHeard, type Advised } from '../../decide/advice.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
@@ -16,7 +17,7 @@ const PAST = 50
 export interface StandsOn {
   readOn(): Exchange[]
   /** The decision they were just asked, while it still waits. */
-  onTable(): Decision | undefined
+  onTable(): Advised | undefined
   /** A talk that is over has no question before them. */
   forget(last: { id: string; at: number } | undefined): void
   /** Those of these that still wait, in this order. */
@@ -53,7 +54,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.lastAt = newest.w
       if (newest.over) forget(newest.table === undefined ? undefined : { id: newest.table, at: Date.parse(newest.t) })
       else {
-        talk.before = { ...newest.stands, text: newest.said, at: Date.parse(newest.t), step: '' }
+        talk.before = { ...newest.stands, ...asHeard(newest.said, newest.stands?.advice), at: Date.parse(newest.t), step: '' }
         talk.queue = newest.stands?.queue ?? []
         if (newest.stands?.asks) talk.table = { id: newest.stands.asks, at: talk.before.at }
       }
@@ -94,9 +95,11 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
 
   /** The decision they were just asked, while it still waits. */
-  const onTable = (): Decision | undefined => {
+  const onTable = (): Advised | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
-    return d && isOpen(d) && (d.how !== 'later' || talk.table?.kept !== undefined) ? d : undefined
+    if (!d || !isOpen(d) || (d.how === 'later' && talk.table?.kept === undefined)) return undefined
+    const { asks, advice } = recent() ?? {}
+    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...d, advice } : d
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */

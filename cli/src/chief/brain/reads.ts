@@ -9,7 +9,7 @@ import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
 
 /** What was put to them, what Chief said last, and what they said to it. */
-export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string }
+export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string; /** What Chief said behind it that it would do. */ advice?: string }
 /** Beside the options, by their place: something of their own that they want done with it; time for it; not needed any more; none of these.
  *  What was to something else of Chief's had a word of its own, and most that was read wrong was that one (measured on the real model). */
 const WAYS = ['own', 'later', 'over', 'else'] as const
@@ -19,9 +19,9 @@ export interface Reading { options: number[]; ways: Record<Way, number> }
 
 /** They wait for no longer than this: then what goes is what one reader says, as before. */
 const READS_MS = 2_000
-export async function readsAs({ d, before, heard }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
+export async function readsAs({ d, before, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
   const text = [
-    `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"`,
+    `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"${advice ? ` Chief added what it would do: "${advice}" A yes alone is to that.` : ''}`,
     ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]

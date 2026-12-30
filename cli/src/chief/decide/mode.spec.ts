@@ -52,7 +52,7 @@ describe('the mode', () => {
 
 describe('by voice', () => {
   it.each<[Mode, string[]]>([
-    ['auto', ['Go to auto.', 'Switch to auto', 'Auto.', 'Auto mode, please.', 'Turn on auto', 'Put it on auto.', 'Okay, use auto.', 'Can you go to auto?', 'Chief, could you switch to auto please?', 'Set it to automatic', 'Auto on.', 'Go to otto.', 'Back to auto', 'You can decide for me from now on.', 'Handle things yourself from now on.', 'Chuyển sang auto.', 'Bật auto đi em.', 'Để auto đi.', 'Bật chế độ tự động.', 'Chuyển qua ô tô.', 'Từ giờ em tự quyết đi.'.replace('Từ giờ em tự quyết đi.', 'Em cứ tự quyết từ giờ.')]],
+    ['auto', ['Go to auto.', 'Switch to auto', 'Auto mode, please.', 'Turn on auto', 'Put it on auto.', 'Okay, use auto.', 'Can you go to auto?', 'Chief, could you switch to auto please?', 'Set it to automatic', 'Auto on.', 'Go to otto.', 'Back to auto', 'You can decide for me from now on.', 'Handle things yourself from now on.', 'Chuyển sang auto.', 'Bật auto đi em.', 'Để auto đi.', 'Bật chế độ tự động.', 'Chuyển qua ô tô.', 'Từ giờ em tự quyết đi.'.replace('Từ giờ em tự quyết đi.', 'Em cứ tự quyết từ giờ.')]],
     ['advice', ['Go to advice.', 'Give me your advice.', 'Advice mode.', 'Advice, please.', 'Switch back to advice', 'Tell me what you would do from now on.', 'Advise me.', 'Cho anh lời khuyên.', 'Bật chế độ tư vấn', 'Góp ý cho anh đi em.', 'Chuyển về advice đi.']],
     ['ask', ['Just ask me.', 'Go to ask.', 'Ask mode.', 'Switch to ask', 'Just the question, please.', 'No advice.', 'Stop giving advice.', 'Skip the advice', "Don't tell me what you'd do.", 'Keep your advice to yourself.', 'Hỏi thôi.', 'Cứ hỏi anh thôi.', 'Khỏi khuyên.', 'Chuyển sang hỏi thôi.'.replace(' thôi', '')]],
   ])('to %s', (mode, words) => { for (const one of words) for (const now of ['advice', 'auto', 'ask'] as const) expect([one, asksMode(one, now)]).toEqual([one, mode]) })
@@ -74,5 +74,11 @@ describe('by voice', () => {
   })
   it('says how it goes from now on, in one breath', () => {
     for (const said of Object.values(MODE_SAID).flatMap((one) => Object.values(one))) expect(said.replace(/^\[\w+\] /, '').split(' ').length).toBeLessThanOrEqual(10)
+  })
+  // In an office "auto" may be a car, and "advice" anybody's.
+  it('one word is enough right after Chief said how it is, and is nothing by itself', () => {
+    for (const [words, mode] of [['Auto.', 'auto'], ['Okay, auto.', 'auto'], ['Advice.', 'advice'], ['Ask.', 'ask'], ['Tự động.', 'auto']] as const) {
+      expect([words, asksMode(words, 'advice'), asksMode(words, 'advice', "Advice. I ask, and say what I'd do.")]).toEqual([words, undefined, mode])
+    }
   })
 })
