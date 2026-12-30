@@ -27346,7 +27346,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       const { port, plug } = desk()
       port.observed(hook('session-start', { hostHints: { SSH_CONNECTION: '1' } }))
       plug()
-      turnTo(ID)
+      host().dialShows({}, { name: 'api', app: 'Other' }, ID)
       await settle()
       expect(await day(port)).toMatchObject({ agents: { claude: { other: 1 } }, others: { ssh: 1 } })
     })

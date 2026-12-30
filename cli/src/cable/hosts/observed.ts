@@ -221,6 +221,9 @@ export interface ObservedDeps {
   /** The tty of a process in a tab app and that process's start (tabs.ts readTabTty), rejecting when `ps` could not be
    *  read; absent (off macOS), no agent has a tab. */
   tty?(pid: number): Promise<TabTty | undefined>
+  /** The terminal one process runs on (scannedApp.ts readTtyName), rejecting when it could not be read: for the counts
+   *  alone (learnTerminal). Absent on Windows, which names none. */
+  terminal?(pid: number): Promise<string | undefined>
   /** The host that made the pseudo-terminal a process runs on (scannedApp.ts readPtyOwner, on Windows
    *  readWindowsPtyOwner), rejecting when the process table could not be read. Absent, no terminal's or multiplexer's
    *  pane is any agent's own. */
@@ -432,8 +435,13 @@ interface Entry {
    *  while the walk runs, or when they named no listed app. */
   appPid?: number
   callerApp?: string
-  /** The product of the dial's counts those parents named instead (ObservedDeps.apps), for appPid alone. */
+  /** The product of the dial's counts those parents named instead (ObservedDeps.apps), for appPid alone; `unknown` when
+   *  they could not be read. */
   callerOther?: DialOtherApp
+  /** The caller whose terminal was read for the dial's counts (learnTerminal), and what that said: none while it runs, or
+   *  once it failed. */
+  terminalPid?: number
+  terminal?: DialOtherApp
   /** Its place's lookups that run (placing). */
   lookups?: Promise<void>
   /** A walk of appPid's parents runs: one at a time. */
@@ -1645,6 +1653,7 @@ export class ObservedSource implements HostSource {
     this.looksUp(entry, this.deps.apps!([pid], undefined, others).then((apps) => apps.get(pid), (error) => {
       // Its kind only: no error text, as a path in it holds the account's name.
       this.deps.log(`[observed] app · not read · ${errorKind(error)}`)
+      others.set(pid, 'unknown')
       return undefined
     }).then((app) => {
       entry.appWalking = false
@@ -2064,21 +2073,51 @@ export class ObservedSource implements HostSource {
     return panes.length > 0 && panes.every(({ pane }) => pane.held)
   }
 
-  /** The product behind the Other page it is on, from its latest hook's hints (otherProduct), or from its caller's parents
-   *  when they name none; none on a host's page. Read at each call, as a walk of its parents or its outer place can move
-   *  it off that page after the hook. */
+  /** What is behind the Other page it is on: a product or how it was started, from its latest hook's hints (otherProduct);
+   *  the product its caller's parents name when the hints name none; else whether it has a terminal (learnTerminal). None
+   *  on a host's page. Read at each call, as a walk of its parents or its outer place can move it off that page after the
+   *  hook. A Codex its daemon runs has no hints of its own (askServed): with its TUI found, in an app with no page, it is
+   *  unknown. */
   otherApp(agentId: string): DialOtherApp | undefined {
     const e = this.entries.get(agentId)
     if (e?.agent.app !== UNKNOWN_APP) return undefined
-    return e.otherApp === 'unknown' && e.appPid === e.caller ? e.callerOther ?? 'unknown' : e.otherApp
+    if (e.served?.is) return e.servedClients?.length ? 'unknown' : 'codex_no_client'
+    if (e.otherApp !== 'unknown' && e.otherApp !== 'ssh' && e.otherApp !== 'vscode_fork') return e.otherApp
+    const product = e.appPid === e.caller ? e.callerOther : undefined
+    if (product && product !== 'unknown') return product
+    return e.otherApp === 'unknown' && e.terminalPid === e.caller ? e.terminal ?? 'unknown' : e.otherApp
   }
 
-  /** Settles once no lookup of where it runs is left, one that starts as another lands too; none when none runs. Never
-   *  rejects, and has no bound of its own. */
+  /** Whether a caller nothing names (otherApp) has a terminal, for the dial's counts: read once a process, in the
+   *  background, and only as a count asks where the agent is (placing), once every other lookup landed. Its parents
+   *  unread, it stays unknown: one of them may name its app. */
+  private learnTerminal(entry: Entry): void {
+    const pid = entry.caller
+    if (!this.deps.terminal || entry.lookups || pid === undefined || entry.terminalPid === pid || !this.live(entry)
+      || (entry.appPid === pid && entry.callerOther === 'unknown') || this.otherApp(entry.agent.id) !== 'unknown' || this.servedBy(entry)) return
+    entry.terminalPid = pid
+    entry.terminal = undefined
+    this.looksUp(entry, this.deps.terminal(pid).then((tty) => {
+      if (entry.terminalPid === pid) entry.terminal = tty === undefined ? 'background' : 'terminal_unnamed'
+    }, (error) => {
+      // Its kind only: never the pid or the session.
+      this.deps.log(`[observed] terminal · not read · ${errorKind(error)}`)
+    }))
+  }
+
+  /** Settles once no lookup of where it runs is left, one that starts as another lands too, the read of its terminal last
+   *  (learnTerminal); none when none runs. Never rejects, and has no bound of its own. */
   placing(agentId: string): Promise<void> | undefined {
     const entry = this.entries.get(agentId)
-    if (!entry?.lookups) return undefined
-    return (async () => { while (entry.lookups) await entry.lookups })()
+    if (!entry) return undefined
+    this.learnTerminal(entry)
+    if (!entry.lookups) return undefined
+    return (async () => {
+      while (entry.lookups) {
+        await entry.lookups
+        this.learnTerminal(entry)
+      }
+    })()
   }
 
   /** [lookup] is one placing waits for, beside those that run. */

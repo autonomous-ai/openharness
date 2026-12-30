@@ -4,7 +4,7 @@
 import { statSync } from 'node:fs'
 import {
   ACCOUNT_DIAL_BOARDS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURNS_MAX, ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX,
-  ACCOUNT_USAGE_FILE_MAX_BYTES, ACCOUNT_USAGE_FILE_VERSION, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
+  ACCOUNT_USAGE_FILE_MAX_BYTES, ACCOUNT_USAGE_FILE_VERSION, DIAL_OTHER_APPS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
   DIAL_USAGE_MAX_COUNT, type AccountDialDay, type AccountUsageDay,
 } from './dialUsageContract.js'
 import { readState } from './secureState.js'
@@ -57,11 +57,13 @@ const readDial = (id: string, value: unknown): AccountDialDay | undefined => {
 
 const readDay = (day: string, value: unknown, system: AccountUsageDay['system']): AccountUsageDay | undefined => {
   if (!isObject(value)) return undefined
+  const others = kept(value.others, (name, n) => oneOf(DIAL_OTHER_APPS, name) && whole(n, DIAL_USAGE_MAX_COUNT) ? n : undefined)
   return {
     day, system, cli: releaseOf(value.cli), turns: whole(value.turns, ACCOUNT_TURNS_MAX) ? value.turns : 0,
     dials: Object.fromEntries(Object.entries(kept(value.dials, readDial)).slice(0, ACCOUNT_USAGE_DIALS_MAX)),
     agents: kept(value.agents, (engine, hosts) => oneOf(DIAL_USAGE_ENGINES, engine)
       ? kept(hosts, (host, n) => oneOf(DIAL_USAGE_HOSTS, host) && whole(n, DIAL_USAGE_AGENTS_MAX) ? n : undefined) : undefined),
+    ...(Object.keys(others).length > 0 && { others }),
   }
 }
 
