@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDoor, type Door } from './door.js'
+import { openDoor, openTalkDoor, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
 let got: Array<{ url: string; headers: IncomingMessage['headers']; body: string }>, logged: string[]
@@ -137,5 +137,15 @@ describe('between Talk and the model', () => {
       await two.close()
       expect(asks).toEqual([])
     })
+  })
+
+  it('is the door to the model for the talk where there is one, and to ours where there is none', async () => {
+    const at = (way: string): string => `http://127.0.0.1:${(model.address() as AddressInfo).port}${way}`, ours = { baseUrl: at('/ours'), model: 'our own', key: async () => 'k', keyHelper: 'x' }
+    answers = (request, response) => { response.writeHead(request.url!.startsWith('/theirs') ? 503 : 200).end('here') }
+    const doors = [await openTalkDoor(ours, { isPlain: () => false, log: () => {} }), await openTalkDoor({ ...ours, minds: { talk: { baseUrl: at('/theirs'), model: 'their own' } } }, { isPlain: () => false, log: () => {} })]
+    expect(doors.map((one) => one.model.model)).toEqual(['our own', 'their own'])
+    for (const { model: { baseUrl, model: name } } of doors) expect(await (await fetch(`${baseUrl}/v1/messages`, { method: 'POST', body: JSON.stringify({ ...asked, model: name }) })).text()).toBe('here')
+    expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own'], ['/ours/v1/messages', 'our own']])
+    await Promise.all(doors.map((one) => one.close()))
   })
 })

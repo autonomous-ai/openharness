@@ -16,7 +16,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
-import type { Log } from '../types.js'
+import type { Log, ModelAccess } from '../types.js'
 
 export interface Door { url: string; close(): Promise<void> }
 
@@ -114,4 +114,10 @@ export async function openDoor({ baseUrl, instead, isPlain, log, now = Date.now,
       server.closeAllConnections()
     }),
   }
+}
+
+/** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place. [model]: as Talk's session has it. */
+export async function openTalkDoor(ours: ModelAccess, how: { isPlain: () => boolean; log: Log }): Promise<{ model: ModelAccess; close(): Promise<void> }> {
+  const model = { ...ours, ...ours.minds?.talk }, door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(ours.minds?.talk && { instead: { baseUrl: ours.baseUrl, model: ours.model } }) })
+  return { model: { ...model, baseUrl: door.url }, close: door.close }
 }

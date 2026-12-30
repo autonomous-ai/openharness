@@ -30,7 +30,7 @@ import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
-import { openDoor } from './door.js'
+import { openTalkDoor } from './door.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
@@ -82,9 +82,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const spoken = { ...model, ...model.minds?.talk }
-  const door = await openDoor({ baseUrl: spoken.baseUrl, ...(model.minds?.talk && { instead: { baseUrl: model.baseUrl, model: model.model } }), isPlain: () => talk?.turn()?.isPlain === true, log })
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: { ...spoken, baseUrl: door.url }, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
+  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
