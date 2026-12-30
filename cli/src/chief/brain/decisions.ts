@@ -8,7 +8,7 @@ import { redact } from '../listen/redact.js'
 import type { Book, Line } from '../shared/book.js'
 import { findSeen } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
-import { isOpen } from './check.js'
+import { isIdea, isOpen } from './check.js'
 import { plain, understood } from './heard.js'
 import { inOrder } from './list.js'
 import { atItsComputer, handles } from './names.js'
@@ -109,7 +109,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
   const told = (text: string): string => redact(its ? atItsComputer(text, its) : text)
   return {
     ...d,
-    question: told(d.question), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }),
+    question: told(d.question), ...(d.order !== undefined && { order: told(d.order) }), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }),
     ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
     ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
     ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
@@ -199,6 +199,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const agent = reader.agent(id)
     if (!agent || agent.state === 'stopped') return 'away'
     if (agent.state === 'gone') return 'moved_on'
+    if (isIdea(d)) return 'waits'
     if (!message) return 'unseen'
     if (id !== d.agent || d.screen === undefined || isSame(agent, message, d.screen)) return agent.answered > message ? 'said' : 'waits'
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
@@ -209,7 +210,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)) || isAhead(d))
   /** Another that was opened before it on the same message, by a Chief that could not be reached then. */
   const sameBefore = (d: Decision, among: Iterable<Decision>): Decision | undefined => {
-    if (d.message) for (const one of among) if (one.id !== d.id && one.how === undefined && one.agent === d.agent && one.message === d.message && (byAge(one, d) || (one.id < d.id ? -1 : 1)) < 0) return one
+    if (d.message && !isIdea(d)) for (const one of among) if (one.id !== d.id && one.how === undefined && !isIdea(one) && one.agent === d.agent && one.message === d.message && (byAge(one, d) || (one.id < d.id ? -1 : 1)) < 0) return one
     return undefined
   }
 
@@ -272,7 +273,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const d = save({
       id: `d${++last}-${book.me.slice(0, 3)}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
-      ...(agent?.state === 'asking' && agent.question && { screen: agent.question.id }),
+      ...(agent?.state === 'asking' && agent.question && !isIdea(decision) && { screen: agent.question.id }), ...(decision.order !== undefined && { order: decision.order }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
       pick: decision.pick, ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model, ...(decision.brought && { brought: decision.brought }),
