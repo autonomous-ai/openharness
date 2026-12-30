@@ -49,6 +49,8 @@ const CUT_MS = 1_500
 const STOOD = 4
 /** The words of so many green tiles are made at once: they are ready before a press. */
 const LANES = 2
+/** So many turns in a row are taken for theirs with no model that has read them. A lamp that answers each sentence of an agent's, and an agent that answers the lamp, would talk all night. */
+const UNREAD = 3
 
 export interface LineOptions {
   /** On Chief's folder, and nobody else's: what is read of it here is read by no other. */
@@ -88,8 +90,8 @@ export interface Line {
 }
 
 /** The line that is open, from a press to its end. [isAsked]: they pressed a green one, and hear where it stands where nothing is new. [saying]: what [to] says there now, or is
- *  about to. [cut]: what it began and could not say to the end: that is not begun again. */
-interface Open { to: string; press: number; isAsked?: boolean; saying?: string; cut?: string }
+ *  about to. [cut]: what it began and could not say to the end: that is not begun again. [unread]: so many turns there, up to the last, no model has read. */
+interface Open { to: string; press: number; isAsked?: boolean; saying?: string; cut?: string; unread?: number }
 /** What [to] says. [upTo]: the message of its that they have heard with that, [told]: its questions that they know of then. [hasBegun]: they heard something of it. */
 interface Clip { to: string; said: string; /** What is new that it says (Open.saying). */ key?: string; upTo?: Pick<ChiefMessage, 'at' | 'text'>; told: string[]; hasBegun?: true }
 /** What stood on an agent's screen, and that they knew of, from [at] on. */
@@ -237,7 +239,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   /** What the agent of the open line has for them it says by itself, as it comes. The devices wait with it for the end of their words. */
   const speaksOn = (): void => {
     const line = on, item = line && news.of(line.to), key = item && keyOf(item)
-    if (!line || line.saying !== undefined || (item && key === line.cut)) return
+    if (!line || line.saying !== undefined || (item && key === line.cut) || (line.unread ?? 0) > UNREAD) return
     const { isAsked } = line
     line.isAsked = false
     if (!item) return void (isAsked && going(stands(line.to, line.press)))
@@ -293,8 +295,10 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if (is) saidTo.set(to, [...saidTo.get(to) ?? [], words].slice(-3))
       else if (!isNothing) trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: [`it goes to nobody: its words ${chance === undefined ? 'were not read' : chance.toFixed(1)}, the voice ${near.toFixed(1)}`] })
       if (is && isPressed && loud !== undefined) louds = [...louds, loud].slice(-LOUDS)
+      const line = on?.to === to ? on : undefined
+      if (line && !isNothing) line.unread = isPressed || chance !== undefined ? 0 : (line.unread ?? 0) + 1
       // As soon as that is known, and not once the agent has them: with it their twenty seconds begin anew, or do not.
-      await devices.end(is || undefined, id)
+      await devices.end((is && (line?.unread ?? 0) <= UNREAD) || undefined, id)
       return is
     })
     await inTurn(given, to, async () => { if (await isTheirs) await goes({ id, words, answers, ...(isPressed && loud !== undefined && { loud }) }, to) })

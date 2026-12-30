@@ -29,6 +29,6 @@ export async function whose({ heard, last, before }: HeardThere, access: LookAcc
 
 /** Under this it was for somebody else, one in eight. What they told an agent and it never got is worse than a colleague's sentence that it did get. */
 const LEAST = -2
-/** Whether [words] go to the agent, by the model's [odds], none where it told nothing, and by how [near] the voice was against theirs (toWhom.ts `nearer`). A bare yes or no
+/** Whether [words] go to the agent, by the model's [odds], even where it told nothing, and by how [near] the voice was against theirs (toWhom.ts `nearer`). A bare yes or no
  *  tells nothing of whom it is to, and is what is said most at the next table: from farther away than they are it goes to nobody. */
-export const isForAgent = (words: string, odds: number | undefined, near: number): boolean => !(isYesOrNo(words) && near < 0) && (odds === undefined || odds + near >= LEAST)
+export const isForAgent = (words: string, odds: number | undefined, near: number): boolean => !(isYesOrNo(words) && near < 0) && (odds ?? 0) + near >= LEAST
