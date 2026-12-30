@@ -181,6 +181,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
 
   const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
+    // A new talk of Chief's: what a lost one had left before them is no more, and a yes to its opening is none to that.
+    if (began === 'chief' && !talk.talking) { const d = talk.onTable(); talk.forget(d ? { id: d.id, at: talk.now() } : talk.askedLast) }
     talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
     stayOn()
   }

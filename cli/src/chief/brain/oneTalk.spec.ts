@@ -6,7 +6,7 @@ import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { isUrgent } from './list.js'
 import { openNotes, type Notes } from './notes.js'
 import { OTHERS_LETTERS } from './outward.js'
@@ -19,6 +19,7 @@ import { LEAVE } from '../listen/computer.js'
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
+let delivery: Delivery
 let voices: number, whom: (() => Promise<number>) | undefined
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
@@ -27,7 +28,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
+  talk = openTalk({ book, reader, decisions, notes, delivery: (delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })), devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), isMicHeld: async () => isMicHeld })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -1173,6 +1174,51 @@ describe('which of what waits', () => {
     expect(await say('tomorrow at ten')).toBe('I will ask you tomorrow at 10.')
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect(new Date(decisions.get(phone.id)!.until!).getHours()).toBe(10)
+  })
+})
+
+// "Yes, go ahed." to "Rose page background is waiting. Got a minute?" went to the last question of the talk before (real Pro, 2026-12-30).
+describe('a yes to "Got a minute?" only opens', () => {
+  const border = { question: 'Make the border thin?', options: ['Make it thin', 'Leave it'], spoken: 'The rose page has a border now. Make it thin?' }
+  /** The talk before ended with that before them, as [over] says; now Chief has come for another. */
+  const after = async (over: 'lost' | 'elsewhere' | 'silence' | 'tap'): Promise<[Decision, Decision]> => {
+    const old = waits('Rose page border', border)
+    await pass(20_100)
+    expect(await say('sure')).toBe(old.spoken)
+    talk.line({ over })
+    await pass(over === 'lost' || over === 'elsewhere' ? 2 * 60_000 : 11 * 60_000)
+    const came = waits('Rose page background', { question: 'Make the background pale?', options: ['Make it pale', 'Leave it'], spoken: 'This is the background. Make it pale?' })
+    await pass(30_000)
+    expect(last()).toMatch(/Got a minute\?|got a minute\?/)
+    return [old, came]
+  }
+  /** The model stands in the way as it did: it gives their words to the old one. */
+  const takesItFor = (d: Decision, heard: string): void => { mind = async () => { await delivery.decide(talk.turn()!, { decision: d.id, words: heard, clear: true }); return '<say></say>' } }
+  it.each([['lost', 'Yes, go ahed.'], ['lost', 'Yes.'], ['lost', 'Yes, ahead.'], ['lost', 'Yess go ahet'], ['lost', 'Sure thang.'], ['lost', 'Ừ, lam đi.'], ['elsewhere', 'Yes, go ahed.'], ['silence', 'Yes, go ahed.'], ['tap', 'Yes, go ahed.']] as const)('after a talk that ended by "%s", "%s" is for no decision', async (over, words) => {
+    const [old, came] = await after(over)
+    takesItFor(old, words)
+    await say(words)
+    expect(devices.sends).toEqual([])
+    expect(last()).toContain('Make it pale?')
+    // And once that is put to them, a yes is to that one.
+    expect(await say('Yes.')).toMatch(WENT)
+    expect(devices.sends).toMatchObject([{ agentId: came.agent, text: expect.stringContaining('This is the background. Make it pale?') }])
+  })
+  it('nor for the one it came for, which they have not heard', async () => {
+    const [, came] = await after('lost')
+    takesItFor(came, 'Yes, go ahed.')
+    await say('Yes, go ahed.')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Yes, go ahead.', 'No, leave it.', 'Go ahead.', 'Yes, go ahed.', 'No.'])('and a bare "%s" in a talk is for none that was not put to them in it, whatever its choices are called', async (words) => {
+    const go = waits('Rose page border', { ...border, options: ['Yes, go ahead', 'No, leave it'] })
+    talk.line({ touch: 'talk' })
+    talk.line({ heard: { id: 'uh', text: 'uh' } })
+    mind = () => '<say>[calm] It is fine.</say>'
+    await say('how are things')
+    takesItFor(go, words)
+    await say(words)
+    expect(devices.sends).toEqual([])
   })
 })
 
