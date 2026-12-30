@@ -772,6 +772,14 @@ static void put_keys(const pod_ui_t *u)
         fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light);
     }
     fputc('}', g_out);
+    // The light that comes out under the plate's edge, in each column, above and below; and the shadow of that edge.
+    enum { FIRST = 12, LOW = POD_LIVE_TOP + POD_LIVE_COLS * POD_LIVE_STEP };
+    for (int top = 1; top >= 0; top--) {
+        fprintf(g_out, ",\"%s\":[", top ? "above" : "below");
+        for (int c = 0; c < POD_LIVE_COLS; c++) fprintf(g_out, "%s%u", c ? "," : "", pod_key_read_glow(&g_scene, FIRST + c * POD_KEY_W, top ? POD_LIVE_TOP : LOW, top));
+        fputc(']', g_out);
+    }
+    fprintf(g_out, ",\"shade\":%u", pod_key_read_shade(&g_scene, POD_LIVE_TOP, true));
 }
 
 static void put_screen(void)

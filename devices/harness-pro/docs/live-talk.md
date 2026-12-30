@@ -52,8 +52,14 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 
 - **Black**: nothing for them. **Green**, the same key in green glass with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
   never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
-- **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works.
+- **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works: all marks
+  on one and the same dark rounded square, and none of them a bright one, which would call as a green key does (the lead, 2026-12-30).
 - **A press**: the key is all the way down in the same picture. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
+- **A stroke** moves the keys with the finger, and as it leaves they go on as fast as it was, slow down as by friction, and come to rest on a whole row: a stroke goes a row on, a quick flick up
+  to six. A finger on them while they move holds them and presses none; 12 px before its place a key can be pressed. Past the first and the last row they give way by 14 px and come back.
+  The line of apps does the same, and rests anywhere.
+- **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
+  sight comes out under the edge on its side, in its column, and calls with the others.
 - **The key whose line is open** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as the line is open. It moves with whoever
   speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (the owner, 2026-12-30: "Let's
   just remove the name and give the light the full cell.", and "just press and it stops that animation").
@@ -78,6 +84,9 @@ under the glass. A key is a figure and a name, and nothing else (jony and steve 
 |---|---|
 | A press | down at once by 11 px, for 190 at least; let go, 60 at half of that, then up. Figure and name go with the face |
 | Green comes, goes | 120, 160, eased |
+| A stroke, once the finger has left | to the next row 200 to 350; farther with the finger's speed, 3,000 px a second at the most, slowed evenly by 5,000 in each: six rows in 860. From 250 px a second it goes on to the next row and never back |
+| The shadow of an edge | 14 px deep, two thirds of the light gone at the edge; whole once a key has gone 24 px under it |
+| The light under an edge | 16 px deep, as wide as a key; it goes as the first 60 px of the key itself come into sight |
 | The call, every 2000 | two pulses 440 apart: up in 80, full until 200, down until 440; the lamp between .16 and 1 |
 | The ring comes, goes | 200, eased. Figure and name go in 140, and come back in the last 160 of it |
 | A figure that hardly moves at work | nods by -4 to +3 px, eight steps of 66 |
@@ -87,7 +96,7 @@ A name breaks after a space, a hyphen, a dot, a slash or an underscore, where th
 row ends with its last whole letter.
 
 The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
-(`scripts/live_figures.c`). `scripts/gen_live_art.py` packs all of it into 446 KB of the image. The Pro unpacks it into 4.3 MB of PSRAM while the light draws its first
+(`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 463 KB of the image. The Pro unpacks it into 4.5 MB of PSRAM while the light draws its first
 (`main/pod/pod_key.c`), so there is no key that is half made: until then, half a second, there is none. What lies in the glass is mixed with it as light is, not as numbers: a figure adds its
 light to the gloss, stands before the lamp of a green key, and the ring shines. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
 runs, empty ones where it shows nothing.
@@ -143,8 +152,8 @@ A press on another tile while a recording is under way ends that with `voice.end
 shows another page goes there. On LIVE green is news alone, and no other alert makes a sound there. To a computer that does not know lines, green is who asks. Two quick taps on a tile
 are one.
 
-Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. One that turns green outside
-the glass shows as a short green bar at the edge on its side.
+Tiles stand still while they are on LIVE. As they come to it the green ones stand first, the newest news in front, then who asks, then the agents they talked to last. The light
+of one that turns green out of sight comes out under the edge of the plate.
 
 ## Between the processes
 

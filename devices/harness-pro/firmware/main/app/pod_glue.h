@@ -76,6 +76,9 @@ typedef struct {
     int sw_vx, sw_last_x;        // finger velocity along x, px per second
     uint32_t sw_last_ms;
     int scroll_px;               // where the rows, the grid or the names above it stood as the finger came down
+    pod_glide_t grid, apps;      // Live's grid and the names above it go on by themselves, or are held by a finger
+    struct { int x, y; uint32_t ms; } trail[8];   // where the finger was last, and when: how fast it leaves
+    unsigned trails;
     pod_hit_t hit;
     uint32_t down_ms, last_touch_ms, seen_ms;   // seen_ms: when the computer was last told that they are here
     uint32_t tap_ms;             // when the last tap on a light, a row or a line's tile was lifted, 0 never, or a swipe since
@@ -198,6 +201,8 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
+// Live's grid rests at its top: only there its keys may change places by themselves.
+bool pod_ui_at_top(const pod_ui_t *);
 // The microphone opens for Chief, or on the line.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
 // What they said goes to Chief, and the light waits for his words. On a line it goes to its agent, and they are heard on without a gap.

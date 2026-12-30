@@ -16,6 +16,7 @@ typedef struct {
     char app[CABLE_APP_ID_MAX];   // the app whose agents the grid shows, "" everyone
     int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
     int apps_x;                   // and the line of the apps over it
+    int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end
 } pod_nav_t;
 
 // After every change of the model: what is gone is left. A closer look at an agent that went is the grid again, and an app
@@ -34,3 +35,18 @@ static inline int pod_live_max(int count)
     const int rows = (count + POD_LIVE_COLS - 1) / POD_LIVE_COLS;
     return rows > POD_LIVE_COLS ? (rows - POD_LIVE_COLS) * POD_LIVE_STEP : 0;
 }
+
+// ---- what goes on by itself -----------------------------------------------------------------------------------
+// A finger leaves, and what it moved goes on: as fast as the finger was, slower and slower, until it rests at its place.
+typedef struct {
+    int from;         // how far it was from its place as this began. For 0 ms: there it stays, under a finger
+    float speed;      // and how fast it went, px a ms
+    uint32_t at, takes;
+} pod_glide_t;
+int pod_glide(const pod_glide_t *, uint32_t now_ms);   // how far from its place it is now
+enum { POD_GIVE = 14, POD_GOES_ON = 250, POD_NEARLY = 12 };   // px past an end that it gives way, at the most; px a second from which a finger means the next row; px before its place where it is as good as there
+int pod_give(int past);                                // how far it follows a finger that pulls it so far past its end
+// It stands at `from` and is let go at `speed`, px a second. Where it comes to rest, between 0 and `limit`: on a whole `step`, or for a step of 0 anywhere.
+int pod_glide_go(pod_glide_t *, int from, int speed, int limit, int step, uint32_t now_ms);
+// It goes to `to`, `give` px past it at the most.
+void pod_glide_to(pod_glide_t *, int from, int to, int speed, int give, uint32_t now_ms);

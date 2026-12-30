@@ -249,6 +249,17 @@ static pod_key_t key_of(const char *id)
     CHECK(h);
     return pod_key_read(&S, h->x, h->y);
 }
+static const uint16_t *plate_of(int y)   // a row of the plate as it is, with nothing on it
+{
+    static uint16_t px[POD_W * POD_W];
+    static ht_scene_t bare;
+    if (!bare.count) {
+        ht_scene_clear(&bare, 0);
+        pod_key_plate(&bare, 0, POD_W, 0);
+        ht_raster(&bare, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+    }
+    return px + y * POD_W;
+}
 static bool works(const char *id)
 {
     const pod_key_t k = key_of(id);
@@ -306,6 +317,114 @@ static void live_keeps_to_its_keys(void)
             for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].y < POD_LIVE_TOP);
         }
     }
+}
+
+// The keys go in under the plate's edges, above and below: the shadow of an edge is there as soon as they are, and whole once one has gone 24 px in. At rest there is none. Past its first and
+// its last row the grid shows the bare plate.
+static void its_edges_throw_a_shadow(void)
+{
+    enum { LOW = POD_LIVE_TOP + 3 * POD_LIVE_STEP };
+    static uint16_t px[POD_W * POD_W], rests[POD_W * POD_W];
+    fresh();
+    N.screen = POD_LIVE;
+    people(30);
+    const int limit = pod_live_max(30);
+    unsigned was = 0;
+    for (int y = 0; y <= limit; y++) {
+        N.live_y = y;
+        render(NOW);
+        const int in = y % POD_LIVE_STEP, under = in < POD_LIVE_STEP - in ? in : POD_LIVE_STEP - in;
+        const unsigned is = pod_key_read_shade(&S, POD_LIVE_TOP, true);
+        CHECK(is == (under >= 24 ? 255 : 255u * (unsigned)under / 24) && is == pod_key_read_shade(&S, LOW, false));
+        CHECK(is <= was + 11 && was <= is + 11);   // it never jumps
+        was = is;
+    }
+    // It is the darkest at the edge, and gone 14 px from there. Nothing else gets darker, and nothing lighter.
+    N.live_y = 0;
+    render(NOW);
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, rests);
+    for (int low = 0; low < 2; low++) {
+        ht_scene_clear(&S, 0);
+        pod_key_plate(&S, 0, POD_W, 0);
+        pod_key_shade(&S, low ? LOW : POD_LIVE_TOP, !low, 255);
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+        long last = -1;
+        for (int d = 0; d < 20; d++) {
+            const int y = low ? LOW - 1 - d : POD_LIVE_TOP + d;
+            long bright = 0;
+            for (int x = 0; x < 8; x++) bright += px[y * POD_W + x] >> 5 & 63;   // of the bare plate beside the keys
+            CHECK(bright >= last - 4);
+            if (d >= 14) CHECK(!memcmp(px + y * POD_W, plate_of(y), POD_W * 2));
+            if (d == 0) CHECK(bright * 2 < 8 * 9);
+            last = bright;
+        }
+        for (int y = 0; y < POD_W; y++) if (low ? y < LOW - 14 || y >= LOW : y < POD_LIVE_TOP || y >= POD_LIVE_TOP + 14) CHECK(!memcmp(px + y * POD_W, plate_of(y), POD_W * 2));
+    }
+    // Pulled past an end by a little: the first row stands so much lower, and over it is the plate and no key.
+    for (int low = 0; low < 2; low++) for (int by = 1; by <= POD_GIVE; by++) {
+        N.live_y = low ? limit : 0;
+        N.away = low ? by : -by;
+        render(NOW);
+        if (by <= POD_NEARLY) CHECK(F.hit_count >= 9 && F.hits[low ? 8 : 0].action == POD_A_FOLLOW && !strcmp(F.hits[low ? 8 : 0].id, low ? "a29" : "a0"));   // which is as good as at rest
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 11);   // no key's rim, which shines
+    }
+    N.away = 0;
+}
+
+// The light of a green key that is out of sight comes out under the edge of the plate, in its column and on its side, and calls as the keys do. It goes as the key itself comes into sight.
+static void green_keys_out_of_sight(void)
+{
+    enum { LOW = POD_LIVE_TOP + 3 * POD_LIVE_STEP };
+    fresh();
+    N.screen = POD_LIVE;
+    people(30);
+    pod_model_agents_begin(&M);                      // and they are at rest
+    for (int i = 0; i < 30; i++) M.agents[i].state = POD_IDLE;
+    for (int i = 0; i < 30; i++) pod_model_agent(&M, IDS[i], IDS[i], "claude", "Mac");
+    pod_model_agents_end(&M);
+    C->ready = C->lines = true;
+    static const char *news[] = {"a1", "a29"};       // the middle of the first row, and the right of the last
+    pod_model_news(&M, news, 2);
+    const int limit = pod_live_max(30);
+    N.live_y = 3 * POD_LIVE_STEP;
+    settle(NOW);
+    for (uint32_t t = 0; t < 4000; t += 33) {
+        render(NOW + 1000 + t);
+        for (int c = 0; c < 3; c++) {
+            const unsigned above = pod_key_read_glow(&S, 12 + 232 * c, POD_LIVE_TOP, true), below = pod_key_read_glow(&S, 12 + 232 * c, LOW, false);
+            CHECK((above != 0) == (c == 1) && (below != 0) == (c == 2) && (above | below) <= 255);
+            if (c == 1) CHECK(above >= 41);          // it is never quite out
+        }
+        CHECK(F.blinks && F.hit_count >= 9);
+    }
+    // While it calls, only that light is drawn anew.
+    static ht_scene_t was;
+    ht_damage_t d;
+    uint32_t t = (NOW / 2000 + 3) * 2000 + 250;
+    render(t);
+    const unsigned one = pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true);
+    was = S;
+    render(t + 66);
+    CHECK(pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true) < one);
+    ht_damage(&was, &S, &d);
+    CHECK(d.pixels > 0 && d.pixels <= 2 * 232 * 16);
+    // From row to row: the key comes into sight, and what came out under the edge goes, by little and little.
+    unsigned last = 255;
+    t = (NOW / 2000 + 6) * 2000 + 120;                // the lamps are full
+    for (int y = POD_LIVE_STEP; y >= 0; y--) {
+        N.live_y = y;
+        render(t);
+        const unsigned is = pod_key_read_glow(&S, 12 + 232, POD_LIVE_TOP, true);
+        CHECK(is <= last && last - is <= 5 && (y == POD_LIVE_STEP ? is == 255 : y <= POD_LIVE_STEP - 60 ? is == 0 : 1));
+        last = is;
+    }
+    N.live_y = limit;
+    render(t);
+    for (int c = 0; c < 3; c++) CHECK(!pod_key_read_glow(&S, 12 + 232 * c, LOW, false));   // the last row is in sight
+    pod_model_news(&M, NULL, 0);
+    render(t);
+    for (int c = 0; c < 3; c++) CHECK(!pod_key_read_glow(&S, 12 + 232 * c, POD_LIVE_TOP, true) && !F.blinks);
 }
 
 // The rows of the name on the one key there is, and that they stand in their places.
@@ -623,7 +742,18 @@ static void what_changed_is_drawn_anew(void)
         case 8: N.live_y = rand() % 3 ? rand() % 3 * POD_LIVE_STEP : rand() % 1000; break;
         case 9: pod_model_link(&M, rand() % 4 != 0); C->ready = C->lines = true; break;
         case 10: N.apps_x = rand() % 300; snprintf(N.app, sizeof N.app, "%s", rand() % 3 ? "" : "k1"); break;
+        case 11: {   // it glides, or is pulled past an end
+            const int limit = pod_live_max(pod_members(&N, &M, NULL)), rests = rand() % (limit / POD_LIVE_STEP + 1) * POD_LIVE_STEP;
+            N.live_y = N.app_y = rests;
+            N.away = rand() % 3 ? rand() % (limit + 2 * POD_GIVE + 1) - POD_GIVE - rests : 0;
+            N.apps_away = rand() % 60 - 30;
+            break;
+        }
         default: break;   // only time goes on
+        }
+        if (N.away) {   // whoever else moved it
+            const int limit = pod_live_max(pod_members(&N, &M, NULL)), y = N.app[0] ? N.app_y : N.live_y, at = (y > limit ? limit : y) + N.away;
+            if (at < -POD_GIVE || at > limit + POD_GIVE) N.away = 0;
         }
         render(now);
         ph_light_paint();
@@ -748,6 +878,8 @@ int main(void)
     decisions_say_since_when();
     live_keeps_to_its_keys();
     live_names_run_to_the_edge();
+    its_edges_throw_a_shadow();
+    green_keys_out_of_sight();
     a_long_name_has_two_rows();
     green_is_what_is_new();
     the_light_has_its_key_to_itself();
