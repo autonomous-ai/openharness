@@ -46,7 +46,7 @@ async function main(): Promise<void> {
     })
   }
   began.sort((a, b) => a - b)
-  if (began.length) console.log(`${began.length} answers began ${began[began.length >> 1]} ms after they were heard in the middle, ${began[Math.floor(began.length * 0.9)]} at nine in ten.`)
+  if (began.length) console.log(`${began.length} answers could be heard ${began[began.length >> 1]} ms after they were heard in the middle, ${began[Math.floor(began.length * 0.9)]} at nine in ten.`)
 }
 
 await command(main)

@@ -113,7 +113,9 @@ export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefi
 export interface Told { lines: string[]; wrong: number; ms: number[] }
 
 /** One turn, for whoever measures: what was said and sent, each step whole, what the model asked the check (borne.ts), and all it could have the answer from. */
-export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** To its first words. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
+/** From asking Chief's voice to its first sound, in the middle. */
+const VOICE_MS = 250
+export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** Until its first words could be heard: their voice made, and Chief let them go. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
 export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
@@ -154,7 +156,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     const turn = talk?.turn(), found = [...turn?.found ?? []], asked = turn?.table === undefined ? undefined : decisions.get(turn.table)
     return [...brief!.sources(asked), asksPicture(words) || asksStuck(words) ? '' : (await beside(reader, words, { nameOf: (agent) => nameOf(agent.id), now: Date.now() })).join('\n'), ...found]
   }
-  let saying = '', beganAt: number | undefined
+  let saying = '', beganAt: number | undefined, made: { text: string; at: number } | undefined
   const devices: Devices = {
     news: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
@@ -162,12 +164,13 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
       const clip = { ...piece, text: [said?.id === piece.id ? said.text : '', words].filter(Boolean).join(' ') }
       said = piece.more ? clip : undefined
-      if (clip.text && clip.answers === voice) beganAt ??= Date.now()
+      if (clip.text && clip.answers === voice) beganAt ??= Math.max(Date.now(), (made?.text === piece.text ? made.at : Date.now()) + VOICE_MS)
       if (piece.more) return true
       if (clip.answers === voice) { if (brief && saying) told_ = await sources(saying); heard(clip) }
       setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
       return true
     },
+    makes: async (text) => { made = text ? { text, at: Date.now() } : undefined },
     through: async () => {},
     volume: async (level = 8) => level,
     end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
@@ -202,7 +205,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       // A tap on the light says nothing by itself.
       if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
       let since = Date.now()
-      beganAt = undefined
+      beganAt = made = undefined
       voice = turn.say === undefined ? undefined : `v${index}`
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
