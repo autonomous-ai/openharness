@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { programFilePath } from '../../../agentClient/program.js'
 import { beginningOf, timesByItself, wordOf } from '../again.js'
 import { SCHEDULED, type Said } from '../history.js'
+import type { Log } from '../../types.js'
 import type { Kept, KeptLine } from '../kept.js'
 import { BACK_MOST, programWords, shortened } from '../theirs.js'
 
@@ -98,8 +99,9 @@ export interface About {
   given: Given[] | null
   /** When guests had control. */
   spans: Span[] | null
+  /** Which of the files can't be read, as a line of the log names them. */
+  unread: string[]
 }
-export const canTell = ({ isProgram, given, spans }: About): boolean => isProgram !== null && given !== null && spans !== null
 
 /** Whether another agent pressed keys, of those [given], while a question stood from [asked] until [answered]: keys that were
  *  asked for later were for the next one. */
@@ -113,19 +115,39 @@ function isReply({ prompt, line }: Waiting, given: readonly Given[]): boolean {
   return given.some(({ at, words: its }) => its === words && at <= said + PRESSED_MS && at >= said - REPLY_MS)
 }
 
+/** The history of control, by invitation. Not at all where one entry isn't as the daemon writes them, as it reads it too. */
+function spansIn(text: string): Map<string, Span[]> {
+  return new Map(Object.entries(rowsOf(record(JSON.parse(text)).invitations)).map(([id, its]) => {
+    const { spans } = record(its)
+    if (!Array.isArray(spans)) throw new Error('no spans')
+    return [id, spans.map(record).map(({ at, until }) => {
+      if (typeof at !== 'number') throw new Error('no time')
+      return { at, until: typeof until === 'number' ? until : Infinity }
+    })]
+  }))
+}
+
 export class Whose {
   /** The daemon's files as they were last read; null for one that couldn't be, at that time. */
   private readonly read = new Map<string, { as: string; value: unknown; at: number }>()
+  /** Those that were told of as ones that can't be read. */
+  private readonly told = new Set<string>()
 
   /** [data]: the daemon's folder. */
-  constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string, private readonly now: () => number) {}
+  constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string, private readonly log: Log, private readonly now: () => number) {}
 
   /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. Throws when what is kept
    *  of one can't be read. */
   decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[]): Decided {
     const all = waiting.map((one) => ({ ...one, line: { ...one.line } })), theirs = all.filter(({ line }) => line.from === 'person'), others = new Map<string, number[]>()
     const isTheirs = ({ line }: Waiting): boolean => line.from === 'person', notTheirs = ({ line }: Waiting): void => { line.from = 'other'; line.program = true }
-    const { isProgram, given, spans } = theirs.length ? this.about(agents) : { isProgram: false, given: [], spans: [] }
+    // It is told now and for good: by the files as they are, not by a failure of just before.
+    if (theirs.length) for (const [file, { value }] of this.read) if (value === null) this.read.delete(file)
+    const { isProgram, given, spans, unread } = theirs.length ? this.about(agents) : { isProgram: false, given: [], spans: [], unread: [] }
+    for (const what of unread) if (!this.told.has(what)) {
+      this.told.add(what)
+      this.log(`[chief] listen: ${what} can't be read · prompts are not taken for the person's`)
+    }
     for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined)) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
     for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
@@ -140,12 +162,14 @@ export class Whose {
 
   /** What the daemon has of [agents]. */
   about(agents: ReadonlySet<string>): About {
-    const programs = this.in(programFilePath(this.data), (text) => rowsOf(record(JSON.parse(text)).harnesses))
-    const given = ['state.json', 'file-messages.json'].map((name) => this.in(join(this.data, 'agent-messages', name), givenIn))
+    const unread: string[] = [], messages = join(this.data, 'agent-messages')
+    const programs = this.in(programFilePath(this.data), 'the programs\' harnesses', unread, (text) => rowsOf(record(JSON.parse(text)).harnesses))
+    const given = [this.in(join(messages, 'state.json'), 'the messages', unread, givenIn), this.in(join(messages, 'file-messages.json'), 'the messages with a file', unread, givenIn)]
     return {
+      unread,
       isProgram: programs === null ? null : [...agents].some((agent) => programs?.[agent] !== undefined),
       given: given.includes(null) ? null : given.flatMap((its) => its ?? []).filter(({ to }) => to.some((agent) => agents.has(agent))),
-      spans: this.guestSpans(agents),
+      spans: this.guestSpans(agents, unread),
     }
   }
 
@@ -173,9 +197,17 @@ export class Whose {
     }
   }
 
-  /** What [parse] makes of [file], the daemon's: undefined where there is none, null where it can't be read now. Read again only
-   *  when it is another, or some time after that failed; and only once, as a wait here would hold up every agent. */
-  private in<T>(file: string, parse: (text: string) => T): T | null | undefined {
+  /** What [parse] makes of [file], the daemon's, which is [what]: undefined where there is none, null where it can't be read
+   *  now, and then it is added to [unread]. */
+  private in<T>(file: string, what: string, unread: string[], parse: (text: string) => T): T | null | undefined {
+    const value = this.valueOf(file, parse)
+    if (value === null) unread.push(what)
+    else if (this.told.delete(what)) this.log(`[chief] listen: ${what} can be read again · prompts are taken for the person's`)
+    return value
+  }
+
+  /** Read again only when it is another, or some time after that failed; and only once, as a wait here would hold up every agent. */
+  private valueOf<T>(file: string, parse: (text: string) => T): T | null | undefined {
     let as: string, value: T | null = null
     try {
       const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
@@ -191,25 +223,13 @@ export class Whose {
 
   /** When guests had control of one of [agents]; null when that can't be told. By the control's own history, whatever became of
    *  the invitation since. */
-  private guestSpans(agents: ReadonlySet<string>): Span[] | null {
-    const shares = this.in(join(this.data, 'harness-shares.json'), (text) => { const all = JSON.parse(text) as unknown; if (!Array.isArray(all)) throw new Error('no list'); return all.map(record) })
+  private guestSpans(agents: ReadonlySet<string>, unread: string[]): Span[] | null {
+    const shares = this.in(join(this.data, 'harness-shares.json'), 'the list of guests', unread, (text) => { const all = JSON.parse(text) as unknown; if (!Array.isArray(all)) throw new Error('no list'); return all.map(record) })
     if (!shares) return shares === null ? null : []
     const invitations = shares.filter(({ agentId }) => agents.has(String(agentId)))
     if (!invitations.length) return []
-    const held = this.in(join(this.data, 'harness-share-control.json'), (text) => rowsOf(record(JSON.parse(text)).invitations))
-    if (!held) return held === null ? null : []
-    const spans: Span[] = []
-    for (const { id } of invitations) {
-      const its = held[String(id)]
-      if (its === undefined) continue
-      const { spans: all } = record(its)
-      if (!Array.isArray(all)) return null
-      for (const { at, until } of all.map(record)) {
-        if (typeof at !== 'number') return null
-        spans.push({ at, until: typeof until === 'number' ? until : Infinity })
-      }
-    }
-    return spans
+    const held = this.in(join(this.data, 'harness-share-control.json'), 'the guests\' control', unread, spansIn)
+    return held === null ? null : invitations.flatMap(({ id }) => held?.get(String(id)) ?? [])
   }
 }
 

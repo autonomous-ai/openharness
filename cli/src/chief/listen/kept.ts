@@ -209,7 +209,7 @@ export class Kept {
     const numbered = lines.map((line): KeptLine => ({ n: ++n, ...line }))
     for (const line of numbered) for (const one of line.b ?? []) by.set(one, line)
     const right = (line: KeptLine): KeptLine => { const its = by.get(line.n); return its ? takenBack(line, its) : line }
-    const tookBack = this.wrongOf(machine, agent, [...by.keys()].filter((one) => one <= last)), all = numbered.map(right)
+    const tookBack = this.wrongOf(machine, agent, [...by.keys()]), all = numbered.map(right)
     try {
       if (tookBack.length) this.amend(machine, agent, right, all)
       else this.appendTo(machine, path, all)

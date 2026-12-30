@@ -16,7 +16,7 @@ import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from '
 import { agentWords, BACK_MOST, PRESSED, programWords, PROGRAMS } from '../theirs.js'
 import { historyOf, Lines, timeOf } from './lines.js'
 import type { OpenStores, Place, StoreNews } from './types.js'
-import { canTell, isMarked, isPressed, PRESSED_MS, promptDigest, Whose, type About, type Decided, type Line, type Waiting } from './whose.js'
+import { isMarked, isPressed, PRESSED_MS, promptDigest, Whose, type About, type Decided, type Line, type Waiting } from './whose.js'
 
 /** An agent's conversation: in a file of its own, or in a store with others. */
 export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string }
@@ -176,7 +176,7 @@ const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.s
 export function openOwn({ folder, data, machine, source, stores: openStores, log, now, forgotten }: OwnOptions, { after = afterMs, ...parts }: OwnParts = {}): Own {
   const said = new Set<string>()
   const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
-  const kept = new Kept(folder), whose = new Whose(data, kept, machine, now), stateFile = join(folder, 'own.json'), before = savedIn(stateFile)
+  const kept = new Kept(folder), whose = new Whose(data, kept, machine, log, now), stateFile = join(folder, 'own.json'), before = savedIn(stateFile)
   const saved: Saved = before && isSaved(before) ? before : { run: randomBytes(8).toString('hex'), n: 0, reached: {}, talks: {} }
   /** The last number given, one count for all agents here. From the clock's seconds: above every number of the time when each
    *  agent had its own, so no decision points at another message. The highest there is counts too, for a clock set back. */
@@ -186,8 +186,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const toldOf = new Map<string, Standing>()
   /** One an agent at most: it is read on once these are written. */
   const debts = new Map<string, Debt>()
-  /** Answers that are the person's as far as is known, and are looked at once more. */
-  const looks = new Set<Look>()
+  /** Answers that are the person's as far as is known, by their numbers, and are looked at once more. */
+  const looks = new Map<number, Look>()
   const failures = new Map<string, { times: number; stop: () => void }>()
   let keys = 0, isClosed = false, isAsked = false, work = Promise.resolve(), pruning = Promise.resolve(), stopPruning = (): void => {}
 
@@ -210,7 +210,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     saved.forgot = { mark, until: new Date(Math.min(Date.parse(mark), now())).toISOString() }
     save()
   }
-  /** What it stands at is not known before all is read, nor told before an answer is that waits: until then it is what it was. */
+  /** What it stands at is not known before all is read, nor told before what waits is: until then it is what it was. */
   const standingOf = (one: Reading): Standing | undefined => (one.catchingUp || one.stopHolding ? toldOf.get(one.agent) : one.standing)
   const tell = (agent: string, one: Reading | undefined, messages: KeptLine[], tookBack: number[] = []): void => {
     const standing = one && standingOf(one), hasCalled = one?.hasCalled
@@ -308,7 +308,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   }
   const put = (debt: Debt): void => { try { write(debt) } catch (error) { owe(debt, error); if (debt.one) letGo(debt.one) } }
   /** Whether it can't be told yet whose it is: of an answer of just now the keys may still be written down. */
-  const isHeld = ({ line, asked }: Waiting, about: About): boolean => !canTell(about)
+  const isHeld = ({ line, asked }: Waiting, about: About): boolean => about.unread.length > 0
     || (asked !== undefined && now() - Date.parse(line.at) < KEYS_MS && !isPressed(about.given!, asked, Date.parse(line.at)))
   const hold = (one: Reading): void => {
     // All that waits by then was waited for: each for a time of its own would add up.
@@ -319,12 +319,16 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const lookAt = (agent: string, answer: KeptLine): void => {
     // What could not be written yet is first; and while the keys can't be read, that is seen later still.
     const given = debts.has(agent) ? null : whose.about(agentsOf({ agent, talk: answer.p?.s ?? '' })).given
-    if (given === null) lookLater(agent, answer)
-    else if (isPressed(given, answer.q!, Date.parse(answer.at))) put({ agent, one: readings.get(agent), waiting: [], decided: { lines: [tellsOf(PRESSED, [answer.n])], others: [] } })
+    if (given === null) return lookLater(agent, answer)
+    if (!isPressed(given, answer.q!, Date.parse(answer.at))) return
+    try {
+      // It may be right by now, by what could not be written before.
+      if (kept.find(machine, agent, ({ n }) => n === answer.n)?.from !== 'person') return
+    } catch { return lookLater(agent, answer) }
+    put({ agent, one: readings.get(agent), waiting: [], decided: { lines: [tellsOf(PRESSED, [answer.n])], others: [] } })
   }
   const lookLater = (agent: string, answer: KeptLine): void => {
-    const its: Look = { agent, stop: after(PRESSED_MS, () => { looks.delete(its); lookAt(agent, answer) }) }
-    looks.add(its)
+    if (!looks.has(answer.n)) looks.set(answer.n, { agent, stop: after(PRESSED_MS, () => { looks.delete(answer.n); lookAt(agent, answer) }) })
   }
   /** A line of its own that tells of lines before it, where no message does. */
   const tellsOf = (text: string, b: number[]): Line => ({ at: timeBefore(0), from: 'other', text, program: true, b })
@@ -494,14 +498,15 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     return all.reduce<Since | undefined>((latest, since) => (!latest || since.at > latest.at ? since : latest), undefined)
   }
   const begin = async (one: Reading): Promise<void> => {
-    const since = reachedBy(one), resume = since?.to, newest = kept.find(machine, one.agent, () => true)
-    // It may have ended before the last answers were looked at once more: no longer than that before the newest line.
-    if (newest) {
-      const isAnswer = ({ from, q }: KeptLine): boolean => from === 'person' && q !== undefined
-      for (const answer of kept.findAll(machine, one.agent, isAnswer, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString())) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(one.agent, answer)
-      // It could not be put right: this begins once it is.
-      if (byKey.get(one.key) !== one) return
+    const since = reachedBy(one), resume = since?.to
+    // It may have ended before the last answers were looked at once more: no longer than that before the newest line, whichever
+    // agent had the conversation then.
+    for (const agent of agentsOf(one)) {
+      const newest = kept.find(machine, agent, () => true)
+      if (newest) for (const answer of kept.findAll(machine, agent, ({ q }) => q !== undefined, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString())) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(agent, answer)
     }
+    // It could not be put right: this begins once it is.
+    if (byKey.get(one.key) !== one) return
     one.reached = resume
     one.at = since?.at ?? ''
     if (!resume) {
@@ -622,7 +627,9 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       const one = readings.get(agent) ?? debts.get(agent)?.one
       const to = one ? one.reached : kept.find(machine, agent, ({ p }) => p !== undefined)?.p ?? saved.reached[agent]?.to
       if (one) { one.waiting = []; release(one) }
-      for (const look of looks) if (look.agent === agent) { look.stop(); looks.delete(look) }
+      for (const [n, look] of looks) if (look.agent === agent) { look.stop(); looks.delete(n) }
+      // Another's words may still have lines of it to put right.
+      for (const { decided } of debts.values()) if (decided) decided.others = decided.others.filter((other) => other.agent !== agent)
       if (debts.delete(agent)) { recovered(agent); refresh() }
       // Before the words go: the highest number may be among them.
       pass(agent, to, timeBefore(0))
@@ -640,11 +647,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       isClosed = true
       unfollow()
       stopPruning()
-      // An answer that waits for its keys is read again at the next start: nothing after it is written.
+      // What waits is read again at the next start: nothing after it is written.
       for (const one of [...readings.values()]) { flush(one); letGo(one) }
       // Once more, and then they are read again at the next start.
       for (const debt of [...debts.values()]) pay(debt)
-      for (const { stop } of looks) stop()
+      for (const { stop } of looks.values()) stop()
       for (const agent of [...failures.keys()]) recovered(agent)
       followers.clear()
       await Promise.all([files.close(), stores.close(), pruning])
