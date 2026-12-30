@@ -41,6 +41,13 @@ keys >"$out/../keys.before"; files >"$out/../files.before"
 echo "what $before left: $(wc -l <"$out/../keys.before") saved values, $(wc -l <"$out/../files.before") files"; cut -d' ' -f1 "$out/../keys.before"; grep -v '/lean/' "$out/../files.before" | head -40
 install "$address" "$version"
 start "$version, beside the folder of $before,"; picture "$version"
+# Does a broken first frame mend itself: again 5 s later, and after a resize of the window.
+sleep 5; picture "$version-5s"
+# A resize that asks for a permission is not clicked away: it is left after 10 s, and the picture is taken all the same.
+osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "ai.autonomous.harness") to set size of front window to {900, 640}' &
+resizer=$!; for _ in $(seq 10); do kill -0 "$resizer" 2>/dev/null || break; sleep 1; done
+if kill -0 "$resizer" 2>/dev/null; then kill "$resizer"; echo "note  resize did not answer"; elif wait "$resizer"; then echo "ok    resized"; else echo "note  resize refused"; fi
+sleep 3; picture "$version-resized"
 keys >"$out/../keys.after"; files >"$out/../files.after"
 gone="$(comm -23 <(cut -d' ' -f1 "$out/../keys.before") <(cut -d' ' -f1 "$out/../keys.after"))"; [ -z "$gone" ]; say $? "no saved value is gone $gone"
 echo "values written anew: $(comm -13 "$out/../keys.before" "$out/../keys.after" | cut -d' ' -f1 | tr '\n' ' ')"
