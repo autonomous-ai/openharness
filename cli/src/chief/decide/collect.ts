@@ -66,7 +66,8 @@ function theirs(prompt: string): string {
   if (PROGRAMS.test(prompt) || OTHERS.test(prompt) || CHIEFS.test(prompt) || prompt.includes('-----BEGIN')) return ''
   // The pastes first: what reads whose words they are takes their marks away.
   const author = authorOf(prompt.replace(PASTES, ` ${PASTE} `))
-  if (author?.from !== 'person') return ''
+  // So long that no key or link taken out of it makes an answer of it: a file that somebody put there.
+  if (author?.from !== 'person' || author.text.length > 4 * WORDS_LETTERS) return ''
   const words = clean((ALOUD.exec(author.text)?.[1] ?? author.text.split(HANDED_ON, 1)[0]!).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' '))
   return words.length <= WORDS_LETTERS && words.replaceAll(PASTE, '').trim() ? words : ''
 }
