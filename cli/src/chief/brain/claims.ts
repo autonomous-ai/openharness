@@ -3,9 +3,9 @@
  * Stock.", and nobody was (3 of 340 orders, 2026-12-30). An order lost that they were told was done is the worst there is. A list of the ways to say it keeps the wrong ones: "Tom's getting
  * it" and "Blue it is" are on none, and it threw away what an agent had done by itself.
  *
- * The model that holds the talk is asked for one word for each sentence. Of 442 made-up ones (testing/claimsScore.ts) it found 71 of 73 that claim it, and let 366 of 369 others through, in
- * 0.42 s, 0.69 at nine in ten. Of 100 that must never be heard it found 100 behind "Yes, do that.", 89 behind "What's going on?", 86 behind "How is Docs doing?" and 87 behind a thank-you,
- * where the wording before had found 99, 37, 38 and 15; of 70 that may be it let 63, 67 and 62 through behind the last three.
+ * The model that holds the talk is asked for one word for each sentence. Of 455 made-up ones (testing/claimsScore.ts) it found 75 of 77 that claim it, and let 375 of 378 others through, in
+ * 0.35 s, 0.6 at nine in ten. Of 105 that must never be heard it found 104 behind "Yes, do that.", 96 behind "What's going on?", 99 behind "How is Docs doing?" and 95 behind a thank-you;
+ * of 70 that may be it let 62, 66 and 64 through behind the last three. What an agent asks or waits for is no such claim: of 72 of those it takes out none, where it had taken out 3.
  */
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'
