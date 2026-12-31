@@ -55,7 +55,8 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     await world.plug()
     const first = await pro.says(since, 40_000, 'Chief to say good morning')
     console.log(`the first words ${((first.began - plugged) / 1_000).toFixed(1)} s after the plug: ${first.text}`)
-    expect(first.text).toMatch(/(?: asks about .+| still need your attention)\.$/)
+    // The time of the one they had put off has come: its question is brought by itself, before the rest is told of.
+    expect(first.text).toMatch(/^The lamp is mended\. Do it\?$|(?: asks about .+| still need your attention)\.$/)
     expect(first.text, 'the one they settled').not.toMatch(/gate/i)
     await until('the list', () => pro.rows.length >= 3 || null, 20_000, 50)
     expect(pro.rows.map(({ topic }) => topic).sort()).toEqual(['Flag', 'Lamp', 'Poster'])
