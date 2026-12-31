@@ -834,7 +834,8 @@ export function openByCode(talk: Talking): ByCode {
     const { heard, before, stands } = turn, asked = turn.asked && isAt(turn, turn.asked) !== undefined ? turn.asked : undefined, last = talk.past.at(-1)
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
-    if (!isOfLast(heard) || !before || stands.picks || talk.queue.length) return undefined
+    // Of what Chief took for them it knows itself why (tooks.ts).
+    if (!isOfLast(heard) || !before || stands.picks || stands.took || talk.queue.length) return undefined
     const points = pointsAt(heard), went = last?.sent?.filter((one) => one.ok) ?? []
     if (points === undefined) {
       // "Why?", behind "Sent to Shop!", had got why an old question of Shop's was still theirs (2026-12-31).
