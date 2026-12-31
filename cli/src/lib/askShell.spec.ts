@@ -93,6 +93,36 @@ describe.skipIf(process.platform === 'win32')('askShell', () => {
     await groupGone(pids())
   })
 
+  describe('told what a whole answer is', () => {
+    const whole = (stdout: string): boolean => stdout.endsWith('END')
+    const held = (after: string) => shell(dir => `sleep 600 &\necho $! > '${dir}/child.pid'\n${after}`)
+
+    it('answers once the shell exited with it, and ends what holds the output at the deadline, as without it', { timeout: 15_000 }, async () => {
+      const { path, pids } = held('printf "rc chatter answer END"')
+      const began = performance.now()
+      expect(await askShell(path, [], { deadlineMs: 3_000, maxBytes: 1024, whole })).toEqual({ ended: 'exited', code: 0, stdout: 'rc chatter answer END' })
+      expect(performance.now() - began).toBeLessThan(2_500)
+      expect(alive(pids()[1]!)).toBe(true)
+      await vi.waitFor(() => expect(pids().filter(alive)).toEqual([]), { timeout: 6_000, interval: 50 })
+    })
+
+    it('leaves alone what a shell started that holds nothing', { timeout: 15_000 }, async () => {
+      const { path, pids } = shell(dir => `sleep 600 >/dev/null 2>&1 &\necho $! > '${dir}/child.pid'\nprintf END`)
+      vi.useFakeTimers()
+      expect(await askShell(path, [], { deadlineMs: DEADLINE_MS, maxBytes: 1024, whole })).toEqual({ ended: 'exited', code: 0, stdout: 'END' })
+      // No deadline is left that would end it.
+      for (let tries = 0; vi.getTimerCount() > 0 && tries < 500; tries++) await delay(20)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(alive(pids()[1]!)).toBe(true)
+    })
+
+    it.each([['cut short', 'printf "answer EN"'], ['whole, of a shell that failed', 'printf END\nexit 3']])('never takes one %s', { timeout: 15_000 }, async (_, after) => {
+      const { path, pids } = held(after)
+      expect(await askPastDeadline(path, pids, 2, { whole })).toEqual({ ended: 'deadline' })
+      await groupGone(pids())
+    })
+  })
+
   it('cuts a shell past the byte cap, with its group', { timeout: 15_000 }, async () => {
     const { path, pids } = shell(dir => `sleep 600 &\necho $! > '${dir}/child.pid'\nwhile :; do echo 0123456789; done`)
     // A deadline past the test's own: only the cap can cut it, however slow the shell is to start.

@@ -27,6 +27,7 @@ import { engineBin } from '../../lib/engineBin.js'
 import { checkFolderAgain } from '../../lib/folderCheck.js'
 import { sessionClaudeHome } from '../../lib/engineHomes.js'
 import { startEngine, type EngineProcess } from '../../lib/engineProcess.js'
+import { shellPathSoon, withEnginePath } from '../../lib/enginePath.js'
 import { oneShotParentEnv } from '../../lib/loginShellEnv.js'
 import { awakeTimeout, type AwakeTimeout } from '../../lib/sleepAware.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -115,8 +116,8 @@ function listClaude(session: ListedSession, options: ClaudeListOptions): Promise
   // whose computer does not answer holds the whole core for 43 s. Such a folder has what was listed last, or none. The
   // picker and the `/` list are a person's, so it is asked with a call, never from memory.
   const cwd = session.cwd ?? undefined
-  const read = (cwd ? checkFolderAgain(cwd) : Promise.resolve('folder' as const))
-    .then((answer) => answer === 'not-answering' ? hit?.lists ?? null : readOnce(home, cwd, options, (lists) => cached.set(key, { at: now(), lists })))
+  const read = Promise.all([cwd ? checkFolderAgain(cwd) : 'folder' as const, shellPathSoon()])
+    .then(([answer]) => answer === 'not-answering' ? hit?.lists ?? null : readOnce(home, cwd, options, (lists) => cached.set(key, { at: now(), lists })))
     .finally(() => reading.delete(key))
   reading.set(key, read)
   return read
@@ -129,7 +130,7 @@ function readOnce(
   { start = startEngine, timeoutMs = 15_000, claudePath = engineBin('claude') }: ClaudeListOptions,
   keep: (lists: ClaudeLists) => void,
 ): Promise<ClaudeLists | null> {
-  const env = oneShotParentEnv()
+  const env = withEnginePath(oneShotParentEnv())
   // Only a moved home is named: the default one is Claude Code's own default, and naming it would move where it
   // looks for `.claude.json` (CLAUDE_CONFIG_DIR replaces the home folder for that file too).
   if (home !== join(accountHome(), '.claude')) env.CLAUDE_CONFIG_DIR = home

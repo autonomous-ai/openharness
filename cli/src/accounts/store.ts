@@ -23,6 +23,7 @@ import { ADDING } from '../lib/addingAccount.js'
 import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
 import { MAX_LINKED, wellFormed } from '../lib/codexHomes.js'
 import { isOwnRecord, linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
+import { shellPathSoon, withEnginePath } from '../lib/enginePath.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
@@ -79,8 +80,12 @@ export interface DefaultsDeps {
   env?(): Promise<NodeJS.ProcessEnv>
 }
 
-/** What a session launches with. The shell may take 5 s to say its own, so no start waits for it. */
-export const launchEnv = async (): Promise<NodeJS.ProcessEnv> => ({ ...process.env, ...await warmLoginShellEnvironment() })
+/** What a session launches with, and the PATH its engine was last found on: the shell's variables are read once, and that is
+ *  read again at a sign-in (#6495). The shell may take 5 s to say its own, so no start waits for it. */
+export const launchEnv = async (): Promise<NodeJS.ProcessEnv> => {
+  const [shell] = await Promise.all([warmLoginShellEnvironment(), shellPathSoon()])
+  return withEnginePath({ ...process.env, ...shell })
+}
 
 /** What happened to an agent. Its accounts by their ids, null where that isn't known: they are called by what they are called as it
  *  is told. `at` is the stop's own time, or when the switch ended. */

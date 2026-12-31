@@ -15,6 +15,7 @@
  */
 import { createInterface } from 'node:readline'
 import { engineBin } from './engineBin.js'
+import { withEnginePath } from './enginePath.js'
 import { startEngine, type EngineProcess } from './engineProcess.js'
 import { awakeTimeout } from './sleepAware.js'
 import { VERSION } from '../version.js'
@@ -100,7 +101,7 @@ function busy(readers: Reader[]): Promise<CodexRateLimits> {
 }
 
 function startReader(home: Home, { codexHome, start = startEngine, codexPath = engineBin('codex') }: CodexRateLimitsOptions): Promise<CodexRateLimits> {
-  const env = codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env
+  const env = withEnginePath(codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env)
   let engine: EngineProcess
   try {
     engine = start({ file: codexPath, args: ['app-server'], env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })

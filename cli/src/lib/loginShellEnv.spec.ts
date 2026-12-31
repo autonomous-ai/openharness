@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import {
   warmLoginShellEnvironment,
 } from './loginShellEnv.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { alive } from '../testing/spawnedRuns.js'
 
 const realShell = process.env.SHELL
 
@@ -76,6 +77,68 @@ describe('loginShellEnvironment', () => {
       expect(oneShotParentEnv().HARNESS_LOGIN_SHELL_PROBE).toBe('from-the-profile')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+
+  // As an ssh-agent or a sync started with no redirect. The answer was there in a moment, and thrown away 5 s later.
+  it.skipIf(process.platform === 'win32').each(['/bin/bash', '/bin/zsh', '/usr/bin/zsh'].filter((path) => existsSync(path)))(
+    '%s: reads the environment at once where a program its startup file left running holds the output', async (shell) => {
+      const dir = mkdtempSync(join(tmpdir(), 'held-shell-')), pidFile = join(dir, 'holder')
+      for (const [name, value] of Object.entries({ HOME: dir, ZDOTDIR: dir, SHELL: shell })) vi.stubEnv(name, value)
+      for (const name of ['.bash_profile', '.zshrc']) {
+        writeFileSync(join(dir, name), `sleep 30 &\necho $! > '${pidFile}'\nexport HARNESS_LOGIN_SHELL_PROBE='two\nlines'\ntrap 'echo after __HARNESS_ENV_BEGIN__X=1' EXIT\n`)
+      }
+      try {
+        resetLoginShellEnvironmentCache()
+        const began = performance.now(), captured = await warmLoginShellEnvironment()
+        expect([captured.HARNESS_LOGIN_SHELL_PROBE, captured.X]).toEqual(['two\nlines', undefined])
+        expect(performance.now() - began).toBeLessThan(4_000)
+        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(true)
+      } finally {
+        vi.unstubAllEnvs()
+        try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch { /* gone, or never started */ }
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 15_000)
+
+  // zsh becomes the last program of its `-c`, so it never comes to its own end: a `.zlogout` that ends the person's
+  // ssh-agent must not run at each capture.
+  it.skipIf(!existsSync('/bin/zsh'))('runs nothing the person has for the end of their login', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'logout-shell-')), ran = join(dir, 'ran')
+    for (const [name, value] of Object.entries({ HOME: dir, ZDOTDIR: dir, SHELL: '/bin/zsh' })) vi.stubEnv(name, value)
+    writeFileSync(join(dir, '.zshrc'), `export HARNESS_LOGIN_SHELL_PROBE=read\nzshexit() { echo exit >> '${ran}' }\n`)
+    writeFileSync(join(dir, '.zlogout'), `echo logout >> '${ran}'\n`)
+    try {
+      resetLoginShellEnvironmentCache()
+      expect((await warmLoginShellEnvironment()).HARNESS_LOGIN_SHELL_PROBE).toBe('read')
+      expect(existsSync(ran)).toBe(false)
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
+
+  // `env` prints a variable it already has in its old place, and what came after it was left out of an answer taken as whole.
+  it.skipIf(process.platform === 'win32')('reads the whole environment where the shell already has a variable named as the mark', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'marked-shell-')), shell = join(dir, 'zsh')
+    const probes = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`HARNESS_PROBE_${i}`, 'read']))
+    writeExecutable(shell, `#!/bin/sh\nexport __HARNESS_ENV_END__= ${Object.keys(probes).map((name) => `${name}=read`).join(' ')}\nexec /bin/sh -c "$2"\n`)
+    vi.stubEnv('SHELL', shell)
+    try {
+      resetLoginShellEnvironmentCache()
+      const captured = await warmLoginShellEnvironment()
+      expect(captured).toMatchObject({ ...probes, HOME: process.env.HOME, PATH: process.env.PATH })
+      expect(captured).not.toHaveProperty('__HARNESS_ENV_END__')
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
+
+  it.skipIf(process.platform === 'win32')('refuses the environment of an env that failed, though what it printed ends well', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'failed-env-'))
+    writeExecutable(join(dir, 'env'), `#!/bin/sh\nprintf 'PATH=/partial\\000%s\\000' "$4"\nexit 1\n`)
+    const shell = join(dir, 'zsh')
+    writeExecutable(shell, `#!/bin/sh\nPATH='${dir}':$PATH\nexec /bin/sh -c "$2"\n`)
+    vi.stubEnv('SHELL', shell)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      resetLoginShellEnvironmentCache()
+      expect(await warmLoginShellEnvironment()).toEqual({})
+    } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
 
   it('says nothing about the empty capture on Windows, where there is no login shell', () => {
     expect(loginShellCaptureLine(0, 12, 'win32')).toBeNull()

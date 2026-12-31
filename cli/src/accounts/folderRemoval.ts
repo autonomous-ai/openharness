@@ -77,6 +77,21 @@ const HISTORY: Record<AccountEngine, readonly string[]> = {
   codex: [...[launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!].flatMap((name) => [name, asideOf(name)]), KEPT],
 }
 
+/** Whether [name], at the top of an account's folder, holds history of the account's own. Prompts that have another name, as the
+ *  hard link Harness makes on Windows does (claudeHistory.ts), are there still once this one goes. With no count of names,
+ *  they stay. */
+const isHistory = (engine: AccountEngine, name: string, item: BigIntStats): boolean => !item.isSymbolicLink()
+  && (HISTORY[engine].includes(name) || name === PROMPTS && !(item.isFile() && item.nlink > 1n))
+
+/** Whether the folder at [path] holds a conversation of its own, by what a walk of it would keep. */
+export async function holdsHistory(engine: AccountEngine, path: string): Promise<boolean> {
+  for (const name of [...HISTORY[engine], PROMPTS]) {
+    const item = await answered(join(path, name), () => lstat(join(path, name), BIG)).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return null; throw error })
+    if (item && isHistory(engine, name, item)) return true
+  }
+  return false
+}
+
 /** A folder being walked: [id] is what it was when it was found, [entries] its entries while they are read. [holds]:
  *  something in it stays, so it does too. */
 interface Folder { path: string; id: string; entries: Entries | null; holds: boolean }
@@ -210,10 +225,6 @@ async function walk(engine: AccountEngine, folder: string, found: BigIntStats, i
     at.holds = true
     if (at === top) removal.kept++
   }
-  /** At the top: whether [name] holds history of the account's own. Prompts that have another name, as the hard link Harness
-   *  makes on Windows does (claudeHistory.ts), are there still once this one goes. With no count of names, they stay. */
-  const stays = (name: string, item: BigIntStats): boolean => HISTORY[engine].includes(name)
-    || name === PROMPTS && !(item.isFile() && item.nlink > 1n)
   const remove = (path: string, how: (path: string) => Promise<void>, also?: readonly string[]): Promise<void> =>
     onceFree(io.platform, () => answeredAt(path, () => how(path)), also)
   /** Windows keeps a deleted file another process has open until it closes it: its folder is not empty for that moment. */
@@ -266,7 +277,7 @@ async function walk(engine: AccountEngine, folder: string, found: BigIntStats, i
       // goes: through a link put in its place, it is System default's.
       try {
         item = await answeredAt(path, () => io.lstat(path, BIG))
-        staying = at === top && !item.isSymbolicLink() && stays(name, item)
+        staying = at === top && isHistory(engine, name, item)
       } finally { await unchanged(at) }
       // Another disk mounted in it, by the person or the system, is none of the account's: it is neither walked nor deleted.
       if (staying || item.dev !== found.dev) keep(at)
