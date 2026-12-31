@@ -4,7 +4,7 @@
  * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { clauses, content, isNo, isYes, passesOn, plain } from './heard.js'
+import { afterYes, clauses, content, isNo, isQuestion, isYes, passesOn, plain, saysNot, saysThanks, tellsWhat } from './heard.js'
 import { type Mention, mentioned, NAMED, SURE } from './names.js'
 
 /** Whom [words] names, where they want something told: "tell Docs to wait", "have Docs wait". "Hold the beta launch" may name no agent called "beta". */
@@ -62,4 +62,22 @@ export function namesOther(heard: string, asked: Decision, open: Decision[], age
 export function yesOrNoIn(heard: string): string | undefined {
   const first = /^\s*([\p{L}\p{M}]+)/u.exec(heard)?.[1] ?? ''
   return [...clauses(heard), first].find((one) => isYes(one) || isNo(one))
+}
+
+const AS_WELL = /(?:^| )(?:and|also|too|as well|both|và|cả|cũng|nữa|luôn)(?= |$)/u
+const OF_ONE = /(?:^| )(?:from|of|by|about|in|at|on|with|like|của|từ|về|ở|trong|như)(?: the)?$/u
+/** What only says that it is to be done, behind whom: "bảo Docs làm đi". */
+const DO_IT = /(?:[\s,]+(?:làm|thay|luôn|đi|nha|nhé|với))+[\s.!…]*$/iu
+/**
+ * "Yes. Tell Docs.", to what was offered for Shop: a yes, and behind it a name and nothing to do of its own. What was offered is for Docs, then. Behind a full stop the yes
+ * had been read by itself, and Shop got it (2026-12-31); the recognizer sets those as it likes. [to]: whom it was for. Undefined where they name no other, or say more of that one.
+ */
+export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly string[], agrees: (words: string) => boolean): string[] | undefined {
+  const [, first = '', then = ''] = /^\s*([^.!?…,]+)[.!…,]+\s+(\S[^]*)$/u.exec(heard) ?? [], behind = afterYes(heard)
+  const rest = behind !== heard ? behind : agrees(first) ? then : '', lead = heard.slice(0, heard.length - rest.length)
+  if (!rest || isNo(lead) || !(isYes(lead) || agrees(lead)) || isQuestion(rest) || saysNot(rest) || saysThanks(rest)) return undefined
+  const all = mentioned(agents, rest).filter(({ score }) => score >= NAMED), named = [...new Set(all.map(({ agent }) => agent.id))]
+  // "The ones from Shop." says which, and nobody it is for.
+  if (all.some((one) => OF_ONE.test(plain(rest).split(` ${plain(one.heard)}`)[0]!)) || named.every((id) => to.includes(id)) || tellsWhat(rest.replace(DO_IT, ''), all.map((one) => one.heard))) return undefined
+  return AS_WELL.test(plain(rest)) && !(named.length > 1 && !/(?:^| )(?:also|too|as well|cũng|nữa|luôn)(?= |$)/u.test(plain(rest))) ? [...new Set([...to, ...named])] : named
 }

@@ -650,16 +650,20 @@ describe('a yes that changes a part of what was read back: the order says which 
     ['bảo Docs gửi thư cho ba khách hàng', 'Phải rồi, gửi cho Hạnh nhé.', 'Gửi thư cho Hạnh'],
   ])('and else the order they have now is asked back, and no word of the old one or of their yes: %s, "%s"', async (order, words, want) => { expect((await goes(order, words)).toLowerCase()).toBe(want.toLowerCase()) })
   it.each([
-    ['tell Docs to send the notice to all customers', 'Yes, sorry, I meant just the staff.'], ['tell Docs to delete the old scans', 'Yes, have Shop do it instead.'], ['tell Docs to delete the old videos from May and June on Friday', 'Yes, delete the May videos.'],
+    ['tell Docs to send the notice to all customers', 'Yes, sorry, I meant just the staff.'], ['tell Docs to delete the old videos from May and June on Friday', 'Yes, delete the May videos.'],
     ['tell Docs to publish the blue poster in the two stores at noon', 'Yes, make it three.'], ['tell Docs to publish the blue poster in the two stores', 'Yes, I mean the long one from Bob.'],
     ['tell Docs to delete the photos from before June', 'Yes, delete the videos.'], ['tell Docs to delete the photos from before June', 'Yes, from before May.'], ['tell Docs to delete the photos from before June', 'Yes, delete the ones from May.'],
-    ['bảo Docs xoá mấy bản nháp cũ', 'Ừ, để Shop làm thay nhé.'],
   ])('where that is not clear from their words the whole is asked for: %s, "%s"', async (order, words) => {
     sounds = (one) => one === 'I see.'
     await say(order)
     expect([await say(words), sent()]).toEqual([expect.stringMatching(/say the whole message again|Say it once more|Nói lại cả câu/), []])
     await say(/^Ừ/u.test(words) ? 'Ừ.' : 'Yes.')
     expect(sent()).toEqual([])
+  })
+  it.each([['tell Docs to delete the old scans', 'Yes, have Shop do it instead.', /Shop.*delete the old scans\?$/i], ['bảo Docs xoá mấy bản nháp cũ', 'Ừ, để Shop làm thay nhé.', /Shop.*xoá mấy bản nháp cũ.*\?$/i]])('and where it is only for another the same is read back for that one: %s, "%s"', async (order, words, back) => {
+    sounds = (one) => one === 'I see.'
+    await say(order)
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(back), []])
   })
   it.each([
     ['tell Shop to delete the red and blue photos', 'Yes, not blue, just red.', 'Delete the red and blue photos, not blue, just red'],
