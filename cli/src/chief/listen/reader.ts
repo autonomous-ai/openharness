@@ -109,7 +109,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     saveAt = at
     saving = setTimeout(save, at - ms)
   }
-  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, untold: person.untold, log })
+  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, untold: person.untold, log }, { folder })
 
   // What each of them says is told once it is kept, so its file and what is known of it here are of one moment.
   const own = openOwn({ folder, data: dataDir, machine: machineId, source: deps.source, stores: deps.stores, log, now, forgotten }, deps.parts)

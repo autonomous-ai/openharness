@@ -56,6 +56,17 @@ describe('Chief\'s stream', () => {
     expect(Buffer.byteLength('{"type":"chief","standby":false}')).toBeLessThanOrEqual(CHIEF_MAX_BYTES)
   })
 
+  it('replays the active Pro’s digest and tells a switch between two awake Pros', () => {
+    const { chief } = chiefOf(), one = handMade()
+    const a = { ...AWAKE, device: '0000000000000001' }, b = { ...AWAKE, device: '0000000000000002' }
+    chief.pro(a)
+    chief.handler.open({ type: 'chief' }, one.stream)
+    chief.pro(b)
+    chief.pro(b)
+    one.drain(3)
+    expect(one.lines).toEqual([a, b])
+  })
+
   it('says how the Pro is as it opens, then each line in the order it came, one at a time', () => {
     const { chief } = chiefOf()
     chief.pro(AWAKE)

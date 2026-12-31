@@ -181,10 +181,13 @@ export type Log = (line: string) => void
  *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
 export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; isAlone?: true }) => Promise<Reader>
 
+/** [device] is the same digest used for the volume of the Pro that would speak next. */
+export interface ProState { pro: boolean; quiet: boolean; isMute?: true; device?: string }
+
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
   /** [isMute]: one is there, and its port gives too little for a voice. Nothing is begun, and what they were to hear is kept until it has one again. */
-  | { pro: boolean; quiet: boolean; isMute?: true }
+  | ProState
   /** The voice went under clip [failed], after its `said` with `ok` false: no hand of theirs cut it off. What they did not hear of it is said again. [isSilent]: not a sound of it
    *  left the speaker. */
   | { failed: { id: number; isSilent?: true } }

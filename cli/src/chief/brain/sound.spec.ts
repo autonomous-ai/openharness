@@ -38,6 +38,9 @@ describe('how a decision sounds', () => {
     expect(theirTongue(['Làm lại trang giá', 'ok'])).toBe('vi')
     expect(theirTongue(['Làm lại trang giá', 'and now the shop page'])).toBe('en')
     expect(theirTongue(['ok'])).toBeUndefined()
+    expect(theirTongue(['What did Hạ say about the draft?'])).toBe('en')
+    expect(theirTongue(['Hạ, please check the draft.'])).toBe('en')
+    expect(theirTongue(['How is the shop?', 'Hạ'])).toBe('en')
     expect(stiff('The price page is ready. Put it up tonight?', { tongue: 'vi' })).toContain('not in Vietnamese')
     expect(stiff('Trang giá mới xong rồi. Đưa lên tối nay nhé?', { tongue: 'en' })).toContain('not in English')
     // A name in another language makes it no other.

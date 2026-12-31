@@ -1461,7 +1461,7 @@ describe('Chief at the devices', () => {
   }) as never)
 
   it('comes and goes with its stream, and its process with the first Pro and the devices', async () => {
-    const { began, desk, end, frames, lines, open, port, stopped, tell } = begin()
+    const { began, desk, end, frames, lines, open, port, pro, stopped, tell } = begin()
     expect(began).toHaveBeenCalledOnce()
     expect(tell('chiefList', { rows: [{ id: 'd1', topic: 'Phone prices', agent: 'button edge' }] })).toBeUndefined()
     expect(frames).toEqual([])
@@ -1470,7 +1470,7 @@ describe('Chief at the devices', () => {
     tell('lock')
     tell('unlock')
     // Beside what is told of their other computers.
-    await eventually(() => expect(lines.filter((line) => 'pro' in (line as object) || 'locked' in (line as object))).toEqual([{ pro: true, quiet: false }, { locked: true }, { locked: false }]))
+    await eventually(() => expect(lines.filter((line) => 'pro' in (line as object) || 'locked' in (line as object))).toEqual([{ pro: true, quiet: false, device: pro.its }, { locked: true }, { locked: false }]))
     end()
     expect(frames.at(-1)).toEqual({ t: 'chief.gone' })
     expect(desk.there).toBe(false)

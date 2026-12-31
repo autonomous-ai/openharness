@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, lastTongues, type Tongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -74,10 +74,19 @@ it('an echo is what was heard and nothing more, whoever it was about', () => {
   for (const [said, heard] of [['A ladder costs forty.', 'And a ladder. No.'], ['Okay.', 'okay, the ladder'], ['Got it.', 'the ladder'], ['Your name is Peter. Mine is Chief.', 'My name is Peter.'], ['The ladder at nine.', 'the ladder']]) expect(echoes(said, heard), said).toBe(false)
 })
 
-it('the language they talk to Chief in is that of most of their words, and not of the last ones the room said', () => {
+it('the latest answered words on this Pro come first, then the latest anywhere', () => {
   const said = (...all: string[]) => all.map((heard) => ({ heard, said: 'Sure.' }))
-  expect(usualTongue(said('how is Site', 'and Docs', 'open it', 'ừ cái đó để mai nhé'), 'vi')).toBe('en')
-  expect(usualTongue(said('mọi thứ sao rồi', 'mở đi', 'okay', 'thanks'), 'en')).toBe('vi')
+  const usualTongue = (lines: Array<{ heard: string; said: string; device?: string }>, otherwise: Tongue, device?: string) => {
+    const last = lastTongues()
+    lines.forEach((one, i) => last.remember({ ...one, t: String(i) }))
+    return last.of(device, otherwise)
+  }
+  expect(usualTongue(said('how is Site', 'and Docs', 'open it', 'ừ cái đó để mai nhé'), 'en')).toBe('vi')
+  expect(usualTongue(said('mọi thứ sao rồi', 'mở đi', 'okay', 'thanks'), 'vi')).toBe('en')
+  const past = [{ ...said('How is Hạ doing?')[0]!, device: 'desk' }, { ...said('Mở đi')[0]!, device: 'other' }]
+  expect(usualTongue(past, 'vi', 'desk')).toBe('en')
+  expect(usualTongue(past, 'en', 'new')).toBe('vi')
+  expect(usualTongue(said('Mở đi', 'What about Hương?'), 'vi')).toBe('en')
   // What Chief gave no answer to was not said to it; and words of both languages tell nothing.
   expect(usualTongue([...said('how is Site'), { heard: 'ừ', said: '' }, { heard: 'đúng rồi', said: '' }], 'vi')).toBe('en')
   expect([usualTongue(said('okay', 'Chief'), 'vi'), usualTongue([], 'vi'), usualTongue(said('how is Site', 'mở đi'), 'vi')]).toEqual(['vi', 'vi', 'vi'])
