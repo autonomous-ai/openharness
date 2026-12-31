@@ -73,7 +73,7 @@ const PLAIN = /^[\w:.-]{1,200}$/
 const DIGEST = /^[0-9a-f]{32}$/
 const oneOf = <T extends string>(all: readonly T[], value: unknown): T | undefined => all.find((one) => one === value)
 /** Masked before it is cut to its length: of a key that was cut, no pattern would know the rest. */
-const nameIn = (value: string): string => cutText(redact(cutText(value, NAME_MOST * 2)), NAME_MOST)
+const nameIn = (value: string): string => cutText(redact(value), NAME_MOST)
 const isPlace = (value: unknown): value is string => typeof value === 'string' && value.length <= PATH_MOST && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)
 /** Undefined for none, and for a year that no order by letters holds for. */
 function timeIn(value: unknown): string | undefined {

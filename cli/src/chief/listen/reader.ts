@@ -15,7 +15,8 @@ import { accountsOf } from './accounts.js'
 import { Agents } from './agents.js'
 import { isFileName, Kept, KEPT_DAYS } from './kept.js'
 import { openOthers } from './others.js'
-import { harnessAgents } from './own/harness.js'
+import { harnessAgents, type HarnessAgents } from './own/harness.js'
+import { openOutside } from './own/outside.js'
 import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
@@ -33,8 +34,9 @@ const FRESH_MS = 1_500
 const FIRST_READ_MS = 20_000
 const DAY_MS = 86_400_000
 
-export interface ReaderDeps extends Pick<OwnOptions, 'source' | 'stores'>, Pick<StatesOptions, 'open' | 'roster' | 'remains' | 'leftAlone' | 'gone' | 'starterOf'> {
+export interface ReaderDeps extends Pick<OwnOptions, 'stores'>, Pick<StatesOptions, 'open' | 'roster' | 'remains' | 'leftAlone' | 'gone' | 'starterOf'> {
   where: Pick<Where, 'dataDir' | 'machineId'>
+  source: HarnessAgents
   /** Not in a Listen that runs alone: nobody here would hear of them. */
   others: typeof openOthers
   now(): number
@@ -64,7 +66,7 @@ function realDeps(): ReaderDeps {
  *  know this computer's agents by until its daemon answers. */
 interface Saved { agents?: unknown; person?: Seen }
 
-export async function createReader({ folder, log, past, forgotten, wrote, isAlone }: Parameters<OpenReader>[0], deps: ReaderDeps): Promise<Reader> {
+export async function createReader({ folder, log, past, forgotten, wrote, readsApps, isAlone }: Parameters<OpenReader>[0], deps: ReaderDeps): Promise<Reader> {
   const { machineId, dataDir } = deps.where, { now } = deps, kept = new Kept(folder), stateFile = join(folder, 'state.json')
   const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
   const followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
@@ -105,8 +107,10 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     saving = setTimeout(save, at - ms)
   }
 
+  // Those in other apps stand in a file of the devices' process, which has none before the person was told that they are read.
+  const outside = openOutside({ folder, harness: deps.source, log })
   // What each of them says is told once it is kept, so its file and what is known of it here are of one moment.
-  const own = openOwn({ folder, data: dataDir, machine: machineId, source: deps.source, stores: deps.stores, log, now, forgotten }, deps.parts)
+  const own = openOwn({ folder, data: dataDir, machine: machineId, source: outside.source, stores: deps.stores, log, now, forgotten }, deps.parts)
   const month = new Date(now() - KEPT_DAYS * DAY_MS).toISOString()
   // One that nothing is kept of for so long is known again once it does something.
   for (const agent of (Array.isArray(saved.agents) ? saved.agents : []) as ChiefAgent[]) if (agent?.machine === machineId && isFileName(String(agent.id)) && agent.at > month) here.resume(agent)
@@ -115,9 +119,9 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     here.words(agent, messages, numbers)
     wrote()
   })
-  const states = openStates({
+  const states = outside.states(openStates({
     open: deps.open, own, roster: deps.roster, remains: deps.remains, leftAlone: deps.leftAlone, gone: deps.gone, starterOf: deps.starterOf, ownFolder: folder, log, now, ...(deps.pace && { pace: deps.pace }),
-  })
+  }), own)
   states.follow((news) => {
     if ('row' in news) here.row(news.row)
     else if ('purged' in news) here.gone(news.purged)
@@ -132,6 +136,8 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
   save()
 
   return {
+    readsOutside: true,
+    readOutside: () => readsApps?.(),
     agents,
     agent: agentOf,
     runs: async (id) => (here.get(id) ? await states.runs(id) : others?.runs(id) ?? null),
@@ -165,6 +171,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
       file.close()
       states.close()
       await own.close()
+      outside.close()
       followers.clear()
       watchers.clear()
     },

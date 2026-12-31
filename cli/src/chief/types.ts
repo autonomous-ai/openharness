@@ -178,7 +178,7 @@ export type Log = (line: string) => void
 /** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. [forgotten]: when the
  *  person last had everything forgotten. [wrote]: words of this computer's agents were written, for their other computers. [isAlone]: this
  *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; isAlone?: true }) => Promise<Reader>
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; readsApps?: () => void; isAlone?: true }) => Promise<Reader>
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
@@ -404,8 +404,8 @@ export interface Decision {
   screen?: string
   /** And its words and choices, as a digest: it may be drawn again under another id. */
   shows?: string
-  /** Leave to run a command that its screen asks: answered on that computer alone, so Chief tells where and asks nothing, and its
-   *  row goes with that question (part 8). */
+  /** Leave to run a command that its screen asks, or whatever one in another app does: answered there alone, so Chief tells where and asks
+   *  nothing, and its row goes with that question (part 8), or once they wrote to it there. */
   isAtKeyboard?: true
   /** An idea of Chief's own, which nobody asked for and nobody waits for (brain/check.ts `isIdea`): what [agent] is asked to do on a yes, as the person
    *  would write it. */

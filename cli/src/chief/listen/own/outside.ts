@@ -166,13 +166,14 @@ export function openOutside({ folder, harness, log }: { folder: string; harness:
       }),
       harnessStates.follow((news) => {
         if ('row' in news && isHidden(news.row)) { show(); return }
-        hidden.delete('row' in news ? news.row.id : news.purged)
+        if (!('accounts' in news)) hidden.delete('row' in news ? news.row.id : news.purged)
         tell(news)
       }),
     ]
     look()
 
     return {
+      accounts: () => harnessStates.accounts(),
       rows: () => [...harnessStates.rows().filter((row) => !isHidden(row)), ...outside()],
       met: async () => { await Promise.all([harnessStates.met(), new Promise<void>((done) => { waiting.push(done); meet() })]) },
       follow(one) { told.add(one); return () => { told.delete(one) } },

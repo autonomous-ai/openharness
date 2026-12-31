@@ -51,14 +51,14 @@ export class Agents {
 
   /** How it stands now. */
   row(row: AgentRow): void {
-    const { id, name, engine, engineId, folder, state, question, startedBy, conversation, background, at } = row, known = this.all.get(id)
+    const { id, name, engine, engineId, folder, state, question, startedBy, conversation, background, app, at } = row, known = this.all.get(id)
     const was = known?.agent, isNew = !known
     const agent: ChiefAgent = {
       ...(was ?? { last: 0, answered: 0, person: 0, personAt: '' }),
       id, machine: this.machine.id, machineName: this.machine.name, name, engine, folder, state, at: was && was.at > at ? was.at : at,
-      engineId, conversation, startedBy, question,
+      engineId, conversation, startedBy, question, app,
     }
-    for (const key of ['engineId', 'conversation', 'startedBy', 'question'] as const) if (agent[key] === undefined) delete agent[key]
+    for (const key of ['engineId', 'conversation', 'startedBy', 'question', 'app'] as const) if (agent[key] === undefined) delete agent[key]
     if (isNew) this.recount(agent)
     const one: One = { agent, told: known?.told ?? {}, runs: background?.count ?? 0, isMet: true }
     this.all.set(id, one)

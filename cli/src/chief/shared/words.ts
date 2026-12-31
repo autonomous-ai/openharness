@@ -145,20 +145,21 @@ export function rowIn(value: unknown, now: number): AgentRow | null {
   const { id, name, engine, engineId, folder, state, question, startedBy, at, background, conversation, app } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
   const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(one), most) : '')
-  const asked = object(question), { count, waits } = object(background)
+  // No app's name is a path.
+  const asked = object(question), { count, waits } = object(background), isOutside = typeof app === 'string' && app !== '' && !/[\\/]/.test(app)
   return {
     id, name: text(name), engine: text(engine), ...(typeof engineId === 'string' && /^[a-z0-9-]{1,40}$/.test(engineId) && { engineId }),
     // Its name alone: a path never leaves its computer.
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,
-    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true
+    // Of one in another app whatever it asks is answered there, and for leave it has LEAVE itself (own/outside.ts).
+    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true && !isOutside
       ? { id: questionId(asked.id), text: asked.text === WAITS ? WAITS : LEAVE, options: [], isLeave: true as const }
-      : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)) } }),
+      : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)), ...(isOutside && { isLeave: true as const }) } }),
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),
     ...(isConversation(conversation) && { conversation }),
-    // No app's name is a path.
-    ...(typeof app === 'string' && app && !/[\\/]/.test(app) && { app: text(app) }),
+    ...(isOutside && { app: text(app) }),
   }
 }
 
