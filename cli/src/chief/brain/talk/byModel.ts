@@ -997,7 +997,9 @@ export function openByModel(talk: Talking): ByModel {
     if (!did() && !turn.words && (promisesReminder(reply.text, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {
       talk.log('talk: a reminder was asked for, and there is none')
       code.push('it promised a reminder, and there is no clock for that')
-      reply.text = SAID.noReminders[talk.tongue]
+      // Only the promise goes, where there is one. Its question stays last.
+      const kept = sentences(reply.text).filter((one) => !promisesReminder(one, ofReminding)), isPromised = kept.length < sentences(reply.text).length
+      reply.text = [...(isPromised ? kept.filter((one) => !one.endsWith('?')) : []), SAID.noReminders[talk.tongue], ...(isPromised ? kept.filter((one) => one.endsWith('?')) : [])].join(' ')
     }
     // "Noted." to who asked for something is taken for done, whoever wrote it.
     if (!did() && !turn.sent.length && !turn.words && isBareNoted(reply.text) && (isQuestion(heard) || asksForIt(heard))) {

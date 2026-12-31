@@ -198,3 +198,13 @@ it.each([
   says = [answer]
   expect(await say(heard)).toBe(answer)
 })
+it.each([
+  ['how far is the gate, and wake me for it at nine', 'The gate is half painted.', "I'll remind you at nine.", "can't set reminders"],
+  ['cái cổng tới đâu rồi, chín giờ gọi dậy coi nha', 'Cổng sơn được một nửa.', 'Chín giờ em sẽ nhắc anh.', 'chưa đặt được lời nhắc'],
+])('of an answer that promises a reminder only the promise goes: "%s"', async (heard, answer, promise, none) => {
+  says = [`${answer} ${promise}`]
+  const all = await say(heard)
+  expect(all).toContain(answer)
+  expect(all).toContain(none)
+  expect(all).not.toContain(promise)
+})
