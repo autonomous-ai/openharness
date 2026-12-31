@@ -13,6 +13,9 @@ const all = (test: (text: string) => boolean, yes: string[], no: string[]): void
 }
 
 describe('of two, in the fewest words', () => {
+  it.each([['Keep them after all.', 0], ['Give them away instead.', 1], ['Give them away after all.', 1], ['Keep them instead, please.', 0]] as const)('"%s" is that option', (words, option) => {
+    expect(understood({ options: ['Keep them', 'Give them away'], spoken: 'Should the old books be kept or given away?' }, words)).toEqual({ option, sure: true })
+  })
   const beds = { options: ['In the shady bed', 'Sunny at the gate'], spoken: 'Should the ferns go in the shady bed or in the sunny one at the gate?' }
   const views = { advice: { ...beds, advice: { option: 0, said: "I'd go with shady." } }, view: beds }, put = { view: { option: 0, how: 'view' as const }, advice: undefined }
   describe.each(['advice', 'view'] as const)('Chief had named the first (%s)', (as) => {

@@ -165,8 +165,20 @@ export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [] }: 
   const its = [...new Set([...inOrderIn(agents, `${last?.heard ?? ''}. ${last?.said ?? ''}. ${before}`), ...(last?.sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : []))])]
   return its.length === 1 ? its[0] : undefined
 }
+/** An order for one by its place, or for "that one", with its name in it: "ask the first one if it can go on" had gone to an agent word for word, and told it nothing. As it was said where nobody can tell which one that is. */
+const TO_PLACE = /^((?:(?:and|so|then|now|also|okay|ok|yes|please|can you|could you),? )*(?:ask|tell|remind|get) )(the (?:first|second|third|last|other) (?:one|agent)|that one)(?=,? (?:to|if|whether|that|what|how|when|why|where|who|which|about|for|not) )/iu
+const PLACE_FIRST = /^(the (?:first|second|third|last|other) (?:one|agent)|that one)(?: ?[,:;.…–—-]+ ?)((?:please )?(?:ask|tell|remind|get) )(?:it|them|him|her)(?= )/iu
+export function byItsName(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'before' | 'talk'>, nameOf: (id: string) => string): string | undefined {
+  // "The first one — ask it whether it can go on.": the same, with the place said first.
+  const [whole, lead, which] = TO_PLACE.exec(picked.heard.trim()) ?? [PLACE_FIRST.exec(picked.heard.trim())].flatMap((said) => (said ? [said[0], said[2]!, said[1]!] : []))
+  if (!which) return undefined
+  const place = placeIn(`ask ${plain(which)}`), its = plain(which) === 'that one' ? [justOf(agents, { ...picked, heard: 'ask them' })] : place && placed(agents, picked, place)
+  return its?.length === 1 && its[0] !== undefined ? `${lead!.charAt(0).toUpperCase()}${lead!.slice(1)}${nameOf(its[0])}${picked.heard.trim().slice(whole!.length)}` : undefined
+}
+/** "Tell them the second one.": an answer to the one that was just spoken of. */
+export const answersThem = (heard: string): boolean => /^(?:(?:ok|okay|yes|no|then|so|and|well|please) )*(?:tell|give|send) (?:them|it|that one|him|her) (?:the )?(?:first|second|third|last|other)(?: one| option)?(?: (?:then|please))*$/u.test(plain(heard))
 /** Those who stand at that place in what was said last of more than one of them, and "the other one" is whom they did not speak of last. Undefined: nobody can tell. */
-function placed(agents: ChiefAgent[], { before = '', talk = [] }: Picked, { at, n }: { at: number | 'last' | 'other'; n: number }): string[] | undefined {
+function placed(agents: ChiefAgent[], { before = '', talk = [] }: Pick<Picked, 'before' | 'talk'>, { at, n }: { at: number | 'last' | 'other'; n: number }): string[] | undefined {
   const inOrder = (words: string): string[] => inOrderIn(agents, words)
   const lines = [...talk.slice(-JUST).flatMap(({ heard, said }) => [heard, said]), ...(before !== '' && talk.at(-1)?.said !== before ? [before] : [])].reverse().map(inOrder).filter((ids) => ids.length)
   if (at !== 'other') {
