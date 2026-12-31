@@ -246,3 +246,9 @@ unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t sampl
     uint32_t value = meter->envelope;
     return value < 64 ? 0 : value < 180 ? 1 : value < 500 ? 2 : value < 1600 ? 3 : 4;
 }
+
+bool voice_room_feed(voice_room_t *room, bool near)
+{
+    (void)near;
+    return room->talk;
+}

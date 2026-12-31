@@ -39,6 +39,69 @@ static double knock(int at) { return desk_knock(at % FS, 60); }   // one a secon
 static void start(void) { voice_activity_start(&V, learnt); }
 static void stop(void) { learnt = V.room; }
 
+// ---- whether people talk near the Pro while nobody records ----
+static voice_room_t R;
+static unsigned person;
+static bool room(double (*sound)(int), double level)   // 10 ms, as the capture task feeds them
+{
+    (void)feed(sound, level);
+    return voice_room_feed(&R, voice_activity_near(&V, person) < 100);
+}
+static int room_for(double (*sound)(int), double level, int ms, bool until)   // after how many ms it is `until`; -1: never
+{
+    for (int i = 0; i < ms / 10; i++) if (room(sound, level) == until) return i * 10;
+    return -1;
+}
+static void room_starts(void) { learnt = 0; person = 0; start(); R = (voice_room_t){0}; (void)room_for(NULL, 0, 6000, true); }
+static double paper(int at) { return at % (FS / 2) < FS / 5 ? desk_noise() : 0; }
+static double fan(int at) { return desk_noise() * .6 + .4 * sin(6.2832 * 95 * at / FS); }
+
+static void people_near(void)
+{
+    static const int rooms[] = {60, 150, 237, 335, 473}, voices[] = {950, 1700, 4200};
+    crowd_rms = 0;
+    for (unsigned r = 0; r < 5; r++) {
+        room_rms = rooms[r];
+        room_starts();
+        CHECK(!R.talk && room_for(NULL, 0, 60000, true) < 0);   // a minute of an empty room
+        static double (*const nobody[])(int) = {knock, desk_keys, paper, fan};
+        for (int n = 0; n < 4; n++) for (int level = 1000; level <= 7000; level += 3000) {
+            room_starts();
+            CHECK(room_for(nobody[n], level, 60000, true) < 0);
+        }
+        for (unsigned v = 0; v < 3; v++) {
+            voice_rms = voices[v];
+            room_starts();
+            for (int hi = 0; hi < 4; hi++) CHECK(room_for(desk_voice, voice_rms, 400, true) < 0 && room_for(NULL, 0, 8000, true) < 0);   // a "Hi." now and then
+            room_starts();
+            const int on = room_for(desk_voice, voice_rms, 10000, true);
+            CHECK(on >= 1000 && on < 4000);
+            CHECK(room_for(desk_voice, voice_rms, 10000 - on, false) < 0);
+            CHECK(room_for(NULL, 0, 6000, false) < 0);              // a pause between two sentences
+            CHECK(room_for(desk_voice, voice_rms, 2000, false) < 0);
+            const int off = room_for(NULL, 0, 15000, false);
+            CHECK(off >= 9900 && off < 10500);
+        }
+    }
+    // Others in a full office: with how loud they are known, those are none, and they themselves are.
+    static const int crowds[] = {300, 800, 1190};
+    for (unsigned c = 0; c < 3; c++) {
+        room_rms = 100; voice_rms = 3150;
+        room_starts();
+        (void)room_for(desk_voice, voice_rms, 1000, true);
+        voice_activity_word(&V);
+        person = V.theirs;
+        CHECK(person);
+        crowd_rms = crowds[c];
+        R = (voice_room_t){0};
+        voice_activity_start(&V, V.room);
+        CHECK(room_for(NULL, 0, 60000, true) < 0);
+        const int on = room_for(desk_voice, voice_rms, 10000, true);
+        CHECK(on >= 0 && on < 4000);
+        crowd_rms = 0;
+    }
+}
+
 int main(void)
 {
     static const int rooms[] = {60, 150, 237, 335, 473}, voices[] = {950, 1700, 4200};
@@ -210,6 +273,7 @@ int main(void)
     voice_rms = 2100;
     for (int i = 0; i < 400; i++) { (void)block(true); if (i % 30 == 29) voice_activity_word(&V); }
     CHECK(V.theirs < they * 9 / 10 && V.theirs * 2 > they && voice_activity_near(&V, V.theirs) < 500);
+    people_near();
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }
