@@ -1,0 +1,30 @@
+
+  Muse Code 1.5.5
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter   send a message
+  esc     stop the model while it works
+  /       open commands
+  ctrl+o  show tool output in full
+
+  Colors for your terminal's background
+  ⟩ Match my terminal
+    Dark
+    Light
+
+  ↑↓ choose · Enter save · Esc skip
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo Linux sandbox helper `/tmp/b/muse-bin-1.5.5-R11585.1` is under unprotected writable ProxyOnl…
+
+
+
+
+
+
+
+
+
+
+
+
+
