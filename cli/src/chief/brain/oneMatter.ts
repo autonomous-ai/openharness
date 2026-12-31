@@ -6,7 +6,7 @@ import { content, plain, tongueOf } from './heard.js'
 import type { Answer } from './look.js'
 import { optionsSaid, sentences } from './speech.js'
 
-const JOINS = /\s*[,;](?!\d)\s*(?:(?:and|và)\s+)?|\s+[+&/]\s+|\s+(?:and|with|và|với)\s+/iu, YES_OR_NO = /^(?:yes|no|có|không)$/u, OR = /^(?:or|hay|hoặc)$/u, AN = /^(?:an?|the|con|cái)$/u
+const JOINS = /\s*[,;](?!\d)\s*(?:(?:and|và)\s+)?|\s+[+&/]\s+|\s+(?:and|with|và|với)\s+/iu, YES_OR_NO = /^(?:yes|no|có|không)$/u, NEITHER = /^(?:neither|none|nothing|something else|another|không (?:\S+ )?nào|cái khác)(?= |$)/u, OR = /^(?:or|hay|hoặc)$/u, AN = /^(?:an?|the|con|cái)$/u
 const unique = (all: string[]): string[] => all.filter((one, i) => all.findIndex((other) => plain(other) === plain(one)) === i)
 /** Whether [text] has [way] in it, by the words that carry its meaning and by its numbers. */
 const names = (text: string, way: string): boolean => { const known = new Set([...content(text), ...plain(text).split(' ')]), own = [...content(way), ...plain(way).split(' ').filter((word) => /\d/u.test(word))]; return (own.length ? own : plain(way).split(' ')).every((word) => known.has(word)) }
@@ -26,34 +26,35 @@ function isChoice(sides: string[][], n: number, wrote: string): boolean {
   })
 }
 /** The ways of either matter, where each of [options] is made of one of both. Undefined where they are of one, or a bundle that the agent offers in what it [wrote]. */
-function twoIn(options: string[], wrote: string): { pairs: string[][]; sides: string[][] } | undefined {
-  const pairs = options.map((option) => option.split(JOINS).filter(Boolean))
-  if (options.length < 2 || pairs.some((pair) => pair.length !== 2 || pair.some((part) => YES_OR_NO.test(plain(part))))) return undefined
+function twoIn(options: string[], wrote: string): { sides: string[][]; neither: string[] } | undefined {
+  // "Neither" is a way of whichever it is that is asked.
+  const all = options.filter((option) => !NEITHER.test(plain(option))), pairs = all.map((option) => option.split(JOINS).filter(Boolean))
+  if (all.length < 2 || pairs.some((pair) => pair.length !== 2 || pair.some((part) => YES_OR_NO.test(plain(part))))) return undefined
   const sides = [0, 1].map((n) => unique(pairs.map((pair) => pair[n]!))), only = sides.findIndex((ways) => ways.length < 2)
   // Of "Plum, which costs less" and "Pear, which keeps longer" nothing says that they are of two, but an "or" of the agent's in each.
-  const areTwo = only >= 0 ? sides[1 - only]!.length > 1 && isChoice(sides, only, wrote) : sides.every((ways) => ways.length < options.length) || [0, 1].every((n) => isChoice(sides, n, wrote))
-  return areTwo && !areOffered(pairs, sides, wrote) ? { pairs, sides } : undefined
+  const areTwo = only >= 0 ? sides[1 - only]!.length > 1 && isChoice(sides, only, wrote) : sides.every((ways) => ways.length < all.length) || [0, 1].every((n) => isChoice(sides, n, wrote))
+  return areTwo && !areOffered(pairs, sides, wrote) ? { sides, neither: options.filter((option) => !all.includes(option)) } : undefined
 }
 
 /** [answer] with the ways of the one matter that the agent asks about in [wrote], where each of its options is made of a way of that and one of another. Bundles that the agent offers as such stay. */
 export function oneMatter(answer: Answer, wrote: string): Answer {
   const two = twoIn(answer.options, wrote)
   if (!two) return answer
-  const { pairs, sides } = two, { topic = '' } = answer, asks = questionsOf(wrote), asked = asks.at(-1) ?? ''
+  const { sides } = two, { topic = '' } = answer, asks = questionsOf(wrote), asked = asks.at(-1) ?? ''
   // "Blue or green?" may be asked of both: such a way tells neither from the other.
   const isBoths = (way: string, n: number): boolean => sides[1 - n]!.some((other) => plain(other) === plain(way))
   const isIn = (text: string, n: number): boolean => sides[n]!.every((way) => names(text, way)), has = (text: string, n: number): boolean => sides[n]!.some((way) => !isBoths(way, n) && names(text, way))
   // What its last question asks; else what the card asks aloud. A side with one way is nothing to choose.
   const only = (text: string, is: (text: string, n: number) => boolean): number | undefined => (is(text, 0) === is(text, 1) ? undefined : is(text, 0) ? 0 : 1), alone = sides.findIndex((ways) => ways.length < 2)
-  const at = alone >= 0 ? 1 - alone : only(asked, isIn) ?? only(asked, has) ?? only(questionsOf(answer.spoken).at(-1) ?? '', has) ?? 1, other = 1 - at, ways = sides[at]!
+  const at = alone >= 0 ? 1 - alone : only(asked, isIn) ?? only(asked, has) ?? only(questionsOf(answer.spoken).at(-1) ?? '', has) ?? 1, other = 1 - at, ways = sides[at]!, all = [...ways, ...two.neither]
   const isOthers = (one: string): boolean => has(one, other) && !has(one, at), own = (text: string): string => sentences(text).filter((one) => !isOthers(one)).join(' '), isIts = (one: string): boolean => isIn(one, at) && !has(one, other)
-  const moved = (index: number | undefined): number => (index === undefined || !pairs[index] ? -1 : ways.findIndex((way) => plain(way) === plain(pairs[index]![at]!)))
+  const moved = (index: number | undefined): number => { const option = index === undefined ? undefined : answer.options[index], its = option === undefined || two.neither.includes(option) ? option : option.split(JOINS).filter(Boolean)[at]; return its === undefined ? -1 : all.findIndex((way) => plain(way) === plain(its)) }
   const spoken = sentences(own(answer.spoken)).filter((one) => !one.endsWith('?') || !has(one, other)).join(' '), question = sentences(answer.question).filter(isIts).at(-1) ?? (isIts(asked) ? asked : `${topic ? `${topic}: ` : ''}${optionsSaid(ways, tongueOf(answer.question || answer.spoken))}`)
   const { yes, no, ...rest } = answer, takes = moved(yes), leaves = moved(no), last = questionsOf(spoken).at(-1)
   // A yes takes what the question names, and nothing else.
-  const isYes = takes >= 0 && last !== undefined && names(last, ways[takes]!), left = asks.some((one) => isIn(one, other)) || has(asked, other) ? sentences(answer.question).find(isOthers) ?? asks.find((one) => isIn(one, other) && isOthers(one)) ?? optionsSaid(sides[other]!, tongueOf(answer.question || answer.spoken)) : ''
+  const isYes = takes >= 0 && last !== undefined && names(last, all[takes]!), left = asks.some((one) => isIn(one, other)) || has(asked, other) ? sentences(answer.question).find(isOthers) ?? asks.find((one) => isIn(one, other) && isOthers(one)) ?? optionsSaid(sides[other]!, tongueOf(answer.question || answer.spoken)) : ''
   return {
-    ...rest, options: ways.map((way) => way.replace(/^\p{Ll}/u, (first) => first.toUpperCase())), question, spoken: spoken.endsWith('?') ? spoken : [spoken, question].filter(Boolean).join(' '),
+    ...rest, options: all.map((way) => way.replace(/^\p{Ll}/u, (first) => first.toUpperCase())), question, spoken: spoken.endsWith('?') ? spoken : [spoken, question].filter(Boolean).join(' '),
     pick: ways.some((way) => isBoths(way, at)) ? -1 : moved(answer.pick), pick_why: own(answer.pick_why), ...(isYes && { yes: takes }), ...(leaves >= 0 && leaves !== takes && (isYes || yes === undefined) && { no: leaves }),
     // Where it asks both they hear of the other when they ask for more.
     facts: left ? [...answer.facts, left] : answer.facts,
