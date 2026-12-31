@@ -1032,6 +1032,8 @@ const VIEW = [
   /nghĩ (?:sao|gì|thế nào|như thế nào|ra sao|nên)/i, /thấy (?:sao|thế nào|nên)/i, /theo (?:em|bạn|mày|ý|chief|cậu|chú)/i,
   /(?:^|\s)nên\s.*(?:không|gì|nào|sao|\?)/i, /(?:ý kiến|khuyên|đề xuất|gợi ý|tư vấn)/i, /chọn (?:gì|cái nào|cái gì|giúp|bên nào)/i,
 ]
+/** "What would you look after first?", "where should I start?": what waits for them is an answer to that. */
+export const asksWhatFirst = (text: string): boolean => /^(?:(?:so|and|ok|okay|chief|well|then|now) )*(?:(?:what|which|who)(?: \p{L}+)? (?:would|should|do|comes?|goes|is|s|needs?)(?= ).* (?:first|most urgent|most important)|what s (?:first|most urgent|most important|urgent)|what comes first|where (?:would|should|do) (?:you|i|we) (?:start|begin)|(?:nên |phải )?(?:làm|lo|xem|bắt đầu).* (?:trước|từ đâu)|(?:cái|việc|chuyện) (?:gì|nào) (?:gấp|trước|quan trọng) ?(?:nhất|tiên)?)(?= |$)/u.test(plain(text))
 /** They ask what Chief would do: only then is it told its own pick. */
 export const asksView = (text: string): boolean => { const said = text.normalize('NFC'); return VIEW.some((one) => one.test(said)) }
 const LEFT = whole([

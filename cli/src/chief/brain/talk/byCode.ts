@@ -15,7 +15,7 @@ import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
+import { amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -1237,7 +1237,7 @@ export function openByCode(talk: Talking): ByCode {
         }
       }
       // "No, the ones from May.": it is not that, and what it is nobody can tell.
-      if (turn.second && beginsNo_ && !isOther) return did('a no to what was read back, with something else: nothing is sent, and they are asked what instead', () => talk.finish(turn, insteadSaid(talk.nameOf(agents[0]!), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
+      if (turn.second && beginsNo_ && !isOther && !amends(heard, turn.before)) return did('a no to what was read back, with something else: nothing is sent, and they are asked what instead', () => talk.finish(turn, insteadSaid(talk.nameOf(agents[0]!), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
       // "Yes, mum.": to somebody else, or to nobody can tell what. It is asked as it was.
       if (turn.second && !beginsNo_ && rest !== heard) return did('a yes with something else beside it, to what cannot be taken back: it is asked once more', () => talk.finish(turn, turn.before, { ...turn.stands, ...(turn.put && { put: turn.put }) }))
     }

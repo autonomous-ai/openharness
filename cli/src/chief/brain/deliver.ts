@@ -410,7 +410,7 @@ const BESIDE = /(?:^| )(?:and|then|và|rồi) (.+)$|^(.+) (?:too|also|as well|n�
 /** "Make it three tins, not four." puts something in the place of what was read back, and had got "That wasn't a clear yes". "Make it so." is a yes. */
 const MAKES_IT = /^(?:(?:no|yes|yeah|ok|okay|oh|wait|sorry|actually|well|then|please|không|à|ờ|thôi) )*(?:(?:make|change) (?:it|that|them|this)(?: to)?|(?:đổi|sửa)(?: lại)?(?: thành)?|(?:let s |we ll )?(?:make|do) (?:only|just)) (?!(?:so|happen|quick|fast|now|snappy)(?: |$))\S/u
 const NOT_WHAT = /(?:^| )(?:not|instead of|rather than|không phải|chứ không(?: phải)?|thay vì) (?:the |a |an )?(\S+)/u
-const amends = (words: string, question: string): boolean => MAKES_IT.test(plain(words)) || (saysWhat(words) && hasAll(question, NOT_WHAT.exec(plain(words))?.[1] ?? '\u0000'))
+export const amends = (words: string, question: string): boolean => MAKES_IT.test(plain(words)) || (saysWhat(words) && hasAll(question, NOT_WHAT.exec(plain(words))?.[1] ?? '\u0000'))
 /** Their answer to what was read back in [question] is more than a yes or a no: a limit to it, another time, or another act beside it or in its place. */
 export const changesIt = (words: string, question = ''): boolean => {
   const rest = limitOf(words) ?? '', [, behind, before] = BESIDE.exec(plain(rest)) ?? [], beside = behind ?? before ?? ''

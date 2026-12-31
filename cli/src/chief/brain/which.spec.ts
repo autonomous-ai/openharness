@@ -130,6 +130,13 @@ describe('in a talk', () => {
     await say(words)
     expect(told).toContain('in the order they came up: Shop, Docs.')
   })
+  it.each(['What would you look after first?', 'Where should I start?', "What's most urgent?", 'What comes first, Chief?'])('"%s": what waits is an answer to that, and is not left out', async (words) => {
+    const d = reader.agents()[2]!
+    reader.write(d, 'agent', 'Should the bread come in paper bags or in cloth bags?')
+    decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question: 'Paper bags or cloth bags for the bread?', topic: 'Bread bags', spoken: 'Should the bread come in paper bags or in cloth bags?', options: ['Paper bags', 'Cloth bags'], facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
+    mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
+    expect(await say(words)).toMatch(/bread bags/)
+  })
   it('and for one that it was not, the model is still asked', async () => {
     mind = async () => '<say>Shop has the list.</say>'
     await say('How is Shop?')
