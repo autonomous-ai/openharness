@@ -137,7 +137,7 @@ export interface Turn {
   signal: AbortSignal
   /** Their time for an answer is up: they hear what went by then, and nothing goes behind that. */
   over?: Pick<AbortController, 'signal'>
-  /** What of theirs is being judged, in their words, and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
+  /** What of theirs is being judged, an order in their words and an answer as '', and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
   judged?: Map<Promise<void>, string>
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: true
@@ -795,7 +795,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     turn.onWhichOpen?.(Array.isArray(is) ? is : [is, d])
     return no(WHICH_OPEN(turn.heard))
   }
-  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, () => judging(turn, words, async (isJudged) => {
+  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, () => judging(turn, '', async (isJudged) => {
     if (isAllDoubted(turn.heard, turn.unsure)) return no(GARBLED(turn.heard))
     const another = same || isOver ? undefined : isOfAnother(turn, d)
     if (another) return another

@@ -1311,16 +1311,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const cutOff = isWhole ? undefined : begunHere()
     return { cutOff, whole: cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all: cutOff ? `${cutOff.said} ${said}` : said }
   }
-  /** They were told what is through, the microphone is open, and an order of theirs has not gone yet: "Thanks." had called it off without a word. It goes with what they say now,
-   *  unless that takes it back, or is the same once more. */
-  const orderLeft = (turn: Answering, next: string): string | undefined => {
-    if (turn.isGuess || turn.spoken || turn.signal.aborted || turn.hush !== undefined || !talk.isClosed(turn) || takesBack(next) || isSame(next, turn.whole ?? turn.heard)) return undefined
-    return talk.ordersLeft(turn)
-  }
+  /** They were told what is through, the microphone is open, and an order of theirs has not gone yet: "Thanks." had called it off without a word. It goes with what they say next. */
+  const orderLeft = (turn = talk.current): string | undefined => (!turn || turn.isGuess || turn.spoken || turn.signal.aborted || turn.hush !== undefined || !talk.isClosed(turn) ? undefined : talk.ordersLeft(turn))
   /** What is being thought about as they go on, where nothing was heard beside "One moment." and nothing goes: "Yes.", and a second later "How many orders came in?". That yes was with
    *  nobody any more (chiefTalk.e2e.ts, 2026-12-31). Not where [next] is the same recording, made out whole, or the same words once more: that takes its place. */
   const unanswered = (next: string, ms = 0): Ahead[] => {
-    const turn = talk.current, left = turn && orderLeft(turn, next)
+    const turn = talk.current, left = turn && (turn.goes || turn.sent.length || turn.did) && !takesBack(next) && !isSame(next, turn.whole ?? turn.heard) ? orderLeft(turn) : undefined
     if (left) return [{ id: turn.id, heard: left, from: turn.from, verdict: true, ...(turn.unsure && { unsure: turn.unsure }) }]
     if (!turn || turn.isGuess || turn.spoken || (turn.clip?.hasSound && turn.clip.text !== turn.held) || turn.asking || turn.sent.length || turn.goes || turn.isRooms || turn.isCall || turn.isHalf || turn.hush !== undefined
       || talk.now() - ms < turn.from + EARLIER_MS || isWordForWord(next, turn.whole ?? turn.heard) || isSame(next, turn.whole ?? turn.heard)) return []
@@ -1386,7 +1382,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { current, before } = talk
     return current && gives(current) && (!current.asked || putsOwn(before)) ? before?.step : talk.given
   }
-  const leavesGoing = (): void => { if (talk.current && gives(talk.current) && talk.isClosed(talk.current)) talk.current.isLeftGoing = true }
+  const leavesGoing = (): void => { if (talk.current?.goes && talk.isClosed(talk.current)) talk.current.isLeftGoing = true }
   const cut = (): void => {
     // They wanted quiet in what is cut off here: that holds, and the next that is said says so.
     if (talk.current?.hush !== undefined && !talk.current.spoken) talk.hushed = { until: talk.current.hush }
@@ -1819,13 +1815,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const isAnswering = last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))
         const ahead = isStill ? [] : unanswered(all, line.heard.ms)
         // Behind words that are being answered a hum adds nothing, nor does another Chief, nor a sentence that they only began: those have their answer as if nothing had come.
-        if (ahead.length && (isHum(heard) || isNoise(heard) || isAnother || stops)) {
+        // Not where that is a no, or begins to put their order right: "Actually, make it the".
+        const isTurned = stops && turnsRound(heard) && ahead.some((one) => isOrder(one.heard))
+        if (ahead.length && !isTurned && ((isHum(heard) && !isNo(heard)) || isNoise(heard) || isAnother || stops)) {
           spoke()?.()
           return void heardStep({ title: `They said: ${heard}`, in: heard, code: ['nothing to answer, while what they said before it is thought about: that goes on'] }, line.heard.ms)
         }
         // Something of it went: that is written down as any other.
         if (ahead.length && talk.current && !talk.current.goes) talk.current.isWithNext = true
-        if (!isStill && !ahead.length && talk.talking && talk.current && orderLeft(talk.current, heard) === '') talk.talking.canceled = unsentSaid(true, talk.tongue)
+        // Taken back, or not to be told from what went: they hear that it did not go.
+        if (!isStill && talk.talking && (isTurned || (!ahead.length && orderLeft() !== undefined && !isSame(heard, talk.current!.whole ?? talk.current!.heard)))) talk.talking.canceled = unsentSaid(talk.current?.goes === true, tongueOf(heard, talk.tongue))
         if (!isStill) {
           if (!takesBack(heard)) leavesGoing()
           cut()
@@ -1884,6 +1883,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         isTouched = true
         touchedAt = talk.now()
         unmeant = undefined
+        const left = line.touch !== 'stop' && orderLeft() !== undefined ? unsentSaid(talk.current?.goes === true, talk.tongue) : undefined
         leavesGoing()
         cut()
         // They hear that one now.
@@ -1898,6 +1898,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (talk.talking) talk.talking.isStopped = true
           talk.trace({ kind: 'touch', title: 'Touched to stop', ...(talk.before?.step && { from: [talk.before.step] }), code: ['whatever was being said or thought ends here'] })
         }
+        if (left && talk.talking) talk.talking.canceled = left
       }
       talk.sendsLost()
       talk.tellsOwed()
