@@ -199,6 +199,28 @@ describe('in the talk', () => {
     await say(heard)
     expect(devices.sends).toHaveLength(3)
   })
+  // "Who should I tell, and what should I say?" was the answer to it, and their "Yes." had it asked a second time (2026-12-31).
+  it.each([
+    ['Ask all of them for a short summary of today.', 'Shall I ask all of them for a short summary of today?', 'Give a short summary of today.', 'everyone', 3],
+    ['Ask all of them for a short summary of today.', 'Should I ask all three for a short summary of today?', 'Give a short summary of today.', 'everyone', 3],
+    ['Ask all of them for a short summary of today.', 'Should I ask Lamp, Otter and Ribbon for a short summary of today?', 'Give a short summary of today.', 'everyone', 3],
+    ['Bảo tất cả tóm tắt ngắn hôm nay.', 'Tôi bảo tất cả tóm tắt ngắn hôm nay nhé?', 'Tóm tắt ngắn hôm nay.', 'everyone', 3],
+    ['Tell Otter to sweep the yard.', 'Should I tell Otter to sweep the yard?', 'Sweep the yard.', 'Otter', 1],
+  ])('an order is not asked back whether it is one: "%s"', async (heard, asksBack, message, to, count) => {
+    says = [asksBack]; tells = { agents: [to], message }
+    expect(await say(heard)).toMatch(/^(?:Sent|Gửi)/)
+    expect(devices.sends).toHaveLength(count)
+  })
+  it('but what it would add to their order is asked first', async () => {
+    says = ['Should I tell Otter to sweep the yard by Friday?']; tells = { agents: ['Otter'], message: 'Sweep the yard by Friday.' }
+    await say('Tell Otter to sweep the yard.')
+    expect([devices.sends, asks]).toEqual([[], 1])
+  })
+  it('but which of two is still asked', async () => {
+    says = ['Should I tell Otter or Ribbon to sweep the yard?']
+    expect(await say('Tell one of them to sweep the yard.')).toMatch(/Otter or Ribbon/)
+    expect([devices.sends, asks]).toEqual([[], 1])
+  })
   it('and what the judge takes for none stays the rule it was', async () => {
     verdict = async () => false; tells = { agents: ['everyone'], message: 'No one deploys today.' }
     expect(await say('No one deploys today.')).toMatch(/midnight/)
