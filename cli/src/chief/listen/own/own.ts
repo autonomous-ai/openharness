@@ -683,16 +683,16 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     return false
   }
   /** Those outside, the newest first, and how much there is to be read of each. */
-  const longOf = async (all: Conversation[]): Promise<Array<{ to: Conversation; bytes: number }>> => (await Promise.all(all.map(async (to) => {
+  const longOf = async (all: Conversation[]): Promise<Array<{ to: Conversation; bytes: number; size: number }>> => (await Promise.all(all.map(async (to) => {
     // Of a store nobody can tell.
-    if (to.path === undefined) return { to, bytes: ITS_MOST, at: now() }
+    if (to.path === undefined) return { to, bytes: ITS_MOST, size: 0, at: now() }
     let end = (): void => {}
     const info = await Promise.race([stat(to.path).catch(() => null), new Promise<undefined>((done) => { end = after(SIZE_MS, () => done(undefined)) })]).finally(() => end())
-    if (!info) return { to, bytes: info === null ? 0 : Infinity, at: 0 }
+    if (!info) return { to, bytes: info === null ? 0 : Infinity, size: info === null ? 0 : Infinity, at: 0 }
     const w = reachedBy({ agent: to.agent, talk: talkOf(to) })?.to?.w, from = w && isAt(w) && w.at <= info.size ? w.at : undefined
     // Cursor's is read whole each time.
     const bytes = to.engine === 'cursor' ? info.size : from !== undefined ? info.size - from : info.mtimeMs < now() - DAY_MS ? 0 : info.size
-    return { to, bytes, at: info.mtimeMs }
+    return { to, bytes, size: info.size, at: info.mtimeMs }
   }))).sort((a, b) => b.at - a.at)
   /** How much is read of one with so much to read; undefined: it isn't begun now. */
   const mostOf = ({ agent, engine }: Conversation, bytes: number): number | undefined => {
@@ -707,8 +707,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     unreadOf.delete(agent)
     return its
   }
-  /** [most]: of one outside, how much of what there is by now is read. */
-  const begin = async (one: Reading, most?: number): Promise<void> => {
+  /** [first]: of one outside, how much is read of the [size] bytes that it was found to have. What came since is read whatever it is. */
+  const begin = async (one: Reading, first?: { most: number; size: number }): Promise<void> => {
     const since = reachedBy(one), resume = since?.to
     // It may have ended before the last answers were looked at once more: no longer than that before the newest line, whichever
     // agent had the conversation then.
@@ -737,7 +737,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
         // One that began after all was forgotten is new from its first word on.
         one.isMet = isAfter && isNewSince(one, until)
       }
-      const reading = files.follow({ key: one.key, engine: one.engine as AgentEngine, path: one.path, ...(w ? { place: { f: w.f, at: resume!.k ?? w.at } } : {}), ...(most !== undefined && { most }) })
+      const reading = files.follow({ key: one.key, engine: one.engine as AgentEngine, path: one.path, ...(w ? { place: { f: w.f, at: resume!.k ?? w.at } } : {}), ...(first && { first }) })
       files.standsAt(one.key, stood.get(one.agent) ?? 'untold')
       await (isAfter && !one.isMet ? passOver(one, reading) : readUp(one, reading))
       one.unplaced = undefined
@@ -746,7 +746,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     // A row of which only some was written is read again: from where the one before it ended.
     const from = resume?.m ? reachedBy(one, resume.w)?.to : resume
     one.resume = resume?.m && resume
-    stores.follow({ key: one.key, engine: one.engine, store: one.store!, session: one.session, ...(from && !isAt(from.w) ? { place: from.w } : {}), ...(most !== undefined && { first: most ? { most } : { most: FEW, since: now() } }) })
+    stores.follow({ key: one.key, engine: one.engine, store: one.store!, session: one.session, ...(from && !isAt(from.w) ? { place: from.w } : {}), ...(first && { first: first.most ? { most: first.most } : { most: FEW, since: now() } }) })
   }
 
   const letGo = (one: Reading): void => {
@@ -820,7 +820,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     remember(all)
     for (const agent of unreadOf.keys()) if (!wanted.has(agent)) unreadOf.delete(agent)
     const isNew = ({ agent }: Conversation): boolean => !readings.has(agent) && !debts.has(agent), beside = all.filter((one) => isOutsideId(one.agent) && isNew(one))
-    for (const { to, bytes } of [...all.filter((one) => !isOutsideId(one.agent)).map((to) => ({ to, bytes: undefined })), ...await longOf(beside)]) {
+    for (const { to, bytes, size } of [...all.filter((one) => !isOutsideId(one.agent)).map((to) => ({ to, bytes: undefined, size: 0 })), ...await longOf(beside)]) {
       const { agent, engine, session, path, store } = to
       if (!isNew(to)) continue
       const most = bytes === undefined ? undefined : mostOf(to, bytes)
@@ -831,7 +831,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       byKey.set(one.key, one)
       let end = (): void => {}
       try {
-        await Promise.race([begin(one, most), new Promise<void>((done) => { end = after(FIRST_MS, done) })])
+        await Promise.race([begin(one, most === undefined ? undefined : { most, size }), new Promise<void>((done) => { end = after(FIRST_MS, done) })])
         if (!debts.has(agent)) recovered(agent)
       } catch (error) {
         unread(one, error)

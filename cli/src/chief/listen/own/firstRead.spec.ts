@@ -8,12 +8,12 @@ import { parseLine } from '../kept.js'
 import { outsideId } from '../testing/outsideRows.js'
 import { openOwn, type Conversation, type Own } from './own.js'
 
-const disk = vi.hoisted(() => ({ bytes: 0, opened: [] as string[] }))
+const disk = vi.hoisted(() => ({ bytes: 0, before: undefined as ((path: string) => void) | undefined }))
 vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
   const its = await original<typeof import('../../../engines/kit/transcriptOpen.js')>()
   return { ...its, openTranscript: async (path: string) => {
+    disk.before?.(path)
     const handle = await its.openTranscript(path), read = handle.read.bind(handle) as (...all: unknown[]) => Promise<{ bytesRead: number }>
-    disk.opened.push(path)
     handle.read = (async (...all: unknown[]) => { const got = await read(...all); disk.bytes += got.bytesRead; return got }) as unknown as FileHandle['read']
     return handle
   } }
@@ -21,7 +21,7 @@ vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
 
 const MB = 1024 * 1024, MINUTE = 60_000
 let work: string, folder: string, own: Own, all: Conversation[], changed: () => void
-beforeEach(() => { work = mkdtempSync(join(tmpdir(), 'listen-first-')); folder = join(work, 'chief'); mkdirSync(folder); all = []; changed = () => {}; disk.bytes = 0; disk.opened = [] })
+beforeEach(() => { work = mkdtempSync(join(tmpdir(), 'listen-first-')); folder = join(work, 'chief'); mkdirSync(folder); all = []; changed = () => {}; disk.bytes = 0; disk.before = undefined })
 afterEach(async () => { await own.close(); rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
 const start = (): void => {
   own = openOwn({ folder, data: join(work, 'data'), machine: 'computer-1', source: { list: async () => all, follow: (tell) => { changed = tell; return () => {} } }, log: () => {}, now: Date.now, forgotten: () => undefined,
@@ -104,4 +104,19 @@ it('short ones count too: 60 MB is for all of them', async () => {
   await own.settled()
   expect(disk.bytes).toBeLessThanOrEqual(60 * MB)
   expect(said(100)).toEqual(['Lamp 100 hangs.'])
+}, 60_000)
+
+it('what one writes between the look at how long it is and the reading of it is not lost', async () => {
+  add(1, 0); add(2, 0); add(3, 5 * MB)
+  start()
+  await own.settled()
+  await own.close()
+  add(4, 0)
+  for (const n of HUNDRED.slice(10, 50)) add(n, 5 * MB)
+  const late = new Set([1, 2, 3, 4, 45].map(pathOf))
+  disk.before = (path) => { if (late.delete(path)) appendFileSync(path, says('It is lit.', Date.now())) }
+  start()
+  await own.settled()
+  for (const n of [1, 2, 3, 4]) await until(() => expect(said(n)).toEqual([`Lamp ${n} hangs.`, 'It is lit.']))
+  await until(() => expect(said(45)).toEqual(['It is lit.']))
 }, 60_000)
