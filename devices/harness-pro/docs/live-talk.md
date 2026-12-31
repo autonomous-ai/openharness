@@ -38,11 +38,11 @@ their computers. A note counts the moment it goes. Who only works, or only asks 
 
 ## How it looks
 
-A keypad: one dark plate, nine wells in it, and in each stands an ivory keycap under one soft light from above and behind; more agents are a stroke further. Figure, name and ring are on
-its face, and a figure throws a soft shadow there. A key is a figure and a name, and nothing else (approved on 2026-12-30, the ivory on 2026-12-31). The round dial's keys are discs of black
-glass, and green glass where these have green light; they come up again while a note or a clip is on, and all else here holds for them too.
+A keypad: one dark plate, nine wells in it, and in each stands a dark keycap of clear crystal under one soft light from above and behind; more agents are a stroke further. Figure, name and ring are on
+its face, and a figure throws a soft shadow there. A key is a figure and a name, and nothing else (approved on 2026-12-30, the crystal on 2026-12-31). The round dial's keys are discs of black
+glass, and of green glass where they have something new; they come up again while a note or a clip is on, and all else here holds for them too.
 
-- **Ivory alone**: nothing for them. **Green**, the same ivory key with a green lamp under its foot, whose light stands round it: it has something for them. Green keys call twice every two seconds, all at once, and are
+- **Dark**: nothing for them. **Green**, the whole key, its cap and its sides, with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
   never quite dark. Nothing else on LIVE has a colour but the blue light round a key whose pet listens, nothing is amber, and no key throws its light on the next.
 - **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works: all marks
   on one and the same dark rounded square, and none of them a bright one, which would call as a green key does (the lead, 2026-12-30).
@@ -72,7 +72,7 @@ glass, and green glass where these have green light; they come up again while a 
 | A key's place, all of it the finger's | 232 x 210, the first with its corner at 12, 78. They meet with no gap |
 | The middle of a key's face | 116 from the left of its place, 88 from its top. What follows is from there |
 | The figure | its feet at +12, at +9 over two rows, 64 to 84 high by engine, so that all are of one size to the eye |
-| The name | Inter semibold 24, #1D1B17, its rows 176 wide at most, the baseline of one at +49, of two at +33 and +59 |
+| The name | Inter semibold 24, white, at least 4.5 to 1 on either colour, its rows 176 wide at most, the baseline of one at +49, of two at +33 and +59 |
 | The pet that listens or sends | its middle at -10, 124 x 124, Claude's 168 x 168: it is wide |
 | The ring | its middle at -10, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
@@ -94,9 +94,9 @@ A name breaks after a space, a hyphen, a dot, a slash or an underscore, where th
 row breaks before a capital that follows a small letter, and else ends with its last whole letter.
 
 The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
-(`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 573 KB of the image. The Pro unpacks it into 5.4 MB of PSRAM while the light draws its first
+(`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 501 KB of the image. The Pro unpacks it into 5.4 MB of PSRAM while the light draws its first
 (`main/pod/pod_key.c`), so there is no key that is half made: until then, 0.7 s, there is none. What lies on a cap is mixed with it as light is, not as numbers: a figure covers
-it, its shadow takes a part of the light, and where the ring shines the cap goes. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
+it, its shadow takes a part of the light, and the ring adds its own. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
 runs, empty ones where it shows nothing.
 
 ## What goes to an agent
