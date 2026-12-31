@@ -30,16 +30,16 @@ export async function openOneAnswer({ baseUrl, key, log }: { baseUrl: string; ke
     void (async () => {
       const { pathname, search } = new URL(request.url ?? '/', 'http://127.0.0.1')
       if (request.method !== 'POST' || pathname !== `${WAY}/v1/messages` || (search && search !== '?beta=true')) return no('refused here: another request than the one question', 404)
-      const body = await textOf(request)
-      if (body === undefined || !isTheQuestion(body)) return no('refused here: it is not the one question')
+      const came = await textOf(request), body = came === undefined ? undefined : theQuestion(came)
+      if (body === undefined) return no('refused here: it is not the one question')
       if (asked) return no('refused here: the one question was asked already')
       asked = true
       let isGood = false
       try {
-        const held = await key(), type = request.headers['anthropic-beta']
+        const held = await key()
         const answer = await fetch(`${baseUrl}/v1/messages`, {
           method: 'POST', redirect: 'error', body, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(ANSWER_MS)]),
-          headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(typeof type === 'string' && { 'anthropic-beta': type }), 'x-api-key': held, authorization: `Bearer ${held}` },
+          headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': held, authorization: `Bearer ${held}` },
         })
         if (!answer.ok || !answer.body) {
           await answer.body?.cancel()
@@ -77,13 +77,14 @@ async function textOf(request: IncomingMessage): Promise<string | undefined> {
   return Buffer.concat(parts).toString('utf8')
 }
 
-/** One message, and those words alone: nothing else of anybody's goes to the model with our key. */
-function isTheQuestion(body: string): boolean {
+/** What goes to the model where [body] asks the one question, made anew: whatever stood beside it, a prompt, tools or who asks, goes nowhere with our key. */
+function theQuestion(body: string): string | undefined {
   try {
-    const { model, max_tokens: tokens, messages } = JSON.parse(body) as { model?: unknown; max_tokens?: unknown; messages?: Array<{ role?: unknown; content?: unknown }> }
-    if (model !== ONE_MODEL || typeof tokens !== 'number' || tokens > MOST_TOKENS || messages?.length !== 1 || messages[0]!.role !== 'user') return false
+    const { model, max_tokens: tokens, stream, messages } = JSON.parse(body) as { model?: unknown; max_tokens?: unknown; stream?: unknown; messages?: Array<{ role?: unknown; content?: unknown }> }
+    if (model !== ONE_MODEL || typeof tokens !== 'number' || tokens > MOST_TOKENS || messages?.length !== 1 || messages[0]!.role !== 'user') return undefined
     const { content } = messages[0]!
     const said = typeof content === 'string' ? [content] : Array.isArray(content) ? content.map((block: { type?: unknown; text?: unknown }) => (block.type === 'text' ? block.text : undefined)) : []
-    return said.length === 1 && said[0] === ONE_QUESTION
-  } catch { return false }
+    if (said.length !== 1 || said[0] !== ONE_QUESTION) return undefined
+    return JSON.stringify({ model: ONE_MODEL, max_tokens: tokens, stream: stream === true, thinking: { type: 'disabled' }, messages: [{ role: 'user', content: ONE_QUESTION }] })
+  } catch { return undefined }
 }
