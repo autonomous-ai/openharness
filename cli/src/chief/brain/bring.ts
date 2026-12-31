@@ -9,7 +9,7 @@ import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
 import { content, tongueOf, wrongTongue, type Tongue } from './heard.js'
-import { lastingIn, lastingOf } from './lasting.js'
+import { lastingIn, lastingOf, lastingOfAct } from './lasting.js'
 import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
@@ -121,7 +121,7 @@ function allWays({ question, topic, need, options }: Answer, spoken: string, { t
   const isIt = (one: string): boolean => namesTwoWays(one) && tongueOf(one) === its && names(one) === options.length && own.flat().includes(content(one.split(/[\s,](?:or|hay|hoặc)\s/iu).at(-1)!)[0] ?? '')
   // Of what the agent wrote only its last question is the one it asks now. Its words are not said for it, as its "I" is not Chief's, so what must be heard whole stays as it is.
   const last = (wrote ?? '').split('\n').flatMap(sentences).findLast((one) => one.endsWith('?'))
-  const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOf(spoken) === undefined
+  const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOfAct(spoken) === undefined
   if (names(spoken) !== 1 || !(isAsked || isWritten)) return undefined
   // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
   const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })

@@ -16,7 +16,7 @@ import type { Decisions } from './decisions.js'
 import { bringsNothing, isChange, meantSaid, startles } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
-import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
+import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
 import { forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
@@ -627,8 +627,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** An order as it is judged. What it left out of their words goes with it all the same, and is looked at. Written in other words, "take the drafts out", it is still what they named: [words], theirs
    *  of this order alone. */
   const orderGoes = (message: string, words: string, aloud: string, isAll = false): Goes => {
-    const known = new Set(content(`${message} ${ours().join(' ')} tell ask have let bảo nhờ kêu nói`))
-    return [{ chosen: isAll || content(aloud).every((word) => known.has(word)) ? message : `${message} ("${aloud}")`, ...((lastingOf(message, ours()) ?? lastingOf(words, ours())) !== undefined && { isNamed: true }) }]
+    const known = new Set(content(`${message} ${ours().join(' ')} tell ask have let them all bảo nhờ kêu nói cả đám`)), said = aloud.split(/[.,;:!?…]+/u).map((part) => toAgents(plain(part))).join(' ')
+    return [{ chosen: isAll || content(said).every((word) => known.has(word)) ? message : `${message} ("${aloud}")`, ...((lastingOf(message, ours()) ?? lastingOf(words, ours())) !== undefined && { isNamed: true }) }]
   }
   /** Of all they said, what each who gets it reads. */
   const shownTo = async (order: { message: string; words: string; to: ChiefAgent[] }, [before, heard]: [string | undefined, string], asks: Needs | undefined, signal: AbortSignal): Promise<string> => {

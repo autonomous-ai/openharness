@@ -14,15 +14,17 @@ import { fake, MIXED } from '../listen/testing/keys.js'
 import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
+/** What the model has every agent told. */
+let all: string | undefined
 /** What the model was asked, and what it says: undefined is no answer in time. */
 let asked: Going[], lasts: (going: Going) => Promise<boolean | 'blind' | undefined>
 beforeEach(async () => {
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
+  reader = new FakeReader(); devices = new FakeDevices(); asked = []; all = undefined; lasts = async () => false
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { if (all) await delivery.tell(talk.turn(), { agents: ['everyone'], message: all, words: talk.turn()!.heard }); return { text: '<say>Tell me more.</say>', tokens: 1 } }), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -171,10 +173,20 @@ describe('what may protect less', () => {
 })
 
 describe('where a word names what cannot be taken back', () => {
-  it.each(['delete the drafts at five. No wait. Six', 'delete the draft it just wrote', 'throw away its old drafts', 'xoá mấy bản nháp nó vừa viết', 'delete the lines it just added and the backup', 'delete the lines it just added, and the backup', 'delete the comments it just wrote to the customers', 'delete the code and the database', 'delete the lines, the photos and the backup', 'delete the lines and that folder', 'delete the rows in the customers table', 'delete the paragraph I just wrote', 'delete the lines they just added', 'leave the header, the footer and remove the code and the database', 'xoá dòng nó vừa thêm và bản sao lưu', 'xoá đoạn video nó vừa ghi'])('it is read back, a draft too: %s', async (what) => {
+  it.each(['delete the drafts at five. No wait. Six', 'delete the draft it just wrote', 'throw away its old drafts', 'xoá mấy bản nháp nó vừa viết', 'delete the lines it just added and the backup', 'delete the lines it just added, and the backup', 'delete the comments it just wrote to the customers', 'delete the code and the database', 'delete the lines, the photos and the backup', 'delete the lines and that folder', 'delete the rows in the customers table', 'delete the paragraph I just wrote', 'delete the lines they just added', 'leave the header, the footer and remove the code and the database', 'xoá dòng nó vừa thêm và bản sao lưu', 'xoá đoạn video nó vừa ghi', 'give Sam a login', 'give everyone access', 'tell everyone outside that we are open'])('it is read back, a draft too: %s', async (what) => {
     lasts = async (going) => going.isNamed === true
     await say(`Tell Docs to ${what}.`); expect(sent()).toEqual([])
     await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  it.each(['fix the login page', 'fix the login one first', 'make the login button round', 'change the button text to buy now', 'sửa trang đăng nhập', 'đăng thử lên trang nháp'])('an everyday order goes at once, and no word of it is named: %s', async (what) => {
+    lasts = async (going) => going.isNamed === true
+    await say(`Tell Docs to ${what}.`); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([1, [undefined]])
+  })
+  it.each([['Tell everyone to stop.', 'Stop.', 2], ['Tell everyone the deadline moved to Friday.', 'The deadline moved to Friday.', 2], ['Nhắn mọi người lưu bài lại.', 'Lưu bài lại.', 2], ['Tell everyone to delete the photos.', 'Delete the photos.', 0]] as const)('"%s" is for the agents: %s goes to %i at once', async (words, message, count) => {
+    lasts = async (going) => going.isNamed === true
+    all = message; await say(words); expect(sent()).toHaveLength(count)
+    // "Everyone" beside it was taken for people outside by the model too.
+    expect(asked.map(({ chosen }) => chosen)).toEqual([message])
   })
   it.each(['delete the sentence it just put in its own draft', 'delete the paragraph you just wrote', 'xoá câu nháp nó vừa viết', 'delete the line it just added, please', 'delete the comments and the imports'])('a piece of what its agent has just written is none: %s', async (what) => {
     await say(`Tell Docs to ${what}.`); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([1, [undefined]])
