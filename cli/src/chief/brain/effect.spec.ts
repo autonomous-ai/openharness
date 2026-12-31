@@ -54,6 +54,12 @@ describe('what the words do not show', () => {
     expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent(), asked.length]).toEqual([['Yes'], 1])
   })
+  it.each([['Trả tiệm hoa 120 euro nhé?', 'Ừ.'], ['Chuyển cho Mai 50 euro nhé?', 'Ừ.'], ['Send Mai €50?', 'Yes.']])('a question that pays, labelled "other", is read back by its words, whatever the model says: %s', async (question, yes) => {
+    lasts = async (going) => going.isNamed === true
+    await ask(question, question.startsWith('Send') ? {} : { options: ['Có', 'Không'] }); await say(yes)
+    expect(sent()).toEqual([])
+    await say(yes); expect(sent()).toHaveLength(1)
+  })
   it('one that can be taken back goes at once', async () => {
     await ask('Use the blue one?'); expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent(), asked.map((one) => [one.d?.question, one.chosen])]).toEqual([['Yes'], [['Use the blue one?', 'Yes']]])

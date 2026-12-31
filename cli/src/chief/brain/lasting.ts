@@ -126,9 +126,10 @@ function isOnTrial(words: string, names: string[]): boolean {
 const DONE = '(?:deleted|erased|wiped|purged|destroyed|overwritten|removed(?! from the (?:page|menu|list|screen))|cancelled|canceled|uninstalled|paid|bought|published|deployed|released|launched|announced|posted|shipped)'
 const EFFECT: Record<string, Lasting> = { paid: 'pay', bought: 'pay', published: 'publish', deployed: 'publish', released: 'publish', launched: 'publish', announced: 'publish', posted: 'publish', shipped: 'publish' }
 const NOUNS = '(?:the|a|an|my|our|your|their|its|his|her|no|of|in|with|by|is|was|are|were|old|new|next|last|auto|self|(?<!(?:bấm|nhấn|ấn|nhấp|click|chọn)(?: vào)?(?: cái)? )nút)'
+const begins = (first: string): RegExp => new RegExp(`(?:^(?:${BEFORE} )*|(?:^| )(?:to|please|and|then|or|also|but|shall i|shall we|should i|should we|can i|can we|may i|i ll|we ll|rồi|và|(?:have|let|ask|tell) \\S+(?: to)?) )(?:${first})(?= |$)`, 'u')
 const ways = [...ASKED, ...EVERYDAY.map(([is, first]): [Lasting, string, string] => [is, '', first])].flatMap(([is, anywhere, first]): Array<[Lasting, RegExp]> => [
   ...(anywhere ? [[is, new RegExp(`(?:^|(?<!(?:^| )${NOUNS}) )(?:${anywhere})(?= |$)`, 'u')] as [Lasting, RegExp]] : []),
-  ...(first ? [[is, new RegExp(`(?:^(?:${BEFORE} )*|(?:^| )(?:to|please|and|then|or|also|but|shall i|shall we|should i|should we|can i|can we|may i|i ll|we ll|rồi|và|(?:have|let|ask|tell) \\S+(?: to)?) )(?:${first})(?= |$)`, 'u')] as [Lasting, RegExp]] : []),
+  ...(first ? [[is, begins(first)] as [Lasting, RegExp]] : []),
 ])
 /** "It goes live at noon", "should they be deleted": told of the thing. */
 const BECOMES = new RegExp(`(?:^| )(?:(?:be|get|gets|(?:have|get) (?:it|them|this|that|(?:the|all) (?:\\S+ ){0,3}?\\S+)) ?(${DONE})|(goes|go|going) (?:live|public|online))(?= |$)`, 'u')
@@ -156,6 +157,21 @@ const clausesOf = (text: string): string[] => [...new Set([...partsOf(text), ...
 /** "Viết trang xoá tài khoản", "thêm chữ trả tiền vào nút": work on a page, or on what it says. */
 const WORK_VI = /(?:^| )(?:(?:viết|làm|sửa|dựng|vẽ|tạo|thiết kế)(?: \S+)? (?:trang|nút|màn hình|form)|(?:thêm|ghi|viết|sửa|đổi|đặt|để)(?: \S+)? chữ)$/u
 const IS_NOT = (before: string): boolean => { const said = before.trim(); return WORK_VI.test(said) || NOT.test(`${said} `) || WHEN.test(said) || (THEIRS.test(said) && !ASKS_IT.test(said)) }
+
+/** "€120", "$2k", "500k", "3tr" and "500.000đ" as they are said: the signs are gone from plain words. */
+const SIGNS: Record<string, string> = { $: 'dollars', '€': 'euros', '£': 'pounds', '¥': 'yen', '₫': 'đồng', đ: 'đồng', vnđ: 'đồng', vnd: 'đồng', tr: 'triệu' }
+const inWords = (text: string): string => text.replace(/([$€£¥₫])\s?(\d(?:[\d.,]*\d)?k?)(?!\p{L})/giu, (_, sign: string, sum: string) => `${sum} ${SIGNS[sign]}`)
+  .replace(/(\d)\s?([$€£¥₫]|(?:vnđ|vnd|tr|đ|k|eur|euros?|usd|đô)(?!\p{L}))/giu, (_, last: string, unit: string) => `${last} ${SIGNS[unit.toLowerCase()] ?? unit}`)
+const UNIT = '(?:dollars?|euros?|eur|usd|pounds?|bucks|quid|yen)', NUMBERS_VI = `(?:(?:${NUMBER_VI}|lăm|mốt|tư|nửa) ){1,8}`
+/** What is on a page is no money, though it names a sum: "chuyển cột 50 euro", "send Docs the 120 euro plan", "hoàn tác giá 50 euro". */
+const SHOWN = '(?:prices?|rows?|columns?|cells?|cards?|lines?|labels?|texts?|titles?|lists?|tables?|plans?|quotes?|offers?|buttons?|links?|pages?|files?|photos?|drafts?|mockups?|banners?|signs?|tags?|options?|versions?|invoices?|notes?|totals?|figures?|discounts?)'
+const SHOWN_VI = '(?:lời|tác|giá|báo giá|cột|dòng|chữ|nút|bảng|trang|ô|mục|khung|thẻ|tab|ảnh|hình|file|tệp|bản|câu|tựa|mức|gói|tin|thư|mail|email|link|danh sách|hoá đơn|hóa đơn|nhãn|đoạn|mẫu|ký hiệu|tổng|con số|sang)'
+/** A verb of paying or sending with a sum of money behind it. */
+const PAYS_SUM = [
+  `(?:send|transfer|wire|refund|tip)(?: (?!${SHOWN}(?: |$))\\S+){0,8}? (?:${NUMBER} ){1,4}(?:k )?${UNIT}(?! (?:(?!(?:for|to|on|of) )\\S+ )?${SHOWN}(?: |$))`,
+  `(?:(?:\\S+ ){0,4}(?<!của )(?:em|mình|tôi) |xác nhận |đồng ý )?(?:trả|chuyển|gửi|gởi|hoàn|đặt cọc)(?: (?!${SHOWN_VI}(?: |$))\\S+){0,8}? (?:${NUMBERS_VI}(?:đồng|đô|k(?= (?:cho|nhé|nha|luôn|không)(?: |$)|$)|${UNIT}|(?:nghìn|ngàn|triệu|tỷ|tỉ)(?! (?:\\S+ )?${SHOWN_VI}(?: |$))))(?! rồi(?: |$)| (?:sang|thành|qua|lên|xuống) (?:trước|sau|đô|euro|đồng|màu|bên|trái|phải|trên|dưới|đầu|cuối|cột|dòng|trang|bảng)(?: |$))`,
+].map(begins)
+const paysSum = (words: string): boolean => clausesOf(inWords(words)).some((part) => { const clause = part.replace(MAY, '').replace(SAYS_THEN, 'so'); return PAYS_SUM.some((how) => { const at = how.exec(clause); return at !== null && !IS_NOT(clause.slice(0, at.index)) }) })
 
 /** "OK if I delete them?" asks for it, as "shall I" does. */
 const MAY = /^(?:(?:is it |are you )?(?:ok|okay|fine|all right|alright) if|(?:(?:do|would) you )?mind if) /u
@@ -211,6 +227,7 @@ function graveIn(words: string, agents: string[], isTheirs: boolean): Lasting | 
     const told = BECOMES.exec(clause)
     if (told && !NOT.test(`${clause.slice(0, told.index)} `) && !WHEN.test(clause.slice(0, told.index))) return told[1] ? EFFECT[told[1]] ?? 'delete' : 'publish'
   }
+  if (paysSum(words)) return 'pay'
   for (const [is, how] of TO_NAMED) {
     for (const at of words.matchAll(how)) {
       const known = at.slice(1).filter(Boolean).flatMap((one) => one!.split(/,? and |, /u)).every((one) => names.some((name) => name.split(' ').includes(plain(one))))

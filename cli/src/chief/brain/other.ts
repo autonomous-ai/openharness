@@ -76,8 +76,18 @@ export function othersNamed(heard: string, asked: Pick<Decision, 'spoken' | 'que
   const its = new Set(asked ? content(`${asked.spoken} ${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`) : [])
   return mentioned(agents, heard).filter((one) => one.score >= SURE || !content(one.heard).length || !content(one.heard).every((word) => its.has(word)))
 }
+const GIVEN = /^(?:(?:please|just|cứ|thì|thôi) )*(?:tell|ask|let|have|get|give|hand|send|pass|leave|bảo|hỏi|để|nhờ|cho|kêu|gọi|đưa|giao|nhắn|nói)(?= )|(?:^| )(?:do|does|did|handle|làm|lo) (?:it|that|this|them)$| (?:đi|nhé|nha|làm)$/u
+const TELLS_OF = /^(?:i|we|they|it|that|this|those|these|he|she|my|our|the \p{L}+|anh|chị|em|mình|tôi|nó|họ|cái) .*@|^@(?: (?:and|or|và|với) @)* (?!is (?:to|fine|ok|okay|good|better|enough|right|free|next)(?: |$))(?:is|are|was|were|has|have|had|\p{L}+n t|still|already|always|never|just|said|told|paid|sent|need|use|want|like|love|\p{L}{2,}(?:s|ed)|đang|cần|còn|dùng|xài|nói|bảo|chưa|đã|vẫn|muốn|thích|trả|giữ|mới|cũng)(?= |$)/u
+/** "No, Harbor is using them.", "Không, Sóng đang dùng.": another agent stands in the reason of their no, and is given nothing. "No, Harbor.", "No, ask Harbor." and "No, Harbor should do it." are of that one. */
+export function tellsOfAnother(heard: string, agents: ChiefAgent[]): boolean {
+  const [, rest] = /^\s*(?:no|nope|nah|không|khoan|đừng)\s*[,.!–-]\s*(\S[^]*)$/iu.exec(heard) ?? []
+  if (!rest || isQuestion(heard)) return false
+  const said = mentioned(agents, rest).reduce((all, one) => ` ${all} `.replaceAll(` ${plain(one.heard)} `, ' @ ').trim(), plain(rest))
+  return said.includes('@') && !GIVEN.test(said) && TELLS_OF.test(said)
+}
 /** They name another agent than [asked] is of, or another of what waits. */
 export function namesOther(heard: string, asked: Decision, open: Decision[], agents: ChiefAgent[]): boolean {
+  if (tellsOfAnother(heard, agents)) return false
   const said = answering(heard, agents).join(', '), about = `${asked.spoken} ${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`
   const own = new Set([asked.agent, ...asked.also?.map((side) => side.agent) ?? [], ...mentioned(agents, about).map((one) => one.agent.id)])
   if (mentioned(agents, said).some((one) => one.score >= NAMED && !own.has(one.agent.id))) return true
