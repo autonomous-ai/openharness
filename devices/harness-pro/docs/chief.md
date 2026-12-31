@@ -185,6 +185,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      ten minutes at most. What is private keeps the 8 s.
    - A no to what was read back, or was to be confirmed, sends nothing, with the name or without.
    - What cannot be taken back (19) is read back whole, and the cue comes behind it.
+   - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: "yes, Shop" to that
+     sends it.
    - A private one is read aloud only with the name, too, and that yes answers nothing in it. A yes that
      names what it is about, "Yes, the pay.", hears the cue as well: it was not read to them yet, so Chief says nothing of it as settled.
    - Chief's own cue, heard back by its microphone, is no yes: what ends within 0.4 s of it is not heard as an answer.

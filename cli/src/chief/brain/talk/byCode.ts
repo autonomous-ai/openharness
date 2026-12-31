@@ -624,7 +624,8 @@ export function openByCode(talk: Talking): ByCode {
       Object.assign(turn, { second: undefined, stands: { ...turn.stands, offer: undefined, crowd: undefined, again: undefined } })
       return undefined
     }
-    const { asked } = turn, all = turn.heard, parts = talk.parted(turn, it), looks = (words: string): void => { Object.assign(turn, { heard: words }, talk.looksLike(words, asked, undefined)) }
+    let { asked } = turn
+    const all = turn.heard, parts = talk.parted(turn, it), looks = (words: string): void => { Object.assign(turn, { heard: words }, talk.looksLike(words, asked, undefined)) }
     if (parts) {
       looks(parts.first)
       Object.assign(turn, { whole: turn.whole ?? all, rest: parts.then })
@@ -640,6 +641,9 @@ export function openByCode(talk: Talking): ByCode {
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, (await talk.readingOf(turn, q))?.options[0]))
     turn.read = { of: heard, is, ...(isSure && { isSure }) }
     if (own) {
+      // Covered as others are about, it was not before them until it was read back whole: now it is.
+      const { asks: of } = turn.stands
+      if (!asked && of !== undefined && turn.second?.key.startsWith(`${of}|`)) { turn.asked = asked = talk.openOf([of])[0]; turn.table = asked?.id; turn.put ??= turn.stands.put }
       const says = is === 0 ? 'yes' : is === 1 || is === 'over' ? 'no' : undefined
       // What was read back to them cannot be taken back: only a sure yes sends it, and they are not asked a third time.
       if (turn.second && !isSure && !namesAnother(talk, heard, own.agents) && (is === 0 || is === 'own' || (!says && isUnsure(all_) && !isQuestion(heard) && !asksLater(heard)))) {
