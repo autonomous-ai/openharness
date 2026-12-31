@@ -70,6 +70,19 @@ describe('what they point at is what Chief said last, beside an old choice and o
     expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
     expect(asks.at(-1)).not.toMatch(/They were just asked d2-|tea stand draft is ready\. Mint tea or lemon tea\?"\nThey/)
   })
+  // More waited behind that question, and the list of it all was read out (2026-12-31).
+  it.each(['And the other one?', 'the other one?', 'other one?', 'What of the other one?', 'What about the other?'])('while others are still to come: "%s"', async (words) => {
+    await scene()
+    asked(garden, 'Use the close-up lily for the night poster?', ['The close-up of one scarlet lily', 'The wide view of six flower beds'], 'Night garden poster: use the close-up lily?', 'night garden poster')
+    asked(garden, 'A map or a list for the seaside guide?', ['A trail map', 'A packing list'], 'Seaside guide: a map shows the route, a list is cheaper. Which?', 'seaside guide')
+    talk.changed()
+    await say('What is waiting for me?')
+    expect(await say('The night garden poster and the seaside guide.')).toContain('use the close-up lily?')
+    await say('Why that one?', '[calm] Garden says the close-up is easier to see from across the street.')
+    expect(await say(words, '[calm] It shows six different flower beds.')).toBe('It shows six different flower beds.')
+    expect(asks.at(-1)).toMatch(/With this they mean "The wide view of six flower beds"/)
+    expect(devices.sends).toEqual([])
+  })
   it('asked which, they only point again: they hear of each, and not that question once more', async () => {
     await scene()
     await say('What does garden need from me?', CARD); await say('Why that one?')

@@ -848,19 +848,22 @@ export function openByCode(talk: Talking): ByCode {
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // Of what Chief took for them it knows itself why (tooks.ts).
-    if (!isOfLast(heard) || !before || stands.picks || stands.took || talk.queue.length) return undefined
+    if (!isOfLast(heard) || !before || stands.picks || stands.took) return undefined
     const points = pointsAt(heard), went = last?.sent?.filter((one) => one.ok) ?? []
+    // With others still to come, only what was just told of the one before them is pointed at.
+    const isMore = talk.queue.length > 0
     if (points === undefined) {
+      if (isMore) return undefined
       // "Why?", behind "Sent to Shop!", had got why an old question of Shop's was still theirs (2026-12-31).
       if (asked && (!went.length || before.includes('?'))) return undefined
       return stands.went && went.length === 1 && went[0]!.decision === undefined && talk.reader.agent(went[0]!.agent) ? 'went' : 'last'
     }
-    if (!asked) return 'last'
+    if (!asked) return isMore ? undefined : 'last'
     // Asked which they mean, they only point again: they hear of each.
     if (stands.means) return asked.options.map((_, i) => i)
     const one = pointedAt(asked, points, { said: before, heard: last?.heard ?? '' }, talk.nameOf(asked.agent), asked.advice)
     // Behind "Shall we take them?" there is no other choice: the other is what else waits.
-    return typeof one === 'number' ? [one] : one ?? (points === 'other' && before.endsWith('?') ? undefined : 'last')
+    return typeof one === 'number' ? [one] : one ?? (isMore || (points === 'other' && before.endsWith('?')) ? undefined : 'last')
   }
   /** False: the model answers, and is told what they point at. */
   const pointsBack = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean | undefined> => {

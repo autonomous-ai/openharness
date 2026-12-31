@@ -129,7 +129,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    Chief came for comes once they decided what they were asked, take note of what they heard, thank for it, or ask what waits; and where they fall silent instead, in a talk of its own, ten minutes
    after Chief last began one at the earliest, or a minute after this one where it is urgent. Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
-   an older choice. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
+   an older choice. With others still to come behind it, "the other one?" is still the other of the two just told, and no list. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
    that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
    went is why that went, and no reason is said twice.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
@@ -1055,7 +1055,8 @@ Chief to devices:
   said last ("So no chairs?" "Yes." is the no). One of its ways goes at once, with their "but" behind it ("Yes, but put the tax on its own line."), their own words go as they said them, with what was said since, later puts it off, over closes it and its agent hears that. It closes only on what they state (`brain/gone.ts`, one word more, asked only where it may matter): who wonders
   ("I thought it was at the top already.") settles nothing, "Có rồi, khỏi cần." is no yes, and who takes the answer back ("Sure. Hmm, scrap that.") has said nothing: the question waits.
   To a question that asks to drop something, "Ừ, bỏ đi.", "Yes, forget it." and "Drop it." are the yes and never its end (`yesToDrop`), and are read back like any other yes where it cannot be taken back. What is no answer sends nothing, and is answered as if nothing had been asked. Sure of nothing, Chief asks once, short
-  ("Do it, yes?"), and does what is likeliest then. No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
+  ("Do it, yes?"), and does what is likeliest then. No word goes on that reader alone: a yes also needs
+  the judge of `brain/settled.ts`, and so does a no in which code sees none ("That was my phone, sorry." had gone as "No, wait with it"). No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
 - **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
   (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
