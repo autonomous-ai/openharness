@@ -416,7 +416,8 @@ describe('Codex\'s review records on a second uninstall', () => {
 })
 
 describe('Codex\'s review records of a linked default home (#6488)', () => {
-  it.each([['with its hooks', false, false], ['by a second uninstall', true, false], ['by its real path alone', false, true]])('go under both spellings, %s', async (_when, hooksGone, byReal) => {
+  // Not on Windows: the installer refuses a home reached through a link there, so no such record is ever written.
+  it.skipIf(process.platform === 'win32').each([['with its hooks', false, false], ['by a second uninstall', true, false], ['by its real path alone', false, true]])('go under both spellings, %s', async (_when, hooksGone, byReal) => {
     const { root, targets } = machine()
     const real = join(realpathSync(root), 'moved'), home = join(root, 'person', '.codex')
     mkdirSync(real); mkdirSync(dirname(home)); symlinkSync(real, home)
