@@ -599,14 +599,13 @@ describe('a yes or a no alone behind something small they had asked is never met
   describe.each([['else'], [undefined]] as const)('what was read back with a limit of theirs (the reader says %s)', (reads) => {
     it.each(([
       [DRAFTS, 'Yes, but only the ones from May.', /from May/], [DRAFTS, 'Yes, but on Monday.', /Monday/], [BILL, 'Yes, but only 50 dollars.', /50/], [LOGIN, "Yes, but Erin's, not Dana's.", /Erin/],
-    ] as const).flatMap(([d, words, limit]) => [['Yes.', 'Yes.'], ['Do it.', 'Yes.'], ['Ừ.', 'Yes.']].map(([one, two]) => [words, one!, two!, d, limit] as const)))('"%s", something small, "%s": it is put again as it was, and "%s" sends it so', async (words, one, two, d, limit) => {
+    ] as const).flatMap(([d, words, limit]) => [['Yes.', 'Yes.'], ['Do it.', 'Yes.'], ['Go ahead.', 'Yes.'], ['Yes, do it.', 'Yes.'], ['Ừ.', 'Yes.']].map(([one, two]) => [words, one!, two!, d, limit] as const)))('"%s", something small, "%s": it is put again as it was, and "%s" sends it so', async (words, one, two, d, limit) => {
       await asked(d)
       const back = await then(words)
       expect([back, wentNow()]).toEqual([expect.stringMatching(limit), []])
       says = ['Lamp is working on the guide.']
       await say('What is Lamp doing?')
-      // That reader knows an order when it hears one.
-      reading = one === 'Do it.' ? undefined : reads
+      reading = reads
       expect([await then(one), wentNow()]).toEqual([back, []])
       reading = undefined
       await then(two)

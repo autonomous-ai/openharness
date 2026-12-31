@@ -411,26 +411,15 @@ export function openByCode(talk: Talking): ByCode {
   /** A yes or a no alone, and what Chief said last was the answer to something small they had asked meanwhile, with nothing in it that either could be to: the question before
    *  them still stands. "Make them round?" "What time is it?" "Just past eight." "Yes." had met silence (2027-01-01). Right after something went it is a nod to that. */
   const behindSmall = (turn: Answering, d: Decision): 'yes' | 'no' | undefined => {
-    const { heard, before, stands } = turn, said = plain(heard), is = /^(?:yes|yeah|yep|yup|ừ+|có|vâng|dạ)$/u.test(said) ? 'yes' : /^(?:no|nope|không)$/u.test(said) ? 'no' : undefined
+    const { heard, before, stands } = turn, said = plain(heard), goes = goesAhead(d, heard) !== undefined || sendsOff(heard), is = /^(?:yes|yeah|yep|yup|ừ+|có|vâng|dạ)$/u.test(said) || (goes && !isNo(heard) && talk.heldOf(d)) ? 'yes' : /^(?:no|nope|không)$/u.test(said) ? 'no' : undefined
     if (is === undefined || endsAsking(heard) || isIdea(d) || isUntold(d) || d.how === 'later' || turn.question || turn.second || turn.put || turn.isBack || !before || before.includes('?')) return undefined
     if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || talk.past.at(-1)?.sent?.some(({ ok }) => ok)) return undefined
     return !isAt(turn, d) || isAside(turn, d) ? is : undefined
   }
-  /** What was read back to them of [d] since it was asked, with all that they had said to it: "delete them, but only the ones from May?" Their no to it is an end to that. */
-  const heldOf = (d: Decision): Exchange | undefined => {
-    let after: Exchange | undefined
-    for (const one of [...talk.past].reverse()) {
-      if (talk.now() - Date.parse(one.t) > TABLE_MS) return undefined
-      const { stands } = one, isOf = stands?.asks === d.id || stands?.put?.of === d.id || stands?.offer?.decision === d.id
-      if (stands && isOf && (stands.second || stands.offer || stands.crowd || (stands.put && stands.put.how !== 'view'))) return after && isNo(after.heard) ? undefined : one
-      if (one.heard !== '') after = one
-    }
-    return undefined
-  }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
   const readBackOf = (turn: Answering, d: Decision, takes: ReturnType<typeof understood>): (() => Promise<void>) | undefined => {
     // What was read back comes again in those very words, and a yes is to just that: the option anew had lost "but only the ones from May", and all forty were gone.
-    const held = heldOf(d)
+    const held = talk.heldOf(d)
     if (held) return () => talk.finish(turn, held.said, { ...held.stands, heardBySession: true })
     if (typeof takes !== 'object' || !takes.sure || lastingIn(d, takes.option, talk.namesIn(turn.heard)) === undefined) return undefined
     const { option } = takes, words = d.options[option]!
@@ -1168,7 +1157,7 @@ export function openByCode(talk: Talking): ByCode {
       const small = asked && behindSmall(turn, asked), odds = small && await talk.oddsOf(turn)
       // A choice of two has neither a yes nor a no: whatever its options are kept as, a bare word takes none of them.
       const means = small ? understood({ ...asked!, advice: undefined }, heard) : undefined, takes = typeof means === 'object' && means.sure ? means.option : undefined
-      const noIs = small === 'no' && !heldOf(asked!) && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? takes : undefined
+      const noIs = small === 'no' && !talk.heldOf(asked!) && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? takes : undefined
       if (small && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) {
         // It sends nothing by itself: they may have meant what they just heard.
         if (small === 'yes') {
