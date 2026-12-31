@@ -36,6 +36,9 @@ it('a way of the other matter goes with no answer, however few of its ways the o
   expect(oneMatter({ ...card, options: ['Teal, heron', 'Amber, gull'] }, both)).toMatchObject({ options: ['Heron', 'Gull'], yes: 0 })
   expect(oneMatter({ ...card, options: ['Teal / heron', 'Teal / gull', 'Amber / heron', 'Amber / gull'] }, both).options).toEqual(['Heron', 'Gull'])
   expect(oneMatter({ ...card, options: ['Teal for the map, and heron for the badge', 'Teal for the map, and gull for the badge', 'Amber for the map, and heron for the badge', 'Amber for the map, and gull for the badge'] }, both).options).toEqual(['Heron for the badge', 'Gull for the badge'])
+  // "Neither" is of the one that is asked.
+  expect(oneMatter({ ...card, options: ['Teal, heron', 'Teal, gull', 'Neither'], no: 2 }, both)).toMatchObject({ options: ['Heron', 'Gull', 'Neither'], yes: 0, no: 2 })
+  expect(oneMatter({ ...card, options: ['Ship now, tell the press', 'Ship now, stay quiet', 'Wait'] }, 'Ship now or wait? And tell the press, or stay quiet?').options).toEqual(['Ship now, tell the press', 'Ship now, stay quiet', 'Wait'])
   // Where one question ends and the next begins two ways stand side by side, and are no bundle.
   expect(oneMatter(card, 'Is the map teal or amber? Heron or gull for the badge?').options).toEqual(['Heron', 'Gull'])
 })
