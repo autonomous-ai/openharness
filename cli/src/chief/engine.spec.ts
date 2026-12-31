@@ -1,3 +1,4 @@
+import * as childProcess from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
@@ -9,12 +10,12 @@ import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as tied from '../lib/tied.js'
+import { tiedScene } from '../testing/tiedStandIn.js'
 import { enginePackage, ensureEngine, openEngine, type EnginePackage } from './engine.js'
 
 vi.mock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>() }))
 vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }))
-vi.mock('../lib/tied.js', async (original) => ({ ...await original<typeof import('../lib/tied.js')>() }))
+vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>() }))
 
 // A one-file npm archive. The bytes are never run, and the registry is loopback only.
 const shipped = Buffer.from('A new package for the desk.\n')
@@ -51,6 +52,14 @@ describe('Chief’s own engine', () => {
     response.writeHead(from ? 206 : 200, { 'content-length': packed.length - from, ...(from && { 'content-range': `bytes ${from}-${packed.length - 1}/${packed.length}` }) }).end(packed.subarray(from))
   }
   const part = () => join(folder, 'engine', '2.1.358.part')
+  /** Another program in place of the computer's tar. */
+  const tarIs = (program: string) => {
+    const { spawn } = childProcess
+    return vi.spyOn(childProcess, 'spawn').mockImplementation(((file: string, args: string[], options: childProcess.SpawnOptions) => {
+      const [run, ...its] = [file, ...args].map((word) => (/[/\\]tar(?:\.exe)?$/.test(word) ? program : word))
+      return spawn(run!, its, options)
+    }) as typeof childProcess.spawn)
+  }
 
   beforeEach(async () => {
     folder = mkdtempSync(join(tmpdir(), 'chief engine-'))
@@ -459,8 +468,7 @@ describe('Chief’s own engine', () => {
   })
 
   it('fetches a package once, however often what comes after it fails', async () => {
-    const spawn = tied.spawnTied
-    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    const started = tarIs(join(folder, 'no tar'))
     for (let i = 0; i < 2; i++) await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     expect([requests.length, files()]).toEqual([1, ['package.tgz']])
     started.mockRestore()
@@ -470,7 +478,7 @@ describe('Chief’s own engine', () => {
 
   // Windows' tar reads what it is given in the computer's code page: C:\Users\Của tôi was "C?a t?i", and nothing was ever installed there.
   it('names no folder to tar, whose letters it may not read', async () => {
-    const started = vi.spyOn(tied, 'spawnTied'), home = join(folder, 'của tôi 田中')
+    const started = vi.spyOn(childProcess, 'spawn'), home = join(folder, 'của tôi 田中')
     const file = await ensureEngine(home, pkg, { signal: new AbortController().signal, space })
     expect(readFileSync(file)).toEqual(shipped)
     const [, args, options] = started.mock.calls[0]!
@@ -478,8 +486,7 @@ describe('Chief’s own engine', () => {
   })
 
   it('needs no room for the one it kept, and leaves it on no full disk', async () => {
-    const spawn = tied.spawnTied
-    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    const started = tarIs(join(folder, 'no tar'))
     const room = (free: number) => ensureEngine(folder, pkg, { signal: new AbortController().signal, space: async () => free })
     await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     await expect(room(pkg.bytes)).rejects.toMatchObject({ kind: 'unavailable' })
@@ -490,8 +497,7 @@ describe('Chief’s own engine', () => {
   })
 
   it('fetches it again where the one it kept is not the pinned one, or the disk was full', async () => {
-    const spawn = tied.spawnTied
-    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    const started = tarIs(join(folder, 'no tar'))
     await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     writeFileSync(join(folder, 'engine', 'package.tgz'), 'changed')
     started.mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) })
@@ -500,10 +506,10 @@ describe('Chief’s own engine', () => {
   })
 
   it.skipIf(process.platform === 'win32')('unpacks with the tar of Alpine, and fetches nothing where there is none', async () => {
-    const real = fs.existsSync, spawn = tied.spawnTied
+    const real = fs.existsSync
     let hasTar = true
     vi.spyOn(fs, 'existsSync').mockImplementation((path) => String(path).endsWith('/bin/tar') ? hasTar && path === '/bin/tar' : real(path))
-    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn('/usr/bin/tar', args, options))
+    const started = tarIs('/usr/bin/tar')
     await install()
     expect(started.mock.calls[0]![0]).toBe('/bin/tar')
     hasTar = false
@@ -511,6 +517,35 @@ describe('Chief’s own engine', () => {
     await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     expect(requests).toHaveLength(1)
   })
+
+  // Alpine's tar waits at its end for every child it has, and the watcher of a tie is one: 120 s with a core busy, at every try (2026-12-31).
+  it.skipIf(process.platform === 'win32')('unpacks with a tar that waits for all its children', async () => {
+    const waits = join(folder, 'waits')
+    writeFileSync(waits, "#!/usr/bin/perl\nsystem('/usr/bin/tar', @ARGV); my $code = $? >> 8; 1 while wait() > 0; exit $code;\n", { mode: 0o755 })
+    tarIs(waits)
+    expect(readFileSync(await install({ signal: AbortSignal.timeout(8_000) }))).toEqual(shipped)
+  }, 15_000)
+
+  it.skipIf(process.platform === 'win32')('leaves no tar behind when Chief is killed as it unpacks', async () => {
+    const bytes = Buffer.alloc(8 * 1024 ** 2), scene = tiedScene()
+    packed = archive(bytes)
+    pkg = { ...pkg, integrity: integrity(packed), sha256: hash(bytes), bytes: bytes.length }
+    // Its output is not read there, so it cannot end by itself.
+    await scene.endsWithItsProcess(`import childProcess from 'node:child_process'
+import { appendFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { PassThrough } from 'node:stream'
+const { spawn } = childProcess
+childProcess.spawn = (...given) => {
+  const child = spawn(...given)
+  Object.defineProperty(child, 'stdout', { value: new PassThrough() })
+  setTimeout(() => appendFileSync(${JSON.stringify(scene.log)}, child.pid + '\\n'), 300)
+  return child
+}
+syncBuiltinESMExports()
+const { ensureEngine } = await import(${JSON.stringify(new URL('./engine.ts', import.meta.url).href)})
+void ensureEngine(${JSON.stringify(folder)}, ${JSON.stringify(pkg)}, { signal: new AbortController().signal, space: async () => 1024 ** 3 })`)
+  }, 90_000)
 
   it('never serves a changed previous version even with a new fetch in flight', async () => {
     const fetchFrom = fetch
