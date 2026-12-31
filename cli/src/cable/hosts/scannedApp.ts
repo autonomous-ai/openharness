@@ -10,7 +10,7 @@ import { patientExec } from '../../lib/patientExec.js'
 import { processRows } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
-import { frontAppId } from './frontApp.js'
+import { frontAppId, linuxAppId } from './frontApp.js'
 import { APP_IDS, bundleProduct, UNKNOWN_APP } from './hostDetect.js'
 import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -157,7 +157,7 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
   const walks = pids.map((pid) => [pid, parentChain(pid, table).map((p) => p.executable)] as const)
   if (deps.platform === 'linux') {
     for (const [pid, names] of walks) {
-      const app = names.map(frontAppId).find(listed)
+      const app = names.map(linuxAppId).find(listed)
       if (app) apps.set(pid, app)
     }
     return apps

@@ -1384,9 +1384,9 @@ describe('who is on it', () => {
   })
 
   it('one in tmux or Zellij is in the app they are in, and in none that has a name while nobody knows it', async () => {
-    await begun()
+    const list = await begun()
     listed = [agent(1, { host: 'tmux', app: 'ghostty', nest: 'tmux' }), agent(2, { host: 'tmux', app: 'terminal', nest: 'tmux' }), agent(3, { host: 'tmux', app: 'tmux' }), agent(4, { host: 'zellij', app: 'zellij' })]
-    hook('turn-start')
+    list.changed()
     await soon()
     expect(rows().map(({ app }) => app)).toEqual(['Ghostty', '', '', ''])
   })

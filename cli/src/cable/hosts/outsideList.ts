@@ -15,7 +15,7 @@ import { errorKind } from '../../lib/log.js'
 import { processAlive, processTtys } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { conversations, type ConversationsDeps, type Verdict } from './conversation.js'
-import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
+import { openedInName } from './hostDetect.js'
 import { unprompted } from './museOpen.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
 import { atTheirScreen, isProcessOf, isToldByProcess, isUnderApp, mayBePersons } from './personsRun.js'
@@ -236,7 +236,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (state !== 'stopped' && [pid, ...others].some((each) => each !== undefined && processAlive(each))) one.heldAt = now
     // The daemon runs it, and not only until its first answer: a script may be its client.
     if (isServed && now - one.seenBy >= FOUND_MS) one.inTerminal = true
-    Object.assign(one.row, { name: agent.name, app: agent.app === UNKNOWN_APP ? agentPlaceName(agent) : hostDisplayName(agent.app) })
+    Object.assign(one.row, { name: agent.name, app: openedInName(agent) })
   }
 
   /** [since]: from when it stands so, where it stood otherwise before. */
