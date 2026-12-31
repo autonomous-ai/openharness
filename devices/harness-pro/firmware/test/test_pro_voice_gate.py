@@ -96,6 +96,7 @@ void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_beep_active(void) { return false; }
 bool audio_played(void) { return true; }
+bool audio_unheard(void) { return false; }
 bool audio_speech_waits(void) { return false; }
 bool audio_speech_ready(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
