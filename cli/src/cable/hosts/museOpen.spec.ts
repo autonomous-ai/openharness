@@ -1,11 +1,11 @@
 /** Which process has which Muse Code conversation open, from the records Muse keeps of its open sessions. */
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpenSessions, SessionRows } from '../../lib/sessionSearch/external.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { lastMuseAnswer, museLog, museOver, museRecords, museStands, MuseTold, openMuse, watchMuse } from './museOpen.js'
+import { lastMuseAnswer, museLog, museOver, museRecords, museStands, MuseTold, openMuse, watchMuse, watchMuseStarts } from './museOpen.js'
 
 const ID = '01a2c652-b9c3-7f81-9f70-746379d1199a', OTHER = '01a2c653-0000-7000-8000-000000000001'
 const AT = Date.parse('2026-12-30T09:39:46Z')
@@ -38,12 +38,13 @@ function log(id: string, ...events: Record<string, unknown>[]): string {
 const muse = (pid: number, over: Partial<RunningProcess> = {}): RunningProcess =>
   ({ pid, ppid: 1, executable: 'muse-bin-1.5.5-R11585.1', args: '/x/muse-bin-1.5.5-R11585.1', started: AT, ...over })
 
-function look(rows: RunningProcess[], cwds: Record<number, string> = {}, asked: number[][] = [], told = new MuseTold(() => home)) {
+function look(rows: RunningProcess[], cwds: Record<number, string> = {}, asked: number[][] = [], told = new MuseTold(() => home),
+  platform: NodeJS.Platform = 'linux') {
   const view: ProcessView = {
     list: async () => rows, openFiles: async () => new Map(), openFilesOf: async () => new Map(), alive: () => true,
     cwds: async (pids) => { asked.push([...pids]); return new Map(pids.flatMap((pid) => cwds[pid] ? [[pid, cwds[pid]] as const] : [])) },
   }
-  const providers = [openMuse({ home: () => home, told })]
+  const providers = [openMuse({ home: () => home, told, platform })]
   const sessions = new OpenSessions({ providers, view: () => view, ttys: async () => new Map(), harnessTtys: async () => new Set(), maxAgeMs: 0 })
   return {
     owners: async () => [...await sessions.owners()].map(([id, { pid }]) => [id, pid]),
@@ -262,8 +263,8 @@ it.each(['--provider echo', 'resume --last', 'please exec this', '--model exec-1
 })
 
 describe('whether a conversation stands at its prompt, by its log', () => {
-  const add = (path: string, kind: string, event?: object, id = ID, record?: object): void =>
-    appendFileSync(path, `${JSON.stringify({ stream: { kind: 'session', id }, payload: { kind, ...(event && { event }), ...(record && { record }) } })}\n`)
+  const add = (path: string, kind: string, event?: object, id = ID, record?: object, times = 1): void =>
+    appendFileSync(path, `${JSON.stringify({ stream: { kind: 'session', id }, payload: { kind, ...(event && { event }), ...(record && { record }) } })}\n`.repeat(times))
   /** A file's last write as Windows says it: in 100 ns since 1601. */
   const written = (path: string): string => `w:${statSync(path, { bigint: true }).mtimeNs / 100n + 116_444_736_000_000_000n}`
   const over = [{ kind: 'started', prompt: 'x' }, { kind: 'terminal', terminal: 'completed' }]
@@ -305,7 +306,7 @@ describe('whether a conversation stands at its prompt, by its log', () => {
     ['its permissions change in a turn', (path) => { add(path, 'run', { kind: 'started', prompt: 'y' }); appendFileSync(path, permissions()) }],
     ['a command that may take a while was given', (path) => { add(path, 'command_invoked', undefined, ID, { command: '/compact' }) }],
     ['a line is half written', (path) => { appendFileSync(path, '{"stream":') }],
-    ['its last turn is further back than is read', (path) => { for (let at = 0; at < 4000; at++) add(path, 'workspace_branch') }],
+    ['its last turn is further back than is read', (path) => add(path, 'workspace_branch', undefined, ID, undefined, 4000)],
   ])('not while %s', async (_name, then) => {
     const path = log(ID, ...over)
     then(path)
@@ -366,6 +367,64 @@ it('tells each session as its record comes, once, and none that were there', () 
   expect(told.at(-1)).toBe('stopped')
 })
 
+it('tells the first record ever on a computer, waiting for its folders from below the profile', () => {
+  const profile = join(home, 'profile'), data = join(profile, '.local', 'share', 'muse')
+  const told: string[] = []
+  let changed = (): void => {}
+  let folders: readonly string[] = []
+  watchMuse(data, (id) => { told.push(id) }, (at, on) => { folders = at; changed = on; return () => {} }, profile)
+  expect(folders).toEqual([museRecords(data), join(data, 'runtime', 'muse'), join(data, 'runtime'), data,
+    join(profile, '.local', 'share'), join(profile, '.local')])
+  changed()
+  expect(told).toEqual([])
+  mkdirSync(museRecords(data), { recursive: true })
+  writeFileSync(join(museRecords(data), `${ID}.json`), '{}')
+  changed()
+  expect(told).toEqual([ID])
+  // Said with a slash at its end, or kept elsewhere: the same folders, and the list ends.
+  for (const [at, last] of [[`${data}/`, join(profile, '.local')], [`${join(home, 'elsewhere')}/`, join(home, 'elsewhere')]]) {
+    watchMuse(at, () => {}, (listed) => { folders = listed; return () => {} }, `${profile}/`)
+    expect(folders.at(-1)).toBe(last)
+  }
+})
+
+it('ends its list for a home said from where the process runs, too', () => {
+  // The process runs in a folder of the profile: the list goes up past the folder it runs in.
+  const profile = dirname(process.cwd())
+  const lists: (readonly string[])[] = []
+  const list = (at: readonly string[]): (() => void) => { lists.push(at); return () => {} }
+  for (const at of ['muse', resolve('muse')]) {
+    watchMuse(at, () => {}, list, profile)
+    watchMuseStarts(at, () => {}, list, profile)
+  }
+  expect(lists.slice(0, 2)).toEqual(lists.slice(2))
+  expect([lists[0].at(-1), lists[1].at(-1)]).toEqual([process.cwd(), profile])
+})
+
+it('tells each start of a Muse by the file it makes in its own folder, waiting for that folder from the profile', () => {
+  // Muse 1.5.5 on Windows writes local-tracing\\bootstrap\\cli-<id>.log within a second of its start, before any question.
+  const profile = join(home, 'profile'), data = join(profile, '.local', 'share', 'muse'), bootstrap = join(data, 'local-tracing', 'bootstrap')
+  let starts = 0
+  let changed = (_file?: string): void => {}
+  let folders: readonly string[] = []
+  const stop = watchMuseStarts(data, () => { starts++ }, (at, on) => { folders = at; changed = on; return () => { starts = -1 } }, profile)
+  // Never opened on this computer: its folders are not there, and the watch waits on the nearest one that is.
+  expect(folders).toEqual([bootstrap, join(data, 'local-tracing'), data, join(profile, '.local', 'share'), join(profile, '.local'), profile])
+  changed('NTUSER.DAT')
+  expect(starts).toBe(0)
+  mkdirSync(bootstrap, { recursive: true })
+  writeFileSync(join(bootstrap, 'cli-01.log'), '')
+  changed('.local')
+  expect(starts).toBe(1)
+  changed('cli-02.log')
+  expect(starts).toBe(2)
+  stop()
+  expect(starts).toBe(-1)
+  // Kept elsewhere than under the profile: its own folders alone.
+  watchMuseStarts(join(home, 'elsewhere'), () => {}, (at) => { folders = at; return () => {} }, profile)
+  expect(folders).toEqual([join(home, 'elsewhere', 'local-tracing', 'bootstrap'), join(home, 'elsewhere', 'local-tracing'), join(home, 'elsewhere')])
+})
+
 it('reads one whose log has no turn yet as idle', async () => {
   open(ID, 42)
   log(ID)
@@ -383,4 +442,79 @@ it('gives the answer after the last tool call of its own last turn', () => {
   expect(lastMuseAnswer(lines, ID)).toBe('Renamed it.')
   expect(lastMuseAnswer(lines.slice(0, 4), ID)).toBeUndefined()
   expect(lastMuseAnswer(lines.slice(0, 7), ID)).toBe('Let me look.')
+})
+
+// On Windows Muse 1.5.5 names its conversation to nobody before its first prompt: no record, no hook, no log. The process
+// alone is listed, by its folder, until its first hook names the conversation (observed.ts joins the two).
+describe('one never prompted, on Windows', () => {
+  beforeEach(() => { rmSync(museRecords(home), { recursive: true }) })
+  const owners = (rows: RunningProcess[], cwds: Record<number, string> = { 42: 'C:\\work\\letters', 43: 'C:\\work\\letters' }, told?: MuseTold) =>
+    look(rows, cwds, [], told, 'win32')
+  const unprompted = (pid: number, started = AT) => `process:${pid}:${started}`
+
+  it('is listed by its process, at its folder, with no log', async () => {
+    const muses = owners([muse(42)])
+    expect(await muses.owners()).toEqual([[unprompted(42), 42]])
+    expect((await muses.rows()).get(unprompted(42))).toMatchObject({ cwd: 'C:\\work\\letters', transcriptPath: null, engine: 'muse' })
+    expect(await muses.busy(unprompted(42))).toBe(false)
+  })
+
+  it('is two rows for two in one folder, told apart by process and start', async () => {
+    expect(await owners([muse(42), muse(43, { started: AT + 7 })]).owners()).toEqual([[unprompted(42), 42], [unprompted(43, AT + 7), 43]])
+  })
+
+  it('gives way to the conversation a hook named in that process', async () => {
+    log(ID, { kind: 'started', prompt: 'x' })
+    write(ID, { kind: 'session_started' }, AT + 2000)
+    const told = new MuseTold(() => home)
+    told.tell(ID, 42, AT + 3000)
+    expect(await owners([muse(42)], {}, told).owners()).toEqual([[ID, 42]])
+  })
+
+  it('is none outside Windows, where Muse keeps a record from its start', async () => {
+    expect(await look([muse(42)], { 42: '/w' }).owners()).toEqual([])
+  })
+
+  // Muse 1.5.5's own list (`muse --help`). A sign-in stands for as long as its page in the browser is open.
+  it.each(['login', '--provider meta login', 'logout', 'auth', 'mcp list', 'usage', 'skills list', 'plugins', 'sandbox windows setup', 'sessions',
+    'export x', 'trace x', 'schema', 'config x', 'voice a.wav', 'attach', 'attach --stdio', 'session-message list', 'init', 'model-profile'])(
+    'is no command that holds no conversation of its own: muse %s', async (args) => {
+      expect(await owners([muse(42, { args: `muse-bin.exe ${args}` })]).owners()).toEqual([])
+    })
+  it.each(['--yolo', 'resume --last', '"export the notes"', '--model m "login page"', 'hello'])('is one at its screen: muse %s', async (args) => {
+    expect(await owners([muse(42, { args: `muse-bin.exe ${args}` })]).owners()).toHaveLength(1)
+  })
+
+  it('is no Muse with no screen, none in a Harness pane, none in an agent\'s own shell, none of an unknown start or folder', async () => {
+    const host = { pid: 7, ppid: 1, executable: 'harness-pty.exe', args: 'harness-pty.exe serve', started: AT - 9000 }
+    const agent = { pid: 8, ppid: 1, executable: 'claude.exe', args: 'claude.exe', started: AT - 9000 }
+    const shell = { pid: 9, ppid: 8, executable: 'bash.exe', args: 'bash.exe -c muse', started: AT - 5000 }
+    expect(await owners([muse(42, { args: '/x/muse-bin-1.5.5-R11585.1 exec hello' })]).owners()).toEqual([])
+    expect(await owners([muse(42, { ppid: 7 }), host]).owners()).toEqual([])
+    expect(await owners([muse(42, { ppid: 9 }), shell, agent]).owners()).toEqual([])
+    // Another Muse's shell line.
+    expect(await owners([muse(42, { ppid: 9 }), { ...shell, ppid: 40 }, muse(40, { started: AT - 9000 })]).owners())
+      .toEqual([])
+    expect(await owners([muse(42, { started: undefined })]).owners()).toEqual([])
+    expect(await owners([muse(42)], {}).owners()).toEqual([])
+    // Muse's launcher, a terminal of the person's, an editor's terminal: as Muse 1.5.5 runs on Windows (measured).
+    const chain = (app: string) => [
+      muse(42, { ppid: 20 }),
+      { pid: 20, ppid: 21, executable: 'powershell.exe', args: 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\a\\AppData\\Local\\Programs\\muse\\.muse-launcher.ps1 --provider echo', started: AT - 1000 },
+      { pid: 21, ppid: 22, executable: 'cmd.exe', args: 'C:\\Windows\\system32\\cmd.exe /c C:\\Users\\a\\AppData\\Local\\Programs\\muse\\muse.cmd', started: AT - 2000 },
+      { pid: 22, ppid: 23, executable: 'pwsh.exe', args: 'pwsh.exe', started: AT - 3000 },
+      { pid: 23, ppid: 1, executable: app, args: `"C:\\Program Files\\${app}" --type=terminal`, started: AT - 4000 },
+    ]
+    for (const app of ['WindowsTerminal.exe', 'OpenConsole.exe', 'conhost.exe', 'Code.exe', 'Cursor.exe', 'explorer.exe']) {
+      expect(await owners(chain(app)).owners(), app).toEqual([[unprompted(42), 42]])
+    }
+    // Windows' shell by its short name, which is Command Code's program's too.
+    for (const args of ['cmd /k "C:\\Users\\a\\AppData\\Local\\Programs\\muse\\muse.cmd" --provider echo', 'cmd', 'cmd.exe /k muse']) {
+      expect(await owners([muse(42, { ppid: 9 }), { ...shell, ppid: 1, executable: 'cmd.exe', args }]).owners(), args)
+        .toEqual([[unprompted(42), 42]])
+    }
+    // A shell of the person's own, whose parent pid a later agent took, is no agent's.
+    expect(await owners([muse(42, { ppid: 9 }), { ...shell, ppid: 1 }, { ...agent, pid: 1, started: AT + 1000 }]).owners())
+      .toEqual([[unprompted(42), 42]])
+  })
 })

@@ -12,7 +12,9 @@
 import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
-import { cutScreen, type DialogFound, type DialogMiss, type ScreenBounds } from './screenRead.js'
+import type { Shown } from './museBox.js'
+import { type BoxTerminal, ENTER_MS } from './museTerminal.js'
+import { cutScreen, SCREEN_BOUNDS, type DialogFound, type DialogMiss, type ScreenBounds } from './screenRead.js'
 import { clientTtyForm } from './tabs.js'
 import type { PaneSwitch } from './types.js'
 
@@ -47,7 +49,7 @@ function weztermCli(deps: OrcaDeps) {
   return { binary, run }
 }
 
-export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
+export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & BoxTerminal & {
   /** The focused pane's id (`<n>`, as paneOf builds it) of the client idle least; null when no client is listed;
    *  undefined when the call failed or its answer is out of form anywhere. */
   focusedPane(): Promise<string | null | undefined>
@@ -58,7 +60,7 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
   // Per pane, the words being typed: two sends at once would mix in its prompt. Busy queues nothing.
   const sending = new Set<string>()
   const cli = weztermCli(deps)
-  const ran = async (wezterm: string, args: string[]): Promise<boolean> => (await cli.run(wezterm, args)) !== null
+  const ran = async (wezterm: string, args: string[], within?: number): Promise<boolean> => (await cli.run(wezterm, args, within)) !== null
   return {
     id: 'wezterm',
     tap: 'before',
@@ -117,6 +119,24 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
         return [pid, id === undefined ? 'no pane' : { adapter: 'wezterm', id }]
       }))
     },
+    // A held pane is not this form, so it is never read.
+    async boxScreen(pane) {
+      const wezterm = WEZTERM_PANE.test(pane.id) ? cli.binary() : null
+      if (!wezterm) return null
+      const [text, listed] = await Promise.all([
+        cli.run(wezterm, ['get-text', '--pane-id', pane.id], SCREEN_BOUNDS.timeoutMs),
+        cli.run(wezterm, ['list', '--format', 'json'], SCREEN_BOUNDS.timeoutMs),
+      ])
+      return text === null || listed === null ? null : shownOf(pane.id, text, listed)
+    },
+    async paste(pane, words, still) {
+      const wezterm = WEZTERM_PANE.test(pane.id) ? cli.binary() : null
+      return !!wezterm && still() && ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', pasted(words)])
+    },
+    async enter(pane, still) {
+      const wezterm = WEZTERM_PANE.test(pane.id) ? cli.binary() : null
+      return !!wezterm && still() && ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', '\r'], ENTER_MS)
+    },
     // `get-text` with no range reads the visible screen alone (the recording's pane). A held pane is not this form, so it
     // is never read.
     async readScreen(pane: Pane, bounds: ScreenBounds) {
@@ -127,6 +147,32 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
       return text === null ? null : cutScreen(screenOfText(text), bounds)
     },
   }
+}
+
+/** Words marked as a paste by us: `send-text`'s own way sends them as keys where the terminal has the mode off, and a
+ *  key may answer what stands over the box. */
+const pasted = (words: string): string => `\u001b[200~${words.replace(CONTROL, ' ')}\u001b[201~`
+
+/** Pane [id]'s screen from `get-text`'s [text] and the size and cursor `list` gives of it. A row that fills the width is
+ *  taken for one wrapped onto the next, and `get-text` starts as far above the screen as such a line does: the screen is
+ *  its last rows (RECORDED_WEZTERM.museScrolled). */
+function shownOf(id: string, text: string, listed: string): Shown | null {
+  let entries: unknown
+  try {
+    entries = JSON.parse(listed)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(entries) || entries.length > LISTED_PANES_MAX) return null
+  const pane = entries.find((entry: unknown) => String((entry as { pane_id?: unknown } | null)?.pane_id) === id) as Record<string, unknown> | undefined
+  const size = pane?.size as { rows?: unknown; cols?: unknown } | undefined
+  const rows = text.split(/\r?\n/)
+  // The last row ends in a line end too.
+  if (rows.at(-1) === '') rows.pop()
+  const { rows: height, cols: columns } = size ?? {}
+  const { cursor_x: column, cursor_y: row, cursor_visibility: visibility } = pane ?? {}
+  if (![height, columns, column, row].every(Number.isInteger) || rows.length < Number(height)) return null
+  return { columns: Number(columns), rows: rows.slice(-Number(height)), cursor: { row: Number(row), column: Number(column), shown: visibility === 'Visible' } }
 }
 
 /** `get-text --escapes`' [text] in the form the engines' screen readers read, a tmux capture's: WezTerm ends each row in

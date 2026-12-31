@@ -1,0 +1,66 @@
+name: How long a look at a console takes
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/console-look']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Test
+        shell: pwsh
+        run: cargo test --locked --lib --manifest-path pty/Cargo.toml --target aarch64-pc-windows-msvc
+      - name: Build the three
+        shell: pwsh
+        run: |
+          foreach ($one in @(@('new', ''), @('mid', 'typing-mid.rs'), @('old', 'typing-old.rs'))) {
+            if ($one[1]) {
+              Remove-Item -Recurse -Force pty/src; Copy-Item -Recurse .github/try-look/src-before pty/src
+              Copy-Item ".github/try-look/$($one[1])" pty/src/typing.rs
+              Get-ChildItem pty/src -Recurse -File | ForEach-Object { $_.LastWriteTime = Get-Date }
+            }
+            cargo build --release --manifest-path pty/Cargo.toml --bin harness-pty --target aarch64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { throw "build $($one[0]) failed" }
+            New-Item -ItemType Directory -Force "helpers/$($one[0])" | Out-Null
+            Copy-Item pty/target/aarch64-pc-windows-msvc/release/harness-pty.exe "helpers/$($one[0])/harness-pty.exe"
+          }
+          Get-FileHash helpers/*/harness-pty.exe | ForEach-Object { Write-Host $_.Hash.Substring(0, 12) $_.Path }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helpers
+          path: helpers
+          retention-days: 1
+  look:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cron1, cron2, cron3, sub1, sub2, sub3, speed1, speed2, rest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: helpers
+          path: ${{ runner.temp }}/helpers
+      - name: Looks
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github/try-look/run.ps1 "$env:RUNNER_TEMP\helpers" ${{ matrix.part }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: look-${{ matrix.part }}
+          path: ${{ runner.temp }}/look/out
+          retention-days: 1

@@ -35,15 +35,15 @@ export interface TabProcess {
 
 const NUMBER = /^\d+$/
 
-/** A process's tty, groups and start from one read, so all are of one process; none when the run failed or printed
+/** A process's tty, of [form], groups and start from one read, so all are of one process; none when the run failed or printed
  *  anything but one such row. Under psEnv (runPs), as the proof's start was read. */
-export async function readTabProcess(pid: number, run: RunPs = runPs): Promise<TabProcess | undefined> {
+export async function readTabProcess(pid: number, run: RunPs = runPs, form = TAB_TTY): Promise<TabProcess | undefined> {
   const out = await run(['-o', 'tty=,pgid=,tpgid=,lstart=', '-p', String(pid)], { timeout: 1_000, maxBuffer: 256 })
   const rows = out?.trim().split('\n')
   if (rows?.length !== 1) return undefined
   const [name = '', pgid = '', tpgid = '', ...lstart] = rows[0].trim().split(/\s+/)
   const tty = `/dev/${name}`
-  if (!TAB_TTY.test(tty) || !NUMBER.test(pgid) || !NUMBER.test(tpgid)) return undefined
+  if (!form.test(tty) || !NUMBER.test(pgid) || !NUMBER.test(tpgid)) return undefined
   const read = { tty, pgid: Number(pgid), tpgid: Number(tpgid) }
   const start = lstartGeneration(lstart.join(' '))
   return start === undefined ? read : { ...read, start }

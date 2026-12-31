@@ -1,10 +1,12 @@
 /** A Muse Code in a terminal of the person's own, as the devices list it: found by its record, moved by its hooks. */
+import { OpenSessions } from '../../lib/sessionSearch/external.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ObservedHookEvent } from '../../core/observedHook.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
 import type { SessionOwner } from '../../lib/sessionSearch/external.js'
 import type { HostAdapter } from './adapter.js'
 import { type ObservedActions, type ObservedDeps, ObservedSource } from './observed.js'
+import { createTabsAdapter } from './tabs.js'
 import type { TypeResult } from './types.js'
 
 const ID = '01a2c652-b9c3-7f81-9f70-746379d1199a', NEXT = '01a2c653-0000-7000-8000-000000000001'
@@ -217,6 +219,27 @@ it('is brought forward by the app its hook names on Windows, whose processes the
   expect(m.src.capabilities(m.src.list()[0]).focus).toBe(true)
 })
 
+it('is brought forward on macOS by the app the look read, as its hook names none', async () => {
+  const opened: unknown[] = []
+  const select = vi.fn(() => true)
+  const m = setup({ platform: 'darwin', apps: async () => new Map([[42, 'terminal-app']]), tty: async () => ({ tty: '/dev/ttys004' }),
+    actions: { adapters: [createTabsAdapter({ isOpen: () => true, select })], modReady: () => false, codexHomes: () => [], count: () => {}, canOpen: (_id: string, { bundle }: { bundle?: string }) => bundle !== undefined,
+      open: async (_id: string, target: unknown) => { opened.push(target); return true } } as unknown as ObservedActions })
+  m.own(ID)
+  await m.src.scanOpen()
+  expect(m.src.capabilities(m.src.list()[0]).focus).toBe(true)
+  for (const event of ['turn-start', 'turn-stop'] as const) {
+    m.src.ingest(m.ev(event))
+    await m.settle()
+    const [agent] = m.src.list()
+    expect(m.src.capabilities(agent).focus).toBe(true)
+    expect(await m.src.focus(agent, () => true)).toBe(true)
+  }
+  expect(opened).toEqual([{ bundle: 'com.apple.Terminal' }, { bundle: 'com.apple.Terminal' }])
+  // Its own tab, where Harness Device's watch is open.
+  expect(select.mock.calls).toEqual([[{ app: 'terminal-app', tty: '/dev/ttys004' }, true], [{ app: 'terminal-app', tty: '/dev/ttys004' }, true]])
+})
+
 it('looks again with a hook that came while a look found nothing', async () => {
   const m = setup()
   m.owner.mockResolvedValueOnce(null).mockImplementationOnce(async () => { m.own(ID); return null })
@@ -287,4 +310,125 @@ it('takes words by its own way in alone, never another terminal\'s, which does n
   expect(m.src.capabilities(m.src.list()[0]).voice).toBe(true)
   expect(await m.src.send(m.src.list()[0], 'go on', 'plain', '0a1b')).toEqual({ ok: true })
   expect([m.typed, m.messages]).toEqual([['muse: go on'], ['0a1b']])
+})
+
+// Muse's hooks carry none of its terminal's variables, so the process that made its terminal is read for each (paneOf by
+// Place.ptyOwner, museConsole.ts).
+it.each<[string, (m: ReturnType<typeof setup>) => Promise<void>]>([
+  ['its record told of', async (m) => { await m.src.lookFor(ID) }],
+  ['a hook told of', async (m) => { m.src.ingest(m.ev('session-start')); await m.settle() }],
+])('takes words on macOS and Linux once its terminal is known to be one that types them: %s', async (_how, tells) => {
+  for (const [host, takes] of [['kitty', true], ['terminal', false], [undefined, false]] as const) {
+    const ptyOwner = vi.fn(async (_pid: number) => host as string | undefined)
+    const m = setup({ platform: 'linux', ptyOwner })
+    const muse = m.adapter('muse')
+    m.adapters.splice(0, 1, { ...muse, paneOf: (place) => (place.ptyOwner === 'kitty' ? muse.paneOf(place) : undefined) })
+    m.own(ID)
+    await tells(m)
+    await m.settle()
+    expect(ptyOwner.mock.calls, String(host)).toEqual([[42]])
+    const [agent] = m.src.list()
+    expect(m.src.capabilities(agent).voice, String(host)).toBe(takes)
+    expect((await m.src.send(agent, 'go on')).ok, String(host)).toBe(takes)
+    expect(m.typed, String(host)).toEqual(takes ? ['muse: go on'] : [])
+  }
+})
+
+// A `ps` that timed out on a busy computer said nothing of the terminal, and no hook of Muse's places it again.
+it('asks again at a later hook for a maker that was not read', async () => {
+  let asked = 0
+  const ptyOwner = vi.fn(async () => { if (++asked === 1) throw new Error('timed out'); return 'kitty' })
+  const m = setup({ platform: 'linux', ptyOwner })
+  const muse = m.adapter('muse')
+  m.adapters.splice(0, 1, { ...muse, paneOf: (place) => (place.ptyOwner === 'kitty' ? muse.paneOf(place) : undefined) })
+  m.own(ID)
+  await m.src.lookFor(ID)
+  await m.settle()
+  expect(m.src.capabilities(m.src.list()[0]).voice).toBe(false)
+  m.src.ingest(m.ev('turn-start'))
+  await m.settle()
+  expect(ptyOwner).toHaveBeenCalledTimes(1)
+  m.clock.t += 10_000
+  m.src.ingest(m.ev('turn-stop'))
+  await m.settle()
+  expect(ptyOwner).toHaveBeenCalledTimes(2)
+  expect(m.src.capabilities(m.src.list()[0]).voice).toBe(true)
+  m.src.ingest(m.ev('turn-start'))
+  await m.settle()
+  expect(ptyOwner).toHaveBeenCalledTimes(2)
+})
+
+it('reads no maker of its terminal on Windows, where its words need none', async () => {
+  const ptyOwner = vi.fn(async () => 'kitty')
+  const m = setup({ ptyOwner })
+  m.own(ID)
+  await m.src.lookFor(ID)
+  m.src.ingest(m.ev('turn-start'))
+  await m.settle()
+  expect(ptyOwner).not.toHaveBeenCalled()
+})
+
+// On Windows a Muse never prompted is listed by its process (museOpen.ts unpromptedId) until its first hook names its
+// conversation: that conversation is the same row, under the same id, so what the dial said to it stays with it.
+it('joins the first conversation to the row of its process never prompted: one row, the same id', async () => {
+  const m = setup()
+  const process = 'process:42:999000'
+  m.own(process)
+  m.own('process:43:999000', { pid: 43 })
+  await m.src.scanOpen()
+  expect(m.list()).toEqual([[process, 'idle', 'notes'], ['process:43:999000', 'idle', 'notes']])
+  const id = m.src.list()[0].id
+  m.owners.delete(process)
+  m.own(ID)
+  m.src.ingest(m.ev('session-start'))
+  m.src.ingest(m.ev('turn-start'))
+  await m.settle()
+  expect(m.list()).toEqual([[ID, 'working', 'notes'], ['process:43:999000', 'idle', 'notes']])
+  expect(m.src.list()[0].id).toBe(id)
+  // Its hooks go on finding it.
+  m.src.ingest(m.ev('turn-stop'))
+  await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+  expect(m.list()[0]).toEqual([ID, 'done', 'notes'])
+  expect(m.src.list()[0]).toMatchObject({ id, lastAnswer: `muse /m/${ID} said` })
+  // A /clear after it is another conversation, as ever.
+  m.owners.clear()
+  m.own(NEXT)
+  await m.src.lookFor(NEXT)
+  expect(m.list()).toEqual([['process:43:999000', 'idle', 'notes'], [NEXT, 'idle', 'notes']])
+})
+
+// The scan a start asks for came within 5 s of another and was given that one's answer (the arm64 runner, 2026-12-30).
+it('lists two that open within a moment of each other, with one scan more for a burst', async () => {
+  const rows: string[] = []
+  let looks = 0
+  const m = setup({ openSessions: new OpenSessions({
+    providers: [{ engine: 'muse', scan: async () => [], owners: async () => rows.map((sessionId, at) => ({ sessionId, pid: 42 + at, record: sessionId })) }],
+    view: () => { looks++; return {} as never }, ttys: async () => new Map(), harnessTtys: async () => new Set(), now: () => 1_000_000,
+  }) })
+  await m.src.scanOpen()
+  rows.push('process:42:1')
+  await m.src.scanAfter()
+  expect(m.list().map(([id]) => id)).toEqual(['process:42:1'])
+  rows.push('process:43:2')
+  const asked = [m.src.scanAfter(), m.src.scanAfter(), m.src.scanAfter()]
+  await Promise.all(asked)
+  expect(m.list().map(([id]) => id)).toEqual(['process:42:1', 'process:43:2'])
+  expect(looks).toBe(3)
+  // One that opens while a scan runs has a scan of its own after it.
+  const under = m.src.scanAfter()
+  await Promise.resolve()
+  await Promise.resolve()
+  rows.push('process:44:3')
+  await Promise.all([under, m.src.scanAfter()])
+  expect(m.list()).toHaveLength(3)
+})
+
+it('lets a row of a process never prompted go with its process', async () => {
+  const m = setup()
+  m.own('process:42:999000')
+  await m.src.scanOpen()
+  m.alive.is = false
+  m.clock.t += 60_000
+  await m.src.tick()
+  expect(m.list()).toEqual([])
 })
