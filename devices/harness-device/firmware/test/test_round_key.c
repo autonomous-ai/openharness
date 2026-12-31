@@ -111,7 +111,7 @@ int main(void)
         CHECK(steps);
         for (uint32_t n = 0; n < (sends ? steps : steps > 40 ? steps : 40); n++) {
             begin();
-            pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+            pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false);
             const int count = S.count;
             round_pet(&S, CX, Y + POD_KEY_FACE - 2, pet, !sends, 90000 + n * step, n * step);
             CHECK(S.count == count + 10);
@@ -129,7 +129,7 @@ int main(void)
     for (int n = 0; n < 4; n++) {
         const unsigned much = n < 2 ? 100 : 255;
         begin();
-        pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+        pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false);
         const int count = S.count;
         ph_line_light(&S, CX, Y + POD_KEY_FACE - 2, much, 9000 + 4000 * n, PH_LIGHT_LISTEN, n & 1 ? 80 : 0);
         CHECK(S.count == count + 1 && pod_key_read(&S, X, Y).light == much);
