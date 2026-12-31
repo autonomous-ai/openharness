@@ -34,6 +34,11 @@ uint32_t chief_host_ms;
 bool chief_host_speaks;        // the speaker still reads a clip
 bool chief_host_here = true;   // a computer is at the port
 char chief_host_sent[8192];    // the last message
+char chief_host_all[16384];    // each of them, a line each, until it is full
+bool chief_host_lent;          // Chief has the speaker and the microphone
+bool chief_host_speaker;       // there is a speaker: a clip begins to play as it is given one
+bool chief_host_played;        // … and it was heard to its end
+unsigned chief_host_samples;
 unsigned chief_host_sends;
 bool chief_host_mic;           // there is a microphone, in which nobody speaks, and the recorder has its tasks
 char chief_host_voice[16];     // o, s, x: each voice.begin, voice.end and voice.abort
@@ -124,6 +129,8 @@ bool cable_link_send(uint8_t type, const uint8_t *payload, size_t n)
     memcpy(chief_host_sent, payload, n);
     chief_host_sent[n] = 0;
     chief_host_sends++;
+    const size_t all = strlen(chief_host_all);
+    if (all + n + 2 < sizeof chief_host_all) snprintf(chief_host_all + all, sizeof chief_host_all - all, "%s\n", chief_host_sent);
     static const char *const VOICE[] = {"begin", "end", "abort"};
     for (int i = 0; i < 3; i++) {
         char t[32];
@@ -165,13 +172,22 @@ uint32_t audio_capture_overruns(void) { return 0; }
 // The speaker.
 void audio_beep(void) {}
 bool audio_beep_active(void) { return false; }
-bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)samples; (void)count; (void)whole; return false; }
-void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
+bool audio_take(void) { return chief_host_lent = true; }
+void audio_let_go(void) { chief_host_lent = false; }
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
+{
+    (void)samples; (void)whole;
+    if (!chief_host_speaker || chief_host_speaks) return false;
+    chief_host_samples = count;
+    chief_host_played = false;
+    return chief_host_speaks = true;
+}
+void audio_speak_more(uint32_t count, bool whole) { chief_host_samples = count; (void)whole; }
 void audio_speech_volume(unsigned percent) { (void)percent; }
-bool audio_speech_ready(void) { return false; }
+bool audio_speech_ready(void) { return chief_host_speaker; }
 bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { (void)mv; (void)volume; (void)took_power; return false; }
 bool audio_speaking(void) { return chief_host_speaks; }
-bool audio_played(void) { return false; }
+bool audio_played(void) { return chief_host_played; }
 bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_silence(void) {}

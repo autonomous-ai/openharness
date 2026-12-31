@@ -13,6 +13,7 @@ void chief_host_run(void);
 void model_chief(bool there) { there ? pro_app_chief_ready(true, true) : pro_app_chief_gone(); }
 bool model_linked(void) { return pro_app_test_pod()->model.linked; }
 bool model_talks(void) { return pro_app_test_pod()->model.chief.talk; }
+int model_agents(void) { return pro_app_test_pod()->model.agent_count; }
 bool model_down(void) { return pro_app_test_pod()->down; }
 bool model_there(void) { return pro_app_test_pod()->model.chief.ready; }
 // No microphone opens here, so the talk that a tap begins is over with it. That there was one is known by its end.
