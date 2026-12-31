@@ -13,12 +13,13 @@ import type { About, Over } from '../chief/types.js'
 import { NOT_LINKED } from '../device/deviceLink.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import type { Send } from './chiefAnswer.js'
-import type { SaidOf } from './chiefHeld.js'
-import { OPTION_MAX } from './chiefQuestion.js'
+import { isAsked, type SaidOf, type Seen } from './chiefHeld.js'
+import { askedDigest } from '../chief/shared/saw.js'
+import { answerTo, OPTION_MAX, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
 
-/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
+/** `unknown`: nobody knows whether they arrived. `again`: they surely never did, and may the next time. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
  *  gone, as its agent asks something on its screen first. `isTyped`: one that waited stands in its running turn by now. */
-export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
+export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; again?: true; id?: string; over?: Over }
 /** The same, from the computer the agent is on. [follow]: they went to it as a prompt, so its conversation shows whether they came, and what
  *  is told of them now. An answer to a question on its screen stands in none. */
 export type Became = Sent & { follow?: SaidOf; /** Its computer cannot be reached just now, and nothing left this one. */ isAway?: true }
@@ -32,6 +33,8 @@ const AGAIN_MS = 500
 const ASK_MS = 25_000
 /** Within which it answers that it is there: its devices may have to start first, as they do where nobody has a dial or a Pro. */
 const READY_MS = 12_000
+/** A computer whose Harness knows nothing of Chief has typed them within this, and has them in its search. */
+const PLAIN_MS = 15_000
 
 /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered, and [about] what it asked. [rests]: Chief's own, in Auto.
  *  They go only to an agent that rests with an empty box: held for one at work, or behind what the person types there, they came right after the person's own answer. */
@@ -48,6 +51,13 @@ export interface ChiefSendDeps {
   take(send: Send): Promise<Became>
   /** Asks another computer's devices. */
   ask(machineId: string, chief: { ready: true } | { send: Send } | { became: string }, timeoutMs: number): Promise<Record<string, unknown>>
+  /** What an agent does on that computer, and what it was asked since then (chiefLine.ts). Undefined while that cannot be asked. */
+  look(machineId: string, agentId: string, since: number): Promise<Seen | undefined>
+  /** Hands them to an agent of another computer the way a dial's words go there, which tells nothing of what became of them. False where there is no way. */
+  plain(agentId: string, text: string): Promise<boolean>
+  /** The question that an agent of another computer has open, and an answer to it as a dial gives one: false where there is no way. */
+  question(agentId: string): OpenQuestion | undefined
+  answer(agentId: string, answer: QuestionAnswer): Promise<boolean>
   /** Follows words sent [at] then to their end, which is told by [id]. [said]: what is told of them now. */
   follow(words: ChiefWords & { id: string; machine: string }, how: { at: number; said: SaidOf }): void
   /** Keeps an order until what that agent asks on its screen is over, and sends it then, told of by the same id (chiefHeld.ts). False where too many wait. */
@@ -80,6 +90,10 @@ export const REASONS = {
   unread: 'Its conversation cannot be read now, so nothing was sent to it.',
 } as const
 
+/** Nothing was typed, for a reason that passes: another held the pane, its screen could not be read yet, its queue was not read in time. By name and no other:
+ *  words that stand in its box unsent are refused as well (lib/sessionInput.ts, 'enter_withheld'), and would be there twice. */
+const PASSES: ReadonlySet<string> = new Set(['terminal control lease is unavailable or changed', 'screen_unreadable', 'prompt_hidden', 'not_submitted', 'paste_failed', 'queue_expired', 'held'])
+export const mayAgain = (reason = ''): boolean => PASSES.has(reason)
 /** Why the core did not type them, as a sentence (lib/sessionInput.ts, lib/messageHolds.ts). */
 export function paneReason(reason = ''): string {
   if (reason === 'question_open' || reason === 'resume_open') return REASONS.question
@@ -108,7 +122,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
   const pause = (ms: number): Promise<void> => new Promise((again) => { setTimeout(again, ms) })
   /** Why that computer can take nothing now. Asked before the words go: once they went to one that left without a word, nobody knows whether
    *  they arrived. */
-  const awayOf = async (machineId: string): Promise<Became | undefined> => {
+  const awayOf = async (machineId: string): Promise<Became | 'plain' | undefined> => {
     const { name, off } = deps.machine(machineId), until = Date.now() + READY_MS
     if (off) return { ...no(`${name} is off.`), isAway: true }
     for (;;) {
@@ -122,17 +136,51 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
         code = (error as Error).message
       }
       if (code === NOT_LINKED) return no(`${name} is not linked to this computer.`)
-      // It has no way to take a send: one from before.
-      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return no(`Harness on ${name} needs an update first.`)
-      if (code === 'NOT_ALLOWED') return no(REASONS.refused)
+      // It has no way to take a send, as its Harness knows nothing of Chief, or takes no notice from here; a dial's words it takes all the same.
+      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'NOT_ALLOWED') return 'plain'
       // It starts.
       if (code !== 'NOT_READY' || until - Date.now() <= AGAIN_MS) return { ...no(`${name} cannot be reached now.`), isAway: true }
       await pause(AGAIN_MS)
     }
   }
+  /** They are there, as soon as [is] says so. */
+  const seen = async (until: number, is: () => Promise<boolean | undefined>): Promise<Became | undefined> => {
+    for (const end = Math.min(until, Date.now() + PLAIN_MS); Date.now() < end;) {
+      await pause(AGAIN_MS)
+      if (await is()) return { ok: true, held: false }
+    }
+    return undefined
+  }
+  /** To an agent of a computer whose Harness knows nothing of Chief: once, as a dial's words go. That tells nothing, so its screen is looked at before, and its conversation
+   *  after it, where they stand once they are there. */
+  const plain = async (machineId: string, { agentId, text, about, rests }: Send, until: number): Promise<Became> => {
+    const at = Date.now(), before = await deps.look(machineId, agentId, at)
+    if (!before) return { ...no(`${deps.machine(machineId).name} cannot be reached now.`), isAway: true }
+    const { state } = before
+    if (state === 'gone' || state === 'stopped') return no(REASONS[state])
+    if (state === 'draft') return no(REASONS.draft)
+    if (state === 'waits') {
+      const open = deps.question(agentId), screen = about?.screen
+      if (!open || open.permission) return no(open ? REASONS.permission : REASONS.question)
+      if (!screen) return no(REASONS.question)
+      const { q = '', options = [] } = (open.questions[0] ?? {}) as { q?: string; options?: string[] }
+      if (screen.id !== open.requestId && screen.words !== askedDigest(q, options)) return { ok: false, reason: REASONS.changed, over: 'changed' }
+      const answer = answerTo(open, about.option ?? text)
+      if ('reason' in answer) return no(answer.reason)
+      if (!await deps.answer(agentId, answer)) return no(REASONS.refused)
+      return await seen(until, async () => (await deps.look(machineId, agentId, at))?.state !== 'waits') ?? { ok: false, reason: REASONS.unknown, unknown: true }
+    }
+    if (rests && state !== 'rests') return no(REASONS.busy)
+    if (!await deps.plain(agentId, text)) return no(REASONS.refused)
+    // One at work gets them as its turn ends, or in the middle of it.
+    if (state === 'working') return { ok: true, held: true, follow: 'held' }
+    return await seen(until, async () => (await deps.look(machineId, agentId, at))?.asked?.some(({ ask }) => isAsked(text, ask)))
+      ?? { ok: false, reason: REASONS.unknown, unknown: true, follow: 'unknown' }
+  }
   /** To an agent of another computer. They go once: an answer that is lost is asked for, by the send's id, until the time is up. */
   const far = async (machineId: string, send: Send, until: number): Promise<Became> => {
     const away = await awayOf(machineId)
+    if (away === 'plain') return await plain(machineId, send, until)
     if (away) return away
     for (let hasGone = false; ; hasGone = true) {
       // A lane asks once more on a new session (services/fleet.ts `laneAsk`), so none of its refusals says that nothing went.

@@ -1,21 +1,20 @@
 /**
  * harness chief counts day|week [tally.jsonl]
- * harness chief counts sends [all | right <id> | wrong <id>]
  *
  * Today or today and the previous six local dates. Each tally line describes one
  * occasion: {at, agent, needed, told, due?}. ISO instants, agent id, boolean,
  * and the time of the first notice (null if never told). A deadline is optional.
- * Of day and week only fixed labels, numbers and "unknown" leave this process; `sends` prints their words, for them on this computer.
+ * Of day and week only fixed labels, numbers and "unknown" leave this process.
  */
 import { constants } from 'node:fs'
-import { appendFile, open } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Exchange } from './brain/brief.js'
 import { outweighs } from './brain/decisions.js'
 import { isNew } from './brain/ideas.js'
 import { parsed, type Forgot } from './shared/book.js'
 import { readOpened, type Opened } from './opened.js'
-import { isToLookAt, keptSends, SEND_MARK, sendsSaid, type KeptSend, type TalkRow } from './sends.js'
+import { isToLookAt, keptSends, SEND_MARK, type KeptSend, type TalkRow } from './sends.js'
 import type { Decision, Mark, Step } from './types.js'
 import type { Brief } from './watch/protocol.js'
 import { stepsFile, stepsFiles, stepsFolder } from './watch/store.js'
@@ -391,43 +390,7 @@ async function counts(folder: string, length: number, needs: Need[]) {
   }
 }
 
-/** The week's sends, for the person alone on this computer: their words and the agent's are printed here and go nowhere else. */
-async function sends(folder: string): Promise<KeptSend[]> {
-  const end = Date.now(), start = new Date(end)
-  start.setHours(0, 0, 0, 0)
-  start.setDate(start.getDate() - 6)
-  let identity: { isHalf?: boolean; forgot?: Forgot } | undefined
-  await lines(join(folder, 'book.json'), (line) => { identity = JSON.parse(line) }, MAX_TALLY).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error
-  })
-  if (identity?.isHalf) return []
-  const rows = await readBook(folder, { start: start.getTime(), end }, identity?.forgot)
-  return keptSends(rows.rows, rows.landed, await sendMarks(folder))
-}
-
-/** `harness chief counts sends [all | right <id> | wrong <id>]`: those to look at, or all of the week, or what they say of one. */
-async function runSends(args: string[], path: string, out: (line: string) => void): Promise<number> {
-  const [what, id] = args
-  if (args.length > 2 || (what !== undefined && !(what === 'all' && !id) && !((what === 'right' || what === 'wrong') && id))) { out('Usage: harness chief counts sends [all | right <id> | wrong <id>]'); return 2 }
-  const all = await sends(path)
-  if (id) {
-    if (!all.some((one) => one.id === id)) { out('No send this week is called that.'); return 1 }
-    await appendFile(join(path, 'marks.jsonl'), `\n${JSON.stringify({ t: new Date().toISOString(), step: SEND_MARK + id, right: what === 'right' })}\n`, { mode: 0o600 })
-    out(`Kept: ${what}.`)
-    return 0
-  }
-  const shown = what === 'all' ? all : all.filter(isToLookAt)
-  if (!shown.length) { out('No send to look at.'); return 0 }
-  for (const line of sendsSaid(shown)) out(line)
-  return 0
-}
-
 export async function runCounts(args: string[], { folder, out }: { folder: () => string | null; out: (line: string) => void }): Promise<number> {
-  if (args[0] === 'sends') {
-    const path = folder()
-    if (!path) { out('Not signed in. Run `harness login`.'); return 1 }
-    try { return await runSends(args.slice(1), path, out) } catch { out('The sends could not be read.'); return 1 }
-  }
   const [period, file] = args
   if ((period !== 'day' && period !== 'week') || args.length > 2) { out(unknown); return 2 }
   let needs: Need[]

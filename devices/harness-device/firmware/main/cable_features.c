@@ -13,7 +13,7 @@ uint32_t cable_features_parse(const cJSON *welcome)
         {"agents.refresh", CABLE_FEATURE_AGENTS_REFRESH},
         {"settings", CABLE_FEATURE_SETTINGS}, {"apps.switch", CABLE_FEATURE_APPS_SWITCH},
         {"question.tier", CABLE_FEATURE_QUESTION_TIER}, {"needs", CABLE_FEATURE_NEEDS},
-        {"needsText", CABLE_FEATURE_NEEDS_TEXT},
+        {"needsText", CABLE_FEATURE_NEEDS_TEXT}, {"chief", CABLE_FEATURE_CHIEF},
     };
     uint32_t result = 0;
     const cJSON *item;

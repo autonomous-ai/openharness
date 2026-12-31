@@ -15,6 +15,8 @@ import { sourcesCli, until } from './harness/daemon.js'
 
 const BETA = 'The beta is ready. Should I open it tonight?', GUIDE = 'The guide is written. Should I publish it now?'
 const RULE = 'every release waits for the lighthouse keeper'
+/** Until when Chief is to be quiet, as the computer with that folder has it. */
+const quietUntil = (folder: string): number => Date.parse((JSON.parse(readFileSync(join(folder, 'quiet.jsonl'), 'utf8').trim().split('\n').at(-1)!) as { until: string }).until)
 
 describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
   // One after another: as a daemon starts or ends this process stands still for up to four seconds on a busy Mac, and the Pro
@@ -174,7 +176,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
   })
 
   // Quiet cuts what Chief says on every Pro of theirs at once, in the middle of a word, and nothing is said of it.
-  story('quiet asked for at one computer cuts what Chief says at the other in the middle of a word, and neither begins anything while quiet', async (world, second) => {
+  story('quiet asked for at one computer cuts what Chief says at the other in the middle of a word, and neither begins anything until they take it back aloud', async (world, second, mind) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const site = await world.agent('site', desk)
     await world.plug({ desk: second, pro: other })
@@ -201,6 +203,14 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await new Promise((done) => setTimeout(done, 60_000))
     expect([pro.heard.length, other.heard.length]).toEqual(heard)
     expect(ms).toBeLessThan(2_000)
+    // Taken back aloud, at the one they speak to: it is over at both, and what waited is brought up.
+    mind.hears.push({ when: /talk again/i, answer: ['Speaking up again.'] })
+    world.relay.says = (system, told) => !/^over: /m.test(system) ? undefined : /They say now: "You can talk again/.test(told) ? 'over' : 'still'
+    pro.tap()
+    world.tell('You can talk again.')
+    expect((await pro.says(heard[0]!, 30_000)).text).toMatch(/^Speaking up again\./)
+    for (const at of [desk, second]) await until('the end of quiet at each computer', () => quietUntil(world.folderOn(at)) <= Date.now() || null, 10_000, 50)
+    await until('what waited', () => pro.heard.slice(heard[0]!).some(({ text }) => /\?$/.test(text)) || null, 120_000, 100)
     expect(other.broken).toEqual([])
   })
 

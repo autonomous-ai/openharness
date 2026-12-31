@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { About } from '../chief/types.js'
 import { NOT_CONNECTED, NOT_LINKED } from '../device/deviceLink.js'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
+import { askedDigest } from '../chief/shared/saw.js'
 import { createChiefSend, isAbout, REASONS, SEND_MS, type Became, type ChiefSendDeps, type Sent } from './chiefSend.js'
 import { createChiefWords, type ChiefWordsDeps } from './chiefWords.js'
 
@@ -27,7 +29,8 @@ describe('the person\'s words as a prompt', () => {
     ['behind a draft', { pane: async () => ({ end: 'refused', reason: 'draft_open' }) }, { ok: false, reason: REASONS.draft }],
     ['typed, its Enter withheld', { pane: async () => ({ end: 'refused', reason: 'enter_withheld' }) }, { ok: false, reason: REASONS.draft }],
     ['behind words left in its box', { pane: async () => ({ end: 'refused', reason: 'left_in_box_unreadable' }) }, { ok: false, reason: REASONS.draft }],
-    ['on a screen nobody could read', { pane: async () => ({ end: 'refused', reason: 'screen_unreadable' }) }, { ok: false, reason: REASONS.refused }],
+    ['on a screen nobody could read', { pane: async () => ({ end: 'refused', reason: 'screen_unreadable' }) }, { ok: false, reason: REASONS.refused, again: true }],
+    ['on a pane another held', { pane: async () => ({ end: 'refused', reason: TERMINAL_LEASE_REFUSED }) }, { ok: false, reason: REASONS.refused, again: true }],
     ['to an agent that is gone', { pane: async () => ({ end: 'refused', reason: 'agent_gone' }) }, { ok: false, reason: REASONS.gone }],
     ['to one whose engine went', { pane: async () => ({ end: 'refused', reason: 'runtime_gone_pre_paste' }) }, { ok: false, reason: REASONS.gone }],
     ['to one that was stopped', { pane: async () => ({ end: 'refused', reason: 'stopped' }) }, { ok: false, reason: REASONS.gone }],
@@ -74,6 +77,8 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
   const deps = {
     here: () => 'm1', machineOf: () => 'm1', machine: () => ({ name: 'studio', off: false }),
     take: vi.fn<ChiefSendDeps['take']>(async () => SENT), ask: vi.fn<ChiefSendDeps['ask']>(async (_machine, chief) => 'ready' in chief ? READY : { became: SENT }),
+    look: vi.fn<ChiefSendDeps['look']>(async () => ({ state: 'rests' })), plain: vi.fn<ChiefSendDeps['plain']>(async () => true),
+    question: vi.fn<ChiefSendDeps['question']>(() => undefined), answer: vi.fn<ChiefSendDeps['answer']>(async () => true),
     follow: vi.fn<ChiefSendDeps['follow']>(), wait: vi.fn<ChiefSendDeps['wait']>(() => true), waits: vi.fn<ChiefSendDeps['waits']>(() => false), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
   }
   return { deps: vi.mocked(deps as ChiefSendDeps), logged, send: createChiefSend(deps) }
@@ -221,9 +226,70 @@ describe('between two computers', () => {
     ['not linked', { ask: async () => { throw new Error(NOT_LINKED) } }, 'studio is not linked to this computer.'],
     ['not to be reached', { ask: async () => { throw new Error(NOT_CONNECTED) } }, 'studio cannot be reached now.'],
     ['gone since it was last heard', { ask: async () => { throw new Error('notice_post timed out') } }, 'studio cannot be reached now.'],
-    ['of a Harness from before this', { ask: async () => { throw new Error('BAD_REQUEST') } }, 'Harness on studio needs an update first.'],
   ])('one that is %s is named, and nothing was sent', async (_name, over, reason) => {
     expect(await setup(over).send(far)).toEqual({ ok: false, reason })
+  })
+})
+
+// Two agents on a computer with an ordinary Harness "did not get" what they were told, though a dial's words get there (2026-12-31).
+describe('to a computer whose Harness knows nothing of Chief', () => {
+  const far = { ...TO, machine: 'm2' }
+  const plainly = (over: Partial<ChiefSendDeps> = {}) => { vi.useFakeTimers(); return setup({ ask: async () => { throw new Error('BAD_REQUEST') }, ...over }) }
+  const became = async (sent: Promise<Sent>): Promise<Sent> => { await vi.advanceTimersByTimeAsync(20_000); return sent }
+  it.each(['BAD_REQUEST', 'UNSUPPORTED', 'NOT_ALLOWED'])('they go as a dial\'s do (%s), once, and are there as they stand in its conversation', async (code) => {
+    let n = 0
+    const { deps, send } = plainly({ ask: async () => { throw new Error(code) }, look: vi.fn(async () => ({ state: n ? 'working' as const : 'rests' as const, asked: n++ > 2 ? [{ ask: 'Open it to\neveryone.' }] : [] })) })
+    expect(await became(send(far))).toEqual({ ok: true, held: false })
+    expect(deps.plain.mock.calls).toEqual([['a1', TO.text]])
+    expect(deps.taken).toHaveBeenCalledOnce()
+  })
+  it('one at work has them later, and that is followed', async () => {
+    const { deps, send } = plainly({ look: async () => ({ state: 'working' }) })
+    expect(await became(send(far))).toEqual({ ok: true, held: true, id: ID })
+    expect(deps.follow).toHaveBeenCalledWith({ ...far, id: ID }, { at: expect.any(Number), said: 'held' })
+  })
+  it('where they never show nobody knows, and that is followed', async () => {
+    const { deps, send } = plainly({ look: async () => ({ state: 'rests', asked: [{ ask: 'Something else.' }] }) })
+    expect(await became(send(far))).toEqual({ ok: false, reason: REASONS.unknown, unknown: true, id: ID })
+    expect(deps.plain).toHaveBeenCalledOnce()
+  })
+  it.each([['draft', REASONS.draft], ['stopped', REASONS.stopped], ['gone', REASONS.gone]] as const)('nothing goes to one that is as %s', async (state, reason) => {
+    const { deps, send } = plainly({ look: async () => ({ state }) })
+    expect(await became(send(far))).toEqual({ ok: false, reason })
+    expect(deps.plain).not.toHaveBeenCalled()
+  })
+  it('nor where its computer cannot be asked, or has no way for them', async () => {
+    const one = plainly({ look: async () => undefined })
+    expect(await became(one.send(far))).toEqual({ ok: false, reason: 'studio cannot be reached now.' })
+    expect(one.deps.plain).not.toHaveBeenCalled()
+    expect(await became(plainly({ plain: async () => false }).send(far))).toEqual({ ok: false, reason: REASONS.refused })
+  })
+  describe('that asks something on its screen', () => {
+    const open = { requestId: 'q1', questions: [{ key: 'k', q: 'Which colour?', options: ['Blue', 'Green'], canText: true }], permission: false }
+    const about: About = { conversation: 's1', read: [], screen: { id: 'q1', words: askedDigest('Which colour?', ['Blue', 'Green']) }, option: 'Green' }
+    const asks = (over: Partial<ChiefSendDeps> = {}) => { let n = 0; return plainly({ look: async () => ({ state: n++ < 2 ? 'waits' : 'working' }), question: () => open, ...over }) }
+    it('their answer is given as a dial gives one, and is there once that question is gone', async () => {
+      const { deps, send } = asks()
+      expect(await became(send({ ...far, text: 'The green one.', about }))).toEqual({ ok: true, held: false })
+      expect(deps.answer.mock.calls).toEqual([['a1', expect.objectContaining({ requestId: 'q1', answers: { k: 'Green' } })]])
+      expect(deps.plain).not.toHaveBeenCalled()
+    })
+    it('no word goes into a permission, nor one to another question than they heard', async () => {
+      const permission = asks({ question: () => ({ ...open, permission: true }) }), other = asks({ question: () => ({ ...open, requestId: 'q2', questions: [{ ...open.questions[0], q: 'Which size?' }] }) })
+      expect(await became(permission.send({ ...far, about }))).toEqual({ ok: false, reason: REASONS.permission })
+      expect(await became(other.send({ ...far, about }))).toEqual({ ok: false, reason: REASONS.changed, over: 'changed' })
+      for (const { deps } of [permission, other]) expect([deps.answer.mock.calls, deps.plain.mock.calls]).toEqual([[], []])
+    })
+    it('the same question under another id is that question', async () => {
+      const { deps, send } = asks({ question: () => ({ ...open, requestId: 'q9' }) })
+      expect(await became(send({ ...far, about }))).toEqual({ ok: true, held: false })
+      expect(deps.answer).toHaveBeenCalledOnce()
+    })
+    it('an order waits until that is over, as anywhere', async () => {
+      const { deps, send } = asks()
+      expect(await became(send(far))).toEqual({ ok: true, held: true, asks: true, id: ID })
+      expect(deps.plain).not.toHaveBeenCalled()
+    })
   })
 })
 

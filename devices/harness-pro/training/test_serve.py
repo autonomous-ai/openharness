@@ -37,6 +37,21 @@ def packed(body):
     return base64.b64encode(gzip.compress(json.dumps(body).encode())).decode()
 
 
+
+class TheUnit(unittest.TestCase):
+    def test_what_the_libraries_keep_goes_into_the_one_folder_it_may_write_in(self):
+        """Triton keeps the kernels that it compiles in the home folder, and root's is read-only there: the first night of a new server failed."""
+        script = (Path(__file__).parent / "service.sh").read_text()
+        unit = re.search(r"<<UNIT\n.*?\nUNIT\n", script, re.DOTALL)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            here = Path(folder).resolve()
+            subprocess.run(["bash", "-euc", f"name=gpu-9\ncat > unit {unit}"], cwd=here, env={"PATH": os.environ["PATH"]}, check=True)
+            lines = (here / "unit").read_text().splitlines()
+        service = lines[lines.index("[Service]") : lines.index("[Install]")]
+        self.assertIn(f"Environment=HOME={here}/home", service)
+        self.assertIn(f"ReadWritePaths={here}", service)
+
+
 KIM, LEE, MAX = "a" * 32, "b" * 32, "c" * 32
 LAST = {"at": "2026-12-30T03:20:00Z", "calls": 3, "newest": "2026-12-29T21:00:00+00:00"}
 ASKED = [{"role": "system", "content": "One letter."}, {"role": "user", "content": "Ship the violet kettle tonight?"}]

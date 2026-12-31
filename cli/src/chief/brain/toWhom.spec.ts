@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
+import { calledOf, nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 describe('the question to the model', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -46,11 +46,39 @@ describe('the question to the model', () => {
     expect(alone!.join()).not.toContain('side by side')
     expect(alone![0]).toBe(told![0])
   })
+  it('begins with the names of their agents, where there are any', async () => {
+    says = [{ token: 'chief', logprob: 0 }]
+    await ask({ agents: ['Menu photos', 'Docs'], before: { text: 'Site is live.', ago: 9_000 } })
+    await ask({ agents: [] })
+    expect(sent.map(({ body }) => body.messages[1]!.content)).toEqual([
+      'Their agents: Menu photos, Docs.\n\nChief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"', expect.not.stringContaining('agents'),
+    ])
+  })
+  it('is told that they touched the device a moment ago, behind what Chief said last', async () => {
+    says = [{ token: 'chief', logprob: 0 }]
+    await ask({ isTouched: true, before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open'] })
+    expect(sent[0]!.body.messages[1]!.content).toMatch(/It asked them nothing\.\nThey touched the device a moment ago to talk with Chief, and these are the first words since\.\n\nOther people/)
+  })
+  it('those are the forty that they wrote to last, the newest first, and none that is gone', () => {
+    const agents = Array.from({ length: 100 }, (_, i) => ({ name: `Agent ${i}`, state: i === 99 ? 'gone' as const : 'idle' as const, personAt: i < 10 ? '' : new Date(2026, 11, 1, i).toISOString() }))
+    expect(calledOf(agents)).toEqual(Array.from({ length: 40 }, (_, i) => `Agent ${98 - i}`))
+    expect(calledOf(agents.slice(0, 11))[0]).toBe('Agent 10')
+  })
   it('gives how sure it is, over all the ways it may write the word', async () => {
     says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
-    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3), 5)
+    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3) + 0.5, 5)
     says = [{ token: 'room', logprob: 0 }]
-    expect(await ask()).toBe(-6)
+    expect(await ask()).toBe(-5.5)
+  })
+  it.each([[-0.3, true], [-0.7, false]])('takes words of odds %f for Chief: %s', async (odds, isChiefs) => {
+    says = [{ token: 'chief', logprob: odds - 0.1 }, { token: 'room', logprob: -0.1 }]
+    expect((await ask())! >= 0).toBe(isChiefs)
+  })
+  // This model is one of others (outward.ts).
+  it('tells no key', async () => {
+    says = [{ token: 'room', logprob: 0 }]
+    await ask({ heard: `the key is sk-ant-api03-${'Zq7'.repeat(20)}` })
+    expect(sent[0]!.body.messages[1]!.content).not.toContain('Zq7Zq7')
   })
   it('gives nothing where the model told nothing: another word, an error, no answer', async () => {
     says = [{ token: 'Hello', logprob: 0 }]
@@ -59,6 +87,10 @@ describe('the question to the model', () => {
     expect(await ask()).toBeUndefined()
     vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
     expect(await ask()).toBeUndefined()
+  })
+  it('and a model of theirs, which gives no odds, is not asked', async () => {
+    expect(await toWhom({ heard: 'the blue ones, over there', past: [] }, { ...model, isTheirs: true }, new AbortController().signal)).toBeUndefined()
+    expect(sent).toEqual([])
   })
 })
 
@@ -187,6 +219,12 @@ describe('in a talk', () => {
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])
   })
+  it('tells the judge of a touch right behind it, and of none at the next sentence', async () => {
+    odds = 3
+    await say('how is Site'); await puts()
+    for (const words of ['they sat there for a day', 'he left it by the door']) await say(words)
+    expect(overheard.map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
+  })
   it('answers what the model takes for its own', async () => {
     await say('how is Site')
     odds = 3
@@ -253,15 +291,26 @@ describe('in a talk', () => {
     odds = 3
     expect(await say('yes, Site')).toBe('Sent to Site!')
   })
-  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
+  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a wait right after it sent something', async () => {
     odds = -6
     await say('how is Site')
     await puts()
     expect(await say('yes, open it')).toMatch(/^Sent/)
-    expect(await say('wait, no')).not.toBe('')
+    // Chief listens for what comes, and the agent hears nothing of it.
+    expect(await say('wait, no')).toBe('')
+    expect(devices.sends).toHaveLength(1)
     expect(await say('what?')).not.toBe('')
     expect(await say('shut up')).toBe('Noted.')
     expect(overheard).toEqual([])
+  })
+  it('asks of what takes back what went whom it was for, and stops nobody for the room', async () => {
+    odds = -6
+    await say('how is Site')
+    await puts()
+    expect(await say('yes, open it')).toMatch(/^Sent/)
+    expect(await say('cancel that')).toBe('')
+    expect(overheard.map(({ heard }) => heard)).toEqual(['cancel that'])
+    expect(devices.sends).toHaveLength(1)
   })
   it('a yes, and a long answer in another language, are heard right after the room was', async () => {
     await say('how is Site')

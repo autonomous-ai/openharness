@@ -16,7 +16,8 @@ import { errorKind } from '../lib/log.js'
 import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
-import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import { isCutOff, sawLine } from './brain/reason.js'
+import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken, isModelRefused } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
 import { VOICES } from './voices.js'
 
@@ -50,7 +51,7 @@ const refused = (status: number, code: string): Reply => (res) => json(res, stat
 
 const KEY_FILE = join(accountHome(), '.config', 'harness', 'pro-relay.key')
 const keyFile = (text: string, mode = 0o600) => { mkdirSync(dirname(KEY_FILE), { recursive: true }); writeFileSync(KEY_FILE, text, { mode }); chmodSync(KEY_FILE, mode) }
-const signIn = (accessToken = 'access-1', machineId = 'one') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', machineId, updatedAt: 0 })
+const signIn = (accessToken = 'access-1', { machineId = 'one', expiresAt = Date.now() + 3_600_000 } = {}) => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt, autonomousEnv: 'prod', computerId: 'c', machineId, updatedAt: 0 })
 const SIGN_IN = 'sign in to Harness on this computer (harness login)'
 
 let backend: Fake, relay: Fake, lines: string[], tokens: number
@@ -120,6 +121,7 @@ describe('with a key file', () => {
   ])('says how the file must be when it has %s, and does not use the sign-in in its place', async (_what, write) => {
     write()
     expect(await modelAccess(log)).toBeNull()
+    expect(isModelRefused()).toBe(true)
     expect(await voiceAccess(log, async () => 'access-1')).toBeNull()
     const why = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
     expect(lines).toEqual([`[chief] no model: ${why}`, `[chief] no voice: ${why}`])
@@ -236,7 +238,7 @@ describe('the model that learns from what they decide', () => {
 
   it('is sent nothing where somebody else has signed in on this computer, though Chief looks at that once a minute', async () => {
     const { decide } = (await modelAccess(log))!
-    signIn('access-of-another', 'two')
+    signIn('access-of-another', { machineId: 'two' })
     backend.asked.length = 0
     backend.reply = says(202, { ready: false, learning: true })
     expect(await decide!('calls', { zone: 'UTC', calls: [{ id: 'theirs' }] }, signal).then(() => 'sent', errorKind)).toMatch(/\bANOTHER_ACCOUNT$/)
@@ -287,7 +289,7 @@ describe('with the sign-in', () => {
     expect(await toWhom({ heard: 'And the desk plants?', past: [] }, access, signal)).toBeGreaterThan(0)
     answers('2')
     const d = { question: 'Which lamp for the porch?', options: ['The small one', 'The tall one'], spoken: 'The small lamp, or the tall one?' }
-    expect((await readsAs({ d, before: d.spoken, heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
+    expect((await readsAs({ d, since: [], heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
     answers('yes')
     expect(await asking(access).borne('The notes: the porch lamp is up.\n\nThe sentence: "The porch has its lamp."', signal)).toBeGreaterThan(0)
     expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([
@@ -327,6 +329,8 @@ describe('with the sign-in', () => {
     expect(await modelAccess(log)).toBeNull()
     expect(await modelAccess(log)).toBeNull()
     expect(lines).toEqual([`[chief] no model: ${why}`])
+    // A no, where waiting does not help, and never a server that is away or fails: by it a round dial keeps its own face (cable/chiefFace.ts).
+    expect(isModelRefused()).toBe([SIGN_IN, 'this Harness server has no Chief yet', 'Chief is not set up on this Harness server'].includes(why))
     expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
   })
 
@@ -388,6 +392,16 @@ describe('the key held in memory', () => {
     expect(await key()).toBe('hnc_1')
     at(30)
     await expect(key()).rejects.toMatchObject({ constructor: NoKey, message: 'the server answered HTTP_500' })
+    // With no way to the server the code of that goes with it, also where the sign-in is over as well: a talk says that it is offline (brain/reason.ts).
+    const noWay = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ENOTFOUND' }) }))
+    for (const isOver of [false, true]) {
+      if (isOver) signIn('access-1', { expiresAt: Date.now() - 1 })
+      await key().catch(sawLine)
+      expect(isCutOff(), String(isOver)).toBe(true)
+      sawLine()
+    }
+    noWay.mockRestore()
+    signIn()
     backend.reply = withChief
     expect(await key()).toBe('hnc_2')
     // One that was refused is not used to its end.

@@ -112,6 +112,7 @@ describe('Chief says who it is, once', () => {
       ...(kind === 'planned' && { due: new Date(2026, 11, 30, 11, 45).toISOString() }),
     })
     await pass(25_000)
+    expect(devices.clips[0]?.about).toBe(d.id)
     expect(devices.clips.at(-1)?.about).toBe(d.id)
     talk.line({ over: 'silence' })
     await talk.close()
@@ -167,12 +168,19 @@ describe('Chief says who it is, once', () => {
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
       facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan: 'I will switch gift cards on at 11:45.' }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
     })
-    waits('Disk space', 1)
+    const disk = waits('Disk space', 1)
     await pass(21_000)
-    expect(last()).toContain('Should I tell Shop to wait?')
+    expect(last()).toContain('Shop')
+    expect(last()).not.toContain('Should I tell Shop to wait?')
     expect(last()).toContain('11:45')
     expect(last()).toContain(against)
     expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    // The unanswered warning gives them the usual ten minutes before the next opening.
+    await pass(10 * 60_000 + 100)
+    expect(devices.clips.at(-1)?.about).toBe(disk.id)
+    expect(last()).toMatch(/disk space/i)
+    expect(devices.sends).toEqual([])
   })
 
   it('one thing without its name', async () => {
@@ -239,7 +247,7 @@ describe('Chief says who it is, once', () => {
     expect(devices.clips.slice(from).map(({ text }) => bare(text))).toEqual([`${INTRO} ${count}`])
     talk.line({ over: 'silence' })
     await pass(3 * 60_000)
-    expect(devices.clips.slice(from + 1).map(({ text }) => bare(text))).toEqual([hasAsked ? 'Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?' : 'Welcome back. Docs is done.'])
+    expect(devices.clips.slice(from + 1).map(({ text }) => bare(text))).toEqual([hasAsked ? 'Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?' : 'Welcome back. Docs is done. Docs says: The buttons are larger now.'])
     talk.line({ over: 'silence' })
     await pass(30 * 60_000)
     expect(devices.clips.slice(from).filter(({ text }) => /Docs/.test(text))).toHaveLength(1)
@@ -691,7 +699,7 @@ describe('the first words of somebody new', () => {
 // The lead's wording (2026-12-30), and no word more: it is a promise, and each part of it is so in the code. The model had been told nothing of it.
 describe('who hears them, and what is kept', () => {
   const NEAR = 'I do, while the light is bright. My answers are out loud, so whoever is near hears those.', NEAR_VI = 'Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.'
-  const KEPT = 'What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', KEPT_VI = 'Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.'
+  const KEPT = 'What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', KEPT_VI = 'Lời nói ở đây được ghi lại trên máy riêng. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.'
   const OF_WHO = ['Who can hear me?', 'Who hears this?', 'Who else can hear us?', "Who's listening?", 'Is anyone else listening?', 'Is somebody listening in?', 'Can anyone else hear me?', 'Can my boss hear this?', 'Can other people hear what I say?', 'So who can hear me right now?']
   const OF_KEEPING = ['Is this private?', 'Is this conversation private?', 'Is this recorded?', 'Is this being recorded?', 'Am I being recorded?', 'Are we being recorded?', 'Do you keep what I say?', 'Do you store what I say?', 'Do you save my voice?', 'Where does my voice go?', 'Where does what I say go?', 'What happens to my voice?', 'What do you do with what I say?', 'Who can read what I say?', 'How private is this?', 'Okay, is this confidential?']
   /** Said of "this" alone: of the talk only where nothing else was spoken of. */

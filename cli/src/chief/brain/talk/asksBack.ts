@@ -17,8 +17,8 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
-import { blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, wholeSaid, type Second } from '../second.js'
-import { ideaWith } from '../withChange.js'
+import { lastingOf } from '../lasting.js'
+import { blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -71,8 +71,12 @@ export interface AsksBack {
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
   /** Nothing of what they said went: whose words that is said of. Right behind a sending, a remark that orders nothing is only noted. */
-  notSent(turn: Answering): string
+  /** [isCutOff]: the model was not reached at all. Where it answered, and did nothing, they may well say it again. */
+  notSent(turn: Answering, isCutOff?: boolean): string
 }
+
+/** So many letters of an act are enough to know it by. */
+const MOST_ACT = 90
 
 export function openAsksBack(talk: Talking): AsksBack {
   /** The one option that what Chief asks names whole: a yes to it is to that. */
@@ -124,6 +128,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (!mine.length) return { text }
     turn.code.push('it asked in words alone whether to tell an agent: that is not said, and no yes can be to it')
     const question = mine.at(-1)!, whom = agents.filter(({ id }) => passesOn(question, talk.nameOf(id))), its = whom.length ? whom : namedIn(agents, question), to = its.length === 1 ? its[0] : undefined
+    // They only thought aloud about what they were asked, and its reader found no answer in it: that is no message to anybody, and nobody asks them for one.
+    if (asked && turn.read?.of === turn.heard && turn.read.is === 'else' && !turn.isFound && !isQuestion(turn.heard) && shares(turn.heard, wordsOf(asked))) return { text: left }
     // "Shall I pass that on to Docs?": what they said themselves is what goes, and they hear it whole.
     const own = to && isLoose(question) ? ownWords(turn.heard) : undefined
     if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, own)
@@ -255,21 +261,23 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
-    const ours = talk.reader.agents().map((agent) => agent.name), limit = d && isIdea(d) ? limitToIdea(words_, ours) : undefined, isVi = talk.tongue === 'vi'
-    const idea = d && isIdea(d) ? ideaWith(d.order ?? '', limit) : undefined
-    if (d && isIdea(d) && !idea) return sayNotIn(turn, d)
-    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !isIdea(d) && { d }), ...(option !== undefined && { option }), heard: idea ? [idea.order.replace(/[.!…]+$/u, ''), idea.beside].filter(Boolean).join(', ') : heard }, talk.tongue)
-    const quote = turn.stands.quote, back = quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
+    const isVi = talk.tongue === 'vi', idea = d && isIdea(d) ? d : undefined
+    // Given to another, it is asked with that one's name in it.
+    const asksIt = d && (questionsIn(d.spoken) || d.question).replaceAll(talk.nameOf(d.agent), idea ? who : talk.nameOf(d.agent))
+    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !idea && { d }), ...(option !== undefined && { option }), heard }, talk.tongue)
+    // Of an idea they hear once more what it asks, as what they said to it goes with it anyway.
+    const quote = turn.stands.quote, whole_ = idea ? sureSaid(asksIt!, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
+    // One short sentence, with what cannot be taken back in it: nobody listens to a page of it, and what goes are their own words.
+    const isLong = (text: string): boolean => text.length > MOST_WHOLE || sayable(text, MOST_WHOLE) !== sayable(text), said__ = d && option_ !== undefined ? bareOption(d.options[option_]!) : words_
+    const act = isLong(whole_) ? sentences(said__).find((one) => lastingOf(one) !== undefined) ?? sentences(said__)[0] ?? said__ : undefined
+    const back = act === undefined ? whole_ : asksIt && !isLong(asksIt) && lastingOf(asksIt) !== undefined ? sureSaid(asksIt, talk.tongue) : wholeSaid(who, { heard: act.split(' ').reduce((some, word) => (`${some} ${word}`.length > MOST_ACT ? some : `${some} ${word}`)) }, talk.tongue)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
-    const isMore = option_ !== undefined && (d && isIdea(d) ? limit !== undefined : read(isVi ? 'Có' : 'Yes', option_) !== back), option = isMore ? undefined : option_
+    const isMore = option_ !== undefined && !idea && act === undefined && read(isVi ? 'Có' : 'Yes', option_) !== back, option = isMore ? undefined : idea ? option_ ?? idea.yes ?? 0 : option_
     const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
-    const said_ = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, afterYes(words_)) ? afterYes(words_) : words_
-    const words = isMore && limit !== undefined ? `${isVi ? 'Có' : 'Yes'}, ${limit}` : said_, key = isMore ? keyOf(agents, words, decision) : key_
+    const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, afterYes(words_)) ? afterYes(words_) : words_, key = isMore ? keyOf(agents, words, decision) : key_
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
     if (whole) return whole
-    // What is cut from it would be done and was never heard.
-    if (text.length > MOST_WHOLE || sayable(text, MOST_WHOLE) !== sayable(text)) return talk.finish(turn, SAID.tooLong[talk.tongue], { ...(d && { asks: d.id }), heardBySession: true })
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
     const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }
@@ -334,9 +342,11 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
-  const notSent = (turn: Answering): string => {
+  const notSent = (turn: Answering, isCutOff = false): string => {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
+    // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
+    if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
     return hasGone && !isOne ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
   }
   const inOwnWords = async (turn: Answering): Promise<void> => {

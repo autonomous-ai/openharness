@@ -40,13 +40,15 @@ describe.skipIf(!REAL_CLAUDE)('A tap on the light', () => {
   const failure = (): void => { onTestFailed(() => { console.log(`---- talks ${pro.talks.slice(-3).map(({ by, over }) => `${by}, ${over ?? 'on'}`).join(' · ')}, ${pro.isListening ? 'listens' : pro.thinking ? 'thinks' : 'rests'}\n---- heard\n${pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(8)}`) }) }
   const listens = async (ms = 3_000): Promise<void> => { await until('it to listen', () => pro.isListening || null, ms, 10) }
   /** They tap it awake. */
-  const wakes = async (): Promise<void> => { pro.touch(); await listens() }
+  /** And they begin to speak. Who taps again within a second of that tap wanted nothing. */
+  const wakes = async (): Promise<void> => { pro.touch(); await listens(); await sleep(1_000) }
   /** They talk, and tap in the middle of it: the room goes on behind their words. What Chief says to that, and how long it took from the tap to the microphone being shut. */
   const sends = async (words: string): Promise<string> => {
     const since = pro.heard.length
     world.backend.speech = words
     pro.press(true)
-    await sleep(500)
+    // Who opens it and shuts it within a second wanted nothing.
+    await sleep(1_200)
     pro.touch()
     expect(pro.isListening, 'open behind the tap').toBe(false)
     return (await pro.says(since, 20_000)).text
@@ -77,6 +79,7 @@ describe.skipIf(!REAL_CLAUDE)('A tap on the light', () => {
     failure()
     await wakes()
     const since = pro.heard.length
+    await sleep(1_000)
     world.relay.pace = { ...world.relay.pace, firstMs: 900 }
     onTestFinished(() => { world.relay.pace = { ...world.relay.pace, firstMs: 0 } })
     world.tell('How many orders came in?')

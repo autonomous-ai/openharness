@@ -25,12 +25,25 @@ typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  // that changes and the light on one, the lamp of a green one, a figure at work.
                  char finger[ID_MAX];
                  bool strokes;   // the touch goes on as a stroke or a swipe: the key it began on was not pressed
-                 pod_live_key_t keys[12];
+                 pod_live_key_t keys[20];   // as many as may be seen while they glide
                  bool moves, blinks, works;
                } pod_out_frame_t;
 
 // Layout, in px on the 720 x 720 glass. POD_NOTICE_Y: the top of the notice, between two rows of Live's keys, where it hides no name and no figure.
-enum { POD_W = 720, POD_NOTICE_Y = 463 };
+// POD_NOTICE_W: the most its words take. POD_WAITING_FONT: of what the glass says until the computer comes.
+enum { POD_W = HT_WIDTH };
+#ifndef POD_NOTICE_Y
+#define POD_NOTICE_Y 463
+#endif
+#ifndef POD_NOTICE_W
+#define POD_NOTICE_W 600
+#endif
+#ifndef POD_NOTICE_FONT
+#define POD_NOTICE_FONT ht_pro_24
+#endif
+#ifndef POD_WAITING_FONT
+#define POD_WAITING_FONT ph_sb_26
+#endif
 
 // ---- shared helpers (pod_shared.c) ------------------------------------------------------------------------
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);

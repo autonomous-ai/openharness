@@ -18,7 +18,7 @@ import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
-import type { LookAccess } from './reason.js'
+import { sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
 import { strays, wholeSoFar } from './speech.js'
 
@@ -141,9 +141,11 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
     try {
       answer = await first()
     } catch (error) {
-      if (!over.signal.aborted) heard?.('down')
+      if (!over.signal.aborted) { heard?.('down'); if (!heard) sawLine(error) }
       throw error
     }
+    // [heard] is of a model of their own, which says nothing of ours.
+    if (!heard) sawLine()
     // 400: the request itself is wrong, which says nothing of the model.
     if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
     response.writeHead(answer.status, passed(answer.headers))
@@ -175,8 +177,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
 }
 
 /** Where Chief's own calls for [mind] go: the person's own model where they set one, with its key and nothing of ours in its place; else ours
- *  (part 9). Whether words were for Chief, whether a yes is a yes, which option their words propose and whether an order can be taken back
- *  are never asked here: they stay ours. */
+ *  (part 9). */
 export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think', heard?: (how: Heard) => void): LookAccess {
   const its = ours.minds?.[mind]
   return its?.isTheirs ? { baseUrl: its.baseUrl, model: its.model, key: its.key, isTheirs: true, ...(heard && { heard }) } : ours

@@ -274,6 +274,8 @@ export const saysDo = (words: string): boolean => forms(words).some((form) => DO
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
+/** The word that is an agent's name is a thing's here: "a clover green sofa", "màu mực". */
+export const namesAThing = (words: string, name: string): boolean => { const its = plain(name).replace(/^(?:a|an|some|màu|quả|trái|cây) |[^\p{L}\p{N} ]/gu, ''); return new RegExp(`(?:^| )(?:(?:a|an|some) ${its} \\S|(?:màu|quả|trái|cây) ${its}(?= |$))`, 'u').test(plain(words)) }
 /** All of it does, and none of it is a wish or an assent of theirs: "they want it, so open it" is one, "hold it until the euros are
  *  tested", and "that's fine with me". Of two things ([isWhether] false) "dark green is nicer" is their choice, and what others want is none. */
 export const tellsOfOthers = (words: string, isWhether: boolean): boolean => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+|\s+(?:so|but|and|nên|nhưng|và)\s+/iu).filter((one) => plain(one) !== '').every((one) => (isWhether ? tellsOf(one) : OTHERS.test(plain(one))) && !isYesOrNo(one) && !ASSENTS.test(plain(one)) && readsAsAnswer(one, '') !== 'plain')
@@ -495,8 +497,10 @@ export const asksWhyNot = (words: string): boolean => { const all = words.split(
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
+/** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
+const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
-export const isRetry = (words: string): boolean => RETRY.test(plain(words)) && !isQuestion(words) && !saysNot(words)
+export const isRetry = (words: string): boolean => (RETRY.test(plain(words)) || SENDS_IT.test(plain(words))) && !isQuestion(words) && !saysNot(words)
 export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))
 const FIRST_YES = new RegExp(`^(?:${YES}|go|let s)(?= |$)`, 'u')
 const FIRST_NO = new RegExp(`^(?:${NO}|not|never)(?= |$)`, 'u')
@@ -534,8 +538,12 @@ const STOPS_SELF = 'no|nope|nah|wait|hang on|hold on|hold it|on second thoughts?
 const HALT = new RegExp(`^(?:${STOPS_SELF})(?= |$)`, 'u'), LEAD = new RegExp(`^(?:${STOPS_SELF}|${OPENS})(?: |$)`, 'u')
 const THAT = '(?:it|that|this|them|those|these|one|ones|any|all|of|everything|anything|nó|cái đó|cái này|gì|hết|nữa|đi|nha|nhé|đã|vậy)'
 const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|private|secret|hidden|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)|(?:until|till) .+))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên|kín))(?: ${THAT})*)$`, 'u')
-const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$`, 'u')
+const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$|^(?:bỏ|quên) (?:đi|nó|cái đó)$`, 'u')
 const DO_NOT = /^(?:don t|do not|let s not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
+/** "Hold on, don't pass that on yet": nothing of it is to go, whatever word was used for it before. */
+const PASSES_ON = new RegExp(`^(?:pass|send|tell|say|gửi|nói|chuyển)(?: (?:${THAT}|on|yet|now|vội|ngay))*$`, 'u')
+/** Why they take it back: "I said it too fast". */
+const TOO_SOON = /^(?:i|we|tôi|em|anh|chị|mình) (?:just )?(?:said|spoke|answered|nói|trả lời|lỡ)(?= |$)/u
 /** What comes behind a yes or an order turns it round, and puts nothing else in its place: "Wait, no, don't pay that." "Keep the ones from May" is less of
  *  it, and "open the other one" something else. [question]: what it is said to, with the act in it that a bare "yes" does not name. */
 function turnsRound(parts: string[], question: string): boolean {
@@ -554,9 +562,9 @@ function turnsRound(parts: string[], question: string): boolean {
     }
     // "Tháng hai, không phải tháng một" says which one, and calls nothing off.
     const not = !isStopped && /^không phải \S/u.test(its) ? null : DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
-    const turns = (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
+    const turns = (isStopped && not?.[1] !== undefined && PASSES_ON.test(not[1])) || (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
     // Why, may stand behind it: "don't, it is not ready". What is an order of its own is the last word then.
-    if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
+    if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || TOO_SOON.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
     for (const word of content(its)) before.add(word)
   }
   return false
@@ -630,6 +638,10 @@ export function clauses(words: string): string[] {
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** "Có bản sao không?" asks, and its "có" is no yes. "Có, sao không?" is one, and so may "có sao không" be, "có nhưng chưa" and "có em à". */
+const HAS_IT = /^\s*có\s+(?!(?:chứ|rồi|nhé|nha|sao|nhưng|mà|thì)(?!\p{L}))[^,.;:!?…–]*[^\s,.;:!?…–]\s+(?:(?:không|chưa)(?:\s+(?:ạ|vậy|thế|em|anh|chị)){0,2}\s*[.?]*|(?:à|hả)(?:\s+(?:em|anh|chị))?\s*\?+)\s*$/iu
+const BUT_NOT = /(?:^| )(?:nhưng|mà|thì|còn) (?:không|chưa)(?= |$)/u
+export const asksIfAny = (words: string): boolean => HAS_IT.test(words.normalize('NFC')) && !BUT_NOT.test(plain(words))
 /** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
 const TELLS_ONE = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to |please |just )*(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|nhắc|báo|yêu cầu|dặn) (?!(?:it|him|her|them|this|that|these|those|me|us|you|nó|họ|tụi nó|bọn nó|tôi|anh|em|chị|mình)(?= |$))(?<who>\S+(?: \S+)?)/u
 /** Behind a yes or a no comes something that is no answer to who asks: an order for another than [who], or that they do not know. "Yes, tell
@@ -638,6 +650,8 @@ export function turnsAway(words: string, who: string): boolean {
   const rest = afterYes(words), told = TELLS_ONE.exec(plain(rest))?.groups?.who, last = parted(rest).at(-1) ?? ''
   return (told !== undefined && !shares(told, who)) || doubts(last)
 }
+/** There is more than one thing in [words], as far as marks and joining words show: a question at the end may have an order before it. */
+export const hasMoreParts = (words: string): boolean => /[,.;:!?…]\s|\s(?:and|but|còn|mà)\s/iu.test(words.trim())
 /** They ask Chief something beside what they say. */
 export const asksBeside = (words: string): boolean => { const all = parted(words); return all.length > 1 && all.some(isAsked) }
 /**
@@ -1070,6 +1084,16 @@ const STATUS = [
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,
 ]
 /** They ask how one piece of work stands, as its owner: what is new, what comes next, what is stuck. */
+const THEIR_WISH = /(?:^| )(?:(?:i|we) (?:(?:also|just|really) )?(?:want|need)|(?:i|we) (?:d|would) (?:also )?like|(?:i|we) could use|(?:can|could|may) (?:i|we)(?: (?:please|also|just))* (?:have|get)|(?:can|could|would|will) you(?: (?:please|also|just))* (?:(?:get|send|bring|give) (?:me|us)|ask for)|(?:get|give|send|bring) (?:me|us)|cần|muốn|xin|lấy|cho (?:anh|chị|em|tôi|mình|tao))(?= |$)/u, ASKS_NICELY = /(?:^| )(?:(?:can|could|may) (?:i|we)|(?:can|could|would|will) you)(?= )|(?:^| )(?:được không|nhé|nha)$/u
+/** What is only told or read to them, how it stands, what is new, what one wrote; and what is to go away from one. */
+const NOT_A_THING = /(?:^| )(?:latest|news|new|anything|something|nothing|word|updates?|status|progress|know|hear|see|read|show|tell|gì|tin|cập nhật|tình hình|tiến độ|biết|nghe|xem|đọc|kể|removed?|gone|hide|hidden|keep|deleted?|dropped|bỏ|gỡ|xoá|xóa|giấu)(?= |$)/u
+/** They want to have a thing from one of [names], or from all of them: "I want a summary from Harbor", "cho anh một câu từ mỗi đứa". Of "tell Shop to get the logo from Harbor" it is Shop's. */
+export function wantsFrom(words: string, names: string[]): boolean {
+  const said = plain(words), all = names.map(plain).filter(Boolean)
+  const from = new RegExp(`(?:^| )(?:from|từ) (?:the |con |bên )?(?:${[...all, 'everyone', 'everybody', '(?:each|every one|all|both) of them', 'them all', '(?:all|each of) (?:the|my) agents', 'mọi người', 'tất cả', '(?:mỗi|từng|mấy|cả mấy) (?:đứa|agent|bên)', 'cả nhóm'].join('|')})(?= |$)`, 'u').exec(said)
+  if (from === null || (isQuestion(words) && !ASKS_NICELY.test(said))) return false
+  return (THEIR_WISH.test(said.slice(0, from.index)) || /^(?:an?|one|two|three) .* please$/u.test(said)) && !NOT_A_THING.test(said) && !all.some((name) => ` ${said.slice(0, from.index)} `.includes(` ${name} `))
+}
 export const asksStatus = (text: string): boolean => !asksPicture(text) && STATUS.some((one) => one.test(plain(text)))
 const MORE = whole([
   '(?:(?:can|could) you )?(?:tell|give|say)(?: me)?(?: a (?:bit|little))? more(?: (?:about|on|of) (?:it|that|this))?', '(?:(?:some|a (?:bit|little)|any) )?more(?: (?:details?|info|information|about (?:it|that|this)|on (?:it|that|this)))?', 'more please', '(?:the )?details', '(?:go|carry) on', 'go into (?:more )?detail', 'what else(?: is there)?', '(?:and )?anything else', 'and(?: then)?', 'continue',

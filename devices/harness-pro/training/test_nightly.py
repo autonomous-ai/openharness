@@ -334,6 +334,24 @@ class ForReal(ANight):
             nightly.script("bad.py", work=self.root)
         self.assertEqual(str(stopped.exception), "bad.py failed, ValueError")
 
+    def test_the_error_is_found_among_what_else_was_printed_and_is_never_a_word_of_theirs(self):
+        bar = "import sys\nsys.stderr.write('\\r  0%|          | 0/90 [00:00<?, ?it/s]')\n"
+        behind = "import atexit\natexit.register(lambda: sys.stderr.write('\\r  0%|          | 0/90 [00:02<?, ?it/s]\\n'))\n"
+        for ends, name in [
+            ("raise OSError(30, 'Read-only file system', '/root/.triton')", ", OSError"),
+            ("class OutOfMemoryError(RuntimeError): __module__ = 'torch'\nraise OutOfMemoryError('CUDA out of memory.')", ", torch.OutOfMemoryError"),
+            ("raise ValueError('Not read:\\nMum: shall we sell the house?\\nBeta')", ", ValueError"),
+            ("try: open('/none/here')\nexcept OSError as error: raise KeyError('Kim') from error", ", KeyError"),
+            ("assert False", ", AssertionError"),
+            # No error at all, and then nobody knows what it is that was printed.
+            ("sys.exit('Kim: open the beta')", ""),
+        ]:
+            with self.subTest(ends):
+                (self.root / "bad.py").write_text(f"{bar}{behind}{ends}\n")
+                with self.assertRaises(nightly.Stopped) as stopped:
+                    nightly.script("bad.py", work=self.root)
+                self.assertEqual(str(stopped.exception), f"bad.py failed{name}")
+
     def test_a_script_sees_no_network_and_writes_in_the_work_folder(self):
         (self.root / "look.py").write_text("import json, os, tempfile\nprint(json.dumps({'offline': os.environ['HF_HUB_OFFLINE'], 'cache': os.environ['HF_DATASETS_CACHE'], 'temporary': tempfile.gettempdir()}))")
         work = self.root / "work"

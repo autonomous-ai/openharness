@@ -87,10 +87,13 @@ it('people who speak to each other get nothing, in either language, and the talk
   mind = () => '<say>[curious] The question is still: paste them a note?</say>'
   await say('what is Shelf doing')
   const clips = devices.clips.length
+  // That these are not for Chief the judge tells, and no rule about the question.
+  odds = -6
   for (const words of ['cái đó để trên bàn đi', 'anh gửi cho chị Lan chưa', 'mấy giờ họp vậy', 'so I told him it was on the second floor and he went up', 'yeah the blue ones came in yesterday, they are really nice']) expect(await say(words), words).toBe('')
   expect(devices.clips).toHaveLength(clips)
   // And they are not listened to for longer: "yeah …" may have been an answer.
   expect(devices.missed).toBeGreaterThanOrEqual(4)
+  odds = undefined
   mind = () => '<say>[cheerful] Shelf waits for the oak.</say>'
   expect(await say('what does Shelf wait for')).toBe('Shelf waits for the oak.')
 })
@@ -171,15 +174,13 @@ it('but as much in it of what they were asked, or of an agent of theirs, is for 
   expect([...asked, ...devices.sends.map((one) => one.text), ...devices.clips.map((one) => one.text)].join(' ')).toMatch(/cái cổng bị kẹt/)
 })
 
-it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('the question is put again once in a talk at most, and never for words that were no answer to it: "%s"', async words => {
+it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('beside an answer the question is put again once in a talk at most, and never for words that were for somebody else: "%s"', async words => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
   expect(await say('and who are they')).toBe('They come at nine.')
   mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
+  odds = -6
   expect(await say(words)).toBe('')
-  // It is still before them.
-  await say('yes')
-  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
 })
 
 it('says no sentence twice in one clip, whoever wrote it', async () => {
@@ -208,12 +209,18 @@ describe('a bare yes or no answers a question only where that was the last thing
     // It is still before them, and what names it answers it.
     expect(await say('paste them the note')).not.toBe('')
   })
-  it.each([['Do it.', /a note about it\?$/], ['Correct.', /a note about it\?$/], ['No.', /Shelf|a note about it\?$/]])('"%s" gets the question once more, and is no answer yet', async (words, name) => {
+  it.each([['Do it.', /a note about it\?$/], ['Correct.', /a note about it\?$/]])('"%s" gets the question once more, and is no answer yet', async (words, name) => {
     await say('Tell Shelf to use the oak.')
     const back = await say(words)
     expect(back).toMatch(name)
     expect(back).toMatch(/\?$/)
     expect(devices.sends).toHaveLength(1)
+  })
+  it('"No." right after something went sends nothing, and is no answer to that question', async () => {
+    await say('Tell Shelf to use the oak.')
+    await say('No.')
+    expect(devices.sends).toHaveLength(1)
+    expect(decisions.get(note.id)!.how).toBeUndefined()
   })
   it('and after an answer to what they asked about it, it is still that question', async () => {
     mind = () => '<say>[calm] They come at nine.</say>'

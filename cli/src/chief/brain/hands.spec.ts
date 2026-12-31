@@ -13,12 +13,14 @@ import type { Session } from './session.js'
 import { tellSaid } from './speech.js'
 import { tellsUndone, undoneIn } from './undone.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, menu: Decision, voices: number
 /** What the model does with their words, and says; and what it was asked. */
 let mind: (heard: string) => string | Promise<string>
 let asked: string[]
+/** Whether what is about to go cannot be taken back. Undefined: nobody could say. */
+let lasts: (() => Promise<boolean | undefined>) | undefined
 
 /** At a pause these read as the beginning of something. */
 const HEADS = ['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì']
@@ -26,11 +28,12 @@ beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices, asked] = [new FakeReader(), new FakeDevices(), 0, []]
   mind = () => '<say>[calm] I see.</say>'
+  lasts = undefined
   ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async () => (lasts ? await lasts() : false) })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, through: readsHalf(new Set(HEADS)), claims: readsSent((one) => one === 'I see.') })
   menu = decisions.add({
     kind: 'ship', agent: bakery.id, message: reader.write(bakery, 'agent', 'The new menu has four small fixes. Should I print it for the guests tomorrow at eight?').n, question: 'Print the new menu for the guests tomorrow at eight?',
     options: ['Yes, print it tomorrow at eight', 'No, wait with it'], facts: ['Both proofs were read.'], spoken: 'The new menu has four small fixes. Print it for the guests tomorrow at eight?', pick: 0, why: 'The old one has two wrong prices.', topic: 'New menu', yes: 0, no: 1,
@@ -183,16 +186,26 @@ describe('what they ordered and nobody did', () => {
     reader.write(bakery, 'agent', 'The menu is printed. All proofs were read.')
     devices.sends.length = 0
   }
-  it('is no failure of an agent\'s: they are asked once whether it is told again', async () => {
+  it('is no failure of an agent\'s: it is told again, once, and they hear that', async () => {
     await ordered()
     mind = () => '<say>[concerned] The critical issue is that Bakery never contacted Mia, though you said to talk to her. The menu itself is printed.</say>'
-    expect(await say('what are the critical issues at Bakery right now?')).toBe('The menu itself is printed. Bakery has not done this yet: talk to Mia about the prices. Shall I tell it again?')
-    expect(sends()).toEqual([])
-    expect(await say('yes')).toMatch(/Sent|Done|It is with/)
+    expect(await say('what are the critical issues at Bakery right now?')).toBe("The menu itself is printed. Bakery has not done this yet. I've told it again.")
     expect(sends()).toEqual([expect.stringMatching(/^Bakery: talk to Mia about the prices/i)])
     // Once: after that only how it stands.
     mind = () => '<say>[concerned] Bakery still has not talked to Mia, as you asked.</say>'
     expect(await say('and how is Bakery doing?')).toBe('Bakery has not done this yet: talk to Mia about the prices.')
+    expect(sends()).toHaveLength(1)
+  })
+  it.each(['cannot be taken back', 'nobody can say that in time', 'is not taken'])('where it %s, they are asked', async (how) => {
+    lasts = async () => false
+    await ordered()
+    lasts = async () => (how === 'is not taken' ? false : how === 'cannot be taken back' ? true : undefined)
+    if (how === 'is not taken') devices.taking = async () => ({ ok: false, reason: 'closed' })
+    mind = () => '<say>[concerned] Bakery never contacted Mia, though you said to talk to her.</say>'
+    expect(await say('what are the critical issues at Bakery right now?')).toBe('Bakery has not done this yet: talk to Mia about the prices. Shall I tell it again?')
+    expect(sends()).toHaveLength(how === 'is not taken' ? 1 : 0)
+    ;[lasts, devices.taking] = [async () => false, async () => ({ ok: true })]
+    expect(await say('yes')).toMatch(/Sent|Done|It is with/)
   })
   it('and is told as it is where nobody had ordered it, or the agent is at it', () => {
     const order = { agent: 'b', who: 'Bakery', words: 'talk to Mia about the prices', isAtWork: false }

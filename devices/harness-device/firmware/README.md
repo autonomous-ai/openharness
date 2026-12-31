@@ -36,6 +36,9 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
+The build bakes the text of one of its screens with Pillow, so a `python3` that has it must be there (`pip3 install pillow`), or be
+named with `-DPRO_PYTHON=...`.
+
 Replace `PORT` with your board's serial port, for example `/dev/cu.usbmodem1101` on macOS.
 Only one process can own the serial port: stop the daemon's device connection before using
 `idf.py flash monitor`, and exit the monitor before reconnecting through the app. The normal app
@@ -61,7 +64,7 @@ make device-test
 `HABITAT_PREVIEW_DIR=<folder> python3 devices/harness-device/firmware/test/test_touch_ui.py` draws the pages through the
 production renderer, the Needs you pages (`needs-*.ppm`) among them, to look at without a board.
 
-Then test the actual device: boot, display, touch, USB reconnection, questions, audio, and firmware
+Then test the actual device: boot, display, touch, side button, USB reconnection, questions, audio, and firmware
 update recovery. Report the hardware checks separately from the host tests.
 
 The firmware is covered by the repository's [MIT license](../../LICENSE). Third-party components

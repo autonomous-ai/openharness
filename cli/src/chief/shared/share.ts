@@ -14,7 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
 import { Book, empty, holding, KINDS, none, pageIn, type Forgot, type Have, type Kind, type Line, type Lines, type Page } from './book.js'
-import { dropSteps, keepSteps } from '../watch/store.js'
+import { dropSteps, expireSteps, hasLook, keepSteps } from '../watch/store.js'
 import { newerOwn, ownIn, readOwn, setOwn, takeOwn, type Chosen, type Mind, type OwnModels } from './ownModel.js'
 
 /** After a line, for those that come with it. */
@@ -369,7 +369,10 @@ export class Share {
   private prune(): void {
     if (this.now() - this.prunedAt < PRUNE_MS - HERE_MS) return
     this.prunedAt = this.now()
-    this.book()?.prune()
+    const book = this.book()
+    if (!book) return
+    book.prune()
+    expireSteps(book.folder, this.now())
   }
 
   // ── The files ─────────────────────────────────────────────────────────────────────────────────────
@@ -446,7 +449,7 @@ export class Share {
       const { steps } = this
       if (!steps || !folder || folder !== this.deps.folder()) return
       steps.isToDo = false
-      try { (steps.is ? keepSteps : dropSteps)(folder) } catch (error) { this.deps.log(`[chief] share: the log of the steps · ${errorKind(error)}`) }
+      try { (hasLook({ w: steps.w, steps: steps.is }, this.now()) ? keepSteps : dropSteps)(folder) } catch (error) { this.deps.log(`[chief] share: the log of the steps · ${errorKind(error)}`) }
     })
   }
   volumeOf(pro: string): number | undefined { return this.volumes.get(pro)?.level }
@@ -486,14 +489,14 @@ export class Share {
     return this.quietLine !== undefined && Date.parse(this.quietLine.until) > this.now()
   }
 
-  /** They told Chief to be quiet until [until]. Never shortens a quiet that stands. */
+  /** They told Chief to be quiet until [until], which never shortens a quiet that stands; or, with a time that has passed, that it is over. */
   async told(until: string): Promise<void> {
     await this.alone(() => {
       const book = this.book()
       // What another computer said of it before is read first.
       book?.readOn()
       const had = this.quietLine
-      if (this.isQuiet && had!.until >= until) return
+      if (Date.parse(until) <= this.now() ? !this.isQuiet : this.isQuiet && had!.until >= until) return
       // `is` and `by` as a computer with an older Harness reads them.
       book?.write('quiet', { q: (had?.q ?? 0) + 1, is: true, until, by: 'said' })
     })

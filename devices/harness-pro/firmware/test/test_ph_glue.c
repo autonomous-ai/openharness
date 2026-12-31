@@ -814,6 +814,60 @@ static void full_roster_names_only_the_list_in_progress(void) {
     CHECK(n == POD_AGENTS_MAX && U.model.agent_count == POD_AGENTS_MAX);
 }
 
+// ---- the keys change places (docs/live-talk.md) -----------------------------------------------------------------------
+
+static const char *at_place(int k) { static const pod_agent_t *all[POD_AGENTS_MAX]; return k < pod_members(&U.nav, &U.model, all) ? all[k]->id : ""; }
+static void ranked(const char *id)   // whom they had to do with last
+{
+    snprintf(U.model.familiar[0], sizeof U.model.familiar[0], "%s", id);
+    pod_ui_unsettle(&U);
+}
+// They glide there in 300 ms, each on its way at once, and no finger presses one meanwhile. Nothing holds a place but what is on the glass right now.
+static void keys_glide_to_their_places(void)
+{
+    enum { FREE, FINGER, NOTE, STROKE, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        live(20, 1);
+        C->ready = C->lines = true;
+        render();
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
+        const int x = h->x + 100, y = h->y + 100;
+        if (way == FINGER) (void)touch(true, x, y);
+        if (way == NOTE) { (void)tap(x, y); CHECK(C->recording); }
+        if (way == STROKE) { (void)touch(true, 360, 500); (void)touch(true, 360, 440); }
+        ranked("a07");
+        now += 20;
+        const bool moved = pod_ui_clock_tick(&U, now);
+        render();
+        CHECK(!strcmp(at_place(0), way ? "a00" : "a07") && (way || moved));
+        if (way == FINGER) (void)touch(false, x + 60, y + 60);   // it was no press
+        if (way == NOTE) { now += 1000; (void)tap(x, y); }
+        if (way == STROKE) (void)touch(false, 360, 440);
+        for (int t = 0; way && t < 2000 && strcmp(at_place(0), "a07"); t += 20) { now += 20; (void)pod_ui_clock_tick(&U, now); render(); }
+        CHECK(!strcmp(at_place(0), "a07") && U.nav.slides_at && U.frame.moves && S.count <= HT_RUNS);
+        CHECK(pod_ui_wake_ms(&U, now) <= 33);
+        const int offset = U.nav.live_y;
+        (void)tap(130, 180);
+        CHECK(!C->recording && !C->talk);                        // on its way
+        now += POD_SLIDE_MS;
+        render();
+        CHECK(!U.nav.slides_at && !U.frame.moves && U.nav.live_y == offset);
+        if (way == STROKE) continue;                             // another key stands there
+        (void)tap(130, 180);
+        CHECK(C->recording && !strcmp(C->line, "a07"));
+    }
+    // However many there are, and wherever they go: never more than fit.
+    live(POD_AGENTS_MAX, 1);
+    C->ready = C->lines = true;
+    for (int round = 0; round < 60; round++) {
+        for (int k = 0; k < POD_FAMILIAR_MAX; k++) snprintf(U.model.familiar[k], sizeof U.model.familiar[k], "%s", U.model.agents[rand() % U.model.agent_count].id);
+        U.nav.live_y = rand() % 40 * POD_LIVE_STEP;
+        pod_ui_unsettle(&U);
+        now += 1000;
+        for (int t = 0; t < 400; t += 33) { now += 33; (void)pod_ui_clock_tick(&U, now); render(); CHECK(S.count <= HT_RUNS && U.frame.hit_count <= 32); }
+    }
+}
+
 // ---- whose pet sends (docs/live-talk.md) ------------------------------------------------------------------------------
 
 static ph_pet_t pet_of(const char *id) { return ph_live_pet(&U.model, pod_model_find(&U.model, id), now); }
@@ -852,6 +906,25 @@ static void a_pet_sends_as_they_hang_up(void)
     }
 }
 
+// Its agent answers before its pet has sent them: the key is green, with its figure, and nothing of that is played later.
+static void an_answer_ends_what_its_pet_sends(void)
+{
+    with_pets();
+    begins_to("a01", true);
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(pet_of("a01") == PH_PET_SENDS);
+    now += 700;
+    render();
+    pod_model_news(&U.model, (const char *const[]){"a01"}, 1);
+    for (int t = 0; t < 6000; t += 33) {
+        now += 33;
+        render();
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a01");
+        const pod_key_t k = pod_key_read(&S, h->x, h->y);
+        CHECK(pet_of("a01") == PH_PET_NONE && (t < 400 || (k.much == 255 && k.green == 255)));
+    }
+}
+
 // They go on to another: the first sends while that one listens. Back at the first, it listens again.
 static void the_next_key_sends_the_first(void)
 {
@@ -881,6 +954,91 @@ static void a_note_has_its_pet(void)
     }
 }
 
+// The round dial's side button: to the light and talk, from any screen. What it asks of the app, but for what the computer hears of screens: a letter each.
+static const char *asks(void)
+{
+    static char all[33];
+    pod_out_t o[8];
+    char *p = all;
+    for (int i = 0, n = pod_ui_take_outs(&U, o, 8); i < n; i++) {
+        if (o[i].fx == POD_FX_VOICE_BEGIN) *p++ = 'o';
+        if (o[i].fx == POD_FX_VOICE_END) *p++ = 's';
+        if (o[i].fx == POD_FX_VOICE_ABORT) *p++ = 'x';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "talk")) *p++ = 't';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "stop")) *p++ = '.';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "over")) *p++ = '!';
+    }
+    *p = 0;
+    return all;
+}
+static const char *button(void) { now += 2000; render(); (void)asks(); pod_ui_button(&U, now); render(); return asks(); }
+static void a_button_talks_at_once(void)
+{
+    const pod_screen_t screens[] = {POD_DECISIONS, POD_LIGHT, POD_LIVE};
+    for (int i = 0; i < 3; i++) {
+        with_pets();
+        U.nav.screen = screens[i];
+        CHECK(!strcmp(button(), "to") && on("listen") && C->talk && !C->line[0]);
+        CHECK(!strcmp(button(), "x!") && on("chief") && !C->talk);        // nobody was heard: over, as by a tap
+        CHECK(!strcmp(button(), "to"));
+        C->heard_at = now;
+        CHECK(!strcmp(button(), "s") && C->thinking);                     // and what they said goes
+        CHECK(!strcmp(button(), "!") && !C->talk);                        // enough of it
+        // Held: what this press opened is thrown away, whatever it heard.
+        CHECK(!strcmp(button(), "to"));
+        C->heard_at = now;
+        now += 800; pod_ui_button_held(&U);
+        CHECK(!strcmp(asks(), "x!") && !C->talk && !C->recording);
+        pod_ui_button_held(&U);
+        CHECK(!*asks());
+        // His words stop, and the microphone opens as the speaker has let go. Held, it does not.
+        U.nav.screen = screens[i];
+        C->talk = C->speaking = true;
+        CHECK(!strcmp(button(), ".") && C->talk && C->listen_at && !C->speaking && on("chief"));
+        now += 800; pod_ui_button_held(&U);
+        CHECK(!strcmp(asks(), "!") && !C->talk && !C->listen_at);
+    }
+    // Two quick presses are one, as two taps are; the finger that is on the glass meanwhile is for nobody.
+    with_pets();
+    (void)touch(true, 360, 360);
+    CHECK(!strcmp(button(), "to"));
+    now += 300; pod_ui_button(&U, now); CHECK(!*asks() && C->recording);
+    (void)touch(false, 360, 360); CHECK(C->recording);
+}
+static void a_button_leaves_live(void)
+{
+    with_pets();
+    begins_to("a01", false);
+    C->heard_at = now;
+    CHECK(!strcmp(button(), "xto") && on("listen") && !C->line[0]);       // the note is thrown away, whatever they said
+    CHECK(!C->sends[0]);
+    now += 800; pod_ui_button_held(&U); CHECK(!strcmp(asks(), "x!"));
+    with_pets();                                                          // a key plays: that stops
+    snprintf(C->line, sizeof C->line, "a01");
+    C->talk = C->speaking = true;
+    CHECK(!strcmp(button(), "to") && on("listen") && !C->line[0] && U.cut);
+    // On a computer that knows nothing of Chief's notes it is thrown away too, and the talk waits until it is through.
+    live(9, 1);
+    C->ready = true;
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(C->recording && C->direct[0]);
+    pod_ui_voice_out(&U, true);
+    CHECK(!strcmp(button(), "xt") && C->talk && C->listen_at && !C->recording);
+}
+static void a_button_opens_nothing_without_him(void)
+{
+    live(9, 1);
+    CHECK(!strcmp(button(), "") && on("off") && C->refused_at && !C->early_at && !C->talk);
+    C->gone = true;                                                       // the computer said so: it hears of the press, and looks again
+    now += 31000; pod_ui_button(&U, now);
+    const pod_out_t *o = &U.out[0];
+    CHECK(U.outs == 1 && o->fx == POD_FX_CHIEF && !strcmp(o->row, "seen") && !C->talk);
+    fresh();
+    U.ota = true;
+    pod_ui_button(&U, now);
+    CHECK(!U.outs && !C->refused_at);
+}
+
 int main(void)
 {
     pod_key_unpack();
@@ -899,9 +1057,14 @@ int main(void)
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();
     a_note_stays_in_sight();
+    keys_glide_to_their_places();
     a_pet_sends_as_they_hang_up();
+    an_answer_ends_what_its_pet_sends();
     the_next_key_sends_the_first();
     a_note_has_its_pet();
+    a_button_talks_at_once();
+    a_button_leaves_live();
+    a_button_opens_nothing_without_him();
     a_contact_is_its_pages();
     what_wakes_the_glass();
     a_still_live_misses_nothing();

@@ -47,6 +47,8 @@ export interface Seen {
   /** Every prompt in its conversation since the words were sent, by this computer's clock; `at` is missing where its engine
    *  writes no times. None where its computer cannot say. */
   asked?: ReadonlyArray<{ ask: string; at?: number }>
+  /** It wasn't read back to before that: it may have begun since, or be longer than is read. What isn't in it may be elsewhere. */
+  isPart?: true
 }
 
 /** What the person was told as they were sent: the agent gets them later, it has them (they were typed into its running
@@ -74,7 +76,8 @@ interface Held {
   /** What came of it, not told yet. */
   end?: End
 }
-interface End { ok: boolean; reason?: string }
+/** `unknown`: nobody knows whether they arrived. `again`: they surely never did, and may the next time (chiefSend.ts). */
+export interface End { ok: boolean; reason?: string; unknown?: true; again?: true }
 
 export interface ChiefHeldDeps {
   file: string
@@ -104,10 +107,12 @@ export const LOST = {
 } as const
 
 /** The end of words that an app outside Harness held, as a dial is told of them (outsideHolds.ts). None while they wait. */
-export function endOf({ kind }: ToastLine): { ok: boolean; reason?: string } | undefined {
+export function endOf({ kind }: ToastLine): End | undefined {
   if (kind === 'queued') return undefined
   if (kind === 'sent') return { ok: true }
-  return { ok: false, reason: kind === 'replaced' ? LOST.replaced : kind === 'stayed_busy' ? LOST.busy : kind === 'no_answer' ? LOST.unknown : LOST.refused }
+  if (kind === 'no_answer') return { ok: false, reason: LOST.unknown, unknown: true }
+  if (kind === 'stayed_busy') return { ok: false, reason: LOST.busy, again: true }
+  return { ok: false, reason: kind === 'replaced' ? LOST.replaced : LOST.refused }
 }
 
 /** As a computer keeps a prompt (lib/commander.ts): flat, and cut. */
@@ -118,10 +123,13 @@ const digested = (words: string): Pick<Held, 'words' | 'size'> => { const text =
 
 /** Whether [ask], a prompt as the search index keeps it, holds those words from the start of a line on: words sent one after
  *  the other, or left in its box and typed on, are one prompt there. */
-function holds({ words, size }: Held, ask: string): boolean {
+function holds({ words, size }: Pick<Held, 'words' | 'size'>, ask: string): boolean {
   const lines = ask.split('\n')
   return lines.slice(0, LINES).some((_line, i) => digestOf(flatWords(lines.slice(i).join('\n')).slice(0, size)) === words)
 }
+
+/** Whether [ask], as `Seen` has it, holds [words]. */
+export const isAsked = (words: string, ask: string): boolean => holds(digested(words), ask)
 
 const isHeld = (one: unknown): one is Held => {
   const { id, agentId, machine, words, size, at, said } = (one ?? {}) as Record<string, unknown>
@@ -147,7 +155,7 @@ export class ChiefHeld {
       one.isOlder = true
       delete one.rests
       // What waited in this process is gone with the last one.
-      if (one.machine === undefined || one.first) one.end ??= { ok: false, reason: LOST.restart }
+      if (one.machine === undefined || one.first) one.end ??= { ok: false, reason: LOST.restart, ...(one.first && { again: true }) }
     }
     this.soon()
   }
@@ -249,7 +257,7 @@ export class ChiefHeld {
     const end = !seen ? undefined : one.first ? await this.goes(one, seen) : this.endBy(one, seen)
     if (one.end || !this.held.includes(one)) return
     if (end) this.over(one, end)
-    else if (Date.now() - one.at > KEPT_MS) this.over(one, { ok: false, reason: LOST.late })
+    else if (Date.now() - one.at > KEPT_MS) this.over(one, { ok: false, reason: LOST.late, unknown: true })
   }
 
   /** Sends an order that waited, where its agent asks nothing any more. What came of it: undefined while it waits, or is followed on as any words are. */
@@ -279,7 +287,7 @@ export class ChiefHeld {
       const unwanted = this.unwanted.get(one.id)
       if (unwanted?.isLate) return { ok: false, reason: LOST.dropped }
       if (unwanted) { this.forgo(one.id); return undefined }
-      if (!sent.ok) return { ok: false, reason: sent.reason }
+      if (!sent.ok) return { ok: false, reason: sent.reason, ...(sent.again && { again: true }) }
       Object.assign(one, { at, first: true })
       this.keep()
       return undefined
@@ -292,14 +300,14 @@ export class ChiefHeld {
   }
 
   /** What [seen] says came of them: undefined while they may still come. */
-  private endBy(one: Held, { state, asked }: Seen): End | undefined {
+  private endBy(one: Held, { state, asked, isPart }: Seen): End | undefined {
     const now = Date.now(), mine = asked?.filter(({ ask }) => holds(one, ask))
     if (mine?.some(({ at }) => at !== undefined)) return { ok: true }
     // One that was typed, and that nobody can look for, is called lost by nobody: it had gone a second time.
-    const lost = (reason: string): End => (reason === LOST.unknown && one.isTyped ? { ok: true } : { ok: false, reason })
+    const lost = (reason: string): End => (reason !== LOST.unknown ? { ok: false, reason } : one.isTyped ? { ok: true } : { ok: false, reason, unknown: true })
     if (state === 'gone') return lost(LOST.gone)
     // With no time to it, it may be from before; and a conversation that cannot be read says nothing of what is in it.
-    const isSure = mine?.length === 0
+    const isSure = mine?.length === 0 && !isPart
     if (state === 'stopped') return lost(isSure ? LOST.stopped : LOST.unknown)
     // Harness here holds nothing from before it started: what it had typed is in the agent's box at most, where nobody sends it.
     const isDropped = one.isOlder && one.machine === this.deps.here()
@@ -308,12 +316,13 @@ export class ChiefHeld {
     const later = asked?.filter(({ at }) => at !== undefined && now - at >= RESTED_MS).length ?? 0
     const isPassed = later >= (isDropped ? 1 : PASSED), hasRested = one.rests !== undefined && now - one.rests >= RESTED_MS
     if (!isPassed && !hasRested) return undefined
-    return lost(!isSure ? LOST.unknown : isDropped ? LOST.restart : isPassed ? LOST.passed : LOST.rested)
+    // Its conversation was read, and they are not in it.
+    return isSure ? { ok: false, reason: isDropped ? LOST.restart : isPassed ? LOST.passed : LOST.rested, again: true } : lost(LOST.unknown)
   }
 
   private over(one: Held, end: End): void {
     // Said already: that it has them, or that nobody knows.
-    const isNews = end.ok ? one.said !== 'taken' : end.reason !== LOST.unknown || one.said === 'held'
+    const isNews = end.ok ? one.said !== 'taken' : !end.unknown || one.said === 'held'
     const isTold = !isNews || this.deps.tell({ sent: { id: one.id, agentId: one.agentId, ...end } })
     if (!one.end) this.deps.log(`[chief] held · ${end.ok ? 'taken' : 'lost'} after ${Math.round((Date.now() - one.at) / 1_000)}s${isTold ? '' : ' · to be told'}`)
     one.end = end

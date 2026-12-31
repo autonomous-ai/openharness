@@ -193,27 +193,31 @@ export type ChiefLine =
   /** They paused, and this may be all they say. It is thought about, and may be answered by its [id]: that is said once they
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
-   *  whose own hold. [to]: they say it on the line of that agent, and it goes there once it is over (docs/live-talk.md). */
-  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; to?: string } }
+   *  whose own hold. */
+  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number } }
   /** Behind what `perhaps` [id] told somebody farther off is heard to say [text], or they do themselves, more softly: is it the same person going on? (`Devices.aside`) */
-  | { aside: { id: string; n: number; text: string; to?: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
+  | { aside: { id: string; n: number; text: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
    *  The words are discarded. Only the request to repeat may follow. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** An agent on LIVE it was said to, and not to Chief (docs/live-talk.md). */ to?: string; tooMany?: true } }
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */
   | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
-  /** A tile of LIVE was pressed: they are on the line with that agent. `talk`: the microphone is open for it. `next`: it was green, and is to say what is new. */
+  /** A key of LIVE was pressed. `talk`: they record a note for that agent. `next`: it was green, and is to say what is new. */
   | { touch: 'talk' | 'next'; to: string }
   /** The screen they went to, and the one it is on as the stream opens. */
   | { screen: 'light' | 'live' | 'decisions' }
-  /** A note from LIVE that an agent took, of a Pro that knows no lines. */
+  /** That note is over, whatever comes of it. */
+  | { recorded: true }
+  /** A note from LIVE that an agent took, of a Pro with an older image. */
   | { note: { to: string; text: string } }
+  /** An agent of another app, which nobody reads, ended the turn that a note or an order of theirs began: with [text], or on a failure. */
+  | { outside: { agent: string; name: string; at: string; text: string; failed?: true } }
   /** They tapped the mode on a Pro: the one they went to. */
   | { mode: Mode }
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */
@@ -223,8 +227,9 @@ export type ChiefLine =
    *  `next` with none on, or the first `speaks` of Chief's own. */
   | { over: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere' }
   /** What came of words that an agent did not have yet as `send` answered: it took them, or never will. Told once, also of
-   *  words sent before Chief or Harness started again. Nothing is sent again by itself. */
-  | { sent: { id: string; agentId: string; ok: boolean; reason?: string } }
+   *  words sent before Chief or Harness started again. `unknown`: nobody can tell whether it took them. `again`: it surely
+   *  never did, and may the next time (talk/lost.ts). */
+  | { sent: { id: string; agentId: string; ok: boolean; reason?: string; unknown?: true; again?: true } }
   /** The Pro has begun to speak a clip: [voice], from the asking until its sound was made, and [began], until the Pro had
    *  the first of it. */
   | { speaks: { id: number; voice: number; began: number } }
@@ -253,7 +258,7 @@ export interface ChiefClip {
   answers?: string
   /** The decision it is about: its row is lit until a clip about another or about none, or the talk's end. */
   about?: string
-  /** The agent that says it, on its line of LIVE, and the voice it has (voices.ts). Chief's own have neither. */
+  /** The agent whose green key on LIVE it is for, and the voice it has (voices.ts). Chief's own have neither. */
   to?: string
   voice?: string
   /** The talk is over with it: a goodbye. After every other clip the microphone opens. Of a clip that comes in pieces, the last
@@ -281,10 +286,14 @@ export interface ChiefRead { chance?: number; ready?: true; plain?: true; room?:
 export interface Devices {
   /** DECISIONS as it is now, whole, the most pressing first, and the mode that stands over it. */
   list(rows: ChiefRow[], mode?: Mode): Promise<void>
-  /** The agents with news for them: their tiles on LIVE are green. Whole each time. */
+  /** The agents with news for them: their keys on LIVE are green. Whole each time. */
   news(ids: readonly string[]): Promise<void>
+  /** How the keys of LIVE stand: the agent they had to do with last first. Whole each time. */
+  keys(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** [text] may be said in a moment: its voice is made meanwhile, and kept until `say` has these very words. The Pro is told nothing of it. Without words, what was made and not said is thrown away. */
+  makes(text?: string): Promise<void>
   /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
   /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */
@@ -307,7 +316,7 @@ export interface Devices {
    *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
    *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone.
    *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; id?: string; over?: Over; reason?: string }>
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; again?: true; id?: string; over?: Over; reason?: string }>
   /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
   drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the
@@ -486,7 +495,7 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
-   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. [isOurs]: one Harness
+   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it: with it nothing of the talk asks this one. A mind that is left out runs on this one. [isOurs]: one Harness
    *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
    *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
   minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>

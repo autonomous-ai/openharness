@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from './folder.js'
-import { liveOrder, LOOK_MS, runChief, type ChiefParts } from './main.js'
+import { LOOK_MS, runChief, type ChiefParts } from './main.js'
 import { holding } from './shared/book.js'
 import type { ChiefAgent, ChiefChange, ChiefLine, ModelAccess } from './types.js'
 
@@ -27,9 +27,10 @@ describe('Chief, joined', () => {
       return { line: (line) => { happened.push(`heard ${JSON.stringify(line)}`) }, close: async () => { happened.push('brain closed') } }
     },
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
-    devices: { news: async () => {}, list: async () => {}, say: async () => true, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
-    keys: async () => {},
+    devices: { news: async () => {}, keys: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
     past: async () => null,
+    takesKey: async () => 'took',
+    isRefused: () => false,
     ...given,
   })
   const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -69,6 +70,46 @@ describe('Chief, joined', () => {
     await run
   })
 
+  /** When it asks whether its model answers, in seconds from its start, and what it says of it. */
+  async function asks(answers: Array<'took' | 'refused' | 'none'>, forMs: number) {
+    const said: boolean[] = [], at: number[] = [], began = Date.now()
+    const run = runChief(parts({
+      devices: { ...parts().devices, model: (out) => { said.push(out) } },
+      takesKey: async () => { at.push((Date.now() - began) / 1_000); return answers[at.length - 1] ?? 'none' },
+    }), over.signal, () => {})
+    await vi.advanceTimersByTimeAsync(forMs)
+    over.abort()
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await run
+    return { said, at }
+  }
+
+  it('says once that its model answers, and asks no more', async () => {
+    expect(await asks(['took', 'refused'], 3_600_000)).toEqual({ said: [false], at: [0] })
+  })
+
+  it('asks one that is away ever more rarely, to once in ten minutes, and says nothing of it', async () => {
+    expect(await asks([], 2_400_000)).toEqual({ said: [], at: [0, 5, 15, 35, 65, 125, 245, 545, 1_145, 1_745, 2_345] })
+  })
+
+  it('asks one that refused once in ten minutes, and says that and its answer', async () => {
+    expect(await asks(['none', 'refused', 'none', 'refused', 'took'], 7_200_000)).toEqual({ said: [true, true, false], at: [0, 5, 605, 1_205, 1_805] })
+  })
+
+  it('says of no model at all whether that was a no, or only a server that is away', async () => {
+    const said: boolean[] = []
+    let isRefused = false
+    const run = runChief(parts({ devices: { ...parts().devices, model: (out) => { said.push(out) } }, modelAccess: async () => null, isRefused: () => isRefused }), over.signal, () => {})
+    await settle()
+    expect(said).toEqual([])
+    isRefused = true
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(said).toEqual([true])
+    over.abort()
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await run
+  })
+
   it('ends when another account signs in, for a start in that account\'s folder', async () => {
     let folder = join(root, 'chief', 'a')
     const run = runChief(parts({ folder: () => folder }), over.signal, () => {})
@@ -100,25 +141,6 @@ describe('Chief, joined', () => {
     const run = runChief({ ...opened, openReader: async (options) => { there = readdirSync(at); return opened.openReader(options) } }, over.signal, () => {})
     await settle()
     expect(there.filter((name) => !name.endsWith('.lock')).sort()).toEqual(['book.json', 'running.json'])
-    over.abort()
-    await run
-  })
-
-  it('tells the Pro its order once, and again only when the person writes to another agent', async () => {
-    const agent = (id: string, personAt: string, state: ChiefAgent['state'] = 'idle') => ({ id, personAt, state }) as ChiefAgent
-    expect(liveOrder([agent('never', ''), agent('gone', '2026-12-29T09:00:00Z', 'gone')])).toEqual([])
-    let agents = [agent('a', '2026-12-29T01:00:00Z'), agent('b', '2026-12-29T02:00:00Z')]
-    let changed: (change: ChiefChange) => void = () => {}
-    const told: string[][] = []
-    const opened = parts()
-    const run = runChief({ ...opened, keys: async (ids) => { told.push(ids) },
-      openReader: async (options) => ({ ...await opened.openReader(options), agents: () => agents, follow: (tell) => { changed = tell; return () => { changed = () => {} } } }),
-    }, over.signal, () => {})
-    await settle()
-    changed({} as ChiefChange)
-    agents = [agent('a', '2026-12-29T03:00:00Z'), agents[1]!]
-    changed({} as ChiefChange)
-    expect(told).toEqual([['b', 'a'], ['a', 'b']])
     over.abort()
     await run
   })

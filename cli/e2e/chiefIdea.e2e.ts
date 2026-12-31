@@ -61,20 +61,20 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
 
   it('Chief begins with it, a yes gives the job to its agent, and what came of it is told', async () => {
     failure()
-    news = JSON.stringify({ done: 'yes', said: 'the reminders come within two seconds now' })
+    news = JSON.stringify({ done: 'yes', said: 'the reminders take less than twenty seconds' })
     const id = await opens('Reminders', 'Make each reminder come right away.', 'The reminders take up to twenty seconds, and nobody is on it. Shall I have timer end that?')
     expect(await begins()).toMatch(/(?:idea about|came to me about) (?:the )?reminders/i)
     expect(await says('Yes, what is it?')).toContain('Shall I have timer end that?')
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
-    const given = await world.given(timer, 'right away')
-    expect(given).toMatch(/^Make each reminder come right away\.\n+That is Chief's idea, and I said yes to it: "The reminders take up to twenty seconds/)
+    const given = await world.given(timer, 'twenty seconds')
+    expect(given).toMatch(/^I said yes to this idea of Chief's: "The reminders take up to twenty seconds/)
     expect(idea(id)).toMatchObject({ how: 'said', call: 0 })
     world.pro.hangUp()
     const since = world.pro.heard.length
     await sleep(8_000)
     // Chief had begun that talk, and begins the next one no sooner than ten minutes later.
     await world.back(11 * 60_000)
-    expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toMatch(/timer is done: the reminders come within two seconds now\.$/)
+    expect((await world.pro.says(since, 60_000, 'Chief to tell what came of it')).text).toMatch(/timer is done: the reminders take less than twenty seconds\.$/)
     world.pro.hangUp()
   }, 360_000)
 
@@ -111,8 +111,8 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     await until('what comes after it', () => world.pro.heard.slice(from).some(({ text }) => /And I had an idea\. Nobody hears when the tea is done\./.test(text)) || null, 20_000, 50)
     await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
     expect(await says('Give it to docs.')).toMatch(/docs/)
-    expect(await world.given(docs, 'tea is done')).toMatch(/^Say when the tea is done\./)
-    expect(world.allGiven(timer).join('\n')).not.toContain('Say when the tea is done.')
+    expect(await world.given(docs, 'tea is done')).toMatch(/^I said yes to this idea of Chief's: "Nobody hears when the tea is done\./)
+    expect(world.allGiven(timer).join('\n')).not.toContain('Nobody hears when the tea is done')
     expect(idea(id)).toMatchObject({ how: 'said', call: 0, agent: docs })
   }, 360_000)
 })

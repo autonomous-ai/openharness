@@ -87,6 +87,11 @@ export function otaKeyFor(hw: string | undefined, board: string | undefined, ota
   return key === PRO_OTA_KEY ? null : key
 }
 
+/** A round dial by its hello: it names a board this knows, and no `board`, which a Pro and a Max do. */
+export function isRoundDial(hw: string | undefined, board: string | undefined): boolean {
+  return !!hw && !board && otaKeyForBoard(hw) === CIRCLE_OTA_KEY
+}
+
 /**
  * Whether `published` should be offered to a dial running `running`.
  *

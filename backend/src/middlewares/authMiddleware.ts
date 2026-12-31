@@ -73,6 +73,10 @@ export function shouldSkipAuth(url: string): boolean {
     // and their machine list are involved. Listed one by one, like the cursor pair above.
     path === '/api/device-auth/start' ||
     path === '/api/device-auth/poll' ||
+    // The servers that learn how people decide, which ask for their work: each request is signed, and every route there checks that itself
+    // (routes/chiefDecide.ts). What a person's Chief asks of it is NOT here: that takes the person's sign-in.
+    path === '/api/chief/decide/work' ||
+    path.startsWith('/api/chief/decide/work/') ||
     // Chief's model, in Anthropic's own paths: Claude Code calls it with Chief's token, which every route there checks
     // itself (routes/chief.ts). The token's own route and the speech are NOT here: they take the person's sign-in.
     path.startsWith('/api/chief/v1/') ||

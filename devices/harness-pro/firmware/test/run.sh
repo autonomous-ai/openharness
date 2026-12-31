@@ -98,6 +98,13 @@ cc "${cflags[@]}" -o "$out/test_frame_stats" "$here/test_frame_stats.c" "${objs[
 "$out/test_frame_stats"
 cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
+# What the round dial shares (devices/harness-device), at sizes that are not the Pro's: each of them is a build's to set.
+round=(-DHT_WIDTH=466 -DHT_HEIGHT=466 -DPOD_AGENTS_MAX=100 -DPOD_LIVE_TOP=0 -DPOD_LIVE_COLS=6 -DPOD_LIVE_ROWS=1 -DPOD_LIVE_STEP=466
+       -DDEC_ROWS=1 -DDEC_PITCH=466 -DPOD_NOTICE_Y=207 -DPOD_NOTICE_W=412 -DPOD_BOTTOM_Y=401 -DBAKE_ARENA_PX=65536)
+cc "${cflags[@]}" "${round[@]}" -o "$out/test_sizes" "$here/test_sizes.c" "$fw/main/app/pod_glue.c" "$pod"/{pod_model,pod_nav,decisions,needs}.c \
+   "$pod"/{pod_apps,pod_time,pod_shared,pod_draw,pod_pet,pets,pets_ask,pets_codex,engine_logos}.c "$pod"/home/{ph_chief,ph_light,ph_ink}.c \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$out/pro_fonts.c" -lm
+"$out/test_sizes"
 # touch_edge.c (#5567): the GT911's edge stretch on the Pro's module undone, for its measured config alone.
 cc "${cflags[@]}" -o "$out/test_touch_edge" "$here/test_touch_edge.c" "${objs[@]}"
 "$out/test_touch_edge"
@@ -151,10 +158,12 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
 cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
                "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-# Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' two: board max and the update path). With
+# Three times: as the Pro builds pro_cable.c, as the Max does (its CMakeLists' two: board max and the update path), and as
+# the round dial does, which gives it its tables as Chief comes (pro_cable_room.h). With
 # needs.c, whose menu keys (ht_need_keys) the cable reads and writes (#5326).
-for build in pro max; do
+for build in pro max round; do
     modes=()
+    if [[ "$build" == round ]]; then modes=(-DPRO_CABLE_ROOM -DPOD_AGENTS_MAX=100); fi
     if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1 -DPOD_AGENTS_MAX=100); fi
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
        -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"

@@ -838,7 +838,7 @@ describe('PtyHostBackend validate on Windows', () => {
 })
 
 describe('PtyHostBackend on Windows: the process table and the agent signaller', () => {
-  const ROW = { pid: 900, parentPid: 4, executable: 'claude.exe', startMarker: 'w:133', args: 'claude.exe', nativeArgv: ['claude.exe'] }
+  const ROW = { pid: 900, parentPid: 0, executable: 'claude.exe', startMarker: 'w:133', args: 'claude.exe', nativeArgv: ['claude.exe'] }
   const inventory = (panes: Array<{ pane: string; rootPid: number; dead?: boolean }>) => ({
     state: 'ok', value: { panes: panes.map((pane) => ({ cwd: '/', title: '', owner: 'me', label: null, dead: false, ...pane })) },
   })

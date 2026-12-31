@@ -2,12 +2,15 @@
  * Whom words were for that code cannot tell: Chief, or the room. Its microphone is open for twenty seconds after each answer, in an office
  * where others talk too; what a colleague said was answered thirty times in five minutes, and each answer opened it anew (2026-12-29).
  *
- * One small question to the model before the answer, and one word back, with how sure it is of that: 0.3 s. Three things go with it: what
- * code saw in the words (talk.ts), how loud the voice was against theirs, and how much of the room was heard lately. On 92 sentences that a
- * Pro had heard in an office, whom each was for known, 4 of 53 of theirs were lost and 5 of 39 of the room's answered, where all of those
- * had been.
+ * One small question to the model that holds the talk before the answer, and one word back, with how sure it is of that: 0.39 s, 0.63 at nine in ten.
+ * Three things go with it: what code saw in the words (talk.ts), how loud the voice was against theirs, and how much of the room was heard lately.
+ * On 2026-12-30 it took, by the word and the voice alone, 54 of 61 real sentences of theirs for Chief and 9 of 49 of the room's; Chief's own model before it
+ * 45 and 3 (whomCases.ts has the made-up ones).
  */
+import { redact } from '../listen/redact.js'
+import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
+import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
 import { prompt } from './prompts.js'
@@ -21,7 +24,17 @@ export interface Overheard {
   before?: { text: string; ago: number }
   /** What other people in the room said in the last minute, the newest last. "Why is that?", to a colleague, was one to Chief without it. */
   room?: readonly string[]
+  /** What their agents are called ([calledOf]). Nobody had told the judge that there are any: with others about it held 112 of 290 true orders, and with this 14
+   *  (orderCases.ts, 2026-12-31). */
+  agents?: readonly string[]
+  /** They touched the device to talk, and nothing was said since. Only code knows of it. */
+  isTouched?: true
 }
+
+const CALLED = 40
+/** The names of those they are likely to speak of: whom they wrote to last first. */
+export const calledOf = (agents: ReadonlyArray<Pick<ChiefAgent, 'name' | 'personAt' | 'state'>>): string[] =>
+  [...new Set(agents.filter(({ state }) => state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).map(({ name }) => name))].slice(0, CALLED)
 
 /** Nobody waits longer for a word: they get an answer then, or none, as code thinks. */
 const WHOM_MS = 2_500
@@ -29,15 +42,37 @@ const PAST = 2
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
-/** The log of the odds that it was for Chief: over 0, it more likely was. Undefined: the model told nothing. */
+const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
+/** From these odds on it is for Chief: this model says "room" a little too soon. */
+const EVEN = -0.5
+/** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+  // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
+  if (access.isTheirs) return undefined
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
   const lines = past.slice(-PAST - 1).flatMap((one, i, all) => [one.heard && `They: ${one.heard}`, one.said && !(isLast && i === all.length - 1) && `Chief: ${one.said}`]).filter(Boolean)
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${questionsIn(before.text) ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
-  const text = [lines.length ? `Before:\n${lines.join('\n')}` : '', last, others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  return await oddsOf({ system: prompt('whom'), text, access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+  const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
+  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
+  return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
 }
+
+/**
+ * Whether they call somebody in the room by name, and say it to that one: "Felix, your tea is here", to which Chief had said that it only reaches agents (2026-12-31). The names of the
+ * agents tell a colleague from an agent that was misheard. Of 92 made-up sentences that its question was not written on, five times each, it was wrong of one alone, and never
+ * of an agent's name. Undefined: nobody could say.
+ */
+export async function isCalled({ agents, heard }: MaybeOrder, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> {
+  const odds = await oddsOf({ system: prompt('called'), text: redact(`The agents: ${agents.slice(0, CALLED).join(', ')}\nHeard now: "${heard}"`), access, of: 'yes', against: 'no', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+  return odds === undefined ? undefined : odds >= CALLS
+}
+/** From here on somebody is called. */
+const CALLS = -1
+/** The one answer of both: for a person in the room only where one is called by name, and [toWhom] does not clearly have the words for Chief. Alone it leans a little to Chief at "Khôi tắt nhạc giùm anh với." (up to 0.9),
+ *  and has an agent's misheard name that sounds like a person's far beyond that (from 2.1; 28 made-up sentences, five times each, 2026-12-31). */
+export const isForPerson = (called: boolean | undefined, odds: number | undefined): boolean | undefined => (called === false ? false : called === undefined || odds === undefined ? undefined : odds < FOR_CHIEF)
+const FOR_CHIEF = 1.5
 
 /** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */
 const QUIET = 2
@@ -117,7 +152,8 @@ export function openRoom(now: () => number): Room {
   }
 }
 
-/** From this much of the judge's odds on, words where others are about are the person's to Chief. */
+/** From this much of the judge's odds on, words where others are about are the person's to Chief. With others heard lately, at their usual loudness, it takes 55 of 81 of theirs,
+ *  2 of 53 of others' and 2 of 52 of another Chief's (whomCases.ts, 2026-12-31); by the model before 39 of 79 of theirs. */
 export const SURELY = 2
 /** And from this much on Chief may ask back what they mean. */
 export const LIKELY = 1

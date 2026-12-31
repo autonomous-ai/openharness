@@ -125,15 +125,13 @@ void ram_telemetry_checkpoint(const char *tag)
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
-void ram_telemetry_periodic(const char *tag)
+void ram_telemetry_stacks(void)
 {
-    ram_telemetry_checkpoint(tag);
-    if (++s_periodic_count % 10 != 0) return;
-
     static const char *const tasks[] = {
         "proj_refresh",
         "ptt",
         "beep",
+        "chief_make",
         "cable_link",
         "cable_session",
         "habitat_actions",
@@ -143,4 +141,10 @@ void ram_telemetry_periodic(const char *tag)
         "voice_send",
     };
     for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) log_task_stack(tasks[i]);
+}
+
+void ram_telemetry_periodic(const char *tag)
+{
+    ram_telemetry_checkpoint(tag);
+    if (++s_periodic_count % 10 == 0) ram_telemetry_stacks();
 }

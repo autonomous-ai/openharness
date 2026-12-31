@@ -3,20 +3,23 @@
  * open session, `<home>/runtime/muse/sessions/<session id>.json`, made as its screen opens and naming its process
  * (`process_generation_hint: "pid=47"`, measured on 1.5.5): the one word of a Muse nobody has typed into yet, whose first
  * hook comes with its first prompt. `/clear` replaces it by the new session's; a Muse that was killed leaves its own.
- * On Windows 1.5.5 keeps none: there a hook's caller is the process, and the log says whether it is open (MuseTold).
+ * On Windows 1.5.5 keeps none: there a hook's caller is the process, and the log says whether it is open (MuseTold). Before
+ * its first hook a Muse there is listed by its process alone (`process:<pid>:<start>`), at its folder, until that hook
+ * names its conversation (observed.ts joins the two).
  *
  * ⌘P's reader (externals/muse.ts) knows an open Muse by its arguments alone, and stays so: what it may take over is its
  * own question.
  */
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { openTranscript } from '../../engines/kit/transcriptOpen.js'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { accountHome } from '../../lib/accountHome.js'
 import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { engineProcessMatch } from '../../lib/processTable.js'
 import { museTurnOpen } from '../../lib/sessionSearch/externals/muse.js'
 import { absoluteFolder, epochMs, parseLine, record, text, UUID } from '../../lib/sessionSearch/externals/support.js'
-import { type ExternalProvider, type ExternalSession, type OwnerClaim, type ProcessView, type RunningProcess } from '../../lib/sessionSearch/externals/types.js'
+import { EXTERNAL_ENGINES, type ExternalProvider, type ExternalSession, type OwnerClaim, type ProcessView, type RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { forEachLine } from '../../lib/transcriptLines.js'
 
 /** As many as the devices list (observed.ts MAX_SESSIONS). */
@@ -38,8 +41,15 @@ const UNIX_IN_FILE_TIME = 116_444_736_000_000_000n
 /** Muse's commands that run a conversation with no screen of its own (`muse --help`): it keeps a record and runs its hooks
  *  all the same, and is no agent anybody watches. */
 const NO_SCREEN = new Set(['exec', 'serve', 'acp'])
+/** All of its commands but `resume`: none opens a conversation of its own at a screen (`attach` shows one that another Muse
+ *  holds). For a process that nothing else says holds one: on Windows alone, whose command line keeps the quotes around a
+ *  prompt that begins with such a word. */
+const NO_CONVERSATION = new Set([...NO_SCREEN, 'config', 'export', 'trace', 'model-profile', 'skills', 'voice', 'plugins', 'sandbox', 'schema',
+  'attach', 'session-message', 'sessions', 'mcp', 'auth', 'login', 'logout', 'usage', 'init'])
 /** Parents looked at for Harness's own terminal host. */
 const PARENTS_MAX = 32
+/** Muses never prompted listed a look, as many as one folder read asks of the helper (support.ts processCwds). */
+const UNPROMPTED_MAX = 32
 /** A process row carries no file identity (externals/muse.ts). */
 const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
   cursorFileKeys: new Set(), grokFileKeys: new Set(), conflictingFileKeys: new Set(),
@@ -48,14 +58,24 @@ const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
 
 export const museRecords = (home: string): string => join(home, 'runtime', 'muse', 'sessions')
 
+/** The id a Muse never prompted is listed by: its process and that process's start, until its first hook. */
+export const unpromptedId = (pid: number, started: number): string => `process:${pid}:${started}`
+const UNPROMPTED = /^process:([1-9]\d{0,9}):(\d{1,16})$/
+
+/** The process and start [sessionId] is the id of, where it is a Muse's never prompted. */
+export function unprompted(sessionId: string): { pid: number; started: number } | null {
+  const [, pid, started] = UNPROMPTED.exec(sessionId) ?? []
+  return pid ? { pid: Number(pid), started: Number(started) } : null
+}
+
 /** Whether [row] is a Muse. */
 export const isMuse = (row: RunningProcess): boolean => engineProcessMatch(row, 'muse', NO_FILE_OWNERS).score > 0
 
-/** Whether [row] is a Muse at a screen: its command, past its options and their values, is not one of NO_SCREEN. */
-function atScreen(row: RunningProcess & { nativeArgv?: readonly string[] }): boolean {
+/** Whether [row] is a Muse at a screen: its command, past its options and their values, is not one of [without]. */
+function atScreen(row: RunningProcess & { nativeArgv?: readonly string[] }, without = NO_SCREEN): boolean {
   let value = false
   for (const word of (row.nativeArgv ?? row.args.trim().split(/\s+/)).slice(1)) {
-    if (NO_SCREEN.has(word)) return false
+    if (without.has(word)) return false
     if (!word.startsWith('-') && !value) return true
     value = word.startsWith('-') && !word.includes('=')
   }
@@ -263,10 +283,25 @@ export async function museOver(home: string, sessionId: string): Promise<boolean
 const sessionsOf = (names: readonly string[]): string[] =>
   names.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).filter((id) => UUID.test(id))
 
+/** [home]'s [folder], and each folder above it up to the person's [profile], nearest first: what a watch waits on, so the
+ *  first Muse ever on this computer is told too, none of its folders there yet. With [home] kept elsewhere: up to it. */
+function foldersTo(home: string, folder: string, profile: string): string[] {
+  const under = relative(profile, home)
+  const top = under && !under.startsWith('..') && !isAbsolute(under) ? profile : home
+  // Whole paths: one said from where the process runs has no folder above '.', and the list would never end.
+  const folders = [resolve(folder)]
+  // As paths, not as text: a slash at the end, or on Windows another letter case, is the same folder.
+  while (relative(top, folders.at(-1)!)) folders.push(dirname(folders.at(-1)!))
+  return folders
+}
+
 /** Tells [opened] each session whose record comes in [home] from now on, pushed by [watch] on the nearest folder of theirs
- *  there is (folderWatch.ts). Those there already are the scan's. Returns its stop. */
+ *  there is (folderWatch.ts, foldersTo). Never the profile itself: on macOS a watch there is woken by every write below
+ *  it, and ~/.local, where Harness's own command goes, is there before Muse. Those there already are the scan's. Returns
+ *  its stop. */
 export function watchMuse(
   home: string, opened: (sessionId: string) => void, watch: (folders: readonly string[], changed: () => void) => () => void,
+  profile = accountHome(),
 ): () => void {
   const listed = (): Set<string> => {
     try {
@@ -277,12 +312,31 @@ export function watchMuse(
     }
   }
   let known = listed()
-  return watch([museRecords(home), join(home, 'runtime', 'muse'), join(home, 'runtime'), home], () => {
+  const folders = foldersTo(home, museRecords(home), profile).filter((folder) => relative(profile, folder))
+  return watch(folders, () => {
     const now = listed()
     const fresh = [...now].filter((id) => !known.has(id))
     known = now
     fresh.forEach(opened)
   })
+}
+
+/** Where Muse 1.5.5 writes a file within a second of each start, on Windows before any question too (measured). */
+const museStarts = (home: string): string => join(home, 'local-tracing', 'bootstrap')
+
+/**
+ * Tells [started] at each change in the folder Muse writes a file to as it starts (museStarts), pushed by [watch] on the
+ * nearest folder of it there is (folderWatch.ts, foldersTo), up to the profile itself: Muse on Windows is installed
+ * elsewhere, so ~/.local may not be there, and a watch there is not woken from below. Whatever changes there is told, once that folder is there: a
+ * Muse that names its file otherwise is still told, and one that keeps it elsewhere is found by the next scan. Returns
+ * its stop.
+ */
+export function watchMuseStarts(
+  home: string, started: () => void, watch: (folders: readonly string[], changed: (file?: string) => void) => () => void,
+  profile = accountHome(),
+): () => void {
+  const folders = foldersTo(home, museStarts(home), profile)
+  return watch(folders, () => { if (existsSync(folders[0])) started() })
 }
 
 /** What Muse last said in [sessionId]'s last turn of [lines], a log's: after its last tool call, or before it where the
@@ -302,6 +356,21 @@ export function lastMuseAnswer(lines: readonly string[], sessionId: string): str
   return (said.length ? said : before).join('\n\n') || undefined
 }
 
+/** Whether [row] was started by an agent: one of its parents is an engine's process, another Muse's too, whose shell an
+ *  agent runs commands in. Muse's own launchers (`muse.cmd`, its PowerShell script) are no engine's. Its parents as
+ *  underHarness reads them. */
+function underAgent(row: RunningProcess, byPid: ReadonlyMap<number, RunningProcess>): boolean {
+  for (let step = 0, child = row; step < PARENTS_MAX; step++) {
+    const parent = byPid.get(child.ppid)
+    if (!parent || (parent.started ?? 0) > (child.started ?? Infinity)) return false
+    // Command Code's program is `cmd` by name, and Windows' shell can be started as that: it is told by its image.
+    if (!/^cmd\.exe$/i.test(parent.executable)
+      && EXTERNAL_ENGINES.some((engine) => engineProcessMatch(parent, engine, NO_FILE_OWNERS).score > 0)) return true
+    child = parent
+  }
+  return false
+}
+
 /** Whether [row] runs under Harness's terminal host: an agent of Harness's own. A tmux pane's is told by its terminal.
  *  Windows hands a freed pid to the next process and leaves the child's word of its parent: one that started later is none. */
 function underHarness(row: RunningProcess, byPid: ReadonlyMap<number, RunningProcess>): boolean {
@@ -314,7 +383,8 @@ function underHarness(row: RunningProcess, byPid: ReadonlyMap<number, RunningPro
   return false
 }
 
-export function openMuse(options: { home(): string; told: MuseTold }): ExternalProvider {
+export function openMuse(options: { home(): string; told: MuseTold; platform?: NodeJS.Platform }): ExternalProvider {
+  const windows = (options.platform ?? process.platform) === 'win32'
   /** The rows of the last look's conversations: what the scan lists of them. */
   let rows: ExternalSession[] = []
   return {
@@ -332,20 +402,29 @@ export function openMuse(options: { home(): string; told: MuseTold }): ExternalP
       for (const opened of [...records.filter(({ pid, at }) => held(pid, at)), ...await options.told.open(rowsNow)]) {
         if (view.alive(opened.pid) && (newest.get(opened.pid)?.at ?? 0) <= opened.at) newest.set(opened.pid, opened)
       }
+      // On Windows a Muse at a screen of the person's that no record or hook names: one never prompted.
+      if (windows) {
+        const byPid = new Map(rowsNow.map((row) => [row.pid, row]))
+        const unnamed = rowsNow.filter((row) => !newest.has(row.pid) && row.started !== undefined && isMuse(row) && atScreen(row, NO_CONVERSATION)
+          && !underHarness(row, byPid) && !underAgent(row, byPid) && view.alive(row.pid))
+        for (const row of unnamed.slice(0, UNPROMPTED_MAX)) newest.set(row.pid, { id: unpromptedId(row.pid, row.started!), pid: row.pid, at: row.started! })
+      }
       const claims: OwnerClaim[] = []
       for (const { id, pid, at, cwd: told } of newest.values()) {
         const log = await museLog(home, id)
         // Windows says no process's folder: there it is the log's.
         const cwd = told ?? (await view.cwds([pid])).get(pid)
         if (cwd) found.push({ sessionId: id, engine: 'muse', cwd, origin: 'terminal', title: '', mtime: at, transcriptPath: log })
-        // With no log yet its id, which finds the one that comes (busy).
-        claims.push({ sessionId: id, pid, record: log ?? id })
+        // With no log yet its id, which finds the one that comes (busy). One never prompted is its folder alone.
+        if (cwd || !unprompted(id)) claims.push({ sessionId: id, pid, record: log ?? id })
       }
       // At the end alone: a look that lists while this one runs keeps the last one's.
       rows = found
       return claims
     },
     async busy({ record: claimed }) {
+      // Never prompted: no turn has run.
+      if (unprompted(claimed)) return false
       const log = UUID.test(claimed) ? await museLog(options.home(), claimed) : claimed
       // With no log yet no turn has run, nor with none in a log read whole.
       if (log === null) return false

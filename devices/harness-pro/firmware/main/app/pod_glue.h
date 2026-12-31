@@ -15,7 +15,10 @@
 enum { POD_MEMBERS_MAX = 24 };   // == POD_PANES_MAX == SWARM_MEMBERS_MAX
 enum { POD_TAP_SLOP = 24 };   // px: farther than this from the DOWN and the contact is a drag, not a tap
 // The travel of a stroke up, and from where on one may lean.
-enum { POD_EDGE_SWIPE = 80, POD_BOTTOM_Y = 620 };
+enum { POD_EDGE_SWIPE = 80 };
+#ifndef POD_BOTTOM_Y
+#define POD_BOTTOM_Y 620
+#endif
 
 // host and caps_off are the agent row's: the app it lives in (NULL: "") and the POD_CAP_* letters that app withholds (0: none),
 // so a zero-filled row is an agent of no app that can do all four, as the cable's row reads.
@@ -25,7 +28,7 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
-enum { POD_TWICE_MS = 700, POD_TWICE_MODE_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on
+enum { POD_TWICE_MS = 700, POD_TWICE_SOON_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on, and on a key of Live a short note ends so soon
 enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile shows that it is sent; and is seen to, before a talk begins
 
 typedef struct {
@@ -91,6 +94,7 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
+    bool unsettled;              // Live's order is another by now: its keys take their places as soon as nothing holds them
     bool voice_out;              // a note to an agent is recorded, or waits for its result (pod_ui_voice_out)
 } pod_ui_t;
 
@@ -180,6 +184,11 @@ void pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *ch
 void pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 // The side button: another screen gives way to the light, and there it ends the talk.
 void pod_ui_back(pod_ui_t *, uint32_t now_ms);
+// The round dial's, which talks (devices/harness-device). A press, as it comes: to the light, and there what a tap on it does; from another screen a talk
+// begins with it, or goes on as by that tap. A note that records on LIVE is thrown away first. With Chief away the light says so, and nothing opens.
+void pod_ui_button(pod_ui_t *, uint32_t now_ms);
+// Held, it darkens the glass: the talk is over, and what the microphone heard since the press is not sent.
+void pod_ui_button_held(pod_ui_t *);
 // They touched the Pro in any way: the computer is told, once in 30 s.
 void pod_ui_touched(pod_ui_t *, uint32_t now_ms);
 
@@ -197,21 +206,17 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
-// It closes for what is said to them now. On a line the words that were made out in it go to the computer, as a turn: they may have been theirs, though nobody near was heard.
-void pod_ui_gives_way(pod_ui_t *, uint32_t now_ms);
 // Live's grid rests at its top: only there its keys may change places by themselves.
 bool pod_ui_at_top(const pod_ui_t *);
-// The microphone opens for Chief, or on the line.
+// The microphone opens for Chief, or for a note on a key of Live.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
-// What they said goes to Chief, and the light waits for his words. On a line it goes to its agent, and they are heard on without a gap.
+// What they said goes to Chief, and the light waits for his words.
 void pod_ui_said(pod_ui_t *, uint32_t now_ms);
-// On a line: the recorder could not go on, so the microphone opens again as soon as it has let go.
-void pod_ui_line_again(pod_ui_t *, uint32_t now_ms);
-// Whether the first of their turns on the line that this was not known of was for its agent. One that was not gives nobody more time.
-void pod_ui_turn_was(pod_ui_t *, bool theirs);
-// The line is over `by` this. What they have said goes, and nothing waits for it.
-void pod_ui_line_over(pod_ui_t *, const char *by);
-// The same, and the microphone stays shut: only an answer opens it again, and without one the talk is over `by` this. The
+// What a key of Live does is over: its note goes, `by` a "tap" or the "time", or its clip stops.
+void pod_ui_key_over(pod_ui_t *, const char *by);
+// Live's order may be another: its keys take their places as soon as nothing holds them.
+void pod_ui_unsettle(pod_ui_t *);
+// What they said goes to Chief, and the microphone stays shut: only an answer opens it again, and without one the talk is over `by` this. The
 // computer is told, as it would else open it while it still looks for a word, and that word would find the talk over; and
 // whether it was a tap: then an answer that asks them nothing is the last of the talk.
 void pod_ui_shut_for_good(pod_ui_t *, const char *by, uint32_t now_ms);

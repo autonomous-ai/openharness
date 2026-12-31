@@ -77,9 +77,11 @@ def script(name, *arguments, work):
             os.killpg(child.pid, signal.SIGKILL)
             raise
     if child.returncode:
-        # The error's name alone: the rest of it may hold their words.
-        error = re.match(r"[\w.]+", (told.strip().splitlines() or [""])[-1])
-        raise Stopped(f"{name} failed" + (f", {error[0]}" if error else ""))
+        # The error's name alone: the rest of it may hold their words, on lines of their own too. So it is the first line behind the last traceback that is not
+        # indented, and never one from the end, where a bar of progress stands as well.
+        _, _, behind = told.rpartition("Traceback (most recent call last):\n")
+        error = re.match(r"(?:[ \t].*\n|\n)+([A-Za-z_][\w.]*)(?::|$)", behind, re.MULTILINE)
+        raise Stopped(f"{name} failed" + (f", {error[1]}" if error else ""))
     return out
 
 

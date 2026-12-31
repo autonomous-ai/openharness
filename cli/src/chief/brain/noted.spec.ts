@@ -7,9 +7,11 @@ import { remindsOf } from './when.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
+/** What sounds as if something went: a yes before it is taken off first. */
+let claimed: string | undefined
 let voices: number, mind: () => string | Promise<string>, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -20,14 +22,14 @@ const say = async (text: string): Promise<string> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
-  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined
+  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined; claimed = undefined
   reader.add('Docs'); reader.add('Site')
   mind = () => '<say></say>'
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ reader, decisions, devices }),
-    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} },
+    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} }, claims: readsSent((one) => claimed?.toLowerCase().endsWith(one.toLowerCase()) === true),
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -90,7 +92,7 @@ describe.each([
   ['vi', 'Ừ, làm vậy đi.', 'Nhắn cho ai, và nhắn gì?', ['Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.', 'Chuyển lời rồi nhé.', 'Vậy để tôi nhắn cho họ làm.', 'Đã nhận, để tôi chuyển lời cho agent đó.', 'Dạ, bên đó biết rồi.', 'Kế hoạch hay đó, và em đã nhắn Docs.']],
 ] as const)('a yes to nothing, and a model that says it passed something on (%s)', (_, yes, asks, claims) => {
   it.each(claims)('"%s"', async (claim) => {
-    mind = () => `<say>${claim}</say>`
+    mind = () => `<say>${claim}</say>`; claimed = claim
     expect(await say(yes)).toBe(asks)
     await say(yes)
     expect(devices.sends).toEqual([])
@@ -100,7 +102,7 @@ describe.each([
 // Chief has no clock but for a question that waits: "Nine o'clock, I'll remind you." was heard, and nothing came.
 describe.each([
   ['en', "I can't set reminders yet.", "Sure, I'll remind you at nine.", ['Remind me at nine to take my pills.', 'Can you remind me to buy milk?', 'Remind me in ten minutes to call the bank.', 'Wake me at six.', 'Set a timer for ten minutes.']],
-  ['vi', 'Hiện chưa đặt được lời nhắc.', 'Chín giờ nhắc uống thuốc nhé.', ['Chín giờ nhắc anh uống thuốc nhé.', 'Mười phút nữa nhắc mình tắt bếp nha.', 'Nhắc anh mua sữa nhé.', 'Lát nữa nhắc mình gọi cho mẹ.', 'Sáu giờ sáng mai gọi anh dậy nhé.']],
+  ['vi', 'Hiện chưa đặt được lời nhắc.', 'Chín giờ nhắc uống thuốc nhé.', ['Chín giờ nhắc anh uống thuốc nhé.', 'Mười phút nữa nhắc mình tắt bếp nha.', 'Nhắc anh mua sữa nhé.', 'Lát nữa nhắc mình gọi cho mẹ.', 'Lát nữa nhắc anh uống thuốc.', 'Sáu giờ sáng mai gọi anh dậy nhé.']],
 ] as const)('a reminder of something of their own is not promised (%s)', (tongue, cannot, promise, all) => {
   const waits = async (): Promise<string> => {
     const [docs] = reader.agents(), question = tongue === 'en' ? 'Paint the door red?' : 'Sơn cửa màu đỏ nhé?'
@@ -111,6 +113,10 @@ describe.each([
   it.each(all)('"%s"', async (words) => {
     odds = 2; mind = () => `<say>${promise}</say>`
     expect(await say(words)).toBe(cannot)
+  })
+  it.each(tongue === 'en' ? [['Later.', "Fine, I'll bring it back in a couple of hours."], ['Ask me again tonight.', "I'll bring it back up tonight."], ['Later.', "I'll ask you again tonight."]] : [['Để sau nhé.', 'Em sẽ nhắc lại sau.']])('nor that something comes back where nothing waits: "%s", "%s"', async (words, said) => {
+    odds = 2; mind = () => `<say>${said}</say>`
+    expect(await say(words)).not.toMatch(/bring it|ask you again|sẽ nhắc/)
   })
   it.each(all)('"%s" puts off no question that is before them', async (words) => {
     odds = 2; mind = () => `<say>${promise}</say>`

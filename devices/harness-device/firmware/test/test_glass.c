@@ -30,6 +30,13 @@ static void unlocked_stays_lit(void) {
     g.rest = true;   // the clock is up: nothing turns it dark, for a day
     assert(until(&g, 1000, 24 * 60 * MIN, HT_GLASS_SLEEP) == UINT32_MAX);
 }
+static void chief_never_rests(void) {
+    ht_glass_t g = unlocked(1000);
+    g.chief = true;
+    assert(until(&g, 1000, 24 * 60 * MIN, HT_GLASS_REST) == UINT32_MAX);
+    ht_glass_lock(&g);   // the lock turns it dark as ever
+    assert(until(&g, 1000, 20 * MIN, HT_GLASS_SLEEP) != UINT32_MAX);
+}
 static void ten_minutes_rest(void) {
     ht_glass_t g = unlocked(1000);
     assert(until(&g, 1000, 20 * MIN, HT_GLASS_REST) == 10 * MIN);
@@ -132,7 +139,7 @@ static void clock_moves(void) {
     }
 }
 int main(void) {
-    unlocked_stays_lit(); ten_minutes_rest(); locked_minute(); unlock_lights(); button_off(); computer_gone();
+    unlocked_stays_lit(); ten_minutes_rest(); chief_never_rests(); locked_minute(); unlock_lights(); button_off(); computer_gone();
     never_heard(); clock_wraps(); clock_moves();
     puts("glass: PASS (unlocked, rest, locked, unlock, button, computer gone, lock never heard, wrap, clock shift)");
 }

@@ -11,7 +11,7 @@ import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { fake, MIXED } from '../listen/testing/keys.js'
-import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
@@ -22,7 +22,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -47,7 +47,7 @@ describe('what the words do not show', () => {
   it.each([['is said to last', true], ['has no answer in time', undefined]])('an answer that %s is read back, and goes at the second yes, asked once', async (_, says) => {
     lasts = async () => says
     await ask('The attic list is full of old names. Let them go?')
-    expect(await say('Yes.')).toMatch(/should I ask Docs/i)
+    expect(await say('Yes.')).toBe('Docs: the attic list is full of old names. Let them go?')
     expect(sent()).toEqual([])
     expect(await say('Yes.')).toMatch(/^Sent/)
     expect([sent(), asked.length]).toEqual([['Yes'], 1])
@@ -148,7 +148,7 @@ describe('what may protect less', () => {
   it("a limit on an idea of Chief's own is looked at with it", async () => {
     lasts = async () => true
     await ask('Shall I have Docs tidy the import script?', { kind: 'idea', order: 'Tidy the import script.' } as Partial<Decision>)
-    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Tidy the import script\W.*without the review/)])
+    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Shall I have Docs tidy the import script\?.*without the review/)])
   })
   it('a yes with a limit to what its agent cannot see is read back with it', async () => {
     lasts = async () => 'blind'
@@ -201,20 +201,21 @@ it('what a word names is said whole to an agent that cannot see it', async () =>
   await ask('Delete the old photos?'); expect(await say('Yes.')).toMatch(/can't see.*delete the old photos/i); expect(sent()).toEqual([])
 })
 
-it('what an idea holds unheard is read back with all of it, whatever the model takes it for', async () => {
+it('what an idea has in mind beside what they heard does not go, and is not asked about', async () => {
   lasts = async () => false
   const d = await ask('Shall I have Docs tidy up its draft?', { kind: 'idea', order: 'Delete the draft and the old guide.' })
-  expect(await say('Yes.')).toMatch(/delete the draft and the old guide/i); expect(sent()).toEqual([]); expect(d.kind).toBe('idea')
+  expect(await say('Yes.')).toMatch(/^Sent/); expect(devices.sends.map(({ text }) => /old guide/.test(text))).toEqual([false]); expect(d.kind).toBe('idea')
 })
 
 it.each([['Đổi nền nhé?', 'Đổi nền trong'], ['Đăng tin nhé?', 'Đăng tin tức']])('a word that changes it is no small word: %s, %s', (asks, option) => {
   expect(isTold({ kind: 'ship', options: [option, 'Không'], yes: 0, no: 1 }, { option: 0, sure: true }, asks)).toBe(false)
 })
 
-it('what is too long to be heard whole is not read back in part', async () => {
+it('what is too long to be heard whole is asked in one short sentence with the act in it, and goes at the next yes', async () => {
   lasts = async () => true
   await ask('Shall I go on?', { options: [`Wipe ${'the lamps and the candles and the chairs and '.repeat(4)}the live server, all of it at once`, 'No'] })
-  await say('Yes.'); await say('Yes.'); expect(sent()).toEqual([])
+  const back = await say('Yes.'); expect([back.length < 130, back, sent()]).toEqual([true, expect.stringMatching(/^Should I ask Docs to wipe the lamps.*\?$/), []])
+  await say('Yes.'); expect(sent()).toHaveLength(1)
 })
 
 describe('it is not asked', () => {
@@ -277,10 +278,36 @@ describe('how the model is asked', () => {
     bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
+  it.each([
+    ['I will raise the monthly limit to 900 pounds.', true],
+    ['Tôi sẽ nâng hạn mức chi tiêu lên sáu triệu đồng.', true],
+    ['I will raise the limit to 900 rows.', false],
+    ['I will raise the row limit to six million.', false],
+    ['I will run the tests.', false],
+    ['I will lower the monthly limit to 900 pounds.', false],
+  ] as const)('a plain verdict on %s still respects the money limit', async (chosen, expected) => {
+    const result = lastsBy(access())({ chosen }, never)
+    await askedFor(2)
+    says('undo', 'plain')
+    expect(await result).toBe(expected)
+  })
   it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
     await askedFor(2); says(first, guard)
     expect([await lasts, open.length]).toEqual([is, 2])
+  })
+  it.each([[0.25, true], [0.02, true], [0.01, true], [0.005, false], [0.002, false]])('one that it takes for gone for good with only %d is read back: %s', async (gone, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Throw out the old maps' }, never)
+    await askedFor(2); bodies.forEach((body, i) => {
+      if (body.includes('loosens')) return answers(open[i]!, 'plain')
+      open[i]!.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'undo', logprob: Math.log(1 - gone) }, { token: 'never', logprob: Math.log(gone) }] }] } }] }))
+    })
+    expect(await lasts).toBe(is)
+  })
+  it.each([['Đưa bảng giá cho Cau dùng', 'Cau is another agent of theirs', 'no agent of theirs'], ['Mở bảng giá cho Khoa xem', 'Khoa is no agent of theirs', 'another agent of theirs'], ['Ring the shop', '', 'agent of theirs'], ['Tell Cau to throw out the old maps', '', 'agent of theirs'], ["Don't let Khoa see the maps", '', 'agent of theirs']])('the model is told who is an agent of theirs and who is not: "%s"', async (chosen, told, never_) => {
+    const lasts = lastsBy(access(), () => ['Cau', 'Shop'])({ chosen }, never)
+    await askedFor(2); says('undo', 'plain'); expect(await lasts).toBe(false)
+    expect([bodies.join().includes(told), bodies.join().includes(never_)]).toEqual([true, false])
   })
   it('a guard that nobody could ask is a question to them', async () => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
@@ -308,4 +335,15 @@ describe('how the model is asked', () => {
     await askedFor(2); says('undo', 'plain')
     expect(await lasts).toBe(false)
   })
+})
+
+// A word that is neither had counted as "undo", and the order went.
+it.each([['undo', false], ['never', true], ['I would say it depends', true]])('of a model of theirs "%s" is read back: %s', async (word, isReadBack) => {
+  const server = createServer((request, answer) => {
+    let body = ''
+    request.on('data', (part: Buffer) => { body += part.toString() }).on('end', () => { answer.setHeader('content-type', 'application/json'); answer.end(JSON.stringify({ content: [{ type: 'text', text: body.includes('loosens') ? 'plain' : word }] })) })
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const access = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', isTheirs: true as const }
+  try { expect(await lastsBy(access)({ d: { question: 'Let the old names go?', spoken: 'Let the old names go?', options: ['Yes', 'No'] }, chosen: 'Yes' }, new AbortController().signal)).toBe(isReadBack) } finally { server.close(); server.closeAllConnections() }
 })

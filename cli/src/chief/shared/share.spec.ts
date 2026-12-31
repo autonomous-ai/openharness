@@ -385,6 +385,22 @@ describe('the page', () => {
 
 describe('how loud a Pro speaks', () => {
   const pro = 'ab'.repeat(8)
+  it('expires the log on a peer seven days after the last look, and keeps marks', async () => {
+    const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug()
+    const steps = join(laptop.folder, 'steps')
+    new Book(desk.folder).write('settings', { steps: true })
+    desk.share.wrote()
+    await pass(2 * SOON_MS)
+    expect(existsSync(steps)).toBe(true)
+    writeFileSync(join(steps, '2026-12-29.jsonl'), 'private')
+    writeFileSync(join(laptop.folder, 'marks.jsonl'), 'kept')
+    vi.setSystemTime(Date.now() + 7 * 86_400_000)
+    await laptop.restart()
+    await pass(2 * SOON_MS)
+    expect(existsSync(steps)).toBe(false)
+    expect(readFileSync(join(laptop.folder, 'marks.jsonl'), 'utf8')).toBe('kept')
+  })
+
   it('keeps the log of the steps at each of their computers or at none, by their newest word; one that was off deletes its own once it is back', async () => {
     const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug(), away = await new Computer('away').plug()
     const has = (): boolean[] => [desk, laptop, away].map(({ folder }) => existsSync(join(folder, 'steps')))
@@ -469,6 +485,22 @@ describe('quiet', () => {
     expect(lines(desk)).toBe(1)
     await pass(59 * MINUTE)
     expect(desk.share.isQuiet).toBe(true)
+  })
+
+  it('is over at every computer with a time that has passed, whatever was said before; with none on, that writes nothing', async () => {
+    const [desk, laptop] = [await new Computer('desk').plug(), await new Computer('laptop').plug()]
+    await desk.share.told(at(60 * MINUTE))
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
+    await laptop.share.told(at(0))
+    await quiet()
+    expect([desk.share.isQuiet, desk.quiets.at(-1), laptop.share.isQuiet, laptop.quiets.at(-1)]).toEqual([false, false, false, false])
+    await desk.share.told(at(0))
+    expect(lines(desk)).toBe(2)
+    // And they may want it again.
+    await desk.share.told(at(10 * MINUTE))
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
   })
 
   // Until 2026-12-31 a hold of the light wrote one with no end, which only the next hold took back: Chief would be quiet for good.

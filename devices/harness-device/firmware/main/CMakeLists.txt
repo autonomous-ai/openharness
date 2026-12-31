@@ -69,6 +69,7 @@ set(BOARD_SRCS
     "ui/habitat/needs_bubble.c"
     "ui/habitat/needs_glow.c"
     "ui/habitat/glass.c"
+    "ui/habitat/faces.c"
     "ui/habitat/focus_marks.c"
     "ui/habitat/focus_faces.c"
     "ui/habitat/pets.c"
@@ -85,6 +86,7 @@ set(BOARD_REQUIRES
     esp_timer
     driver
     json
+    chief
 )
 
 idf_component_register(

@@ -16,7 +16,7 @@ const WORDS = 'Yes, open it.\nBut not to Europe.'
 type Prompt = { ask: string; at?: number }
 function setup(over: Partial<ChiefHeldDeps> = {}) {
   /** What the agent does, and everything it was ever asked. */
-  const agent = { state: 'working' as Seen['state'], asked: [] as Prompt[] | undefined, isOff: false }
+  const agent = { state: 'working' as Seen['state'], asked: [] as Prompt[] | undefined, isPart: false, isOff: false }
   const chief = { isThere: true }
   const told: ChiefLine[] = [], logged: string[] = []
   const sent: string[] = [], send = vi.fn<ChiefHeldDeps['send']>(async ({ text }) => { sent.push(text); return { ok: true, held: false } })
@@ -24,7 +24,7 @@ function setup(over: Partial<ChiefHeldDeps> = {}) {
     send,
     file: join(mkdtempSync(join(tmpdir(), 'chief-held-')), 'chief-held.json'), here: () => 'm1',
     look: vi.fn(async (_machine: string, _agentId: string, since: number) => agent.isOff ? undefined
-      : { state: agent.state, ...(agent.asked && { asked: agent.asked.filter(({ at }) => at === undefined || at >= since) }) }),
+      : { state: agent.state, ...(agent.asked && { asked: agent.asked.filter(({ at }) => at === undefined || at >= since) }), ...(agent.isPart && { isPart: true as const }) }),
     tell: (line) => { if (chief.isThere) told.push(line); return chief.isThere }, log: (line) => { logged.push(line) }, ...over,
   }
   let held = new ChiefHeld(deps)
@@ -65,7 +65,7 @@ describe('words an agent did not have yet', () => {
     const id = follow({ words: 'Yes.' })
     agent.state = 'rests'
     await pass(40_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.rested } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.rested, again: true } }])
   })
 
   it('count as taken in one prompt with others, from the start of a line on; not when they are only said in it', async () => {
@@ -92,7 +92,15 @@ describe('words an agent did not have yet', () => {
     await pass(30_000)
     expect(told).toEqual([])
     await pass(10_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.rested } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.rested, again: true } }])
+  })
+
+  it('are not known to be lost where its conversation was not read back to them: it may have begun another since', async () => {
+    const { agent, follow, told } = setup()
+    const id = follow()
+    Object.assign(agent, { state: 'rests', isPart: true })
+    await pass(60_000)
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.unknown, unknown: true } }])
   })
 
   it('are lost on an agent that never rests once it took three later ones: one or two may have been before them', async () => {
@@ -106,7 +114,7 @@ describe('words an agent did not have yet', () => {
     await pass(25_000)
     expect(told).toEqual([])
     await pass(10_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.passed } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.passed, again: true } }])
   })
 
   it.each(['stopped', 'gone'] as const)('are lost with an agent that is %s, unless it had them', async (end) => {
@@ -132,7 +140,7 @@ describe('words an agent did not have yet', () => {
     // Every 5 s at first, every half minute after three.
     expect(vi.mocked(deps.look).mock.calls.length).toBeLessThan(55)
     await pass(24 * 3_600_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.late } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.late, unknown: true } }])
   })
 })
 
@@ -191,7 +199,7 @@ describe('over a restart', () => {
     expect(told).toEqual([])
     asks('Another.')
     await pass(65_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart, again: true } }])
   })
 
   it('of Harness, words left in its box are sent by nobody; one at work elsewhere waits as before', async () => {
@@ -200,10 +208,10 @@ describe('over a restart', () => {
     restart()
     agent.state = 'draft'
     await pass(65_000)
-    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart } }])
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart, again: true } }])
     agent.state = 'rests'
     await pass(65_000)
-    expect(told.slice(1)).toEqual([{ sent: { id: far, agentId: 'a2', ok: false, reason: LOST.rested } }])
+    expect(told.slice(1)).toEqual([{ sent: { id: far, agentId: 'a2', ok: false, reason: LOST.rested, again: true } }])
   })
 
   it('of Harness, what waited in it for another app is lost with it', () => {
@@ -298,6 +306,8 @@ describe('what is kept', () => {
     expect(endOf({ kind: 'sent', name: 'api' })).toEqual({ ok: true })
     expect([endOf({ kind: 'replaced' }), endOf({ kind: 'stayed_busy', name: 'api' }), endOf({ kind: 'no_answer', name: 'api' }), endOf({ kind: 'refused', app: 'orca' })].map((end) => end?.reason))
       .toEqual([LOST.replaced, LOST.busy, LOST.unknown, LOST.refused])
+    // Only what surely never got there may go again, and nothing that newer words took the place of.
+    expect([endOf({ kind: 'stayed_busy', name: 'api' }), endOf({ kind: 'no_answer', name: 'api' }), endOf({ kind: 'replaced' })].map((end) => [end?.again, end?.unknown])).toEqual([[true, undefined], [undefined, true], [undefined, undefined]])
   })
 })
 
@@ -386,7 +396,7 @@ describe('an order for an agent that asks something on its screen', () => {
     expect(held.map(({ id }) => id)).toEqual(ids)
   })
   it('typed into a running turn is there where nobody can tell, and is lost where its conversation shows none of it', async () => {
-    for (const [asked, end] of [[[{ ask: 'Stop.' }], { ok: true }], [undefined, { ok: true }], [[], { ok: false, reason: LOST.rested }]] as const) {
+    for (const [asked, end] of [[[{ ask: 'Stop.' }], { ok: true }], [undefined, { ok: true }], [[], { ok: false, reason: LOST.rested, again: true }]] as const) {
       const { agent, held, send, told } = setup()
       agent.state = 'working'
       const id = waits(held, STOP)
@@ -511,7 +521,7 @@ describe('an order for an agent that asks something on its screen', () => {
     await pass(60_000)
     all.chief.isThere = true
     all.held.came()
-    expect([all.sent, all.told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart } }]])
+    expect([all.sent, all.told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.restart, again: true } }]])
   })
   it('is told as lost after a day, and one that cannot be asked keeps it until then', async () => {
     const { agent, held, sent, told } = setup()
@@ -520,7 +530,7 @@ describe('an order for an agent that asks something on its screen', () => {
     await pass(23 * 3_600_000)
     expect(told).toEqual([])
     await pass(2 * 3_600_000)
-    expect([sent, told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.late } }]])
+    expect([sent, told]).toEqual([[], [{ sent: { id, agentId: 'a1', ok: false, reason: LOST.late, unknown: true } }]])
   })
   it('is let go of with all that Chief keeps', async () => {
     const { agent, held, sent, told } = setup()

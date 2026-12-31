@@ -37,7 +37,7 @@ static sample_t *samples; static int count, at, forwarded_down, forwarded_up, ca
 static bool asleep;
 static unsigned down_at[16];   // when touch_stats says a finger was last on the glass, after each sample
 static int power_off_at, power_on_at, sleep_on_lock, locks;
-/* What the UI behind the driver sees: the same events habitat_touch() gets, reduced to the gesture that a
+/* What the UI behind the driver sees: the same events habitat_face_touch() gets, reduced to the gesture that a
    completed contact makes. A horizontal swipe, a vertical swipe or a tap — the three things Focus tells apart
    at the touch layer. A cancel drops the contact in progress and nothing else. */
 static struct {bool active,booped;int x0,y0,x1,y1,creature,mood;} gallery;
@@ -59,8 +59,8 @@ static bool display_is_asleep(void){return asleep;}
 static void display_wake(void){asleep=false;woke++;}
 static void display_bump_activity(void){}
 static void habitat_input_stamp(int64_t n){(void)n;}
-static void habitat_touch_cancel(void){canceled++;gallery.active=false;}
-static void habitat_touch(bool down,int x,int y,uint32_t n) {
+static void habitat_face_touch_cancel(void){canceled++;gallery.active=false;}
+static void habitat_face_touch(bool down,int x,int y,uint32_t n) {
 (void)n;
  if(down){ if(!gallery.active){gallery.active=true;gallery.x0=x;gallery.y0=y;} gallery.x1=x;gallery.y1=y; forwarded_down++; }
  else if(gallery.active){

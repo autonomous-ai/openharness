@@ -75,7 +75,24 @@ export function whenAsked(told: (took: boolean) => void): () => void {
   return () => { asked.delete(told) }
 }
 
+/** Nobody was reached: no name, no way there, nobody who listens. One that is slow, or breaks off what it says, is there. */
+const isUnreached = (error: unknown): boolean => /(?:^| )(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)$/u.test(errorKind(error))
+/** When a call last came to nobody, and none has come through since. */
+let cutAt = -Infinity
+/** What became of a call to our server: [error], or it was answered, whatever the answer. */
+export const sawLine = (error?: unknown): void => { if (error === undefined) cutAt = -Infinity; else if (isUnreached(error)) cutAt = Date.now() }
+/** As long as a turn asks: what came to nobody before that says nothing of now. */
+const CUT_MS = 30_000
+/** Whether our server could not be reached a moment ago, and has not been since. */
+export const isCutOff = (): boolean => Date.now() - cutAt < CUT_MS
+
 /** One call. Rejects with LookFailed. */
+const PROBE_MS = 10_000
+/** Whether the model takes our key: one call of a plain word. 'none': nobody knows, it was not reached. */
+export const takesKey = (access: Reasoned['access']): Promise<'took' | 'refused' | 'none'> =>
+  reason({ system: 'Answer in one word.', text: 'Are you there?', access, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
+    .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const)
+
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
     if (asked.signal?.aborted) return reject(new LookFailed('cancelled'))
@@ -162,7 +179,17 @@ const whileAsked = <T>(asked: Promise<T>, signal: AbortSignal): Promise<T> => ne
 })
 /** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
 async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
-  if (!access.isTheirs) return await sent(access, path, body, signal)
+  if (!access.isTheirs) {
+    try {
+      const response = await sent(access, path, body, signal)
+      sawLine()
+      return response
+    } catch (error) {
+      if (error instanceof LookFailed) sawLine()
+      else if (!signal.aborted) sawLine(error)
+      throw error
+    }
+  }
   try {
     const response = await sent(access, path, body, signal)
     access.heard?.('took')
@@ -320,3 +347,18 @@ export function jsonIn(written: string): Record<string, unknown> | undefined {
 }
 /** Why a call gave nothing, in a word. */
 export const failureOf = (error: unknown): string => (error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error))
+
+/** One in ten is slower than this, and it is that one call that is slow: a second, asked beside it, is there first (2026-12-30). */
+const AGAIN_MS = 700
+/** The first answer to come: [ask] once, and once more where that one is slow or fails. Undefined: none in time. */
+export async function twice<T>(ask: (timeoutMs: number, signal: AbortSignal) => Promise<T>, access: LookAccess, signal: AbortSignal, timeoutMs: number): Promise<T | undefined> {
+  const isOver = new AbortController(), until = AbortSignal.any([signal, isOver.signal])
+  const since = Date.now(), first = ask(timeoutMs, until)
+  let later: NodeJS.Timeout | undefined
+  // A model of theirs is paid for by them, call by call: that one is asked once.
+  const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS); first.catch(() => done()) }).then(() => {
+    until.throwIfAborted()
+    return ask(timeoutMs - (Date.now() - since), until)
+  })]
+  try { return await Promise.any([first, ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
+}

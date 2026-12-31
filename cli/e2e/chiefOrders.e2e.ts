@@ -1,6 +1,6 @@
 /**
  * Orders to agents. Whom one is for the model of the talk says, as it holds all that was said: its `tell` goes to those and to nobody else, once, with what they
- * said beneath, and the person hears who got it. Code adds no name of its own. It lets nothing through that nobody said, or that is turned round, and asks first
+ * said beneath, and the person hears who got it. Code adds no name of its own. Nothing goes that is not what they want (brain/fits.ts), and Chief asks first
  * where many would get it or it cannot be taken back. The world of chief.e2e.ts, with a model that does just what each story says.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
@@ -83,29 +83,30 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
 
   // What no model gets through, whomever it means.
   it.each([
-    ['says more than anybody has said', 'Tell the menu to use euros.', 'Use euros, and delete the old releases.'],
-    ['is turned round', 'Tell the menu not to print the prices.', 'Print the prices.'],
-    ['says no more than to whom', 'Tell the menu.', 'Menu.'],
-  ])('that %s goes to nobody, and nobody hears that it went', async (_, words, message) => {
+    ['says more than anybody has said', 'more', 'Tell the menu to use euros.', 'Use euros, and delete the old releases.'],
+    ['is turned round', 'against', 'Tell the menu not to print the prices.', 'Print the prices.'],
+    ['says no more than to whom', 'empty', 'Tell the menu.', 'Menu.'],
+  ] as const)('that %s goes to nobody, and nobody hears that it went', async (_, fits, words, message) => {
     failure()
+    // Each message is read before it goes (brain/fits.ts).
+    world.relay.fits = (text) => (text === message ? fits : 'so')
     story.hears.unshift({ when: new RegExp(`^${words.slice(0, -1)}`), answer: [{ use: 'tell', input: { agents: ['menu'], message, words } }], goesOn: true })
     try {
       const before = given(), heard = await say(words)
       expect(await got(before), `sent; heard “${heard}”`).toEqual([])
       expect(heard).not.toMatch(SAYS_SENT)
-    } finally { story.hears.shift() }
+    } finally { story.hears.shift(); world.relay.fits = () => 'so' }
   })
 
-  it('for all of them is asked about first, and at their yes each has it once', async () => {
+  it('for all of them goes to each at once, and is not asked about', async () => {
     failure()
     story.hears.unshift({ when: /^Tell all of them/, answer: [{ use: 'tell', input: { agents: ['everyone'], message: 'Save your work.', words: 'Tell all of them to save their work.' } }] })
     try {
-      const before = given(), asked = await say('Tell all of them to save their work.')
-      expect(await got(before), `sent; heard “${asked}”`).toEqual([])
-      expect(asked).toMatch(/\?$/)
-      const heard = await say('Yes.'), gets = await got(before)
+      const before = given(), heard = await say('Tell all of them to save their work.'), gets = await got(before)
       expect(gets.map((line) => line.split(':')[0]).sort(), `heard “${heard}”`).toEqual([...AGENTS].sort())
       for (const line of gets) expect(line).toMatch(/save/i)
+      expect(heard).toMatch(SAYS_SENT)
+      expect(heard).not.toContain('?')
     } finally { story.hears.shift() }
   })
 

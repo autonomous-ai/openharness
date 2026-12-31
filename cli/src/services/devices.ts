@@ -19,7 +19,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { readFormerCodexHomes } from '../accounts/store.js'
 import { env } from '../config/env.js'
 import { hooks as claudeHooks } from '../engines/claude/hookContract.js'
@@ -36,7 +36,10 @@ import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
+import { CHIEF_FACE_FILE, chiefFace } from '../cable/chiefFace.js'
+import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
+import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, REASONS } from '../cable/chiefSend.js'
 import { createChiefWords } from '../cable/chiefWords.js'
@@ -72,7 +75,7 @@ import { CmuxSource } from '../cable/hosts/cmuxSource.js'
 import { createCtermAppAdapter, ctermConversation } from '../cable/hosts/ctermApp.js'
 import { CtermSleepingSource } from '../cable/hosts/ctermSleeping.js'
 import { createCursorFolderAdapter, isFolder } from '../cable/hosts/cursorFolder.js'
-import { DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
+import { dialogFound, DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
 import { watchNearest } from '../cable/hosts/folderWatch.js'
 import { FOCUS_FAILS_MAX, startFocusPoll, type FocusPoll } from '../cable/hosts/focusPoll.js'
 import { createCodexAppAdapter } from '../cable/hosts/codexApp.js'
@@ -107,11 +110,11 @@ import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { codexStarted, scanViews } from '../cable/hosts/scanView.js'
-import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
+import { type Exec, appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
 import { type DialogHost, SCREEN_BOUNDS } from '../cable/hosts/screenRead.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
 import { pagesOf } from '../cable/hosts/select.js'
-import { createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
+import { clientTtyForm, createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
 import { readTabProcess, readTtyReaders, tabsTyping, type TabProcess } from '../cable/hosts/tabsType.js'
 import { createTmuxAdapter, createTmuxNested, createTmuxOuter, tmuxPaneParts } from '../cable/hosts/tmux.js'
 import type { HostAgent, HostAgentState, PaneTell } from '../cable/hosts/types.js'
@@ -153,7 +156,7 @@ import { codexTurnAges } from '../devices/codexRunning.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
 import { DIAL_SETUP_COUNTS, readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { createMuseConsoleAdapter, helperFeatures, runHelper } from '../cable/hosts/museConsole.js'
-import { museLog, museOver, museRecord, museStands, MuseTold, openMuse, watchMuse } from '../cable/hosts/museOpen.js'
+import { museLog, museOver, museRecord, museStands, MuseTold, openMuse, watchMuse, watchMuseStarts } from '../cable/hosts/museOpen.js'
 import { createMuseHookSetup } from '../devices/museHooks.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
@@ -1234,7 +1237,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     createMuseConsoleAdapter({ platform: apps.platform, binary: ptyHostBinary, features: helperFeatures,
       record: async (sessionId, rows) => await museRecord(env.MUSE_HOME, sessionId)
         ?? (await museTold.open(rows)).find(({ id }) => id === sessionId) ?? null,
-      stands: (sessionId) => museStands(env.MUSE_HOME, sessionId), processes: listProcesses, run: runHelper, after: timerIn('muse'), log }),
+      stands: (sessionId) => museStands(env.MUSE_HOME, sessionId), processes: listProcesses, run: runHelper, after: timerIn('muse'),
+      terminals: { kitty, wezterm }, now: monotonic, process: (pid) => readTabProcess(pid, undefined, clientTtyForm(apps.platform)), alive: pidAlive,
+      async madeIn(pid) {
+        // It chooses the window words go to: /bin/ps, never one from the PATH.
+        const ps: Exec = (_ps, args, bounds) => runPs([...args], bounds)
+        const rows = await readProcessNames(ps)
+        const made = (await readMadeBy([pid], rows, (at) => readTtyName(at, ps), ['kitty', 'wezterm'])).get(pid)
+        return made && { host: made.host, found: dialogFound(pid, made, new Map(rows.map((row) => [row.pid, row]))) }
+      }, log }),
   ].map(noting)]
   const opener = createOpenActions({ run: apps.run, platform: apps.platform, adapters, log, bin: openBin, raise, windows,
     windowOf: (agentId) => observed?.windowOf(agentId),
@@ -1460,15 +1471,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  Set up where the dial setup is, with a listener of the devices' own. */
   const museHooks = deps.listen ? createMuseHookSetup({ port: () => savedDaemonPort(core.dataDir, env.PORT), log }) : null
   /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
-   *  Held only while a dial needs rows and Muse has kept anything here. */
+   *  Held only while a dial needs rows, from before Muse's folder is there: the first ever is told too. */
   let museWatch: (() => void) | undefined
+  /** On Windows, where Muse keeps no record: the watch for the file each Muse writes as it starts, from before Muse's
+   *  folder is there. Each start is a scan of its own, after one under way, which may have read the processes before it. */
+  let museStarts: (() => void) | undefined
   const watchMuses = (source: ObservedSource): void => {
-    if (museWatch || !existsSync(env.MUSE_HOME)) return
-    museWatch = watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => source.lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
+    if (apps.platform === 'win32') {
+      museStarts ??= watchMuseStarts(env.MUSE_HOME, () => { void partEnd('observed', () => source.scanAfter()) }, deps.watchStore ?? watchNearest)
+    }
+    museWatch ??= watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => source.lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
   }
   const dropMuseWatch = (): void => {
     museWatch?.()
     museWatch = undefined
+    museStarts?.()
+    museStarts = undefined
   }
   /** An open scan, once Orca's homes are read again where the last read is old (at most its 5 s): a session in an account
    *  added since is found by this scan. */
@@ -1925,6 +1943,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
+    notes: chiefNotes(join(core.dataDir, CHIEF_NOTES_FILE)),
+    // By the name of his folder, a hash.
+    face: chiefFace(join(core.dataDir, CHIEF_FACE_FILE), () => { const folder = chiefFolder(core.machine.id(), core.dataDir); return folder && basename(folder) }),
     voice: async () => keptVoice.voice,
     start: () => {
       if (deps.chief) return deps.chief.start(log)
@@ -2020,12 +2041,24 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: Date.now,
     log,
   }))
+  /** The agents of other apps that work on what they said through Chief: no other end of a turn is told to him. */
+  const chiefTold = new Set<string>()
+  const outsideEnded = ({ agent }: HostEntry, text: string, isFailed = false): void => {
+    if (chiefTold.has(agent.id)) chiefLines.tell({ outside: { agent: agent.id, name: agent.name, at: new Date().toISOString(), text, ...(isFailed && { failed: true }) } })
+  }
   const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
-    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
-      const end = endOf(line)
-      if (end) ended(end)
-    } }),
+    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : (async () => {
+      const sent = await cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+        const end = endOf(line)
+        if (!end) return
+        if (end.ok) chiefTold.add(agentId)
+        ended(end)
+      } })
+      // What it answers is told once it has them: the turn that ends before that is another's.
+      if (sent.ok && !sent.queued) chiefTold.add(agentId)
+      return sent
+    })(),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text, rests) => {
@@ -2047,6 +2080,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     take: async (send) => (await chiefAnswers()).take(send),
     ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
+    look: (machineId, agentId, since) => chiefLine.look(machineId, agentId, since),
+    plain: async (agentId, text) => (await fleet?.sendTurn(agentId, text))?.ok === true,
+    question: (agentId) => openQuestions.of(agentId),
+    answer: async (agentId, { requestId, answers }) => await fleet?.answer(agentId, requestId, answers) === true,
     follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
     wait: (words) => chiefHeld.wait(words),
     waits: (agentId) => chiefHeld.waits(agentId),
@@ -2054,7 +2091,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
       chief.talked(agentId)
-      chief.sent(decision, agentId)
+      chief.sent(decision)
     }),
     log,
   })
@@ -4146,6 +4183,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (ids.has(id)) continue
       told.delete(id)
       prompted.delete(id)
+      chiefTold.delete(id)
       rung((rings) => rings.left(id))
       endNotice(id)
       // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open, and its quota
@@ -4167,6 +4205,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // turn's (this turn's was not found) is not said again.
         if (agent.state === 'done' && agent.lastAnswer && agent.lastAnswer !== was.answer) {
           was.answer = agent.lastAnswer
+          outsideEnded(entry, agent.lastAnswer)
           // Cut as a Harness agent's turn is: markdown gone from the headline and the text under it.
           const cut = deriveAnswerCard(agent.lastAnswer)
           if (cut) tellOf(agent.id, { ...card, kind: 'summary', ...cut })
@@ -4176,6 +4215,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its listed state left error with no turn start (an unchanged one went on above): the failed turn it rang is over.
       if (was?.state === 'error' && !busy(entry)) rung((rings) => rings.errorLeft(agent.id))
       told.set(agent.id, { state: agent.state, line, answer: agent.lastAnswer })
+      if (agent.state === 'done' && agent.lastAnswer && agent.lastAnswer !== was?.answer) outsideEnded(entry, agent.lastAnswer)
+      else if (agent.state === 'error') outsideEnded(entry, (entry.source === observed ? observed.failureOf(agent.id) : undefined) ?? '', true)
       if (!was && entry.source === opencode) {
         const held: DialEvent[] = []
         fresh.set(agent.id, held)
@@ -5606,6 +5647,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { taken = chief.begin(clip) })
         return taken
       },
+      makes: (text) => part.call('chief', () => chief.makes(text)),
       through: (id, chance) => part.call('chief', () => chief.through(id, chance)),
       end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
       over: () => part.call('chief', () => chief.ends()),
@@ -6268,6 +6310,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           // oldest first.
           prompted.delete(hooked)
           if (byPerson) prompted.set(hooked, monotonic())
+          // They typed to it there: they are at it, and see what it answers.
+          if (source === 'person') chiefTold.delete(hooked)
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // After the source took the event, so the wait this prompt ended is marked before its clear is decided.
           rung((rings) => rings.turnStarted(hooked, byPerson || source === 'clarify'))
