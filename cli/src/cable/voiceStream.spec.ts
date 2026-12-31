@@ -57,7 +57,8 @@ class Peer {
 }
 
 /** `/api/voice-stream-ws` on a local port: each upgrade is refused with the next of `refusals` while any is left. */
-async function fakeBackend(refusals: number[] = [], autoPong = true) {
+async function fakeBackend(refusals: number[] = [], autoPong = true, unanswered = 0) {
+  const back = { gone: 0 }, held: Array<{ answer(): void; breaks(): void }> = []
   const server = createServer()
   const wss = new WebSocketServer({ noServer: true, autoPong, handleProtocols: (protocols) => [...protocols][0] ?? false })
   const peers: Peer[] = []
@@ -65,6 +66,11 @@ async function fakeBackend(refusals: number[] = [], autoPong = true) {
   server.on('upgrade', (req, socket, head) => {
     const protocol = String(req.headers['sec-websocket-protocol'] ?? '').split(',')[0]!.trim()
     upgrades.push({ url: req.url ?? '', protocol })
+    if (unanswered-- > 0) {
+      held.push({ breaks: () => socket.destroy(), answer: () => wss.handleUpgrade(req, socket, head, (ws) => peers.push(new Peer(ws, protocol, req.url ?? ''))) })
+      socket.on('error', () => undefined).on('end', () => socket.end()).on('close', () => { back.gone++ }).resume()
+      return
+    }
     const status = refusals.shift()
     if (status) {
       socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
@@ -78,7 +84,10 @@ async function fakeBackend(refusals: number[] = [], autoPong = true) {
     wss.close()
     return new Promise<void>((resolve) => server.close(() => resolve()))
   })
-  return { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/api/voice-stream-ws`, peers, upgrades }
+  return { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/api/voice-stream-ws`, peers, upgrades, get gone() { return back.gone },
+    breaks: (i: number) => held[i]!.breaks(),
+    /** The [i]th that was not answered is, late. */
+    answers: async (i: number): Promise<Peer> => { const n = peers.length; held[i]!.answer(); await vi.waitFor(() => expect(peers[n]).toBeDefined()); return peers[n]! } }
 }
 
 interface Timeout { fire(): void; ms: number }
@@ -86,9 +95,9 @@ interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(te
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[]; short?: boolean; autoPong?: boolean } = {}) {
-  const backend = await fakeBackend(options.refusals, options.autoPong)
-  const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[]; short?: boolean; autoPong?: boolean; unanswered?: number; late?: Promise<string> } = {}) {
+  const backend = await fakeBackend(options.refusals, options.autoPong, options.unanswered)
+  const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : options.late ?? 'token-1')
   const timeouts = new Set<Timeout>()
   const timer: SegmentTimer = {
     set: (fire, ms) => { const timeout = { fire, ms }; timeouts.add(timeout); return timeout },
@@ -737,7 +746,7 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=- trip=- first=- lag=- partials=0 final=\d+ end=batch kind=http503$/)])
   })
 
-  it('an upgrade that does not open in 3 s: the batch path on the whole clip', async () => {
+  it('an upgrade that does not open in 6 s: the batch path on the whole clip', async () => {
     const server = createServer()
     // Takes the connection and never answers it.
     server.on('upgrade', () => undefined)
@@ -745,13 +754,122 @@ describe('VoiceStream: when the stream fails', () => {
     onTestFinished(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())) })
     const { stream, push, calls, fire, lines } = await setup({ dialUrl: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/x` })
     push(hum(1, 3000))
-    fire(3_000)
+    fire(6_000)
     const finished = stream.finish()
     expect(calls[0]!.pcm).toEqual(hum(1, 3000))
     calls[0]!.resolve('words')
     await expect(finished).resolves.toBe('words')
     stream.abort()
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=open_timeout$/)])
+  })
+
+  // The way out stood still for some seconds: the stream open ahead and the one after it both waited for their 3 s, and the clip went as a whole as they ended (2026-12-31).
+  describe('a connection that is not answered', () => {
+    /** The first [unanswered] upgrades are taken and never answered; each that was closed is counted. */
+    const stalls = async (unanswered: number, refusals: number[] = []) => {
+      const it_ = await setup({ unanswered, refusals })
+      await vi.waitFor(() => expect(it_.backend.upgrades).toHaveLength(1))
+      const next = async (n: number, ms = n === 2 ? 1_000 : 2_000) => { it_.tick(ms); it_.fire(ms); await vi.waitFor(() => expect(it_.backend.upgrades).toHaveLength(n)) }
+      return { ...it_, next }
+    }
+    it('has another beside it after a second: the first that opens has all of the sound, and the other is let go', async () => {
+      const { backend, stream, push, peer, next, lines } = await stalls(1)
+      push(hum(1, 3000))
+      await next(2)
+      const p = await peer()
+      p.ready()
+      push(hum(1, 2000))
+      await vi.waitFor(() => expect(p.pcm()).toEqual(Buffer.concat([hum(1, 3000), hum(1, 2000)])))
+      await vi.waitFor(() => expect(backend.gone).toBe(1))
+      const finished = stream.finish()
+      await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+      p.say({ type: 'done', text: 'the words', ms: 10 })
+      await expect(finished).resolves.toBe('the words')
+      stream.abort()
+      expect(streamLine(lines)).toEqual([expect.stringMatching(/ tries=2 open=\d+ .* end=done kind=none$/)])
+    })
+    it('nothing more is tried once one is open', async () => {
+      const { pending, peer, next, stream } = await stalls(1)
+      await next(2); (await peer()).ready()
+      await vi.waitFor(() => expect(stream['phase']).toBe('live'))
+      expect([pending(1_000), pending(2_000), pending(6_000)]).toEqual([false, false, false])
+    })
+    // Each holds one of the account's ten places at the service, and one that is only slow must get to its end.
+    it('there are two at most, and the first of all is kept: a line that takes three seconds is still one', async () => {
+      const { backend, next, stream, push } = await stalls(9)
+      push(hum(1, 3000))
+      await next(2); await next(3); await next(4)
+      await vi.waitFor(() => expect(backend.gone).toBe(2))
+      const first = await backend.answers(0)
+      first.ready()
+      await vi.waitFor(() => expect(first.pcm()).toEqual(hum(1, 3000)))
+      await vi.waitFor(() => expect(backend.gone).toBe(3))
+      stream.abort()
+    })
+    it('one that only breaks off leaves the other to go on', async () => {
+      const { backend, next, stream, calls } = await stalls(9)
+      await next(2)
+      backend.breaks(1)
+      await vi.waitFor(() => expect(stream['trying']).toHaveLength(1))
+      ;(await backend.answers(0)).ready()
+      await vi.waitFor(() => expect(stream['phase']).toBe('live'))
+      expect(calls).toEqual([])
+    })
+    it('a token that is late has the clip wait no longer', async () => {
+      const { backend, stream, push, calls, tick, fire } = await setup({ late: new Promise(() => undefined) })
+      push(hum(1, 3000)); tick(500); const finished = stream.finish()
+      expect(calls).toHaveLength(0)
+      tick(500); fire(1_000)
+      expect(calls).toHaveLength(1); expect(backend.upgrades).toEqual([])
+      calls[0]!.resolve('words'); await expect(finished).resolves.toBe('words')
+    })
+    it('a 401 with two on their way: both go, and one is made with the fresh token', async () => {
+      const { backend, stream, lines, peer, tick, fire } = await stalls(1, [401])
+      tick(1_000); fire(1_000)
+      await vi.waitFor(() => expect(backend.upgrades.map((u) => u.protocol)).toEqual(['token-1', 'token-1', 'token-2']))
+      ;(await peer()).ready()
+      await vi.waitFor(() => expect([backend.gone, stream['phase']]).toEqual([1, 'live']))
+      stream.abort()
+      // The fresh token is no sign of a line that hangs.
+      expect(streamLine(lines).join()).not.toContain('tries=')
+    })
+    it('none is left as the turn is dropped, or as six seconds are over', async () => {
+      for (const ends of ['abort', 'time'] as const) {
+        const { backend, next, stream, fire } = await stalls(9)
+        await next(2)
+        if (ends === 'abort') stream.abort(); else fire(6_000)
+        await vi.waitFor(() => expect(backend.gone).toBe(2))
+      }
+    })
+    it('as they are through, the clip goes at once', async () => {
+      const { stream, push, next, calls } = await stalls(9)
+      push(hum(1, 3000)); await next(2)
+      const finished = stream.finish()
+      expect(calls[0]!.pcm).toEqual(hum(1, 3000))
+      calls[0]!.resolve('words')
+      await expect(finished).resolves.toBe('words')
+    })
+    it('a short word said as it opens in its usual time is still waited for', async () => {
+      const { backend, stream, push, calls, tick, fire } = await stalls(9)
+      push(hum(1, 3000)); tick(900); const finished = stream.finish()
+      expect(calls).toHaveLength(0)
+      // And no longer than that.
+      tick(100); fire(1_000)
+      expect(calls).toHaveLength(1); expect(backend.upgrades).toHaveLength(1)
+      calls[0]!.resolve('words'); await expect(finished).resolves.toBe('words')
+    })
+    it('a refusal is an answer, whatever still waits: the batch path', async () => {
+      const { backend, stream, push, next, calls, lines } = await stalls(1, [503])
+      push(hum(1, 3000)); await next(2)
+      await vi.waitFor(() => expect(stream['phase']).toBe('gone'))
+      await vi.waitFor(() => expect(backend.gone).toBe(1))
+      const finished = stream.finish()
+      await vi.waitFor(() => expect(calls).toHaveLength(1))
+      expect(backend.upgrades).toHaveLength(2)
+      calls[0]!.resolve('words'); await expect(finished).resolves.toBe('words')
+      stream.abort()
+      expect(streamLine(lines)).toEqual([expect.stringMatching(/kind=http503$/)])
+    })
   })
 
   it('a drop mid-turn: confirmed words stay, the audio after them and the later chunks go to the batch path', async () => {
@@ -1187,12 +1305,12 @@ describe('VoiceStream: when the stream fails', () => {
     const { stream, push, calls, pending, lines } = await setup({ dialUrl: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/x` })
     await vi.waitFor(() => expect(sockets).toHaveLength(1))
     push(hum(1, 3000))
-    expect(pending(3_000)).toBe(true)
+    expect(pending(6_000)).toBe(true)
     const finished = stream.finish()
     expect(pending(2_500)).toBe(true)
     stream.abort()
     await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
-    expect(pending(3_000)).toBe(false)
+    expect([pending(6_000), pending(1_000)]).toEqual([false, false])
     expect(pending(2_500)).toBe(false)
     await vi.waitFor(() => expect(sockets[0]!.closed).toBe(true))
     expect(calls).toEqual([])
