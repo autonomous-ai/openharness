@@ -177,8 +177,9 @@ export function openEarly(talk: Talking): Early {
     const stands = talk.putTo(turn)
     if (stands && talk.isToRead(turn, stands)) {
       void talk.readingOf(turn, stands.q).then((read) => { const is = read && mostly(read); if (of && !stands.own && typeof is === 'number') void talk.delivery.aheadOf(turn, of, is) })
-      if (!isYesOrNo(heard)) void talk.delivery.settled(turn, stands.own?.agents ?? [of!.agent], stands.q)
     }
+    // Code waits for that whatever they say to it, an order for another too, which nobody reads as an answer (byCode.ts).
+    if (stands && !isYesOrNo(heard)) void talk.delivery.settled(turn, stands.own?.agents ?? [of!.agent], stands.q)
     // What they want in their own words goes as it is, once a second reader has said that it answers.
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
     if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(comes)

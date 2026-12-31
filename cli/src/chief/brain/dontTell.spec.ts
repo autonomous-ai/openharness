@@ -71,6 +71,28 @@ describe('an answer that its agent is not to hear yet', () => {
     expect([sent(), isOpen(d)]).toEqual([[], true])
   })
 })
+// An order for another beside an open question, and what nobody could tell in the pause, waited for that behind the shut microphone (2026-12-31).
+describe('whether it is to be told now is asked while they pause', () => {
+  const pause = async (text: string): Promise<void> => {
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); clock += 2_000
+    talk.line({ perhaps: { id: `t${voices + 1}`, text, loud: NEAR } })
+    await expect.poll(() => asked.filter((one) => one.asks).length).toBe(1)
+  }
+  it('of an order for another too, which is no answer to what stands before them', async () => {
+    const d = await ask()
+    await pause('Tell Kettle to wait for the paper.')
+    await say('Tell Kettle to wait for the paper.', 5, NEAR, false)
+    expect([isOpen(d), asked.filter((one) => one.asks).length]).toEqual([true, 1])
+  })
+  it('and once more where nobody could tell by then', async () => {
+    const d = await ask()
+    reading = own; settles = () => 'unsure'
+    await pause('Something with corners.')
+    settles = () => 'send'
+    await say('Something with corners.', 5, NEAR, false)
+    expect([sent().length, isOpen(d), asked.length]).toEqual([1, false, 2])
+  })
+})
 describe('what only one reader takes for a no', () => {
   const no: Reading = { options: [0, 1], ways }
   const print = async (): Promise<Decision> => {

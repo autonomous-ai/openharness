@@ -432,6 +432,10 @@ const MOST_SINCE = 2
 
 /** All they said for it, over two breaths. */
 const aloudOf = (earlier: string | undefined, heard: string): string => (earlier ? `${earlier} … ${heard}` : heard)
+/** The same words, by which an early answer counts: the recognizer may close the last sentence only as it is over. A question, or words that trail off, are others. */
+const unclosed = (said: string): string => said.replace(/(?<![.!?…])[.!](?=$|"\)$)/u, '')
+/** What is about to go, as a key by its words. */
+const keyOfGoing = (going: ReadonlyArray<{ chosen: string }>): string => JSON.stringify(going.map((one) => ({ ...one, chosen: unclosed(one.chosen) })))
 
 /** Where every word was doubted (heard.ts `isAllDoubted`). */
 const GARBLED = (heard: string): string => `Some words of "${heard}" may be missing. Nothing was sent. Ask them to say it once more.`
@@ -615,10 +619,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** All that they said, without what code put to it. */
   const saidIn = (turn: Turn): string => aloudOf(turn.earlier, turn.whole ?? turn.heard)
   const settledIn = (turn: Turn, to: readonly string[], of: Pick<Wanting, 'asks' | 'message'>): Promise<Settled> => {
-    const { past, to: names } = writtenOf(turn, to.flatMap((id) => reader.agent(id) ?? []), ''), wanting = { past, said: saidIn(turn), to: names || 'that agent', ...of }, key = JSON.stringify(wanting), all = turn.settled ??= new Map(), known = all.get(key)
+    const { past, to: names } = writtenOf(turn, to.flatMap((id) => reader.agent(id) ?? []), ''), wanting = { past, said: saidIn(turn), to: names || 'that agent', ...of }, key = JSON.stringify({ ...wanting, said: unclosed(wanting.said) }), all = turn.settled ??= new Map(), known = all.get(key)
     if (known) return known
     const asked = settles(wanting, turn.signal).catch(() => 'unsure' as const)
     all.set(key, asked)
+    // Nobody could tell in time, and there is time still: it is asked once more as that was all they said.
+    if (turn.isGuess) void asked.then((how) => { if (how === 'unsure' && turn.isGuess) all.delete(key) })
     return asked
   }
   /** "Dùng lại phông cũ nhé. Phông đó tên gì?": by the question in it the whole was taken for undecided, and the order went to nobody (2026-12-31). */
@@ -628,7 +634,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const isAlone = (turn: Turn, options: readonly string[] = []): boolean => { const said = plain(turn.whole ?? turn.heard); return isYesOrNo(said) || isBareYes(said) || options.some((one) => plain(one) === said || plain(bareOption(one)) === said) }
   /** A no, a wait, or that it is not needed is the answer itself, and changes nothing: it is held back only where they speak of the telling, in a word that the question has not. */
   const isOfTelling = (turn: Turn, d: Decision): boolean => { const its = new Set(plain(`${d.question} ${d.spoken}`).split(' ')), said = plain(turn.whole ?? turn.heard); return said.split(' ').some((word) => TELLING.has(word) && !its.has(word)) || [d, ...d.also ?? []].some(({ agent }) => ` ${said} `.includes(` ${plain(reader.agent(agent)?.name ?? '')} `)) }
-  const weighedBy = (written: Written, to: readonly ChiefAgent[], isShown: boolean): string => JSON.stringify([written, isShown, to.map((agent) => [agent.id, reader.agent(agent.id)?.last, othersThan(agent).map(({ id }) => id)])])
+  const weighedBy = (written: Written, to: readonly ChiefAgent[], isShown: boolean): string => JSON.stringify([{ ...written, said: unclosed(written.said) }, isShown, to.map((agent) => [agent.id, reader.agent(agent.id)?.last, othersThan(agent).map(({ id }) => id)])])
   /** Both are asked in the same moment. */
   const weigh = (turn: Turn, to: readonly ChiefAgent[], message: string, isShown: boolean): Weighed => {
     const written = writtenOf(turn, to, message), { past, said } = written, names = handles(reader.agents()), nameOf = ({ id }: ChiefAgent): string => names.get(id) ?? 'that agent'
@@ -689,7 +695,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const names = handles(reader.agents()), shows = (heard: string): Promise<string> => shownOf({ heard, words: order.words, message: order.message, to: order.to.map(({ id }) => names.get(id) ?? 'that agent') }, asks, signal)
     return aloudOf(...await Promise.all([before && shows(before), shows(heard)]))
   }
-  const orderKey = (to: ChiefAgent[], message: string, words: string, aloud: string): string => JSON.stringify([to.map(({ id }) => id).sort(), message, words, aloud])
+  const orderKey = (to: ChiefAgent[], message: string, words: string, aloud: string): string => JSON.stringify([to.map(({ id }) => id).sort(), message, unclosed(words), unclosed(aloud)])
   /** [chosen] of what is asked, with the message each of them asked it in; of an idea its order, and [limit] of theirs with it. */
   const goesOf = async (turn: Turn, d: Decision, chosen: string, { isLeft = false, isNamed = false }: { isLeft?: boolean; isNamed?: boolean } = {}, theirs = ''): Promise<Goes> => {
     if (isIdea(d)) {
@@ -1194,7 +1200,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const asks: Needs | undefined = needs && ((over, signal) => needs(over, signal).catch((error: unknown) => { isLost = true; throw error }))
       const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to))
       before.set(key, {
-        of: JSON.stringify(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
+        of: keyOfGoing(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
         weighed: weigh(turn, to, message, isPointed(turn, to.map(({ id }) => id))),
       })
@@ -1391,7 +1397,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const second: Second = { key: keyOf(ids, message), agents: ids, words: message }, isByWords = lastingOf(message, ours()) !== undefined
       const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to), turn?.currentFact !== undefined || Boolean(input.warning))
       // It counts for the very same question alone, also where what a word of it names has changed since.
-      const answered = early?.of === JSON.stringify(going) ? early.says : undefined
+      const answered = early?.of === keyOfGoing(going) ? early.says : undefined
       if (isByWords) { if (!lasts && waits(said.turn, second)) return no(SECOND); const why = await mayWait(said.turn, second, going, answered); if (why) return no(why) }
       // "Shop", where it is one of theirs to the letter, is what they said: an order was asked back for a doubt about its name alone.
       const isNamed = (one: string): boolean => to.some((agent) => plain(nameOf(agent)) === plain(one))
