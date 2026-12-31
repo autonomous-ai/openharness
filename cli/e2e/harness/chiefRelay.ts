@@ -186,6 +186,7 @@ export class ChiefRelay {
     // A quiet goes on, unless the story says that they take it back (brain/quietOver.ts).
     if (path.endsWith('/chat/completions') && body.includes('They asked it to be quiet for a while, and it is.')) return this.word(['still', 'over'], 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: open or shown.')) return this.word(['shown', 'open'], 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('own, later, over, else')) return this.read(body, res)
