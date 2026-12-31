@@ -639,6 +639,8 @@ export const SAID = {
   loud: { en: "[calm] It's too noisy for me to hear clearly. I'll pause here.", vi: '[calm] Ở đây ồn quá, nghe không rõ. Tạm dừng nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
+  /** To what cannot be taken back they said neither yes nor no. */
+  unsure: { en: "[calm] That wasn't a clear yes, so nothing was sent.", vi: '[calm] Chưa rõ là đồng ý, nên chưa gửi gì cả.' },
   /** Behind a no with something else to it. */
   instead: { en: 'What should I say instead?', vi: 'Vậy nói sao?' },
   /** They asked for something, and nothing came of it. No word of sending: it may have been to hear something. */

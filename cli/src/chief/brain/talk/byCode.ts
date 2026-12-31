@@ -14,7 +14,7 @@ import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, is
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isOnlyLimit, type Again } from '../deliver.js'
+import { isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -596,9 +596,16 @@ export function openByCode(talk: Talking): ByCode {
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
-    turn.read = { of: heard, is }
+    const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && isSureYes(heard, turn.before, (await talk.readingOf(turn, q))?.options[0])
+    turn.read = { of: heard, is, ...(isSure && { isSure }) }
     if (own) {
       const says = is === 0 ? 'yes' : is === 1 || is === 'over' ? 'no' : undefined
+      // What was read back to them cannot be taken back: only a sure yes sends it, and they are not asked a third time.
+      if (turn.second && !isSure && !namesAnother(talk, heard, own.agents) && (is === 0 || is === 'own' || (!says && isUnsure(all_) && !isQuestion(heard) && !asksLater(heard)))) {
+        // A limit, or another order, is another thing: that is read back, as any is.
+        if (!isUnsure(all_) && (beginsNo(heard) ? is === 'own' : changesIt(heard, turn.before) || (is === 'own' && (limitOf(heard) !== undefined || lastingOf(heard) !== undefined || NARROWS.test(plain(heard)) || /^(?:keep|leave|giữ|để)(?= )/u.test(plain(heard)))))) { turn.read = undefined; return undefined }
+        return did('that is no sure yes to what cannot be taken back: nothing goes', () => talk.finish(turn, SAID.unsure[talk.tongue], {}))
+      }
       if (asks) return did('they are asked that once more, short', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...turn.stands, second: turn.second, ...(turn.put && { put: turn.put }), ...(asked && { asks: asked.id }) }))
       // The second yes to an option of a decision: that goes.
       if (says === 'yes' && turn.second && turn.put?.option !== undefined && asked && !turn.stands.offer) {
@@ -611,7 +618,7 @@ export function openByCode(talk: Talking): ByCode {
       const { offer, crowd } = turn.stands, words = offer?.words ?? crowd?.message
       if ((is === 'own' || (says === 'yes' && !isYesOrNo(heard) && !offer?.decision && !offer?.goesOn && words !== undefined)) && !namesAnother(talk, heard, own.agents)) {
         const of = offer?.decision ?? (turn.put || !words ? asked?.id : undefined)
-        if (of !== undefined && words !== undefined) { turn.whole = undefined; turn.heard = `${words.replace(/[\s.!…]+$/u, '')}. ${heard}`; turn.read = { of: turn.heard, is } }
+        if (of !== undefined && words !== undefined) { turn.whole = undefined; turn.heard = `${words.replace(/[\s.!…]+$/u, '')}. ${heard}`; turn.read = { ...turn.read, of: turn.heard, is } }
         else if (words !== undefined) turn.earlier = words
         turn.isOffered = true
         const given = of !== undefined ? await talk.delivery.handOver(turn, of) : words === undefined ? undefined : await talk.delivery.tell(turn, { agents: own.agents, isById: true, message: words, words: heard, ...((turn.second || crowd) && { isSure: true as const }) })
@@ -624,7 +631,7 @@ export function openByCode(talk: Talking): ByCode {
         const plain_ = talk.tongue === 'vi' ? (says === 'yes' ? 'ừ' : 'không') : says
         turn.whole ??= heard
         looks(plain_)
-        turn.read = { of: plain_, is }
+        turn.read = { ...turn.read, of: plain_, is }
         return undefined
       }
       // The model has the order, and what they said to it.

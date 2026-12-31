@@ -80,6 +80,37 @@ describe('what is read back is one sentence', () => {
     expect(own('Step two is done. Step three wipes the old list. Go on with step three?', 'Yes, go on.')).toBe('Docs: step three wipes the old list. Go on with step three?')
     expect(own('Gói cũ hết rồi. Mua thêm là 90.000 đồng một tháng. Mua nhé?', 'Mua đi.')).toBe('Gói cũ hết rồi. Mua thêm là 90.000 đồng một tháng. Bảo Docs mua, đúng không?')
   })
+  // "Should I ask Clover to start?", and the yes to that wrote to 240 people: no word of it stood in the question (2026-12-31).
+  it.each([
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?', 'Yes', 'Yes, start.', 'Docs: the cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?'],
+    ['The new menu lies behind a switch. Once it is flipped, every visitor sees the menu. Flip the switch now?', 'Yes', 'Sure, flip it.', 'Docs: the new menu lies behind a switch. Once it is flipped, every visitor sees the menu. Flip the switch now?'],
+    ['The new menu lies behind a switch. Once it is flipped, every visitor sees the menu. Flip the switch now?', 'Flip the switch', 'Yes.', 'Docs: the new menu lies behind a switch. Once it is flipped, every visitor sees the menu. Flip the switch now?'],
+    ['Chép xong rồi. Lệnh dọn sẽ xóa các ảnh gốc, không lấy lại được. Chạy lệnh dọn luôn không?', 'Có', 'Ừ, chạy đi.', 'Docs: lệnh dọn sẽ xóa các ảnh gốc, không lấy lại được. Chạy lệnh dọn luôn không?'],
+    ['Tám cái ghế đã ở trong giỏ. Xác nhận là trừ tiền trong thẻ ngay. Xác nhận nhé?', 'Có', 'ok xác nhận đi em', 'Docs: tám cái ghế đã ở trong giỏ. Xác nhận là trừ tiền trong thẻ ngay. Xác nhận nhé?'],
+    ['The old list is still there. This deletes it for good. Go on?', 'Yes', 'Yes.', 'Docs: the old list is still there. This deletes it for good. Go on?'],
+  ])('and what a yes does is said, whichever words tell it: "%s", "%s", "%s"', (question, option, heard, whole) => { expect(back(question, option, heard)).toBe(whole) })
+  // A no is never put as the bare question: the yes to that had sent "No", and which of two they chose is said as well.
+  it.each([
+    ['The cards for all 90 guests are ready. They go out tonight if not. Keep the cards back?', ['Yes', 'No'], 1, 'No.', 'The cards for all 90 guests are ready. They go out tonight if not. To "Keep the cards back?" should I tell Docs: no?'],
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. All of them or half?', ['All of them', 'Half'], 1, 'Half.', 'The cards for all 90 guests are ready. As soon as I start, they go out. To "All of them or half?" should I tell Docs: half?'],
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. All of them or half?', ['All of them', 'Half'], 0, 'All.', 'The cards for all 90 guests are ready. As soon as I start, they go out. To "All of them or half?" should I tell Docs: all of them?'],
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?', ['Yes', 'No'], 0, 'Yes, but only the ones from May.', 'The cards for all 90 guests are ready. As soon as I start, they go out. Should I ask Docs to start, but only the ones from May?'],
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?', ['Yes', 'No'], 0, 'Yes, but delete the old list first.', 'The cards for all 90 guests are ready. As soon as I start, they go out. Should I ask Docs to start, but delete the old list first?'],
+  ])('and what they answered is never left out: "%s", %j, %i, "%s"', (spoken, options, option, heard, whole) => {
+    expect(wholeSaid('Docs', { d: { question: spoken.split('. ').at(-1)!, spoken, options, yes: 0 }, option, heard }, 'en')).toBe(whole)
+  })
+  it('a no in the words of the question is no yes to it, also where nobody knows which option is the yes', () => {
+    const spoken = 'The cards are ready. As soon as I start, they go out. Shall I start?'
+    expect(wholeSaid('Docs', { d: { question: 'Shall I start?', spoken, options: ['Start', 'No start'] }, option: 1, heard: 'No start.' }, 'en')).toMatch(/no start\?$/)
+  })
+  it('one that is too long for that is said to be long, and what "they" are is never left out', () => {
+    const long = `The cards for all 90 guests are ready. ${'I checked the names twice and the streets as well. '.repeat(4)}As soon as I start, they go out. Shall I start?`
+    expect(back(long, 'Yes', 'Yes, start.')).toMatch(/^The question is long, and ends: /)
+    for (const [option, heard, goes] of [[0, 'Yes, start.', 'yes, start'], [0, 'Yes, but only the ones from May.', 'yes, but only the ones from May'], [1, 'No.', 'no']] as const) {
+      const whole = wholeSaid('Docs', { d: { question: 'Shall I start?', spoken: long, options: ['Yes', 'No'], yes: 0 }, option, heard }, 'en')
+      expect([whole.startsWith('The question is long, and ends: "'), whole.endsWith(`As soon as I start, they go out. Shall I start?" Should I tell Docs: ${goes}?`)]).toEqual([true, true])
+    }
+  })
   it('and what they say beside it is told as theirs, or limits it', () => {
     expect(back('Delete the old photos?', 'Delete the old photos', 'Sure, they only take up space.')).toBe('Should I ask Docs to delete the old photos, and say: they only take up space?')
     expect(back('Cho họ vào xem ảnh nhé?', 'Cấp quyền xem ảnh cho họ', 'Có, cho vào đi.')).toMatch(/, và nhắn: cho vào đi, đúng không\?$/)

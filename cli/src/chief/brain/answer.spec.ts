@@ -17,9 +17,9 @@ let mind: (text: string) => Promise<string>
 let gone: Record<string, 'gone' | 'back' | 'open' | undefined>, judged: string[]
 const YES = ['Yeah. Sure. Go on.', 'Just do it.', 'Do it. Now, please.', 'Sounds lovely. Build that.', 'Yes. Build it.', 'So go, send it off.'], NO = 'Nah, not worth it.', ASKS = ['What do you mean by that?', 'Hm, so how does it work, explain it to me.', 'Who would use it?']
 const reading = (one: Heard): Reading | undefined => {
-  const its = one.heard in table ? table[one.heard] : YES.some((yes) => yes.toLowerCase().includes(one.heard.toLowerCase().replace(/[.]$/, ''))) ? 0 : one.heard === NO ? 1 : 'else'
+  const known = Object.keys(table).find((words) => words === one.heard || words.toLowerCase().replace(/^well, |, please\.$|\.$/g, '') === one.heard.toLowerCase().replace(/\.$/, '')), its = known !== undefined ? table[known] : YES.some((yes) => yes.toLowerCase().includes(one.heard.toLowerCase().replace(/[.]$/, ''))) ? 0 : one.heard === NO ? 1 : 'else'
   if (its === undefined) return undefined
-  const [is, chance] = Array.isArray(its) ? its : [its, 0.94], rest = (1 - chance) / (one.d.options.length + 3), of = (way: number | Way): number => (way === is ? chance : rest)
+  const [is, chance] = Array.isArray(its) ? its : [its, 0.99], rest = (1 - chance) / (one.d.options.length + 3), of = (way: number | Way): number => (way === is ? chance : rest)
   return { options: one.d.options.map((_, i) => of(i)), ways: { own: of('own'), later: of('later'), over: of('over'), else: of('else') } }
 }
 beforeEach(async () => {
@@ -97,6 +97,69 @@ describe('a yes goes once, at the first', () => {
     const said = await say(yes)
     expect([said, isDone(said)]).toEqual([said, true])
     expect(went()).toHaveLength(1)
+  })
+})
+
+// "Should I ask Beacon to delete ...?" "Whatever you think." had deleted it: an answer in their own words went as the second yes (2026-12-31).
+describe('what cannot be taken back goes only at a sure yes to what was read back', () => {
+  const readBack = async (): Promise<string> => {
+    lasts = () => true
+    await put(asks('The old photos take much room. Delete them?', ['Yes, delete them', 'No, keep them']))
+    table['Go ahead with that.'] = 0
+    return await say('Go ahead with that.')
+  }
+  it.each<[string, number | Way, number]>([['Whatever you think.', 'own', 0.98], ['As you wish.', 'own', 0.99], ['Up to you.', 'own', 0.99], ['I suppose.', 0, 0.97], ['Well, I suppose so.', 0, 1], ['Fine, whatever.', 0, 1], ['If you say so.', 0, 0.6], ['If you like.', 'own', 0.4], ['Yes, whatever you think.', 0, 1], ['Sao cũng được.', 0, 1], ['Tùy em.', 'own', 0.99], ['Gì cũng được.', 'else', 0.9], ['As you think.', 0, 1], ['Do what you think.', 0, 1], ['Go with your pick.', 0, 0.99], ['Theo em.', 0, 0.99], ['Theo ý em.', 0, 1], ['If you want.', 0, 1], ['Either is fine.', 0, 1], ["I don't mind.", 0, 1], ['Meh, fine.', 0, 1], ['Why not.', 0, 1], ['Whatever, go ahead.', 0, 1], ['Fine, whatever, go on.', 0, 1], ['I guess.', 'later', 0.9], ['Ừ, tuỳ em.', 0, 1], ['Chắc vậy.', 0, 1]])('"%s", read as %s, %d: nothing goes, they hear that, and are not asked again', async (words, is, chance) => {
+    expect(await readBack()).toMatch(/delete.*\?$/i)
+    table[words] = [is, chance]
+    const said = await say(words)
+    expect([went(), isDone(said), said]).toEqual([[], true, expect.stringMatching(/nothing was sent|chưa gửi gì/i)])
+  })
+  it.each<[string, number | Way]>([['Thôi thì cũng được.', 0], ['Just the ones from May.', 'own'], ['On Friday.', 'own'], ['Keep the ones from May.', 'own'], ['Archive them instead.', 'own']])('"%s", read as %s, sends nothing either', async (words, is) => {
+    await readBack()
+    table[words] = [is, 0.95]
+    await say(words)
+    expect(went()).toEqual([])
+  })
+  it.each<[string, number]>([['Yes.', 0.94], ['Go ahead.', 0.7], ['Do it now, please.', 0.99], ['Yeah, get rid of them.', 0.99], ['Yep, those ones.', 1], ['Yes, delete them.', 0.93], ['Yes, I am sure.', 0.95], ['Yes, all of them.', 1], ['Yes, whatever it takes.', 1], ['Yes, just delete them.', 1], ['Yes, and thank you.', 1], ['Yes, then do it.', 1], ['Yes, go ahead and delete them.', 1], ['Ừ, chắc chắn.', 1], ['Ừ, xoá đi.', 0.95], ['Ừ, làm đi.', 0.9]])('"%s", %d: it goes, once', async (words, chance) => {
+    await readBack()
+    table[words] = [0, chance]
+    expect(isDone(await say(words))).toBe(true)
+    expect(went()).toHaveLength(1)
+  })
+  it.each<[string, number | Way]>([['Yes, but not the ones from May.', 'own'], ['Yes, but not the ones from May.', 0], ['Only the ones from May.', 'own'], ['Yes, but keep the ones from May.', 0], ['Yes, and the ones from May too.', 0], ['Yes, and pay for the ones from May.', 0], ['Yes, delete them and the ones from May.', 0], ['Yes, the ones from May too.', 0]])('a limit or more is another thing: "%s", read as %s, is read back with it, and goes at a yes to that', async (words, is) => {
+    await readBack()
+    table[words] = [is, 1]
+    expect(await say(words)).toMatch(/the ones from May.*\?/i)
+    expect(went()).toEqual([])
+    table['Yes.'] = 0
+    await say('Yes.')
+    expect(went()).toEqual([expect.stringMatching(/the ones from May/)])
+  })
+  it('an order offered whole goes at a sure yes, and at a shrug nothing of it does', async () => {
+    lasts = () => true
+    for (const [words, sends] of [['Fine, whatever.', 0], ['Yes.', 1]] as const) {
+      expect(await say('Garden could delete the old photos.')).toMatch(/Garden.*delete the old photos\?$/)
+      table[words] = [0, 1]
+      await say(words)
+      expect([words, went().length]).toEqual([words, sends])
+      talk.line({ over: 'end' })
+    }
+  })
+  it('a time that was read back is no change', async () => {
+    lasts = () => true
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Garden'], message: 'Delete the old photos today.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Tell Garden to delete the old photos today.')).toMatch(/today\?$/)
+    table['Yes, today.'] = [0, 1]
+    await say('Yes, today.')
+    expect(went()).toHaveLength(1)
+  })
+  it('and an order in their words is no other: read back, it waits for the yes', async () => {
+    lasts = () => true
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Garden'], message: 'Delete the old photos.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Tell Garden to delete the old photos.')).toMatch(/Garden to delete the old photos\?$/)
+    table['Whatever you think.'] = 'own'
+    expect(isDone(await say('Whatever you think.'))).toBe(true)
+    expect(went()).toEqual([])
   })
 })
 

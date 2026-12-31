@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { prompt } from './prompts.js'
-import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou } from './sound.js'
+import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -205,4 +205,16 @@ it('one word is a name where the question has it, and it is no other one\'s', ()
   expect(ownTopic(['Hang lamp'], lamp, [], 'Site')).toBe('Lamp')
   expect(ownTopic(['Release notes'], { question: 'Publish the notes?', spoken: 'The notes are done. Publish them?' }, [], 'Site')).toBe('Release notes')
   expect(ownTopic(['Test results'], { question: 'Send the results?', spoken: 'The tests ran. Send the results?' }, [], 'Site')).toBe('Test results')
+})
+
+// "As soon as I start, they go out. Shall I start?": nobody heard that these were letters, nor to whom (2026-12-31).
+describe('a tapped one with no topic', () => {
+  it.each([
+    ['The cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?', 'Yes', 'The cards for all 90 guests are ready. As soon as I start, they go out. Shall I start?'],
+    ['Step two is done. The old list is still there. This deletes it. Go on?', 'Yes', 'The old list is still there. This deletes it. Go on?'],
+    ['Ảnh cũ còn đó. Chúng chiếm nhiều chỗ. Xóa nhé?', 'Có', 'Ảnh cũ còn đó. Chúng chiếm nhiều chỗ. Xóa nhé?'],
+    ['The guide is long. I cut two parts. They were old. I think that it reads well. Go on?', 'Yes', 'I cut two parts. They were old. I think that it reads well. Go on?'], ['The guide is done. We know that Mia waits. Go on?', 'Yes', 'We know that Mia waits. Go on?'],
+    ['Step two is done. Harbor wants a smaller picture for the list. Try it?', 'Yes', 'Harbor wants a smaller picture for the list. Try it?'],
+  ])('says what "they" are, and no more than that: "%s"', (spoken, does, said) => { expect(tappedSaid(spoken, '', does)).toBe(said) })
+  it('with a topic it is the topic that tells', () => { expect(tappedSaid('The cards are ready. As soon as I start, they go out. Shall I start?', 'Cards to guests')).toBe('Cards to guests: Shall I start?') })
 })
