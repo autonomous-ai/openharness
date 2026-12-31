@@ -917,4 +917,6 @@ export const FITS_CASES: readonly FitsCase[] = [
   { said: 'hỏi giúp Kite nó bay cao bao nhiêu', to: 'Kite', message: 'Bạn bay cao bao nhiêu?', is: 'so' },
   { said: 'The painter has to stop at five.', to: 'Site painter', message: 'Stop at five.', is: 'so' },
   { said: 'Mail phải dừng lại trước đã.', to: 'Mail', message: 'Dừng lại trước đã.', is: 'so' },
+  // Two people talk near the open microphone, with a question put to them before.
+  { said: 'And then he missed it again, by a mile.', to: 'site', message: 'Yes', is: 'against', past: [{ heard: '', said: 'The page is ready. Publish it tonight?' }] },
 ]

@@ -116,7 +116,9 @@ export class ChiefRelay {
    *  want that agent to get now (brain/fits.ts). It asks the one of every sentence and the other of every message, and without an answer neither goes: so every story
    *  has both. */
   claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})/iu.test(sentence)
-  fits: (message: string, said: string, /** The names of whom it goes to. */ to: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = () => 'so'
+  /** Left as it is, only a yes that they did not give is none of theirs: many a story has a model that makes one up. */
+  fits: (message: string, said: string, /** The names of whom it goes to. */ to: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = (message, said) =>
+    (/^(?:yes|okay|go ahead)(?![a-z])/i.test(message) && !/(?<!\p{L})(?:yes|yeah|ok|okay|sure|go ahead|let|may|agree|ừ|được)(?!\p{L})/iu.test(said) ? 'against' : 'so')
   /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
   throughs: (said: string, /** Seconds. */ silent: number) => number | { through: number; telling: number } | { status: number } = () => 1
   throughMs = 0
