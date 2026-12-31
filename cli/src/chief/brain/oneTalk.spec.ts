@@ -1,4 +1,5 @@
 /** One talk, begun by either side the same way, in the owner's words of 29 December (chief.md, "A talk, and three screens"). */
+import { LOST } from '../../cable/chiefHeld.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -3481,6 +3482,13 @@ describe('what did not arrive goes once more by itself', () => {
     if ('id' in then) { await talk.close(); await start(); loses('h2') }
     await pass(5 * 60_000)
     expect([gone().length, asks()]).toEqual([2, [expect.stringContaining('Your word to Docs did not arrive. Send it again?')]])
+  })
+  // An agent whose conversation cannot be read may have had them: sent again, it would do the same work twice, and nobody would hear of it.
+  it('not where nobody knows whether it arrived: they are asked', async () => {
+    await order(); talk.line({ over: 'end' }); await pass(60_000)
+    devices.taking = async () => ({ ok: true })
+    talk.line({ sent: { id: 'h1', agentId: docs().id, ok: false, reason: LOST.unknown } }); await pass(5 * 60_000)
+    expect([gone().length, asks().length]).toEqual([1, 1])
   })
   it('not where something of theirs went to that agent since', async () => {
     await order(); talk.line({ over: 'end' }); await pass(60_000)

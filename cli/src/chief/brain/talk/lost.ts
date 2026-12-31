@@ -1,4 +1,5 @@
 /** Words of theirs that never got to their agent: the very same go once more by themselves, and where those do not arrive either they are asked. */
+import { LOST } from '../../../cable/chiefHeld.js'
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
 import type { Again, Turn } from '../deliver.js'
@@ -12,7 +13,7 @@ import type { Talking } from './talking.js'
 
 export interface Lost {
   /** What came of words that an agent did not have yet when they were sent. */
-  landed(line: { id: string; agentId: string; ok: boolean }): Promise<void>
+  landed(line: { id: string; agentId: string; ok: boolean; reason?: string }): Promise<void>
   /** They want an order no more that had not gone. */
   forgo(id: string): void
   /** They want these no more, and nobody knows whether they went: whichever computer holds one drops it. */
@@ -105,7 +106,7 @@ export function openLost(talk: Talking): Lost {
     try { talk.book.write('talk', { ...line }) } catch (error) { talk.log(`talk: what came of an order was not kept: ${errorKind(error)}`) }
   }
   /** What came of words that an agent did not have yet when they were sent. */
-  const landed = async ({ id, agentId, ok }: { id: string; agentId: string; ok: boolean }): Promise<void> => {
+  const landed: Lost['landed'] = async ({ id, agentId, ok, reason }) => {
     const one = talk.underWay.get(id)
     if (!one) return
     const { unwanted } = one
@@ -116,9 +117,11 @@ export function openLost(talk: Talking): Lost {
     if (one.decision !== undefined && !d) return talk.opening.changed()
     // Since they said it, and not since it was lost: they may have typed it while it was held.
     const key = d?.id ?? `lost:${id}`, said = talk.past.find((line) => line.sent?.some((to) => to.id === id))
-    loses(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), undefined, said?.again)
-    talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : 'it goes once more by itself'] })
-    if (said?.again) return await ask(key)
+    // Its agent may have had them, where nobody can read that: by themselves they would go twice, and nobody would hear of it.
+    const isAsked = said?.again === true || reason === LOST.unknown
+    loses(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), undefined, isAsked)
+    talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : isAsked ? 'nobody knows whether it arrived: they are asked' : 'it goes once more by itself'] })
+    if (isAsked) return await ask(key)
     again.set(key, () => { void ask(key).catch((error) => talk.log(`talk: what did not arrive was not told: ${errorKind(error)}`)) })
     sendsLost()
   }
