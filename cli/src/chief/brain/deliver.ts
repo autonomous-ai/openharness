@@ -24,7 +24,7 @@ import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
-import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom } from './saidWhom.js'
+import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -214,6 +214,8 @@ export interface Turn {
   onAsked?: (order: { agents: string[]; words: string; decision?: string } | undefined, d?: Decision) => void
   /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
   onSecond?: (second: Second) => void
+  /** Told of an order that waits as they are being asked about its agent: it is not dropped without a word. */
+  onWaits?: (order: Pick<Second, 'agents' | 'words'>) => void
   /** Told when the line does not say which question it is, as one from before an update: they are asked it again. */
   onBroke?: (decision: Decision, why: string) => void
   /** Told when an idea's order holds more than they heard, with whom they gave it to. */
@@ -1058,7 +1060,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (before.has(key) || before.size >= MOST_AHEAD) return
       let isLost = false
       const asks: Needs | undefined = needs && ((over, signal) => needs(over, signal).catch((error: unknown) => { isLost = true; throw error }))
-      const going = orderGoes(message, words, aloud)
+      const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to))
       before.set(key, {
         of: JSON.stringify(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
@@ -1142,7 +1144,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and another reader says first
       // whether it is what they want now. Where it is not the model hears why, and may say it again.
       const message = input.message.trim(), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
-      if (isAskedOf(said.turn, ids)) return no(WAITS_FOR_THEM)
+      if (isAskedOf(said.turn, ids)) { said.turn.onWaits?.({ agents: ids, words: message }); return no(WAITS_FOR_THEM) }
       const had = isQuestion(heard) && !isOrder(heard) && !isOffered ? said.turn.hadQuestion?.(ids, message) ?? [] : []
       if (had.length) return no(`${had.map((id) => names.get(id) ?? id).join(' and ')} was asked just that within the hour, and has not answered yet. Nothing was sent. Say that, and call no tool for it again.`)
       // "The second one.", after "Which one?": the line in which they gave the order stands before what they say now.
@@ -1204,7 +1206,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if ((input.isSure || isOffered) && isAllDoubted(heard, said.turn.unsure)) return no(GARBLED(heard))
       if (!isAsked(said.turn, { agents: ids, words: message })) return no(NOT_ASKED)
       const second: Second = { key: keyOf(ids, message), agents: ids, words: message }, isByWords = lastingOf(message, ours()) !== undefined
-      const going = orderGoes(message, words, aloud, turn?.currentFact !== undefined || Boolean(input.warning))
+      const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to), turn?.currentFact !== undefined || Boolean(input.warning))
       // It counts for the very same question alone, also where what a word of it names has changed since.
       const answered = early?.of === JSON.stringify(going) ? early.says : undefined
       if (isByWords) { if (!lasts && waits(said.turn, second)) return no(SECOND); const why = await mayWait(said.turn, second, going, answered); if (why) return no(why) }

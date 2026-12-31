@@ -204,6 +204,14 @@ it('what another agent is to delete makes nothing of this order', async () => {
   expect([await call(EUROS), named, went().length]).toEqual([true, [undefined], 1])
 })
 
+it('nor what another agent is to turn off, with no word of a grave kind in it', async () => {
+  const both = 'Tell Docs to turn off the nightly backup and tell Site to use euros.', chosen: string[] = []
+  lasts = async (going) => { chosen.push(going.chosen); return /turn off/.test(going.chosen) }
+  paused(both, [EUROS])(true)
+  expect([await call(EUROS), went().length]).toEqual([true, 1])
+  expect(chosen.join()).not.toMatch(/backup/)
+})
+
 it('knows what they named where the order says it in other words', async () => {
   let isNamed: boolean | undefined
   lasts = async (going) => { isNamed = going.isNamed; return isNamed === true }

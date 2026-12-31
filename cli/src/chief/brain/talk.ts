@@ -943,9 +943,26 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.asking = talk.finish(turn, d.spoken, { asks: d.id, heardBySession: true })
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
+    /** What else they ordered in that breath goes meanwhile, and they hear of it before the question: behind that, nothing was said of it any more. */
+    const othersFirst = async (): Promise<void> => {
+      const { calls } = turn
+      if (!calls || calls.all.filter(({ name }) => name === 'tell').length < 2) return
+      await new Promise<void>((done) => {
+        const late = setTimeout(done, talk.limits.quick)
+        turn.release.push(() => clearTimeout(late))
+        turn.signal.addEventListener('abort', () => done(), { once: true })
+        calls.onOver = () => { if ((calls.over ?? 0) >= calls.all.length) done() }
+        calls.onOver()
+      })
+    }
+    // Called in a later message, it is what waits already, in other words.
+    turn.onWaits = ({ agents, words }) => { if (turn.calls && turn.seconds?.of === turn.calls && !turn.seconds.all.some((one) => one.words === words && one.agents.join() === agents.join())) turn.seconds.all.push({ agents, words }) }
     turn.onSecond = (second) => {
-      if (turn.spoken || turn.asking) return
-      turn.asking = talk.askSecond(turn, second)
+      if (turn.spoken) return
+      // One question at a time: that there is another is said with it, or it would be lost without a word.
+      if (turn.asking) return void turn.onWaits?.(second)
+      turn.seconds = { of: turn.calls, all: [second] }
+      turn.asking = othersFirst().then(() => talk.askSecond(turn, second))
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     talk.current = turn
