@@ -1,4 +1,5 @@
 /** An order that the talk's model called no tool for: another one-word question finds it, so nobody hears that it is done. Made-up words only. */
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -66,7 +67,7 @@ describe('in the talk', () => {
   afterEach(async () => { await talk.close(); decisions.stop() })
   const say = async (text: string): Promise<string> => {
     const from = devices.clips.length
-    talk.line({ heard: { id: 'v1', text } })
+    talk.line({ heard: { id: randomUUID(), text } })
     await devices.until(() => devices.clips.length > from)
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return devices.clips.slice(from).map((one) => one.text).join(' ')
