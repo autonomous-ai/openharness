@@ -119,6 +119,7 @@ static char s_begin_upload[24];   // the id the last begin records under, "" onc
 static bool s_result_arriving;
 // Under the lock: the agent the last voice that started records for, so its turn can stand in for a result the link lost.
 static char s_voice_agent[ID_MAX];
+static bool s_voice_note;   // … and whether it is a note on a key of Live: it goes, whatever becomes of Chief
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -141,6 +142,7 @@ static char s_updated[24];                  // "Updated to X": set by pro_app_no
 // session since (#5553).
 static atomic_uint s_last_activity;
 static atomic_bool s_locked;
+static bool s_lock_waits;   // under the lock: the computer locked while they recorded a note on Live, and the glass goes dark once that is over
 // The `frames` line (frame_stats.h). s_touch_us, under the lock: the first touch that changed the scene since it was last
 // drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
 static int64_t s_touch_us;
@@ -431,13 +433,13 @@ void pro_app_chief_gone(void)
     struct pod_chief *c = &s_pod.model.chief;
     bool words = false;
     c->gone = true;
-    pod_ui_talk_over(&s_pod, NULL);   // also the one sentence that says why he is not there: nobody is left for the rest of it
+    if (!(on_line() && to_chief())) pod_ui_talk_over(&s_pod, NULL);   // also the one sentence that says why he is not there: nobody is left for the rest of it. A note records on: the computer keeps it for the next Chief
     if (c->ready) {
         c->ready = false;   // the decisions still wait: they stay as they are until he is back
         news_none();   // what is news is his to say, and nobody would take the green away
         c->gone_at = stamp();
-        // Words on their way have nobody to hear them. A note to an agent goes on.
-        words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting() && !begin_pending();
+        // Words on their way to him have nobody to hear them. A note to an agent goes on.
+        words = !strcmp(s_voice_agent, CHIEF) && !s_voice_note && pro_voice_waiting() && !begin_pending();
     }
     settle();
     change();
@@ -449,7 +451,8 @@ void pro_app_chief_gone(void)
 void pro_app_chief_over(void)
 {
     pro_app_lock();
-    if (!on_line()) pod_ui_talk_over(&s_pod, NULL);   // what a key of Live does is no talk
+    if (!on_line()) pod_ui_talk_over(&s_pod, NULL);
+    else if (to_chief()) pod_ui_key_over(&s_pod, "time");   // another app has the computer's microphone: from here on their words are for that
     settle();
     s_over = s_untold.over = NULL;   // also of one that ended by itself just now: the computer knows
     leave();
@@ -801,6 +804,7 @@ void pro_app_link(bool up, const char *machine)
         news_none();
         memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
         // Nobody will send the unlock's `wake`: the Pro forgets the lock, and a glass lit again stays lit (#5553).
+        s_lock_waits = false;
         atomic_store(&s_locked, false);
         memset(s_busy, 0, sizeof s_busy);
         memset(s_quest, 0, sizeof s_quest);
@@ -843,6 +847,7 @@ void pro_app_relink(void)
 {
     pro_app_lock();
     s_session = true;
+    s_lock_waits = false;
     atomic_store(&s_locked, false);   // a session starts: the lock was the last one's word, as pro_app_link's (#5553)
     s_lib_pending = false;
     s_sweep_offset = 0;
@@ -1369,7 +1374,10 @@ static void voice_begin_step(void)
         return;
     }
     if (why || !pro_voice_start_pending()) begin_refused(agent, why ? why : was_open ? "Still sending the last message" : "Can't talk right now", see_it);
-    else copy_cut(s_voice_agent, sizeof s_voice_agent, agent);
+    else {
+        copy_cut(s_voice_agent, sizeof s_voice_agent, agent);
+        s_voice_note = to[0] != 0;
+    }
     leave();
 }
 
@@ -1493,14 +1501,16 @@ static void span_end(bool was_asleep)
 // Every caller ends in leave(): what goes with the light is told to the computer there.
 static bool sleep_locked(pro_sleep_t why)
 {
+    s_lock_waits = false;
     // The glass stays lit while an image is written (owner, 2026-10-11).
     const bool dark = !atomic_load(&s_updating) && !atomic_exchange(&s_asleep, true);
     if (dark) {
         span_end(false);
-        // The computer knows of its own lock, not of the button.
-        pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
+        // A note goes. Of a talk the computer knows by its own lock, not by the button.
+        if (on_line()) pod_ui_key_over(&s_pod, "tap");
+        else pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
         struct pod_chief *c = &s_pod.model.chief;
-        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .gone = c->gone};
+        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .overs = c->overs, .gone = c->gone, .theirs = c->theirs};
         settle();
         change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
@@ -1605,7 +1615,7 @@ void pro_app_host_sleep(void)
     pro_app_lock();
     atomic_store(&s_locked, true);
     // Nobody is there to hear the rest of a talk, or to end a note. One that was sent is on its way: its result still comes.
-    const bool sending = to_agent() && s_pod.model.chief.sending, note = to_agent() && !sending;
+    const bool sending = to_agent() && s_pod.model.chief.sending, note = to_agent() && !sending, records = on_line() && to_chief() && !pro_app_asleep();
     if (note) {
         s_pod.model.chief.recording = false;
         s_begin_upload[0] = 0;
@@ -1618,11 +1628,15 @@ void pro_app_host_sleep(void)
         settle();
         change();
     }
-    const bool dark = !sending && sleep_locked(PRO_SLEEP_LOCK);
+    const bool dark = !sending && !records && sleep_locked(PRO_SLEEP_LOCK);
+    if (records) {
+        s_deferred++;
+        s_lock_waits = true;
+    }
     leave();
     if (note) voice_abort();
     if (dark) ESP_LOGI(TAG, "glass: lock sleep");
-    if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
+    if (deferred || records) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
 }
 
 // The glass lights again on the screen it was on.
@@ -1630,6 +1644,7 @@ void pro_app_host_wake(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, false);
+    s_lock_waits = false;
     if (s_pod.waiting_for_host) change();   // a touch may have already lit the glass
     if (!pro_app_asleep()) {
         pro_app_unlock();
@@ -1794,6 +1809,7 @@ void pro_app_tick(void)
         chief->early_at = 0;
         if (early < CHIEF_ASKED_MS && chief_awake() && s_pod.nav.screen == POD_LIGHT) pod_ui_begin(&s_pod, now);
     }
+    if (s_lock_waits && !(on_line() && to_chief())) (void)sleep_locked(PRO_SLEEP_LOCK);
     if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
     if (!to_chief()) tell = NULL;   // it ended in this very tick
     settle();
