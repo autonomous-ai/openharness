@@ -240,8 +240,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (returned && (!was || (was.isMissed && was.times < 2))) return 0
     return was ? was.due : came.get(id)! + GATHER_MS
   }
-  const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, there, isGone, isTalking, onLive, endedAt, notYet } = around(), before = begun(), at = now()
+  const hold = (ids: string[], at: number): Hold | undefined => {
+    const { pro, quiet, locked, there, isGone, isTalking, onLive, endedAt, notYet } = around(), before = begun()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
@@ -277,15 +277,15 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const all = ids.map((id) => { const was = raised(id); return { since: returned ? returnedAt : was?.at ?? came.get(id) ?? at, tries: (was?.times ?? 0) - (was?.heard ?? 0) } })
     return all.length ? all : [{ since: returned ? returnedAt : at, tries: 0 }]
   }
-  /** What Chief says by itself waits for a moment at which they would take it. What is urgent, their own time, what they had it ask and the first words go at once, and take the rest with them.
+  /** One look has one clock, [at]: asked by one that went on since, a moment that is there was none yet by a millisecond, each time anew.
+   *  What Chief says by itself waits for a moment at which they would take it. What is urgent, their own time, what they had it ask and the first words go at once, and take the rest with them.
    *  Undefined: it is one now. */
   const notYet = (ids: string[], at: number): Next | undefined => {
     // Said once at once, what is urgent waits as all else does: unanswered, it came every ten minutes whatever they did.
     const isAtOnce = (id: string): boolean => isFirst(id) || isOwed(id) || raised(id)?.isTheirs === true || (pressing(id) && (!raised(id) || promised(id) || warning(id) <= at))
     if (ids.some(isAtOnce)) return undefined
-    const next = moment.next(waitings(ids, at), around().didAt)
-    // By the clock as it is now: it went on since [at], and a moment that is there would be none by a millisecond, each time anew.
-    return next.at > now() ? next : undefined
+    const next = moment.next(waitings(ids, at), around().didAt, at)
+    return next.at > at ? next : undefined
   }
   // A hold on another row must never replace a deadline's wake-up. Once it comes due, a hard hold
   // still wins: a change of presence or of the Pro will poke us again.
@@ -304,8 +304,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   let withIt = new Set<string>()
   const rest = (): void => { const next = Math.min(...open().map((id) => withIt.has(id) && isWith(id) ? warning(id) : dueAt(id))); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
   /** What else comes due before that break is not held back by it: a time they said is none that waits for one. */
-  const waitFor = (next: Next): void => {
-    const at = now()
+  const waitFor = (next: Next, at: number): void => {
     wait(Math.min(next.at, ...open().map((id) => (withIt.has(id) && isWith(id) ? warning(id) : dueAt(id))).filter((due) => due > at)) - at)
   }
   const attempt = async (): Promise<void> => {
@@ -357,7 +356,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       ids.splice(0, ids.length, ...ids.filter(kept))
     }
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
-    const no = hold(ids)
+    const no = hold(ids, at)
     if (no) {
       for (const id of ids) held(id, no.why)
       return wait((no.until ?? Infinity) - at)
@@ -366,7 +365,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (next) {
       for (const id of ids) held(id, next.why)
       forBreak = waitings(ids, at)
-      return waitFor(next)
+      return waitFor(next, at)
     }
     isBeginning = true
     // Looked at once, as it would begin, and not while anything else holds it back.
@@ -381,11 +380,12 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       comesBack({ finished: returned?.finished ?? 0, isQuiet: true })
     }
     // The look can take over a second: what came in it counts, and a key they pressed.
-    if (hold(ids) || notYet(ids, now()) || ids.some((id) => !open().includes(id))) {
+    at = now()
+    if (hold(ids, at) || notYet(ids, at) || ids.some((id) => !open().includes(id))) {
       isBeginning = false
       return attempt()
     }
-    const told = await begin(ids, returned, waitings(ids, now())).catch(() => undefined)
+    const told = await begin(ids, returned, waitings(ids, at)).catch(() => undefined)
     isBeginning = false
     if (!told) {
       for (const id of ids) held(id, 'the Pro did not take it')
@@ -416,7 +416,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       if (returned || waits().length) wait(BACK_MS)
     },
     // No agent is asked anything then: that is for the moment itself.
-    moved() { if (forBreak !== undefined && !isBeginning) waitFor(moment.next(forBreak, around().didAt)) },
+    moved() {
+      const at = now()
+      if (forBreak !== undefined && !isBeginning) waitFor(moment.next(forBreak, around().didAt, at), at)
+    },
     close() { isClosed = true; clearTimeout(timer) },
   }
 }
