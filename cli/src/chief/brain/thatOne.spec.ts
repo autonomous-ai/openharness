@@ -70,6 +70,17 @@ describe('what they point at is what Chief said last, beside an old choice and o
     expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
     expect(asks.at(-1)).not.toMatch(/They were just asked d2-|tea stand draft is ready\. Mint tea or lemon tea\?"\nThey/)
   })
+  // "the other one?" reads as a choice too: it was thought about only once the microphone was shut, a second after "Why that one?" (2026-12-31).
+  it.each(['Why that one?', 'And the other one?', 'the other one?', 'other one?', 'What about the other?'])('and it is thought about since their pause: "%s"', async (words) => {
+    await scene()
+    await say('What does garden need from me?', CARD)
+    await say("What's good about garden's wide view?", '[calm] The wide view shows all four ponds, which the close-up does not.')
+    const before = asks.length, clips = devices.clips.length; gives = '<say>[calm] It is easy to see from far.</say>'
+    talk.line({ perhaps: { id: `o${voices + 1}`, text: words } }); await pass(700)
+    expect(asks.length - before).toBe(1)
+    talk.line({ heard: { id: `o${++voices}`, text: words } }); await pass(3_000)
+    expect([asks.length - before, devices.clips.slice(clips).map((one) => one.text), devices.sends]).toEqual([1, ['It is easy to see from far.'], []])
+  })
   // More waited behind that question, and the list of it all was read out (2026-12-31).
   it.each(['And the other one?', 'the other one?', 'other one?', 'What of the other one?', 'What about the other?'])('while others are still to come: "%s"', async (words) => {
     await scene()

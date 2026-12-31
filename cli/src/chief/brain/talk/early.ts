@@ -100,9 +100,11 @@ export function openEarly(talk: Talking): Early {
   }
   const askEarly = (turn: Answering, comes = (): void => {}, onlyTells = false): AskedEarly | undefined => {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
-    if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
+    if (!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) return undefined
     // What they point at it is told now: "and the other one?" was thought about with no word of which that is, and that answer was taken (2026-12-31).
     const points = turn.forRoom || turn.isWhose ? undefined : talk.pointsOf(turn)
+    // That one also reads as a wish for what else waits, which code tells: it was thought about only once they were through, a second later.
+    if (!(points !== undefined && !turn.mayBeCall && !talk.isOut() && !stopsShort(turn.heard)) && !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
     if (points === 'which' || points === 'went') return undefined
     if (points !== undefined) Object.assign(turn, { points, acting: false, maybe: false })
     // First, as the other has to look for what was written of what they ask.
