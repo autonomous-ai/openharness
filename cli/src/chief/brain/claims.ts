@@ -8,6 +8,7 @@
  * of 70 that may be it let 64, 66 and 64 through behind the last three. What an agent asks or waits for is no such claim: of 72 of those it takes out none, where it had taken out 3. That one
  * stops from now on is, whatever they said: "Tomorrow, then, and Shop stops here." was let through.
  */
+import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'
 import { oddsOf, twice, type LookAccess } from './reason.js'
@@ -21,16 +22,37 @@ const CLAIMS_MS = 2_500
 const ANEW_MS = 1_500
 /** The log of the odds from which on it does: as likely as not. */
 export const CLAIMS_FROM = 0
+/** Below this either server alone is enough: it claims nothing. */
+const CLAIMS_NOTHING = -4
+/** And from here on ours stands against the first, where that one is not as sure. It is waited for so long then. */
+const CLAIMS_IT = 3, BESIDE_MS = 300
 
 /** The log of the odds that [sentence] has them think so. Rejects where nobody could say. Asked for the other word, as what cannot be read counts against that (reason.ts). */
 export const claimOdds = async (said: string, sentence: string, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<number> => -await oddsOf({
   system: prompt('claims'), text: redact(`They said: "${said}"\nChief wants to say: "${sentence}"`), access, of: 'open', against: 'sent', timeoutMs, signal,
 })
 
+/** Whether it claims so. Both servers are asked at once, as the person waits for no other word as long: of 656 made-up ones they let 7 of 196 claims through, and the first alone 11; of what is so
+ *  16 of 460 were taken out, as before; in 0.39 s in the middle and 0.87 at nine in ten, for 0.61 and 1.06 (2026-12-31). Undefined: nobody could say. */
+async function claims(said: string, sentence: string, access: LookAccess, signal: AbortSignal, mostMs: number): Promise<boolean | undefined> {
+  const known = new AbortController(), until = AbortSignal.any([signal, known.signal])
+  const first = twice((left, over) => claimOdds(said, sentence, access, over, left), access, until, mostMs)
+  const { instead, ...its } = access
+  const ours = instead ? claimOdds(said, sentence, { ...its, baseUrl: instead.baseUrl, model: instead.model }, until, mostMs).catch(() => undefined) : Promise.resolve(undefined)
+  /** Ours is heard only where it is sure, or where the first is not: it judges a little worse. */
+  const isNothing = ours.then((odds) => odds !== undefined && odds <= CLAIMS_NOTHING ? false : new Promise<never>(() => {}))
+  const byFirst = first.then(async (odds) => {
+    if (odds === undefined || odds >= CLAIMS_FROM) return odds === undefined ? undefined : true
+    return odds > CLAIMS_NOTHING && (await Promise.race([ours, sleep(BESIDE_MS, undefined, { signal: until }).catch(() => undefined)]) ?? CLAIMS_FROM) >= CLAIMS_IT
+  })
+  try {
+    return await Promise.race([isNothing, byFirst])
+  } finally { known.abort() }
+}
+
 /** Those [sentences] that have nobody think that something went, in their order. None where nobody could say. */
 export async function unclaimed({ said, sentences }: Claimed, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<string[]> {
   // A late one threw away an answer that was so, and they heard "I have no answer to that." (2026-12-31): it is asked for once more.
-  const oddsIn = (one: string, most: number): Promise<number | undefined> => twice((left, until) => claimOdds(said, one, access, until, left), access, signal, most)
-  const sent = await Promise.all(sentences.map(async (one) => await oddsIn(one, timeoutMs) ?? (signal.aborted || access.isTheirs ? undefined : await oddsIn(one, Math.min(ANEW_MS, timeoutMs)))))
-  return sentences.filter((_, i) => (sent[i] ?? CLAIMS_FROM) < CLAIMS_FROM)
+  const sent = await Promise.all(sentences.map(async (one) => await claims(said, one, access, signal, timeoutMs) ?? (signal.aborted || access.isTheirs ? undefined : await claims(said, one, access, signal, Math.min(ANEW_MS, timeoutMs)))))
+  return sentences.filter((_, i) => sent[i] === false)
 }

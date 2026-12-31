@@ -187,7 +187,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`, which has 1.5 s more where nobody had said it within 2.5), and an
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`, which both servers are asked for at once, and which has 1.5 s more where nobody had said it within 2.5), and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
    (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
