@@ -1852,6 +1852,9 @@ Someone with no key file has the model and the voice through their Harness sign-
   say by themselves, in both languages and first in the one they have, as they may speak the other) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
+- **A voice slow to its first sound** (`sooner` in `cli/src/cable/chiefVoice.ts`) is asked a second time after 1 s, beside the first. The one that begins sooner is heard, and the other is
+  stopped; one that fails meanwhile is no failure while the other may still come. On 2026-12-31 58 clips of 59 had their sound within 0.8 s, and one after 3.2 s. Its letters count twice in the
+  day's speech. Not beside another clip: the service speaks four at once for one person.
 
 **What a model of others is given** (`brain/outward.ts`). Talk and Ideas, where Harness chose DeepSeek for them, are given no code: every
 fenced block, and every indented one whose lines read as code (an indented list or quote stays), is "[code left out]"; of what an agent

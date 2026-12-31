@@ -11,6 +11,8 @@ import { errorKind } from '../lib/log.js'
 
 const TRY_MS = [5_000, 10_000, 20_000, 30_000]
 const TRY_WAIT_MS = 10_000
+/** Without a sound for so long it is asked a second time beside the first: 58 clips of 59 had theirs within 0.8 s, and one after 3.2 s (2026-12-31). */
+const SLOW_MS = 1_000
 /** At a touch, where the day is used up. */
 const TOUCH_MS = 60_000
 /** A few letters of the day's speech. */
@@ -38,6 +40,8 @@ export class VoiceWatch {
   private next: NodeJS.Timeout | undefined
   private looking: Promise<void> | undefined
   private isStopped = false
+  /** So many clips are asked for now. */
+  private open = 0
 
   constructor(private readonly deps: VoiceWatchDeps) {}
 
@@ -56,7 +60,7 @@ export class VoiceWatch {
     if (Date.now() < this.until) throw new VoiceFailed('used up for today', 'USED_UP', this.until)
     let hasBegun = false
     try {
-      for await (const part of voice.speak(text, signal, its)) {
+      for await (const part of this.sooner(voice, text, signal, its)) {
         hasBegun = true
         yield part
       }
@@ -72,6 +76,36 @@ export class VoiceWatch {
       if (hasBegun || signal.aborted || !await speaks) throw error
     }
     yield* voice.speak(text, signal, its)
+  }
+
+  /** [text] as [voice] says it. Slow to its first sound, it is asked once more: the one that begins sooner is heard, and the other is stopped. Not beside
+   *  another clip: the service speaks four at once for one person, and the next one would be refused. */
+  private async *sooner(voice: VoiceAccess, text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
+    const asks = () => {
+      const over = new AbortController(), sound = voice.speak(text, AbortSignal.any([signal, over.signal]), its)[Symbol.asyncIterator]()
+      return { sound, first: sound.next(), stop: () => {
+        over.abort()
+        void sound.return?.().catch(() => {})
+      } }
+    }
+    const one = asks(), ways = [one]
+    let heard = one, timer: NodeJS.Timeout | undefined
+    this.open++
+    try {
+      const isSlow = await Promise.race([one.first.then(() => false), new Promise<boolean>((done) => { timer = setTimeout(done, SLOW_MS, true) })])
+      if (isSlow && !signal.aborted && this.open === 1) {
+        const two = asks()
+        ways.push(two)
+        heard = await Promise.any(ways.map((way) => way.first.then(({ done }) => done ? Promise.reject(new Error('no sound')) : way))).catch(() => one)
+        for (const way of ways) if (way !== heard) way.stop()
+        this.deps.log(`[chief] voice slow to its first sound · asked again · the ${heard === one ? 'first' : 'second'} was sooner`)
+      }
+      for (let part = await heard.first; !part.done; part = await heard.sound.next()) yield part.value
+    } finally {
+      this.open--
+      clearTimeout(timer)
+      for (const way of ways) way.stop()
+    }
   }
 
   /** Whether one plain word is spoken now, or what was refused as the day was used up. */
