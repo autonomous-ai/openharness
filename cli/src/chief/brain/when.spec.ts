@@ -36,6 +36,10 @@ describe('a time in their words', () => {
     const night = new Date(2026, 11, 29, 22, 0).getTime()
     expect(timeIn('tonight', night)).toBe(night + 3_600_000)
     expect(timeIn('after lunch', night)).toBe(day(1, 13, 30))
+    // Twelve at night is midnight, and "nine in the morning" is no nine in the evening, once that is over.
+    expect(['tonight at 12', 'tonight at half past twelve', '12 giờ đêm', '1 giờ sáng', 'at 12:30 am', '9 giờ sáng'].map((words) => new Date(timeIn(words, night)!).toString())).toEqual([day(1, 0), day(1, 0, 30), day(1, 0), day(1, 1), day(1, 0, 30), day(1, 9)].map((time) => new Date(time).toString()))
+    expect(timeIn('today at nine', night)).toBeUndefined()
+    expect(['tomorrow night at 12', '11 giờ trưa mai', 'tonight at 12'].map((words) => timeIn(words, NOW))).toEqual([day(2, 0), day(1, 11), day(1, 0)])
     expect(timeIn('at nine', night)).toBe(day(1, 9))
   })
 })

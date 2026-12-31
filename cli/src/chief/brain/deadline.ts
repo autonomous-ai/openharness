@@ -5,9 +5,9 @@
 import type { Decision } from '../types.js'
 import { plain, saysWhen, type Tongue } from './heard.js'
 import { wantsTime } from './time.js'
-import { clocksIn, dueToday } from './sound.js'
+import { clocksIn, namesDay } from './sound.js'
 import { defaultIn, promised } from './still.js'
-import { asksLater, atSaid, clockSaid, timeIn, whenSaid } from './when.js'
+import { asksLater, atSaid, clockSaid, dueBy, timeIn, whenSaid } from './when.js'
 import { led } from './words.js'
 
 const LED = `^${led(['sounds', 'joins', 'calls', 'okays'])}`
@@ -59,7 +59,7 @@ const longSaid = (minutes: number, tongue: Tongue): string => {
   return vi ? `${hours} tiếng${isHalf ? ' rưỡi' : ''}` : `${hours}${isHalf ? ' and a half' : ''} hours`
 }
 /** One of that day that was over as it was asked is no time to come: by its clock it would be tomorrow's. */
-const later = (said: string, from: number): number | undefined => { const today = dueToday(said, new Date(from).toISOString(), from), time = today === undefined ? timeIn(`at ${said}`, from) : Date.parse(today); return time !== undefined && time > from ? time : undefined }
+const later = (said: string, from: number): number | undefined => { const due = dueBy(said, new Date(from).toISOString()), time = due !== undefined ? Date.parse(due) : namesDay(said) ? timeIn(`at ${said}`, from) : undefined; return time !== undefined && time > from ? time : undefined }
 /** What its agent does by itself then, and until when they can say otherwise. */
 const doesSaid = (does: string, name: string, time: string, vi: boolean): string => (vi ? `${name} sẽ ${does} ${atSaid(time, 'vi')} nếu chưa nghe trả lời.` : `${name} will ${does} ${atSaid(time, 'en')} unless you say otherwise.`)
 /** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. [before]: what Chief had just said, as nothing is heard twice running. */

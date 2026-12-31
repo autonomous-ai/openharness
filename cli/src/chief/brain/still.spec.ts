@@ -49,12 +49,14 @@ describe('a choice that will be made unless stopped', () => {
     expect(deadline(message)).toBe(new Date(2026, 11, 29, hour, minute).getTime())
   })
 
-  it('uses the local clock on the day of the message, including when it is already past', () => {
+  it('uses the local clock on the day of the message, and none that was past as it was written', () => {
     const text = "I'll go with A at 5 pm unless I hear from you."
     const five = new Date(2026, 11, 29, 17).getTime()
     expect(asks(text)).toBe(true)
     expect(deadline(said(3, 'agent', text))).toBe(five)
-    expect(deadline({ ...said(3, 'agent', text), at: at(300) })).toBe(five)
+    expect(deadline({ ...said(3, 'agent', text), at: at(300) })).toBeUndefined()
+    // Written at 23:38, the choice that it makes at 12:38 am had been that day's noon, and over (2026-12-31).
+    for (const time of ['at 12:38 am on January 1', 'at 12:38 am', 'at 00:38', 'by 12:38']) expect([time, deadline({ ...said(3, 'agent', `I'll go with A ${time} unless I hear from you.`), at: new Date(2026, 11, 31, 23, 38).toISOString() })]).toEqual([time, new Date(2027, 0, 1, 0, 38).getTime()])
   })
 
   it.each([

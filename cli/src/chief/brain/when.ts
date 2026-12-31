@@ -84,8 +84,67 @@ export function onlyDate(text: string, now: number): boolean {
   return found !== undefined && plain(text).replace(found.words, ' ').split(' ').filter(Boolean).every((word) => ROUND_DATE.test(word))
 }
 
-/** The time that [text] names, or undefined. */
-export function timeIn(text: string, now: number): number | undefined {
+/** What an agent writes and nobody says: "Fri", "1 Jan", "1/1", "17h". [now] settles which of "1/3" is the day: the next there is. */
+function written(text: string, now: number): string {
+  const nextOf = (month: number, date: number): number => { const year = new Date(now).getFullYear(), [here, then] = [year, year + 1].map((one) => new Date(one, month - 1, date, 23, 59).getTime()); return here! > now ? here! : then! }
+  const slashed = (a: number, b: number, isVi: boolean): string => { const [date, month] = isVi || a > 12 || (b <= 12 && nextOf(b, a) < nextOf(a, b)) ? [a, b] : [b, a]; return month >= 1 && month <= 12 ? ` ${MONTHS[month - 1]} ${date} ` : ` ${a}/${b} ` }
+  return text.normalize('NFC').toLowerCase()
+    .replace(/(ngày )?(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/gu, (_, vi: string | undefined, a: string, b: string) => slashed(Number(a), Number(b), vi !== undefined))
+    .replace(new RegExp(`(?<![\\p{L}])(${MONTHS.map((one) => one.slice(0, 3)).join('|')}|sept)\\.?(?= \\d)|(?<=\\d(?:st|nd|rd|th)? )(${MONTHS.map((one) => one.slice(0, 3)).join('|')}|sept)(?!\\p{L})`, 'gu'), (_, a?: string, b?: string) => MONTHS.find((one) => one.startsWith((a ?? b)!.slice(0, 3)))!)
+    .replace(/(?<!\p{L})(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?![\p{L}'’])/gu, (one) => DAYS.find((day) => day.startsWith(one.slice(0, 3)))!)
+    .replace(/(?<![\d:])(\d{1,2})[:h](\d{2})(?![\d])/gu, '$1 giờ $2').replace(/(?<!\p{L})(\d{1,2})h(?![\p{L}\d])/gu, '$1 giờ').replace(/(?<=\d)\s?([ap])\.?\s?m(?!\p{L})\.?/gu, ' $1m')
+    // "Version 2.10" is none, and "5.30 pm" and "by 5.30" are.
+    .replace(/(?<![\d.])(\d{1,2})\.(\d{2})(?![\d.])(?!\s?(?:[ap]\.?m|giờ|o['’]clock))/gu, (all, _a, _b, at: number, whole: string) => (/(?:^|\s)(?:at|by|before|until|lúc|trước)\s$/u.test(whole.slice(0, at)) ? all : ' '))
+}
+/** The days that [text] names, as a deadline does: "Friday, January 1", "ngày mai". A weekday is the next there is, today among them. Undefined where one is no day: "next week". */
+function daysOf(text: string, now: number): Date[] | undefined {
+  const said = ` ${plain(text)} `, today = new Date(now), all: Date[] = []
+  if (/ (?:next|last) (?:week|month|year) | (?:tuần|tháng|năm) (?:sau|tới) /u.test(said)) return undefined
+  const ofMonth = (month: number, date: number): Date => { const day = new Date(today.getFullYear(), month, date); return at(day, 23, 59) > now ? day : new Date(today.getFullYear() + 1, month, date) }
+  for (const [, date, month] of said.matchAll(new RegExp(`(?<= )(?<! giờ )(\\d{1,2})(?:st|nd|rd|th)? (?:of )?(${OF_YEAR})(?= )`, 'gu'))) all.push(ofMonth(MONTHS.indexOf(month!), Number(date)))
+  for (const [, month, date] of said.matchAll(new RegExp(`(?<= )(${OF_YEAR}) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?= )(?! giờ)`, 'gu'))) all.push(ofMonth(MONTHS.indexOf(month!), Number(date)))
+  for (const [, date, month] of said.matchAll(/ ngày (?:mùng |mồng )?(\d{1,2})(?: tháng (\d{1,2}))?(?= )/gu)) all.push(month ? ofMonth(Number(month) - 1, Number(date)) : new Date(today.getFullYear(), today.getMonth() + (Number(date) < today.getDate() ? 1 : 0), Number(date)))
+  if (/ (?:the day after tomorrow|ngày (?:mốt|kia)) /u.test(said)) all.push(plus(now, 2))
+  else if (/ tomorrow | (?:ngày|sáng|trưa|chiều|tối|đêm|giờ|rưỡi|\d{2}) mai /u.test(said)) all.push(plus(now, 1))
+  DAYS.forEach((day, i) => { if (new RegExp(` (?:${day}|${DAYS_VI[i]}) `, 'u').test(said)) all.push(plus(now, (i - today.getDay() + 7) % 7)) })
+  if (/ (?:today|tonight|this (?:morning|afternoon|evening)|hôm nay|(?:sáng|trưa|chiều|tối|đêm) nay) /u.test(said)) all.push(today)
+  return all
+}
+type Part = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night'
+/** The hours of the day that a clock may stand for, midnight as 0 and that of the day's end as 24. "Twelve at night" is midnight, and "one at night" just after it. */
+function hoursOf(hour: number, half: string | undefined, part: Part | undefined): number[] {
+  if (hour > 12 || (hour === 0 && !part)) return [hour]
+  if (half) return [(hour % 12) + (half === 'pm' ? 12 : 0)]
+  const h = hour % 12
+  switch (part) {
+    case 'morning': return [h]
+    case 'noon': return [h === 0 || h < 4 ? h + 12 : h]
+    case 'afternoon': return [h + 12]
+    case 'evening': case 'night': return h < 5 ? [h, h + 24] : [h + 12]
+    default: return [h, h + 12, h + 24].filter((one) => one > 0)
+  }
+}
+/** Later than this after it was written nobody can tell a coming time from one that is over, and one of another day is no deadline that presses. */
+const PAST_MIDNIGHT_MS = 12 * HOUR
+/** But the night belongs to the day before it: "by 12:30 am", written in the morning, is that of the coming midnight. */
+const NIGHT_HOURS = 3
+/** What stands behind a clock where other days are named beside it, and not with it: "On Saturday we are shut. I take oak at 9 pm." See [clocksIn]. */
+export const BESIDE = ' (?) '
+/**
+ * The time by which something is to be done, as [said] names it, ISO: "before 17:00", "by 12:41 am on January 1", "trước 5 giờ chiều". It is read from [wrote], when that was written: the next such
+ * time there is, never one before it. Of the day it was written, the night behind it, or the 12 hours after it; undefined for any later one, for none, and as it is over by [now] on another day.
+ */
+export function dueBy(said: string, wrote: string, now = Date.parse(wrote)): string | undefined {
+  const from = Date.parse(wrote), [its = '', beside] = said.split(BESIDE)
+  if (beside !== undefined && !daysOf(written(beside, from), from)?.every((day) => day.toDateString() === new Date(from).toDateString())) return undefined
+  const time = timeIn(its, from, true)
+  if (time === undefined || time <= from || time >= Math.max(at(plus(from, 1), NIGHT_HOURS), from + PAST_MIDNIGHT_MS)) return undefined
+  return time <= now && new Date(time).toDateString() !== new Date(now).toDateString() ? undefined : new Date(time).toISOString()
+}
+
+/** The time that [text] names, or undefined. [isDue]: an agent wrote it, of a deadline ([dueBy]). Only a time said as one counts then, "tonight" ends with the day, and a day beside it is never left out. */
+export function timeIn(all: string, now: number, isDue = false): number | undefined {
+  const text = isDue ? written(all, now) : all
   const iso = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?/.exec(text)
   if (iso) { const time = new Date(iso[0].length === 10 ? `${iso[0]}T09:00` : iso[0].replace(' ', 'T')).getTime(); return Number.isNaN(time) ? undefined : time }
   // "9:30" and "9.30" keep their minutes when the marks go.
@@ -98,14 +157,14 @@ export function timeIn(text: string, now: number): number | undefined {
   if (half) return now + ((number(half[1]) ?? 1) + 0.5) * HOUR
   if (says(said, 'in (?:a|about a) quarter of an hour')) return now + 15 * MINUTE
   if (says(said, 'in three quarters of an hour')) return now + 45 * MINUTE
-  if (says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
-  if (says(said, 'in a few hours')) return now + 3 * HOUR
-  if (says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
-  const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) (?:nữa|sau(?! (?:bữa|khi|giờ)))`) ?? says(said, `(?:sau|trong|chờ|đợi|thêm|cho|cho (?:anh|chị|em|tôi|mình|tui)) ${N} (phút|tiếng|giờ(?! (?:\\d|rưỡi|sáng|trưa|chiều|tối|đêm)))`)
+  if (!isDue && says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
+  if (!isDue && says(said, 'in a few hours')) return now + 3 * HOUR
+  if (!isDue && says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
+  const span = says(said, `(?:in|within)(?: the next)?(?: about)? ${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) (?:nữa|sau(?! (?:bữa|khi|giờ)))`) ?? says(said, `(?:sau|trong|chờ|đợi|thêm|cho|cho (?:anh|chị|em|tôi|mình|tui)) ${N} (phút|tiếng|giờ(?! (?:\\d|rưỡi|sáng|trưa|chiều|tối|đêm)))`)
   if (span) return now + (number(span[1]) ?? 1) * (/^(?:min|phút)/.test(span[2]) ? MINUTE : /^(?:hour|tiếng|giờ)/.test(span[2]) ? HOUR : /^(?:day|ngày)/.test(span[2]) ? 24 * HOUR : 7 * 24 * HOUR)
   if (says(said, 'in half an hour|nửa tiếng nữa|sau nửa tiếng')) return now + 30 * MINUTE
-  if (says(said, 'in a (?:few minutes|moment|minute)|vài phút nữa')) return now + 10 * MINUTE
-  if (says(said, 'in a (?:bit|while|little)|a bit later|later today|lát nữa|chút nữa|tí nữa')) return now + HOUR
+  if (!isDue && says(said, 'in a (?:few minutes|moment|minute)|vài phút nữa')) return now + 10 * MINUTE
+  if (!isDue && says(said, 'in a (?:bit|while|little)|a bit later|later today|lát nữa|chút nữa|tí nữa')) return now + HOUR
 
   const dayOf = (): { day: Date; isToday: boolean; isNamed: boolean } => {
     const far = dateIn(text, now)
@@ -117,10 +176,12 @@ export function timeIn(text: string, now: number): number | undefined {
     if (nth >= 0) return { day: plus(now, (nth - new Date(now).getDay() + 7) % 7 || 7), isToday: false, isNamed: true }
     return { day: new Date(now), isToday: true, isNamed: says(said, 'today|tonight|this (?:morning|noon|afternoon|evening)|hôm nay|sáng nay|trưa nay|chiều nay|tối nay|đêm nay') !== null }
   }
-  const { day, isToday, isNamed } = dayOf()
+  const named = isDue ? daysOf(text, now) : undefined
+  if (isDue && (!named || new Set(named.map((one) => one.toDateString())).size > 1)) return undefined
+  const { day, isToday, isNamed } = named ? { day: named[0] ?? new Date(now), isToday: !named.length || named[0]!.toDateString() === new Date(now).toDateString(), isNamed: named.length > 0 } : dayOf()
   // "About a page at six" is no one o'clock.
   let said_ = said.replace(/(?<=^| )about (?=(?:an?|one) (?!(?:am|pm|a m|p m|o clock|oclock|\d{2}|today|tonight|tomorrow|this|in the)(?: |$)))/gu, '')
-  const part = says(said, 'morning|sáng') ? 9 : says(said, 'noon|midday|trưa') ? 12 : says(said, 'afternoon|chiều') ? 15 : says(said, 'evening|tonight|night|tối|đêm') ? 20 : undefined
+  const part: Part | undefined = says(said, 'morning|sáng') ? 'morning' : says(said, 'noon|midday|trưa') ? 'noon' : says(said, 'afternoon|chiều') ? 'afternoon' : says(said, 'evening|tối') ? 'evening' : says(said, 'tonight|night|đêm|khuya') ? 'night' : undefined
   // "Half past five", "quarter to six". "At ten past six", "until ten to six": "from ten minutes to five" is no time, and "page two past three" none.
   const past = says(said, `(half|quarter) (past|to) ${N}`) ?? says(said, `(?:at|until|till|by|around|about|before|after) (${N}(?: minutes)?) (past|to) ${N}`)
     ?? says(said, `(?:remind me|today|tonight|tomorrow|morning|afternoon|evening|${DAYS.join('|')}) (${N}(?: minutes)?) (past) ${N}`)
@@ -131,19 +192,29 @@ export function timeIn(text: string, now: number): number | undefined {
     said_ = said.replace(past[0], ` at ${(number(past.at(-1)!) ?? 1) - (isTo ? 1 : 0)} ${String(isTo ? 60 - by : by).padStart(2, '0')}`)
   }
   const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm|a m|p m)')
-  if (clock) {
-    const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0)
-    if (hour > 23 || minute > 59) return undefined
-    const half = clock[3]?.replace(' ', '')
-    // "At nine" is in the morning, "at three" in the afternoon, and tonight's nine is in the evening.
-    const isLate = half === 'pm' || (half !== 'am' && part !== undefined && part >= 12) || (half === undefined && part === undefined && hour >= 1 && hour < 7)
-    const time = at(day, isLate && hour < 12 ? hour + 12 : half === 'am' && hour === 12 ? 0 : hour, minute)
-    if (!isToday || time > now) return time
-    // Of today and over: the other half of the day, else tomorrow.
-    return hour <= 12 && !half && time + 12 * HOUR > now && time + 12 * HOUR < at(plus(now, 1), 0) ? time + 12 * HOUR : isNamed ? undefined : time + 24 * HOUR
+  // Of a deadline "by 2 people" is no time, and "tonight at 12" is.
+  if (clock && (!isDue || clock[2] || clock[3] || / (?:giờ|o ?clock)(?: |$)/u.test(clock[0]) || part === 'night' || part === 'evening')) {
+    const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0), half = clock[3]?.replace(' ', '')
+    if (hour > 24 || minute > 59) return undefined
+    // "At three" is in the afternoon, and "05:30" in the morning.
+    const isEarly = isDue && /^0\d/.test(clock[1]!), hours = isEarly && !half && !part ? [hour] : hoursOf(hour, half, part), theirs = !isDue && !half && !part
+    const may = theirs && hour >= 1 && hour < 7 ? [hour + 12] : theirs && hour === 12 ? [12] : hours, isAtNight = part === 'night' || part === 'evening'
+    // "Today at nine" is over once it is, and "tonight at one" is of the night.
+    const on = (one: Date): number[] => may.filter((of) => of < 24 || isAtNight || !isNamed).map((of) => at(one, of, minute))
+    // Of a day to come: "Friday at 5:30" is in the afternoon there too.
+    if (!isToday) return at(day, !isDue && !half && hour === 12 && isAtNight ? 24 : (half || part || isEarly || hour > 6 || hour === 0 ? hours : [hour + 12])[0]!, minute)
+    return on(day).find((time) => time > now) ?? (isNamed ? undefined : on(plus(now, 1))[0])
+  }
+  if (isDue) {
+    const rough: Array<[string, number]> = [['noon|midday|lunch|trưa nay', 12], ['this morning|sáng nay', 12], ['this afternoon|chiều nay|(?:the )?end of (?:the )?(?:business )?day|eod|cob|close of business|cuối ngày', 18], ['tonight|this evening|tối nay|đêm nay', 21], ['today|midnight|hôm nay|nửa đêm', 24]]
+    // Once their hour is over they are until the day ends.
+    const isMidnight = says(said, 'midnight|nửa đêm') !== null, hour = isMidnight ? 24 : rough.find(([words]) => says(said, words))?.[1], end = at(day, 23, 59)
+    if (hour === undefined) return undefined
+    const time = Math.min(end, at(day, hour))
+    return time > now ? time : hour === 18 || hour === 21 ? end : undefined
   }
   const after = says(said, 'after lunch|sau (?:bữa trưa|khi ăn trưa|ăn trưa)|ăn trưa xong') ? 13.5 : says(said, 'after (?:dinner|supper)|sau (?:bữa tối|ăn tối)|ăn tối xong') ? 20 : says(said, 'after work|(?:the )?end of (?:the )?day|cuối ngày|sau giờ làm') ? 18 : undefined
-  const hour = after ?? part
+  const hour = after ?? (part && { morning: 9, noon: 12, afternoon: 15, evening: 20, night: 20 }[part])
   if (hour === undefined && !(isNamed && !isToday)) return undefined
   const time = at(day, Math.floor(hour ?? 9), hour === 13.5 ? 30 : 0)
   // Tonight, and it is night already: in an hour. After lunch, and that is over: tomorrow's.
