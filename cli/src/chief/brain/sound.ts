@@ -4,7 +4,7 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, languageOf, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
@@ -141,7 +141,7 @@ export interface Heard {
   topic?: string
 }
 /** The language of what they wrote last, past an "ok" that is of any. Undefined when they wrote nothing that tells. */
-export const theirTongue = (said: string[]): Tongue | undefined => said.filter((one) => wordsOf(one).length > 1).reduce<Tongue | undefined>((before, one) => tongueOf(one, before), undefined)
+export const theirTongue = (said: string[]): Tongue | undefined => said.filter((one) => wordsOf(one).length > 1).reduce<Tongue | undefined>((before, one) => languageOf(one) ?? before, undefined)
 
 /** It asks whether not to do it: "Hold it?" got "Why not? Move forward with it.", and nobody knew which way that was (2026-12-29). */
 const STAYS = /^(?:(?:so|and|then),? )?(?:(?:should|shall|can|may) (?:i|we|it|they) )?(?:hold|leave|skip|postpone|delay)\b|^(?:khoan|bỏ qua|để đó|hoãn)(?=\s)/iu

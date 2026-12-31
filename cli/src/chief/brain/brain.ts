@@ -226,7 +226,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   lines.wrote = () => book.wrote?.()
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
-    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, whose: (asked, signal) => whose(asked, word, signal), watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
+    tongue: () => talk!.tongue(), isTalking: () => talk!.talking() !== undefined, whose: (asked, signal) => whose(asked, word, signal), watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined

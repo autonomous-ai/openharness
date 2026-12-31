@@ -207,7 +207,7 @@ describe('a Pro whose port gives too little for a voice', () => {
     pro.note('open it')
     expect(desk.say(clip({ id: 8, answers: noted() }))).toBe(false)
     pro.pro.mute(false)
-    expect([states.at(-1), pro.logged.filter((line) => /voice/.test(line)).length]).toEqual([{ pro: true, quiet: false }, 2])
+    expect([states.at(-1), pro.logged.filter((line) => /voice/.test(line)).length]).toEqual([{ pro: true, quiet: false, device: pro.pro.its }, 2])
     expect(desk.say(clip({ id: 9, answers: noted() }))).toBe(true)
   })
   it('and where nothing can be said to what they said, the talk is over: no microphone opens', async () => {
@@ -403,6 +403,16 @@ describe('a Pro that says hello', () => {
     expect(deps.start).toHaveBeenCalledTimes(3)
   })
 
+  it('tells Chief which Pro is next when a person touches another one', () => {
+    const { states, plug, desk } = deskOf()
+    const one = plug(), two = new FakePro()
+    two.port.mac = 'pro-2'
+    two.pro = desk.connect(two.port)
+    expect(states.at(-1)).toMatchObject({ device: two.pro.its })
+    one.control('talk')
+    expect(states.at(-1)).toMatchObject({ device: one.pro.its })
+  })
+
   it('Chief hears whether one is awake, and whether it is to be quiet', () => {
     const { states, plug, setQuiet } = deskOf()
     const one = plug()
@@ -413,9 +423,10 @@ describe('a Pro that says hello', () => {
     two.pro.sleep(false)
     setQuiet(false)
     two.pro.close()
+    const awake = (pro: FakePro, quiet: boolean) => ({ pro: true, quiet, device: pro.pro.its })
     expect(states).toEqual([
-      { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
-      { pro: false, quiet: true }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
+      awake(one, false), awake(two, false), awake(two, true), awake(one, true),
+      { pro: false, quiet: true }, awake(two, true), awake(two, false), { pro: false, quiet: false },
     ])
   })
 
@@ -435,12 +446,12 @@ describe('a Pro that says hello', () => {
     await pro.pro.ready()
     pro.control('voice')
     await pass(10_000)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: true, device: pro.pro.its })
     setQuiet(false)
     await pro.pro.ready()
     pro.control('quiet')
     await pass(10_000)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false, device: pro.pro.its })
   })
 })
 
@@ -1060,7 +1071,7 @@ describe('a talk that Chief ends for another app', () => {
     lines.length = 0
     desk.ends()
     await settled()
-    expect([pro.frames.at(-1), lines, states.at(-1)]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false }])
+    expect([pro.frames.at(-1), lines, states.at(-1)]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false, device: pro.pro.its }])
     const { length } = pro.frames
     desk.ends()
     await settled()
@@ -1852,7 +1863,7 @@ describe('a voice or a model that is out', () => {
     // Since the first of the two went.
     const { out } = lines[0] as { out: string }
     expect(lines.filter((line) => 'out' in line || 'back' in line)).toEqual([{ out }, { back: out }])
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false, device: late.pro.its })
     expect(desk.say(clip())).toBe(true)
   })
 

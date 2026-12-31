@@ -5,7 +5,7 @@
  * begins (opening.ts).
  */
 import type { Turn } from '../deliver.js'
-import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf } from '../heard.js'
+import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, languageOf } from '../heard.js'
 import { namedIn } from '../names.js'
 import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
 import { topicsSaid } from '../picking.js'
@@ -169,7 +169,7 @@ export function openSelf(talk: Talking): Self {
       if (!isFirst()) return
       const lately = talk.reader.agents().filter(({ person }) => person > 0).toSorted((a, b) => (a.personAt < b.personAt ? 1 : -1)).slice(0, WRITES_TO)
       const wrote = (await Promise.all(lately.map(async ({ id, person }) => (await talk.reader.read(id, { before: person + 1, limit: 1 })).at(-1)?.text))).filter((one) => one !== undefined)
-      if (wrote.filter((one) => tongueOf(one) === 'vi').length * 2 > wrote.length) talk.tongue = 'vi'
+      if (isFirst()) talk.tongue = wrote.map(languageOf).find((one) => one !== undefined) ?? talk.tongue
     },
     isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
     // The newest alone: what came before it is answered by now, or waits by itself.
