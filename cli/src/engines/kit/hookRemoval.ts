@@ -6,11 +6,11 @@
  * Each file is written as the installers write it: inspected, staged and published under its own preparation.
  */
 import { parse as parseToml } from 'smol-toml'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
 import { failure, type HookFileRemoval } from './hookRemovalOutcome.js'
 import { HookPreparationHeld, inspectHookFile, runHookPreparation } from './nativeHookFiles.js'
-import { reviewRecords, withoutReviewRecords } from './hookReview.js'
+import { reviewedAs, reviewRecords, withoutReviewRecords } from './hookReview.js'
 import { isMessagesBlock } from './messagesHook.js'
 import { isManagedHookCommand, isOurs, withoutOwnHooks, type HookBlock, type Settings } from './notifyHooks.js'
 import { hostPlatform } from './windowsFiles.js'
@@ -131,6 +131,7 @@ export async function removeOwnedFile(file: string, owned: (content: string) => 
  * The limit: Codex keys a record by the hook's place in the settings file (block, hook) and holds its hash, which
  * covers the whole command. A record for a hook of Harness's that is no longer in the file, written by another
  * release, another port or another install folder, matches neither and stays: a stale entry Codex no longer uses.
+ * So does one under the default home as spelled, once its link was taken away or leads elsewhere.
  */
 export async function removeReviewedHooks(record: HookReviewRecord, home: string, settingsFile: string,
   held: { before: Settings | null; now: () => Settings }, platform: NodeJS.Platform = hostPlatform()): Promise<HookFileRemoval> {
@@ -139,14 +140,14 @@ export async function removeReviewedHooks(record: HookReviewRecord, home: string
     return await runHookPreparation([config], async (attempt) => {
       const observed = inspectHookFile(config, 0o600)
       if (observed.content === null) return { file: config, removed: 0 }
-      // Keyed as prepareReviewed keys them: the config's real folder and the settings file's name.
-      const keyed = join(observed.directory, basename(settingsFile))
+      // Keyed as prepareReviewed keys them.
+      const keyed = reviewedAs(record, home, observed, settingsFile, platform)
       const before = held.before ? reviewRecords(record, keyed, held.before, platform) : new Map<string, string>()
       let current: Settings
       try { current = held.now() } catch { current = { hooks: {} } }
       const now = new Set(reviewRecords(record, keyed, current, platform).values())
       if (before.size === 0 && now.size === 0) return { file: config, removed: 0 }
-      const owned = (key: string, hash: string) => before.get(key) === hash || (key.startsWith(`${keyed}:`) && now.has(hash))
+      const owned = (key: string, hash: string) => before.get(key) === hash || (keyed.some((file) => key.startsWith(`${file}:`)) && now.has(hash))
       try { parseToml(observed.content, { integersAsBigInt: true, maxDepth: 64 }) }
       catch { throw new HookPreparationHeld('the hook review configuration is not complete TOML') }
       const { text, removed } = withoutReviewRecords(observed.content, record, owned)

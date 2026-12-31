@@ -1,16 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hooks } from '../codex/hookContract.js'
 import { installHookSettings } from './hookSettings.js'
+import { accountHome } from '../../lib/accountHome.js'
 import { fileTag } from '../../lib/log.js'
+import { env } from '../../config/env.js'
+import { managedNodePath } from '../../lib/nodeRuntime.js'
+import { messagesCommand, writeMessagesHook } from './messagesHook.js'
 import { recordReviewed, reviewHash, reviewRecords, withoutReviewRecords, withReviewRecords } from './hookReview.js'
+
+vi.mock('../../lib/accountHome.js', async (original) => { const real = await original<typeof import('../../lib/accountHome.js')>(); return { ...real, accountHome: vi.fn(real.accountHome) } })
 
 const record = hooks.settings.reviewed!
 const roots: string[] = []
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.mocked(accountHome).mockReset()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 const home = (): string => {
@@ -254,11 +261,76 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(config.match(/^\[hooks\.state\./gm)).toHaveLength(9)
   })
 
+  it('records only the exact line it writes: another beside it in its block goes, and so does its record', async () => {
+    const codexHome = home(), file = join(codexHome, 'hooks.json'), configFile = join(codexHome, 'config.toml')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, codexHome)
+    const before = readFileSync(file, 'utf8'), config = readFileSync(configFile, 'utf8')
+    const installed = JSON.parse(before), [ours] = installed.hooks.Stop[0].hooks
+    const other = { ...ours, command: ours.command.replace(/^'[^']*'/, "'/opt/other/node'") }
+    expect(other.command).not.toBe(ours.command)
+    installed.hooks.Stop[0].hooks.push(other)
+    writeFileSync(file, JSON.stringify(installed))
+    writeFileSync(configFile, `${config}\n[hooks.state.${JSON.stringify(`${file}:stop:0:1`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'Stop', undefined, other))}\n`)
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(readFileSync(configFile, 'utf8')).toBe(config)
+  })
+
+  it.each(['another Node', 'another folder'])('records no Agent Messages line but the exact one it writes: %s, under another event', async (which) => {
+    const codexHome = home(), folder = join(home(), 'messages'), file = join(codexHome, 'hooks.json'), configFile = join(codexHome, 'config.toml')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    writeMessagesHook(folder)
+    const line = which === 'another Node' ? messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR, '/opt/other/node') : messagesCommand(folder)
+    const other = { hooks: [{ type: 'command', command: line, timeout: 5 }] }
+    writeFileSync(file, JSON.stringify({ hooks: { Stop: [other] } }))
+    // As an earlier release recorded it.
+    writeFileSync(configFile, `[hooks.state.${JSON.stringify(`${file}:stop:0:0`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'Stop', undefined, other.hooks[0]))}\n`)
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    const now = JSON.parse(readFileSync(file, 'utf8')).hooks, config = readFileSync(configFile, 'utf8')
+    expect(now.Stop[0]).toEqual(other)
+    expect(config).not.toContain(`${file}:stop:0:0`)
+    // Harness's own, there and under its event, are recorded.
+    expect(config).toContain(`${file}:stop:1:0`)
+    expect(now.PostToolUse.at(-1).hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
+    expect(config).toContain(`${file}:post_tool_use:${now.PostToolUse.length - 1}:0`)
+  })
+
+  it.each([['a plain home', false, false], ['a linked home', true, false], ['a plain home, updated', false, true], ['a linked home, updated', true, true]])(
+    'keeps all 8 of its hooks recorded, and the person\'s own records: %s', async (_where, linked, updated) => {
+      const root = home(), person = join(root, 'person'), spelled = join(person, '.codex'), real = linked ? join(root, 'moved') : spelled
+      for (const folder of [person, real]) mkdirSync(folder)
+      if (linked) symlinkSync(real, spelled)
+      vi.mocked(accountHome).mockReturnValue(person)
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const file = join(real, 'hooks.json'), configFile = join(real, 'config.toml')
+      const theirs = { hooks: [{ type: 'command', command: 'echo theirs' }] }
+      const theirRecord = `[hooks.state.${JSON.stringify(`${file}:stop:0:0`)}]\ntrusted_hash = "sha256:theirs"\n`
+      writeFileSync(file, JSON.stringify({ hooks: { Stop: [theirs] } }))
+      writeFileSync(configFile, theirRecord)
+      if (updated) {
+        // As the release before left it: every line with the Node of then, recorded under the real path alone.
+        await installHookSettings('codex', hooks.settings, 19473, spelled)
+        const then = JSON.parse(readFileSync(file, 'utf8').replaceAll(managedNodePath(), '/opt/before/node'))
+        expect(JSON.stringify(then)).toContain('/opt/before/node')
+        writeFileSync(file, JSON.stringify(then))
+        writeFileSync(configFile, withReviewRecords(theirRecord, record, reviewRecords(record, file, then)) as string)
+      }
+      expect(await installHookSettings('codex', hooks.settings, 19473, spelled)).toBe(true)
+      const now = JSON.parse(readFileSync(file, 'utf8')), config = readFileSync(configFile, 'utf8')
+      const own = reviewRecords(record, linked ? [file, join(spelled, 'hooks.json')] : file, now)
+      expect(JSON.stringify(now)).not.toContain('/opt/before/node')
+      expect(now.hooks.Stop[0]).toEqual(theirs)
+      expect(own.size).toBe(linked ? 16 : 8)
+      const held = [...config.matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]])
+      expect(new Map(held)).toEqual(new Map([[`${file}:stop:0:0`, 'sha256:theirs'], ...own]))
+    })
+
   it('records nothing for hooks that never reached the file', async () => {
     const codexHome = home()
     writeFileSync(join(codexHome, 'hooks.json'), '[]\n')
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    await recordReviewed(record, codexHome, join(codexHome, 'hooks.json'))
+    await recordReviewed(record, codexHome, join(codexHome, 'hooks.json'), 'ours')
     expect(existsSync(join(codexHome, 'config.toml'))).toBe(false)
   })
 
@@ -316,9 +388,133 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(config).not.toContain(link)
   })
 
+  // Codex keys its default home as `$HOME/.codex` is spelled, and one CODEX_HOME names by its real path (codex-rs
+  // utils/home-dir find_codex_home; `hooks/list` of codex-cli 0.177.4 listed each hook untrusted under the real path alone, #6488).
+  it.each([['.codex', 'a linked .codex'], ['', 'a linked home above it']])('keys the default home as spelled too: %s (%s)', async (leaf) => {
+    const root = home(), real = join(root, 'moved'), person = join(root, 'person')
+    mkdirSync(join(real, leaf ? '' : '.codex'), { recursive: true })
+    if (leaf) { mkdirSync(person); symlinkSync(real, join(person, leaf)) } else symlinkSync(real, person)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const spelled = join(person, '.codex')
+    expect(await installHookSettings('codex', hooks.settings, 19473, spelled)).toBe(true)
+    const config = readFileSync(join(spelled, 'config.toml'), 'utf8')
+    const keys = (at: string) => [...config.matchAll(/^\[hooks\.state\."(.*)"\]$/gm)].map((m) => m[1]).filter((key) => key.startsWith(`${at}/hooks.json:`))
+    const own = keys(spelled).map((key) => key.slice(spelled.length))
+    expect(own).toHaveLength(8)
+    expect(keys(realpathSync(spelled)).map((key) => key.slice(realpathSync(spelled).length))).toEqual(own)
+    // Installed again: nothing is written twice.
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    expect(readFileSync(join(spelled, 'config.toml'), 'utf8')).toBe(config)
+    // Another port: each record is the new hook's, under both spellings, and none is added.
+    await installHookSettings('codex', hooks.settings, 19474, spelled)
+    const settings = JSON.parse(readFileSync(join(spelled, 'hooks.json'), 'utf8'))
+    const moved = readFileSync(join(spelled, 'config.toml'), 'utf8')
+    const held = [...moved.matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m) => [m[1], m[2]])
+    expect(held).toHaveLength(16)
+    expect(new Map(held as [string, string][])).toEqual(reviewRecords(record, [join(realpathSync(spelled), 'hooks.json'), join(spelled, 'hooks.json')], settings))
+  })
+
+  it('keeps the default home\'s spelling in step when the same home is installed by its real path', async () => {
+    const root = home(), real = join(root, 'moved'), person = join(root, 'person'), spelled = join(person, '.codex')
+    for (const folder of [real, person]) mkdirSync(folder)
+    symlinkSync(real, spelled)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    // The hook's command names the home it was installed by, so its hash is another.
+    await installHookSettings('codex', hooks.settings, 19473, real)
+    const settings = JSON.parse(readFileSync(join(real, 'hooks.json'), 'utf8'))
+    const held = [...readFileSync(join(real, 'config.toml'), 'utf8').matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]])
+    expect(new Map(held)).toEqual(reviewRecords(record, [join(real, 'hooks.json'), join(spelled, 'hooks.json')], settings))
+  })
+
+  it.each([['the default home', true], ['the other home', false]])('leaves the default home\'s records alone when another home shares its config, kept in %s', async (_where, inDefault) => {
+    const root = home(), person = join(root, 'person'), own = join(person, '.codex'), other = join(root, 'account')
+    for (const folder of [person, own, other]) mkdirSync(folder)
+    const [kept, linked] = inDefault ? [own, other] : [other, own]
+    // The person's own hook stands where the other home has Harness's.
+    const theirs = `[hooks.state.${JSON.stringify(`${own}/hooks.json:stop:0:0`)}]\ntrusted_hash = "sha256:theirs"\n`
+    writeFileSync(join(kept, 'config.toml'), theirs)
+    symlinkSync(join(kept, 'config.toml'), join(linked, 'config.toml'))
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, other)).toBe(true)
+    const config = readFileSync(join(kept, 'config.toml'), 'utf8')
+    expect(config).toContain(theirs)
+    expect(config).toContain(`${other}/hooks.json:stop:0:0`)
+    expect(config.split(`${own}/hooks.json:`)).toHaveLength(2)
+  })
+
+  it('leaves records under the default home\'s spelling as they are once its link leads nowhere', async () => {
+    const root = home(), person = join(root, 'person'), own = join(person, '.codex'), other = join(root, 'account')
+    for (const folder of [person, other]) mkdirSync(folder)
+    symlinkSync(join(root, 'gone'), own)
+    const old = `[hooks.state.${JSON.stringify(`${own}/hooks.json:stop:0:0`)}]\ntrusted_hash = "sha256:old"\n`
+    writeFileSync(join(other, 'config.toml'), old)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, other)).toBe(true)
+    expect(readFileSync(join(other, 'config.toml'), 'utf8')).toContain(old)
+  })
+
+  // Both spellings are one path to Codex, whatever the link leads to: only the hash then holds a hook to what was reviewed.
+  it.each([['a config of its own', false], ['the old target\'s config, copied', true]])('trusts no hook of a new target by what was recorded for the old one: %s', async (_with, copied) => {
+    const root = home(), person = join(root, 'person'), spelled = join(person, '.codex'), [first, second] = [join(root, 'first'), join(root, 'second')]
+    for (const folder of [person, first, second]) mkdirSync(folder)
+    symlinkSync(first, spelled)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    const ours = JSON.parse(readFileSync(join(first, 'hooks.json'), 'utf8')).hooks as Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>>
+    // The new target holds a hook of somebody else's at each place where Harness's was.
+    const other = { type: 'command', command: '/opt/theirs/hook.sh', timeout: 5 }
+    writeFileSync(join(second, 'hooks.json'), JSON.stringify({ hooks: Object.fromEntries(Object.entries(ours).map(([event, blocks]) => [event, blocks.map((block) => ({ ...block, hooks: block.hooks.map(() => other) }))])) }))
+    if (copied) writeFileSync(join(second, 'config.toml'), readFileSync(join(first, 'config.toml')))
+    rmSync(spelled)
+    symlinkSync(second, spelled)
+    // As Codex reads it: a hook is trusted where the record at its place, under the spelling Codex uses, has its hash.
+    const trusted = () => {
+      const config = existsSync(join(second, 'config.toml')) ? readFileSync(join(second, 'config.toml'), 'utf8') : ''
+      const held = new Map([...config.matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]]))
+      const now = JSON.parse(readFileSync(join(second, 'hooks.json'), 'utf8')).hooks as typeof ours
+      return [spelled, second].flatMap((at) => Object.entries(record.events).flatMap(([event, label]) => (now[event] ?? []).flatMap((block, i) =>
+        block.hooks.flatMap((hook, k) => held.get(`${at}/hooks.json:${label}:${i}:${k}`) === reviewHash(record, event, block.matcher, hook as never) ? [String(hook.command)] : []))))
+    }
+    expect(trusted()).toEqual([])
+    // Installed there, Harness's own are trusted under both spellings, and theirs still are not.
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    expect(readFileSync(join(second, 'hooks.json'), 'utf8')).toContain(other.command)
+    expect(trusted()).toHaveLength(16)
+    expect(trusted()).not.toContain(other.command)
+  })
+
+  it('keys a default home it makes itself, under a linked home, as spelled too', async () => {
+    const root = home(), real = join(root, 'moved'), person = join(root, 'person')
+    mkdirSync(real)
+    symlinkSync(real, person)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, join(person, '.codex'))).toBe(true)
+    const config = readFileSync(join(real, '.codex', 'config.toml'), 'utf8')
+    for (const at of [real, person]) expect(config).toContain(`${at}/.codex/hooks.json:session_start:0:0`)
+  })
+
+  it('keys no other home by the default one\'s spelling', async () => {
+    const root = home(), person = join(root, 'person'), real = join(root, 'moved'), other = join(root, 'account')
+    for (const folder of [person, real, other]) mkdirSync(folder)
+    symlinkSync(real, join(person, '.codex'))
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, other)
+    const config = readFileSync(join(other, 'config.toml'), 'utf8')
+    expect(config).toContain(`${other}/hooks.json:session_start:0:0`)
+    expect(config).not.toContain(person)
+  })
+
   it('never throws: an unreadable settings path is a hook Codex asks about, as before', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await recordReviewed(record, '/nonexistent-home', '/nonexistent-home/hooks.json')).toBe(false)
+    expect(await recordReviewed(record, '/nonexistent-home', '/nonexistent-home/hooks.json', 'ours')).toBe(false)
     expect(error.mock.calls.map(call => call[0])).toEqual([record.messages.skipped.replace('{config}', 'config.toml (outside the home)')])
     expect(error.mock.calls.flat().join(' ')).not.toContain('/nonexistent-home')
   })

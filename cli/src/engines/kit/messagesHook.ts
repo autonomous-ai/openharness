@@ -116,7 +116,7 @@ export function messagesCommand(root: string, node: string = managedNodePath()):
 }
 
 /** The folder whose script [value] runs, where it is the complete literal command we publish; null for any other. */
-export function messagesRoot(value: unknown): string | null {
+function messagesRoot(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 64 * 1024 || value.includes('\0')) return null
   const words = value.match(/'(?:[^']|'\\'')*'/g)
   if (words?.length !== 4) return null
