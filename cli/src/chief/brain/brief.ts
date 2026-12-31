@@ -14,7 +14,7 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
-import { asksReason, namesIt, naming } from './beside.js'
+import { asksHow, asksReason, namesIt, naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -530,6 +530,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
           + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
+      // What was written stands before the model from the turn before: it is not found anew for this one.
+      if (asksHow(turn.heard) && !turn.before.includes('?')) text += 'They ask how that was done, what you told them last, and not how it stands now: say what was done for it, in the words that were written. Only where nothing of the kind was written has nobody said how.\n'
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
       const maybe = mayName(reader.agents(), turn.heard)

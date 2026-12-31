@@ -51,6 +51,9 @@ const asksOn = (heard: string): boolean => { const said = plain(heard); return (
 const FOR_WHY = /(?:^| )(?:why|how come|vì sao|tại sao|(?<!(?:có|làm|không|chẳng|chưa) )sao (?:vậy|thế|lại|không|chưa))(?= |$)/u
 /** They ask for a reason, in a question of any length. */
 export const asksReason = (heard: string): boolean => FOR_WHY.test(plain(heard))
+const FOR_HOW = /^(?:(?:and|but|so) )?how(?: (?:did (?:it|that|they|he|she) do (?:it|that|this)|was (?:it|that|this) done))?$|(?:^| )(?:bằng|làm) cách nào$/u
+/** They ask how what they have just heard was done, and not how it stands. */
+export const asksHow = (heard: string): boolean => FOR_HOW.test(plain(heard))
 /** With more of it the model takes longer to its first word than it did for its own look. */
 const MOST_LETTERS = 4_000
 
