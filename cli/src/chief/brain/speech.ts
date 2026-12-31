@@ -203,9 +203,6 @@ export const promisesReminder = (said: string, heard = ''): boolean => sentences
 const OFFERS_TO_DO = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) (?:i|we)|(?:do|would) you (?:want|like) me to|want me to|(?:để )?(?:hỏi|nhắn|báo|nhắc|bảo) )/iu
 /** The model offers to do something, though it names nobody: "Should I ask it why?" */
 export const offersToDo = (one: string): boolean => one.endsWith('?') && OFFERS_TO_DO.test(one)
-const OF_WAITING = /\b(?:wait|decide|urgent|hurry|rush|by when|(?:need|want) (?:it|that|this) (?:by|before))\b|\bby\?$|(?:^|[^\p{L}])(?:chờ|đợi|quyết|gấp|trước (?:ngày|giờ|thứ|khi|mấy))(?![\p{L}])/iu
-/** They are to choose what it shall be: "The short one, or the long one?", and not whether to wait or by when. */
-export const asksChoice = (one: string): boolean => one.endsWith('?') && (WHICH.test(one) || CHOICES.test(one)) && !OF_WAITING.test(one)
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 

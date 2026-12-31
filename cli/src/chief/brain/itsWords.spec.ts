@@ -215,6 +215,10 @@ it.each([
   ['tuần trước có gì hỏng không', 'Không có gì hỏng tuần trước.', 'Không có ghi chép tuần trước.'],
   ['did anything break last week', 'I have no notes of anything breaking last week, so it was a quiet one.', 'I have no record of last week.'],
   ['did anything break last week', 'I have no notes from last week, and nothing broke.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week, probably it was quiet.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week: nothing happened.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week. Which project do you mean?', 'I have no notes from last week. Which project do you mean?'],
+  ['tuần trước mình làm gì', 'Không có ghi chép tuần trước, chắc là tuần yên ắng.', 'Không có ghi chép tuần trước.'],
   ['tuần trước có gì hỏng không', 'Không có ghi chép nào, nên chắc không có gì hỏng.', 'Không có ghi chép tuần trước.'],
 ])('but that nothing happened then is more than anybody knows: "%s"', async (heard, answer, none) => {
   says = [answer]
@@ -227,6 +231,17 @@ it.each([
   says = [answer]
   expect(await say(heard)).toContain(plain)
   expect(asks).toBe(1)
+})
+it.each([
+  ['how is Falcon doing', 'The build is green on CI. The PR waits for a rebase. After that it can go live.', 'The PR waits for a rebase. After that it can go live.'],
+  ['how is Falcon doing', 'CI is red on two specs. Falcon merged the PR. But the menu itself is ready.', 'Falcon merged the PR. But the menu itself is ready.'],
+])('and one that leans on another keeps that before it: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+})
+it.each([['wake me at nine', "Okay, set for nine. I'll wake you then.", "I can't set reminders yet."], ['chín giờ gọi mình dậy nha', 'Đã đặt chín giờ. Chín giờ mình nhắc nha.', 'Hiện chưa đặt được lời nhắc.']])('nor is it said to be set: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
 })
 it('and the answer behind that word is heard', async () => {
   says = ["Got it, the gate is half painted. I'll wake you then."]
@@ -258,4 +273,10 @@ it('nor that one where another Chief is near: it would be taken for its own pers
   talk.line({ heard: { id: randomUUID(), text: "I couldn't make that out. Once more?" } })
   talk.line({ heard: { id: randomUUID(), text: "I'm Chief" } })
   expect(await say('is the gate painted')).toBe('It dries until Friday.')
+})
+it('what waits and they had not brought up is left out by itself, and what else it asks them stays', async () => {
+  const d = waits('Ribbon', 'The market ribbon is cut. Tie the ribbon on the small box, or the tall one?', { options: ['The small box', 'The tall one'], topic: 'Market ribbon' })
+  says = ['Thirty-one. Is it for the calendar? Tie the ribbon on the small box, or the tall one?']
+  expect(await say('how many days are in May')).toBe('Thirty-one. Is it for the calendar?')
+  expect(decisions.get(d.id)!.how).toBeUndefined()
 })

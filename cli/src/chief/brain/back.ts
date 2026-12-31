@@ -48,9 +48,9 @@ export function missingTime(heard: string, tongue: Tongue): string | undefined {
   return `I have no record of ${period}.`
 }
 
-const NONE = /^(?:(?:i|we) (?:have|know|found) (?:no (?:records?|notes?|news|word|entry|entries)|nothing (?:from|about|of|on))|there (?:s|is|are) no (?:records?|notes?|news|entry|entries)|(?:không|chưa) (?:có|thấy) (?:ghi|tin))(?= |$)/u, GOES_ON = /(?:^| )(?:but|though|although|however|except|so(?! far)|and(?! no )|which|nhưng|tuy|còn|nên|vậy|và)(?= )/u
+const NONE = /^(?:(?:i|we) (?:have|know|found) (?:no (?:records?|notes?|news|word|entry|entries)|nothing (?:from|about|of|on))|there (?:s|is|are) no (?:records?|notes?|news|entry|entries)|(?:không|chưa) (?:có|thấy) (?:ghi|tin))(?= |$)/u, GOES_ON = /(?:^| )(?:but|though|although|however|except|so(?! far)|and(?! no )|which|nhưng|tuy|còn|nên|vậy|và|chắc|có lẽ|probably|maybe|perhaps|likely|must have)(?= )/u
 /** [text] says itself that nothing is known of it, and no more: "I have no notes from last month." That nothing happened then is more than anybody knows. */
-export const tellsOfNone = (text: string): boolean => (NONE.test(plain(text)) || saysUnseen(text)) && !GOES_ON.test(plain(text))
+export const tellsOfNone = (text: string): boolean => (NONE.test(plain(text)) || saysUnseen(text)) && !GOES_ON.test(plain(text)) && !/[:;–—]\s*\S/u.test(text)
 
 /** "And in November?" has a subject only where the last question had one. */
 export const followsPast = (text: string, before?: string): boolean =>
@@ -156,8 +156,8 @@ const NAMES_THEN = /(?:^| )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterd
 const tellsOfThen = (said: string): boolean => WAS.test(said) && !IS.test(said) && !IS_NOW.test(said) && !NAMES_THEN.test(said)
 
 /** A day belongs to a fact, not to the answer as a whole. On a tie the journal needs its date. */
-export function dated(text: string, { found, page, sources = [], now, tongue, said = '', followUp = false }: {
-  found: Left[]; page: string; sources?: string[]; now: number; tongue: Tongue; said?: string; followUp?: boolean
+export function dated(text: string, { found, page, sources = [], now, tongue, said = '', asked = '', followUp = false }: {
+  found: Left[]; page: string; sources?: string[]; now: number; tongue: Tongue; said?: string; /** What they asked of it. */ asked?: string; followUp?: boolean
 }): string | undefined {
   const its = found.map(left => ({ day: Date.parse(left.at), fact: evidence(left.project + ' ' + left.text) }))
   const ofNow = sectionsOf(page, now).flatMap(({ project, lines }) => lines.map(line => evidence(project + ' ' + bare(line))))
@@ -169,7 +169,12 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
     const dates = datesIn(body, now)
     const leading = dates.find(date => /^(?:on |ngày |hôm )?$/iu.test(body.slice(0, body.indexOf(date.words))))
     const rest = leading ? body.slice(body.indexOf(leading.words) + leading.words.length).replace(/^[,: ]+/u, '') : body
-    const own = evidence(rest)
+    // A day behind the fact may be none of the fact either: "Cards went live on 12 November."
+    const undated = evidence(dates.reduce((left, { words: its }) => left.replace(its, ' '), rest)), isDayAlone = !undated.terms.size && dates.length > 0
+    let own = evidence(rest)
+    if (dates.length && !leading && !its.some((left) => match(own, left.fact))) own = undated
+    // "On 12 November.", to who asked when: of that day there is a record of what they asked about.
+    if (isDayAlone && found.some((left) => dates.some(({ at }) => sameDay(at, Date.parse(left.at))) && shares(asked, `${left.project} ${left.text}`))) return [one]
     const nowScore = ofNow.reduce((best, source) => Math.max(best, match(own, source)), 0)
     let best: { day: number; score: number } | undefined
     for (const left of its) {
@@ -188,6 +193,7 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
     // A question appended to a claim cannot excuse a wrong day. A direct question makes no claim.
     if (one.endsWith('?') && isQuestion(one)) return [one]
     const already = dates.some(date => sameDay(date.at, best!.day)) && (!leading || sameDay(leading.at, best.day))
+    if (!already && own === undated && dates.length) return []
     const was = day
     day = best.day
     if (already || (!leading && was !== undefined && sameDay(was, day))) return [one]

@@ -2037,6 +2037,14 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.clips.length > 0)
     expect(devices.clips.at(-1)!.text).toBe(whole)
   })
+  it('nor is a reminder promised behind them that never comes', async () => {
+    const goOn = slow('The gate is half painted. I', "'ll wake you at nine.")
+    hear('how far is the gate, and wake me for it at nine')
+    await devices.until(() => devices.pieces.length > 0)
+    goOn()
+    await devices.until(() => devices.clips.length > 0)
+    expect(devices.clips.at(-1)!.text).toBe("The gate is half painted. I can't set reminders yet.")
+  })
   it('while the rest is still being written (the owner waited 3 to 7 s for the first sound)', async () => {
     const goOn = slow('Site is live since ten. The f', 'irst orders came in.')
     const voice = hear('how is Site')

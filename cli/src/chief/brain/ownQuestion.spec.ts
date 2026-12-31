@@ -303,11 +303,17 @@ describe('who says that an agent is asked has asked it', () => {
 it.each([
   ['How long does it take?', "Falcon hasn't said how long. The short one, or the long one?"],
   ['Nó mất bao lâu vậy?', 'Falcon chưa nói mất bao lâu. Bản ngắn, hay bản dài?'],
-])('what it asks them itself is not cut for an offer of code\'s: "%s"', async (heard, answer) => {
+  ['How long does it take?', "Falcon hasn't said how long. Do you want it now or later?"],
+  ['How long does it take?', "Falcon hasn't said how long. Is there a limit, or is any time okay?"],
+  ['Nó mất bao lâu vậy?', 'Falcon chưa nói mất bao lâu. Chạy luôn hay để mai?'],
+])('what they asked is asked of its agent, and what it asks them itself comes last: "%s" "%s"', async (heard, answer) => {
   await put('Start it tonight?', ['Yes', 'No'])
   says = answer
-  expect(await say(heard)).toContain(answer)
-  expect(sent()).toEqual([])
+  const [told, own] = answer.split(/(?<=\.) /), all = await say(heard)
+  expect(all).toMatch(/I'm asking Falcon\.|Để hỏi Falcon\./)
+  expect(all).toContain(told)
+  expect(all.endsWith(own!)).toBe(true)
+  expect(sent()).toEqual([`Falcon: ${heard}`])
 })
 it('and the question that waits, put once more, is none of those', async () => {
   await put('Start it tonight?', ['Yes', 'No'])
