@@ -258,8 +258,8 @@ describe('what is new in a new version', () => {
     waits('roof garden')
     await comes()
     expect(devices.clips.at(-1)!.text).toBe('The new version is on. And two things need you, the van colour first. Got a minute?')
-    expect(await say("What's new?")).toBe(`${NEW} Got a minute?`)
-    expect(await say('yes')).toMatch(/^The van colour/)
+    expect(await say("What's new?")).toBe(NEW)
+    expect(await say('yes')).toContain('The van colour')
   })
   it.each(['What is new in the shop?', "What's new with Docs?", 'What changed on the page?', 'What did Docs change?', 'Tell Docs to update the version.', 'Which version is the page on?', 'Docs có gì mới?', 'Trang này có gì mới?'])('"%s" is of their work, right after it too', async (words) => {
     await comes()

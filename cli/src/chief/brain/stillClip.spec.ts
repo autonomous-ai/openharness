@@ -37,12 +37,12 @@ const SITE = 'Tell Site to draft a lunch invitation for noon.', GARDEN = 'Tell G
 const ASK = 'Tell Site to ask Garden for the numbers.', FISH = 'Tell Garden to feed the fish.', TULIPS = 'tell them to plant tulips instead'
 const ORDERS = [{ agents: ['Site'], message: 'Draft a lunch invitation for noon.', words: SITE }, { agents: ['Garden'], message: 'Water the roses.', words: GARDEN }, { agents: ['Garden'], message: 'Hang the invitation up.', words: HANG },
   { agents: ['Site'], message: 'Ask Garden for the numbers.', words: ASK }, { agents: ['Garden'], message: 'Feed the fish.', words: FISH }, { agents: ['Garden'], message: 'Plant tulips.', words: TULIPS }] as const
-let devices: PlayingPro, decisions: Decisions, talk: Talk, its: FakeReader, dir: string, steps: number, judgeMs: number, sendMs: Record<string, number>, fails: Set<string>, answers: string, isInTurn: boolean, tellAt: number, fit: 'so' | undefined, quotes: string | undefined, siteMs: number, fishMs: number, isStubborn: boolean, isRooms: string | undefined
+let devices: PlayingPro, decisions: Decisions, talk: Talk, its: FakeReader, dir: string, steps: number, judgeMs: number, sendMs: Record<string, number>, fails: Set<string>, answers: string, isInTurn: boolean, tellAt: number, fit: 'so' | undefined, quotes: string | undefined, siteMs: number, fishMs: number, isStubborn: boolean, isRooms: string | undefined, whomMs: number
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new PlayingPro(); its = new FakeReader(); dir = folder(); steps = judgeMs = 0; sendMs = {}; fails = new Set(); answers = ''; isInTurn = false; tellAt = 0; fit = 'so'; quotes = undefined; siteMs = fishMs = 0; isStubborn = false; isRooms = undefined
+  devices = new PlayingPro(); its = new FakeReader(); dir = folder(); steps = judgeMs = 0; sendMs = {}; fails = new Set(); answers = ''; isInTurn = false; tellAt = 0; fit = 'so'; quotes = undefined; siteMs = fishMs = 0; isStubborn = false; isRooms = undefined; whomMs = 0
   const agents = new Map(['Site', 'Garden'].map((name) => [its.add(name).id, name]))
   devices.taking = async ({ agentId }) => { const name = agents.get(agentId)!; await wait(sendMs[name] ?? 0); return fails.has(name) ? { ok: false, reason: 'It has stopped.' } : { ok: true } }
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
@@ -65,7 +65,7 @@ beforeEach(async () => {
       else await Promise.all(all.map(run))
       return { text: `<say>${all.length ? '' : answers}</say>`, tokens: 1 }
     }, close: async () => {} },
-    whom: async (asked) => (isRooms !== undefined && JSON.stringify(asked).includes(isRooms) ? -4 : 4), through: async ({ said }) => ({ through: said.endsWith(' the') ? 0.04 : 0.96, telling: 0 }), trace: (step) => step.id ?? `t${++steps}`,
+    whom: async (asked) => { await wait(whomMs); return isRooms !== undefined && JSON.stringify(asked).includes(isRooms) ? -4 : 4 }, through: async ({ said }) => ({ through: said.endsWith(' the') ? 0.04 : 0.96, telling: 0 }), trace: (step) => step.id ?? `t${++steps}`,
   })
   devices.tells = (id) => talk.line({ said: { id, ok: true } })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
@@ -326,6 +326,108 @@ describe('they call off an order that has not gone', () => {
     hear('Cancel the Garden one. How is Site doing?'); await pass(60_000)
     expect(went()).toEqual([ORDERS[0].message])
     expect(said().at(-1)).toMatch(/Not sent to Garden\. .*nearly there/)
+  })
+  it.each([['Forget it. How is Site doing?', '[calm] It is nearly there.'], ['Never mind. What time is it in Oslo?', '[calm] Ten past four.'], ['Thôi, bỏ đi. Site sao rồi?', '[calm] Site gần xong rồi.']])('with two that wait, what they ask beside it is answered, and they are asked which: "%s"', async (words, answer) => {
+    judgeMs = siteMs = 14_000; answers = answer
+    hear(BOTH); await pass(11_000)
+    hear(words); await pass(60_000)
+    expect(went()).toEqual([])
+    const all = said().slice(1).join(' ')
+    expect(all).toContain(answer.replace('[calm] ', ''))
+    expect(all).toMatch(/(?:Which one should still go|Vẫn gửi cho bên nào)\?$/)
+    expect(all.match(/Which one|bên nào/g)).toHaveLength(1)
+    judgeMs = siteMs = 0
+    hear('Site.'); await pass(60_000)
+    expect(went()).toEqual([ORDERS[0].message])
+  })
+  it('they go on before they were asked which: they are asked all the same', async () => {
+    judgeMs = siteMs = 14_000; answers = '[calm] It is nearly there.'
+    hear(BOTH); await pass(11_000)
+    hear('Forget it. How is Site doing?'); await pass(1)
+    hear('What time is it in Oslo?'); await pass(120_000)
+    expect(went()).toEqual([])
+    expect(said().join(' ')).toMatch(/Site/)
+    expect(said().join(' ')).toMatch(/not got it yet|never reached|Still send it/)
+  })
+  describe('what is still to be asked behind an answer is asked once, however that turn ends', () => {
+    const ASKED = /Site and Garden have not got it yet\. (?:Which one should still go|Send it)\?/, FOR_FISH = 'Forget it. Tell Garden to feed the fish.'
+    const times = (): number => said().filter((one) => ASKED.test(one)).length
+    beforeEach(async () => { judgeMs = siteMs = 14_000; answers = '[calm] It is nearly there.'; hear(BOTH); await pass(11_000) })
+    /** The talk is over by itself, and Chief may begin one. */
+    const later = async (): Promise<void> => { await pass(60_000); talk.line({ over: 'silence' }); await pass(80 * 60_000) }
+    const quietIsOver = async (): Promise<void> => { talk.line({ pro: true, quiet: true }); talk.line({ over: 'end' }); await pass(61 * 60_000); talk.line({ pro: true, quiet: false }); await pass(20 * 60_000) }
+    it.each([500, 3_000, 5_500])('they go on %i ms later, while that is thought about: nothing goes', async (after) => {
+      tellAt = 5_000
+      hear('Forget it. How is Site doing?'); await pass(after)
+      devices.stops(); hear('What time is it in Oslo?'); await later()
+      expect(went()).toEqual([])
+      expect(times()).toBe(1)
+    })
+    it.each([['Cancel the Garden one. How is Site doing?', 500, 0], ['Cancel the Garden one. How is Site doing?', 500, 2_000], ['Cancel the Garden one.', 500, 2_000], ['Forget it. How is Site doing?', 500, 2_000], ['Forget it.', 500, 2_000]] as const)('"%s", and they go on %i ms later (whose words those are takes %i ms): what they called off goes to nobody', async (words, after, takes) => {
+      tellAt = 5_000; whomMs = takes
+      hear(words); await pass(after)
+      devices.stops(); hear('What time is it in Oslo?'); await later()
+      expect([went(), times()]).toEqual(words.startsWith('Forget') ? [[], 1] : [[ORDERS[0].message], 0])
+    })
+    it('they want quiet behind it: it is not asked into that', async () => {
+      hear('Forget it. How is Site doing? And then be quiet for an hour.'); await pass(20_000)
+      expect(said().at(-1)).toMatch(/nearly there.*Quiet for an hour\.$/)
+      expect(said().at(-1)).not.toContain('?')
+      await quietIsOver()
+      expect(times()).toBe(1)
+    })
+    it.each(['Forget it. Be quiet for an hour.', 'Forget it. Goodbye.'])('"%s"', async (words) => {
+      hear(words); await pass(20_000)
+      const isAsked = times()
+      await quietIsOver()
+      expect([times(), went()]).toEqual([1, []])
+      if (isAsked) expect(devices.clips.find(({ text }) => ASKED.test(text))).not.toHaveProperty('ends', true)
+    })
+    it('an order in it goes, and they hear of both', async () => {
+      hear(FOR_FISH); await later()
+      expect(went()).toEqual(['Feed the fish.'])
+      expect(said().join(' ')).toMatch(/Garden.*Which one should still go\?/)
+      expect(times()).toBe(1)
+    })
+    it('that order is asked back: they hear that question, and a yes is to it', async () => {
+      fit = undefined
+      hear(FOR_FISH); await pass(20_000)
+      expect(said().at(-1)).toMatch(/feed the fish\?$/)
+      fit = 'so'
+      hear('Yes.'); await later()
+      expect(went()).toEqual(['Feed the fish.'])
+      // Garden has had another order since, and is asked about by itself.
+      expect(said().filter((one) => /^(?:\[\w+\] )?Site has not got it yet\. Send it\?/.test(one))).toHaveLength(1)
+    })
+    it('the model has to ask what they mean: they hear that', async () => {
+      answers = '[curious] Which title do you mean?'
+      hear('Forget it. Is the title any good?'); await pass(20_000)
+      expect(said().at(-1)).toMatch(/Which title do you mean\?$/)
+      await later()
+      expect(times()).toBe(1)
+    })
+    it('they speak just as it is known what came of that order: it is asked later', async () => {
+      fishMs = 12_000
+      hear(FOR_FISH); await pass(10_500); await speak('What time is it in Oslo?'); await later()
+      expect(went()).toEqual(['Feed the fish.'])
+      expect(times()).toBe(1)
+    })
+    it('a long answer: they hear all of the question, and what they called off is written down', async () => {
+      answers = '[calm] Site has the first half of the menu ready, with the soups and the salads and the bread, and it is still looking for the prices of the fish and of the wine for the weekend.'
+      hear('Forget it. How is Site doing?'); await pass(60_000)
+      expect(said().at(-1)).toMatch(/Site and Garden have not got it yet\. Which one should still go\?$/)
+      expect(said().at(-1)!.length).toBeLessThanOrEqual(210)
+      const kept: string[] = []
+      new Book(dir).news('talk', (line) => { kept.push((line as unknown as { heard: string }).heard) })
+      expect(kept.join(' ').split('water the roses')).toHaveLength(2)
+    })
+    it('they say it once more before they were asked', async () => {
+      tellAt = 5_000
+      hear('Forget it. How is Site doing?'); await pass(3_000)
+      devices.stops(); hear('Forget it.'); await later()
+      expect(went()).toEqual([])
+      expect(times()).toBe(1)
+    })
   })
   it.each(['Cancel the Garden one.', 'Forget it.'])('somebody else says it to the room: the order goes on ("%s")', async (words) => {
     judgeMs = 14_000; isRooms = words

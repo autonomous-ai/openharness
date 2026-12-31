@@ -128,6 +128,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    While something of theirs is talked over, nothing of another agent's stands on the end of an answer or an order, however urgent it is (`isDone` in `brain/talk/says.ts`): what
    Chief came for comes once they decided what they were asked, take note of what they heard, thank for it, or ask what waits; and where they fall silent instead, in a talk of its own, ten minutes
    after Chief last began one at the earliest, or a minute after this one where it is urgent. An order that did not go is asked about first. What has a time, and was not heard by the end of the talk however that ended, comes again within the hour, and at its last useful moment at the latest (`isUnput` in `brain/opening.ts`).
+   That holds for an answer said as the model wrote it, with nothing left to add at its end; for "How fast do you answer?" behind "Got a minute?", which is not asked again; and for "Nothing sent.", behind which
+   what they had been asked comes again only where nothing else was spoken of since. And for the model: a sentence it adds of what another agent wants, which they had not asked about, is dropped as it is said
+   (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open. What stands behind such a sentence goes with it ("Want to hear it?"), and of "It comes at noon, and Bakery needs your pick." the first half stays. That
+   an agent waits for another one, or that Chief offers to ask it, is no such sentence.
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
    they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
@@ -1026,6 +1030,11 @@ Chief to devices:
   yet. Which one should still go?" So it is after a tap. A new order, a limit or a correction calls off nothing ("Skip the intro.", "Don't tell Garden before six.", "Never mind the roses, do the tulips."): it is heard with
   what they said before it. Where another Pro takes the talk, or its cable goes, before an order went, they are asked as they talk again: "Garden has not got it yet. Send it?" Where that agent has had another order since,
   they hear which one it was. A yes has their own words heard anew, and judged as any order is; a word of them that was doubted is doubted still.
+  Something else in the same breath ("Forget it. How is Site?") is answered first, and which one should still go is asked behind it.
+  Where that is not said (they went on, they want quiet, or something else had to be asked) they are asked once that talk is over. What they called off never comes back with what they say next.
+- **What went is taken back by code as well**, where they say so in plain words right behind it, in the same recording or in one of its own: "Actually, no need.", "don't bother", "thôi khỏi" (`needless` in `brain/change.ts`).
+  Its agent is told to stop. Not where it says why or how: "Remove the old banner. It's not needed any more.", "print it, and leave it there", "chạy test mà thôi". Nor by code where somebody else has just asked them something: "No need." is most likely to that one.
+  "No, leave it." may mean the thing itself, so in a recording of its own Chief asks: "Stop Site?" (`mayLeave`). Other words in the same recording go to the second reader (`brain/behindIt.ts`); where it gives no answer in time nothing is added to the order, and they are asked. "But not in Europe" goes on from it, and needs no reader.
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1

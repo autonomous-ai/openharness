@@ -18,10 +18,11 @@ export function asBehind(who: string, words: string, behind: string, tongue: Ton
 }
 /** It goes on from what was said, or says like what: that takes nothing back, and gives it to nobody. */
 const GOES_ON = /^(?:but|and|like|nhưng|và|rồi|như|giống)(?= |$)/u
+export const goesOn = (behind: string): boolean => GOES_ON.test(plain(behind))
 /** From here on it is that. Below it, all they said goes to whoever has the first of it, who reads it itself. */
 const STOPS = 0.8, OTHER = 0.7
 export function behindOf(reading: Reading | undefined, behind: string, isOther: boolean): Behind {
-  if (!reading || GOES_ON.test(plain(behind))) return 'more'
+  if (!reading || goesOn(behind)) return 'more'
   const { options: [, second = 0], ways } = reading
   if (isOther) return second >= OTHER ? 'other' : 'more'
   return second + ways.over + ways.later >= STOPS ? 'stops' : 'more'
