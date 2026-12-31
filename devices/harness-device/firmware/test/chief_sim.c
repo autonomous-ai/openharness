@@ -35,6 +35,7 @@ static void draw(void)
     ht_scene_t *next = &scenes[shown == 0];
     ht_scene_clear(next, 0);
     pod_ui_render(&ui, next, now);
+    if (next->count == HT_RUNS) fail("more than a picture holds");
     ph_light_paint();
     ht_damage_t d;
     ht_damage(shown < 0 ? NULL : &scenes[shown], next, &d);

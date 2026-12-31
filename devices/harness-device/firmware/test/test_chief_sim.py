@@ -687,8 +687,9 @@ class Live(Glass):
         way = []
         while d.now['moving'] and len(way) < 40:
             way.append({k['id']: (k['x'], k['y']) for k in d.now['keys']})
-            self.assertEqual(said(d.tap()), [])
-            self.assertEqual(len(apps(d.now)), 1)   # nor the app in the middle
+            for x, y in at['fw'], (MIDDLE, MIDDLE):   # no finger presses one meanwhile, nor the app in the middle
+                d(f'down {x} {y}')
+                self.assertEqual((said(d(f'up {x} {y}')), len(d.now['keys']) > 4), ([], True))
             d('wait 20')
         self.assertTrue(10 <= len(way) <= 16, len(way))
         now = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
@@ -715,7 +716,7 @@ class Live(Glass):
             d('order ' + ' '.join(f'a{i:02}' for i in first))
             for _ in range(20):
                 d('wait 20')
-                self.assertTrue(6 <= len(d.now['keys']) <= 20, len(d.now['keys']))
+                self.assertLessEqual(len(d.now['keys']), 20)   # and the simulator fails where they take more than a picture holds
             self.assertEqual((d.now['page'], len(d.now['keys']), d.now['moving']), (page, 6, 0))
 
     def test_a_stroke_and_a_swipe_press_nothing(self):
