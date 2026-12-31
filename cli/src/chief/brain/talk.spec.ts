@@ -881,6 +881,13 @@ describe('a decision', () => {
     ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
     ['Site can have the old video for the fair.', 'Good to know.', false],
     ['The old video was made for the fair, Docs did it well.', 'Good to know.', true],
+    // Two that they had just named were "both", and the model was handed two others: their last words had one of these in them.
+    ['Tell both to start on the new one now.', '', false],
+    ['Tell them to keep the old video.', '', false],
+    ['Bảo tụi nó giữ cái video.', '', false],
+    ['Tell it to keep the old video.', '', false],
+    ['We start at nine these days.', 'Good to know.', false],
+    ['They cut the old video for the fair.', 'Good to know.', true],
   ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
     reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
     mind = () => answer

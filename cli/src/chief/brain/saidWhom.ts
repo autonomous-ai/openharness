@@ -43,6 +43,8 @@ const soMany = (words: string): number | undefined => {
   const [, both, ...others] = words.match(SO_MANY) ?? [], its = others.find(Boolean)
   return both ? 2 : its ? 2 + Math.max(...NUMBERS.map((all) => all.indexOf(its))) : undefined
 }
+/** Whether their words say whom an order is for, without a name: "it", "them", "both", all of them. */
+export const saysWhom = (heard: string): boolean => [TOLD_ONE, TOLD_THEM, TOLD_BOTH, ALL_OF, ALL_DO].some((one) => one.test(plain(heard)))
 /** Said right before a name, the order is not for that one: "not Site", "all but Site", "trừ Site". */
 const NOT_IT = /(?:^| )(?:not|except|but|without|trừ|không phải|đâu phải|ngoại trừ)(?: (?:for|to|là|cho|the|con|bên))*$/u
 

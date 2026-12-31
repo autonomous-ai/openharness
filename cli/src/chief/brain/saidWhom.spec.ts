@@ -4,7 +4,7 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { MaybePick } from './picks.js'
-import { mayName } from './saidWhom.js'
+import { mayName, saysWhom } from './saidWhom.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
@@ -246,6 +246,11 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     for (const who of ['it', 'until Monday']) expect(await tell('Tell it to rest until Monday.', ['everyone'], 'Rest until Monday.', { who })).toMatchObject({ ok: false })
     expect(went()).toEqual([])
   })
+})
+
+describe('whom an order is for, said without a name', () => {
+  it.each(['Tell both to save their work.', 'Tell them to save their work.', 'Bảo nó lưu lại.', 'Everyone saves their work.', 'Cả nhóm lưu lại đi.'])('"%s" says it', (heard) => { expect(saysWhom(heard)).toBe(true) })
+  it.each(['Make the title shorter.', 'Keep both files.', 'Tell the painter to stop.'])('"%s" does not', (heard) => { expect(saysWhom(heard)).toBe(false) })
 })
 
 describe('a name that stands there as any other word may', () => {
