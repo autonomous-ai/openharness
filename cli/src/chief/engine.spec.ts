@@ -1,0 +1,276 @@
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Writable } from 'node:stream'
+import { gzipSync } from 'node:zlib'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enginePackage, ensureEngine, openEngine, type EnginePackage } from './engine.js'
+
+vi.mock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>() }))
+
+// A one-file npm archive. The bytes are never run, and the registry is loopback only.
+const shipped = Buffer.from('A new package for the desk.\n')
+const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const integrity = (bytes: Buffer) => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+
+function archive(bytes: Buffer, name = 'package/claude'): Buffer {
+  const header = Buffer.alloc(512)
+  header.write(name)
+  header.write('0000755\0', 100)
+  header.write('0000000\0', 108)
+  header.write('0000000\0', 116)
+  header.write(bytes.length.toString(8).padStart(11, '0') + '\0', 124)
+  header.write('00000000000\0', 136)
+  header.fill(32, 148, 156)
+  header.write('0', 156)
+  header.write('ustar\x0000', 257)
+  const sum = header.reduce((a, b) => a + b, 0)
+  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148)
+  return gzipSync(Buffer.concat([header, bytes, Buffer.alloc((512 - bytes.length % 512) % 512 + 1024)]))
+}
+
+describe('Chief’s own engine', () => {
+  let folder: string, server: Server, pkg: EnginePackage, packed: Buffer
+  let requests: string[], reply: (response: ServerResponse) => void
+  const space = async () => 1024 ** 3
+  const install = (options: Partial<Parameters<typeof ensureEngine>[2]> = {}) =>
+    ensureEngine(folder, pkg, { space, signal: new AbortController().signal, ...options })
+  const files = () => readdirSync(join(folder, 'engine'), { recursive: true }).map(String)
+  const send = (response: ServerResponse) => response.end(packed)
+
+  beforeEach(async () => {
+    folder = mkdtempSync(join(tmpdir(), 'chief engine-'))
+    packed = archive(shipped)
+    requests = []
+    reply = send
+    server = createServer((request, response) => {
+      requests.push(request.url!)
+      reply(response)
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    pkg = {
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/package.tgz`,
+      version: '2.1.358', binary: 'claude', integrity: integrity(packed), sha256: hash(shipped), bytes: shipped.length,
+    }
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    if (server.listening) {
+      server.closeAllConnections()
+      await new Promise<void>((done) => server.close(() => done()))
+    }
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  it('selects only the eight pinned packages, including musl and the Windows executable', () => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      for (const arch of ['arm64', 'x64'] as const) {
+        for (const musl of platform === 'linux' ? [true, false] : [false]) {
+          const name = `claude-code-${platform}-${arch}${musl ? '-musl' : ''}`
+          const pin = enginePackage(platform, arch, musl)!
+          expect(pin.version).toBe('2.1.358')
+          expect(pin.url).toBe(`https://registry.npmjs.org/@anthropic-ai/${name}/-/${name}-${pin.version}.tgz`)
+          expect(pin.integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/)
+          expect(pin.sha256).toMatch(/^[a-f0-9]{64}$/)
+          expect(pin.binary).toBe(platform === 'win32' ? 'claude.exe' : 'claude')
+        }
+      }
+    }
+    expect(enginePackage('linux', 'ia32', false)).toBeUndefined()
+    expect(enginePackage('freebsd', 'x64', false)).toBeUndefined()
+  })
+
+  it('does not publish a cut download and can start again from an empty staging area', async () => {
+    reply = (response) => {
+      response.writeHead(200, { 'content-length': packed.length })
+      response.write(packed.subarray(0, 20), () => response.destroy())
+    }
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect(files()).toEqual([])
+    reply = send
+    const path = await install()
+    expect(readFileSync(path)).toEqual(shipped)
+    expect(requests).toEqual(['/package.tgz', '/package.tgz'])
+  })
+
+  it('two starts share one download and a later start reads the complete file without the registry', async () => {
+    const [one, two] = await Promise.all([install(), install()])
+    expect(one).toBe(two)
+    expect(one).toBe(join(folder, 'engine', pkg.version, pkg.binary))
+    expect(readFileSync(one)).toEqual(shipped)
+    if (process.platform !== 'win32') expect(statSync(one).mode & 0o777).toBe(0o700)
+    await new Promise<void>((done) => server.close(() => done()))
+    expect(await install()).toBe(one)
+    expect(requests).toEqual(['/package.tgz'])
+    expect(files().sort()).toEqual([pkg.version, join(pkg.version, pkg.binary)])
+  })
+
+  it('extracts the Windows file as binary bytes, even across a stream boundary', async () => {
+    const bytes = Buffer.alloc(128 * 1024 + 5)
+    bytes.fill(Buffer.from([0, 10, 13, 26, 255]))
+    packed = archive(bytes, 'package/claude.exe')
+    pkg = { ...pkg, binary: 'claude.exe', integrity: integrity(packed), bytes: bytes.length, sha256: hash(bytes) }
+    const file = await install()
+    expect(readFileSync(file)).toEqual(bytes)
+  })
+
+  it('rejects a matching archive with no executable at the expected path', async () => {
+    packed = archive(shipped, 'package/other')
+    pkg.integrity = integrity(packed)
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    expect(files()).toEqual([])
+  })
+
+  it('rejects changed package bytes even when the executable inside is the expected one', async () => {
+    const changed = Buffer.from(packed)
+    changed[4] ^= 1
+    reply = (response) => response.end(changed)
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    expect(files()).toEqual([])
+  })
+
+  it('also verifies the binary before publishing it, even where the archive matches', async () => {
+    packed = archive(Buffer.alloc(shipped.length, 65))
+    pkg.integrity = integrity(packed)
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    expect(files()).toEqual([])
+  })
+
+  it('never reuses a changed file of the same size and repairs it from the pinned package', async () => {
+    const path = await install()
+    writeFileSync(path, Buffer.alloc(shipped.length, 65))
+    expect(await install()).toBe(path)
+    expect(readFileSync(path)).toEqual(shipped)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('checks free space before asking for the package', async () => {
+    await expect(install({ space: async () => 0 })).rejects.toMatchObject({ kind: 'disk' })
+    expect(requests).toHaveLength(0)
+    expect(files()).toEqual([])
+  })
+
+  it('keeps the old version when the disk fills after the check, during a write', async () => {
+    const previous = await install()
+    pkg.version = '2.1.359'
+    const full = Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+    vi.spyOn(fs, 'createWriteStream').mockImplementationOnce(() =>
+      new Writable({ write(_chunk, _encoding, done) { done(full) } }) as ReturnType<typeof fs.createWriteStream>)
+    await expect(install()).rejects.toMatchObject({ kind: 'disk' })
+    expect(readFileSync(previous)).toEqual(shipped)
+    expect(existsSync(join(folder, 'engine', pkg.version))).toBe(false)
+    expect(requests).toHaveLength(2)
+    expect(files().sort()).toEqual(['2.1.358', join('2.1.358', 'claude')])
+  })
+
+  it('recovers a staging folder left by a stopped process and does not follow a redirect', async () => {
+    const stage = join(folder, 'engine', '.incoming')
+    mkdirSync(stage, { recursive: true, mode: 0o700 })
+    writeFileSync(join(stage, 'claude'), shipped)
+    reply = (response) => response.writeHead(302, { location: '/elsewhere' }).end()
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect(requests).toEqual(['/package.tgz'])
+    expect(files()).toEqual([])
+  })
+
+  it('aborts a partial fetch on shutdown and leaves no stage for the next start', async () => {
+    const stop = new AbortController()
+    let began!: () => void
+    const started = new Promise<void>((done) => { began = done })
+    reply = (response) => {
+      response.writeHead(200, { 'content-length': packed.length })
+      response.write(packed.subarray(0, 20), began)
+    }
+    const pending = install({ signal: stop.signal })
+    await started
+    stop.abort()
+    await expect(pending).rejects.toMatchObject({ kind: 'cancelled' })
+    expect(files()).toEqual([])
+  })
+
+  it('waits for extraction to stop before it removes the stage', async () => {
+    const stop = new AbortController()
+    const original = fs.createWriteStream
+    vi.spyOn(fs, 'createWriteStream').mockImplementation((file, options) => {
+      const output = original(file, options)
+      if (String(file).endsWith('claude')) output.once('open', () => stop.abort())
+      return output
+    })
+    await expect(install({ signal: stop.signal })).rejects.toMatchObject({ kind: 'cancelled' })
+    expect(files()).toEqual([])
+  })
+
+  it('starts only on demand and ignores an install that finishes after shutdown', async () => {
+    let ready!: (file: string) => void
+    const install = vi.fn(() => new Promise<string>((done) => { ready = done }))
+    const engine = openEngine({ folder, log: () => {}, install })
+    expect(install).not.toHaveBeenCalled()
+    engine.start()
+    expect(install).toHaveBeenCalledTimes(1)
+    const stopped = engine.close()
+    ready(join(folder, 'late'))
+    await stopped
+    expect(engine.file()).toBeUndefined()
+  })
+
+  it('keeps the previous version until the new one is ready to use', async () => {
+    const previous = await install()
+    pkg.version = '2.1.359'
+    const next = await install()
+    expect(readFileSync(previous)).toEqual(shipped)
+    expect(readFileSync(next)).toEqual(shipped)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('does not retry after a successful second attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const file = join(folder, 'ready')
+    const install = vi.fn<() => Promise<string>>()
+      .mockRejectedValueOnce(Object.assign(new Error('full'), { kind: 'disk' }))
+      .mockResolvedValue(file)
+    const engine = openEngine({ folder, log: () => {}, install })
+    try {
+      engine.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(engine.status()).toBe('disk')
+      expect(engine.file()).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(engine.file()).toBe(file)
+      expect(engine.status()).toBe('ready')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(install).toHaveBeenCalledTimes(2)
+    } finally { await engine.close() }
+  })
+
+  it('backs off after a cut, makes one retry for two starts and stops scheduling on close', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const attempts: number[] = []
+    const engine = openEngine({ folder, log: () => {}, install: async () => {
+      attempts.push(Date.now())
+      throw Object.assign(new Error('offline'), { kind: 'network' })
+    } })
+    try {
+      engine.start()
+      engine.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(attempts).toHaveLength(1)
+      expect(engine.status()).toBe('network')
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(attempts).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(attempts).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(attempts).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(attempts).toHaveLength(3)
+    } finally { await engine.close() }
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(attempts).toHaveLength(3)
+  })
+})
