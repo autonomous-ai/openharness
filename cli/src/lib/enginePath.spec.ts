@@ -196,14 +196,15 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     const { path } = WAYS.nvm(engine), ran = join(root, 'ran')
     put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
     shellPath(path, 'export MADE_UP_KEY=shell ANTHROPIC_AUTH_TOKEN=shell OPENAI_API_KEY=shell')
-    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY']) vi.stubEnv(name, 'daemon')
+    // Windows takes a name in any letter case.
+    for (const name of [...CLAUDE_ENV, 'Anthropic_Api_Key', 'DISPLAY', 'WAYLAND_DISPLAY']) vi.stubEnv(name, 'daemon')
     const signIn = await service()
     expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
     await vi.waitFor(() => expect(existsSync(ran)).toBe(true), { timeout: 10_000 })
     const has = Object.fromEntries(readFileSync(ran, 'utf8').split('\n').map((line) => [line.split('=', 1)[0]!, line.slice(line.indexOf('=') + 1)]))
     await ask(signIn, engine, { cancel: true })
     expect(has.PATH).toBe([...path, SYSTEM].join(':'))
-    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY', 'MADE_UP_KEY', 'OPENAI_API_KEY']) expect(has).not.toHaveProperty(name)
+    for (const name of [...CLAUDE_ENV, 'Anthropic_Api_Key', 'DISPLAY', 'WAYLAND_DISPLAY', 'MADE_UP_KEY', 'OPENAI_API_KEY']) expect(has).not.toHaveProperty(name)
   })
 
   // A company's proxy and its own certificate, set in the shell alone. What the daemon has itself stays, in either spelling.
@@ -307,5 +308,41 @@ else console.log(JSON.stringify(existsSync(held) ? [{ id: 'j1', sessionId: 's1',
     shellPath(path, 'export MADE_UP_KEY=secret')
     const { runRouterOneShot } = await import('./oneshot.js')
     expect(await runRouterOneShot('claude', { prompt: 'Which colour?', cwd: root })).toMatchObject({ text: 'The shed is blue.' })
+  })
+
+  it('a run that is no longer wanted once the shell was read never starts', async () => {
+    const ran = join(root, 'ran'), bin = join(root, 'bin'), asked = join(root, 'asked')
+    put(join(bin, 'grok'), `#!/bin/sh\necho ran > "${ran}"\necho '{"text":"late"}'\n`)
+    shellPath([bin], `echo asked > "${asked}"; sleep 0.5`)
+    const { runGrokOneShot } = await import('./oneshot.js')
+    const dropped = new AbortController()
+    const run = expect(runGrokOneShot({ prompt: 'Which colour?', cwd: root, signal: dropped.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(existsSync(asked)).toBe(true), { timeout: 10_000 })
+    dropped.abort()
+    await run
+    expect(existsSync(ran)).toBe(false)
+  })
+
+  // The shell's variables are read once and its PATH again at a sign-in: installed meanwhile, the engine signed in, and then
+  // nobody could say who is on that account.
+  it('what an account is read with has the PATH its engine was found on', async () => {
+    shellPath([])
+    const [{ launchEnv }, { readShellPath }] = await Promise.all([import('../accounts/store.js'), import('./enginePath.js')])
+    expect((await launchEnv()).PATH).toBe(SYSTEM)
+    const { path } = WAYS.nvm('claude')
+    shellPath(path)
+    await readShellPath()
+    expect((await launchEnv()).PATH).toBe([...path, SYSTEM].join(':'))
+  })
+
+  // A bash that is no login shell, as a pane's, reads .bashrc; one that is reads .bash_profile alone.
+  it("an account's usage is asked of a Claude Code that .bashrc alone finds", async () => {
+    const ran = join(root, 'ran'), bin = join(root, 'bin')
+    put(join(bin, 'claude'), `#!/bin/sh\necho ran > "${ran}"\n`)
+    shellPath([bin])
+    writeFileSync(join(home, '.bash_profile'), `export PATH="${SYSTEM}"\n`)
+    const [{ startUsage }, { fakeCore }, { profileId }] = await Promise.all([import('../services/usage.js'), import('../testing/fakeCore.js'), import('./claudeHomes.js')])
+    await startUsage(fakeCore({ dataDir: join(root, 'data') })).usage_read!({ profile: { engine: 'claude', id: profileId('claude', 'default') } }, OWNER)
+    expect(existsSync(ran)).toBe(true)
   })
 })

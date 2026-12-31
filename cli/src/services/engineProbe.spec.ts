@@ -12,6 +12,7 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
+import { readShellForSignIn } from '../lib/enginePath.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
 import { whetherAnothers } from '../lib/addingAccount.js'
 import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
@@ -25,6 +26,7 @@ vi.mock('../accounts/store.js', async (original) => {
   const real = await original<typeof import('../accounts/store.js')>()
   return { ...real, readAccountFolder: vi.fn(real.readAccountFolder) }
 })
+vi.mock('../lib/enginePath.js', async (original) => ({ ...await original<typeof import('../lib/enginePath.js')>(), readShellForSignIn: vi.fn(async () => {}) }))
 
 /** What the person's shell sets, and whether it says so when it is asked. */
 const shell = vi.hoisted(() => ({ sets: {} as Record<string, string>, answers: true, fails: false }))
@@ -151,6 +153,7 @@ describe('an added account signed in, named by its id', () => {
     await store.look()
     read = vi.fn<EngineSignIns['read']>(async () => ({ ok: true, state: 'starting' }))
     vi.mocked(readAccountFolder).mockClear()
+    vi.mocked(readShellForSignIn).mockClear()
   })
   afterEach(() => {
     Object.assign(shell, { sets: {}, answers: true })
@@ -259,6 +262,23 @@ describe('an added account signed in, named by its id', () => {
   it("is signed in from another computer of the person's", async () => {
     expect(await asks({ account: idOf(join(root, 'work')), start: true }, { local: false, owner: true, accountOwner: true }))
       .toEqual({ ok: true, state: 'starting' })
+  })
+
+  // The shell may take 5 s to say its PATH (#6495).
+  it('is not found once it is removed while the shell is read: nothing starts', async () => {
+    const account = idOf(join(root, 'work'))
+    vi.mocked(readShellForSignIn).mockImplementationOnce(async () => { await store.remove(account) })
+    expect(await asks({ account, start: true })).toEqual(NOT_FOUND)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  // Two phones may each be at one: their reads come in turns.
+  it('reads the shell once for each sign-in to System default, and for nothing else', async () => {
+    const { engine_sign_in: signIn } = requestsWith(() => ({ read }))
+    for (const operationId of ['op1', 'op2', 'op1', 'op2', 'op1']) await signIn!({ operationId, engine: 'claude' }, OWNER)
+    await signIn!({ engine: 'claude', firstRun: true }, OWNER)
+    await signIn!({ operationId: 'op3', engine: 'claude', cancel: true }, OWNER)
+    expect(readShellForSignIn).toHaveBeenCalledTimes(2)
   })
 
   it("asks for no account's folder for the phone", async () => {
