@@ -717,6 +717,8 @@ export function openByModel(talk: Talking): ByModel {
       code.push('they asked nothing, and it would have an agent asked: that is not offered')
       reply.mark = undefined
       // What waits for them is put again: they said something, and hear something.
+      const before = !reply.text && !turn.spoken && !turn.words && isYes(heard) ? talk.asBefore(turn, asked, '') : undefined
+      if (before) return await before()
       if (!reply.text && !turn.spoken && !turn.words) return await talk.bring([asked], '', { answers: turn.id, from: turn.step, heard })
     }
     /** Whom they told something by name: that goes, whatever question stands. */

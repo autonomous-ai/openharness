@@ -422,7 +422,7 @@ export function openByCode(talk: Talking): ByCode {
   const behindSmall = (turn: Answering, d: Decision): 'yes' | 'no' | undefined => {
     const { heard, before, stands } = turn, said = plain(heard), goes = goesAhead(d, heard) !== undefined || sendsOff(heard), is = /^(?:yes|yeah|yep|yup|ừ+|có|vâng|dạ)$/u.test(said) || (goes && !isNo(heard) && talk.heldOf(d)) ? 'yes' : /^(?:no|nope|không)$/u.test(said) ? 'no' : undefined
     if (is === undefined || endsAsking(heard) || isIdea(d) || isUntold(d) || d.how === 'later' || turn.question || turn.second || turn.put || turn.isBack || !before || before.includes('?')) return undefined
-    if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || talk.past.at(-1)?.sent?.some(({ ok }) => ok)) return undefined
+    if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || (talk.past.at(-1)?.sent?.some(({ ok }) => ok) && !talk.heldOf(d))) return undefined
     return !isAt(turn, d) || isAside(turn, d) ? is : undefined
   }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */

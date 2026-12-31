@@ -614,7 +614,7 @@ describe('a yes or a no alone behind something small they had asked is never met
     it.each([
       ['Yes, but only the ones from May.', 'No, June.'], ['Yes, but only the ones from May.', 'No, only the ones from June.'], ['Yes, but only the ones from May.', "And not Dana's."],
       ['Yes.', 'Only the ones from May.'], ['Only the ones from May.'], ['Can we only take the ones from May?'], ['I only want the ones from May gone.'], ['Tomorrow morning.'], ['Can it go on Monday?'], ['Could you do that tomorrow?'],
-      ['Yes, but only the ones from May.', 'I mean the ones from June.'], ['Yes, but only the ones from May.', 'The ones from June.'],
+      ['Yes, but only the ones from May.', 'I mean the ones from June.'], ['Yes, but only the ones from May.', 'The ones from June.'], ['Yes, but only the ones from May.', "Keep Dana's."], ["Don't delete Dana's."],
     ].map((said) => [said.join(' / '), said] as const))('"%s", something small, and yes on yes: nothing goes without the last of it', async (_, said) => {
       await asked(DRAFTS)
       for (const words of said) { says = ['All right.']; await then(words) }
@@ -626,8 +626,28 @@ describe('a yes or a no alone behind something small they had asked is never met
       const last = /June|Dana|May|Tomorrow|Monday/i.exec(said.at(-1)!)![0]
       expect([heard, wentNow().filter((one) => !new RegExp(last, 'i').test(one.split('That is my answer')[0]!))]).toEqual([expect.anything(), []])
     })
+    it.each(['All good.', 'Everything is fine.', 'The last one was funny.', 'Dinner at 7.', 'Can we talk tomorrow?'])('"%s" takes nothing of it away', async (words) => {
+      await asked(DRAFTS)
+      const back = await then('Yes, but only the ones from May.')
+      says = ['All right.']
+      await then(words)
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      reading = reads
+      expect([await then('Yes.'), wentNow()]).toEqual([back, []])
+    })
+    it('also right after something went to another', async () => {
+      await asked(DRAFTS)
+      const back = await then('Only the ones from May.')
+      isOrder = true
+      await then('Lamp, paint the gate red.')
+      isOrder = false
+      reading = reads
+      wentNow()
+      expect(await then('Yes.')).toBe(back)
+    })
     // Small talk narrows nothing: two yeses, and it goes.
-    it.each(["I'm not sure yet.", 'I just had lunch.', "That's not bad.", 'Not bad at all.', 'I only asked.', "I'm just thinking.", 'It was just a test.', "I'm not home yet.", 'But who knows.', 'Why not, let me look first.', 'Could you do that today?']
+    it.each(["I'm not sure yet.", 'I just had lunch.', "That's not bad.", 'Not bad at all.', 'I only asked.', "I'm just thinking.", 'It was just a test.', "I'm not home yet.", 'But who knows.', 'Why not, let me look first.', 'Yes, ask Lamp.', 'Could you do that today?']
       .flatMap((words) => [DRAFTS, BILL].map((d) => [words, d.topic, d] as const)))('"%s" (%s) holds nothing up', async (words, _, d) => {
       await asked(d)
       says = ['All right.']
