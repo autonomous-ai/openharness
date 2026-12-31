@@ -2,11 +2,12 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { chmod, lstat, rename, rm, statfs, unlink } from 'node:fs/promises'
+import { chmod, lstat, rename, rm, statfs } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { withFileLock } from '../lib/fileLock.js'
+import { errorKind } from '../lib/log.js'
 import { secureStateDirectory } from '../lib/secureState.js'
 import { spawnTied } from '../lib/tied.js'
 import { systemProgram } from '../lib/windows/powershell.js'
@@ -61,9 +62,18 @@ async function verified(file: string, pkg: Pick<EnginePackage, 'sha256' | 'bytes
     return null
   })
   if (!info?.isFile() || info.size !== pkg.bytes) return false
-  const hash = createHash('sha256')
+  return (await hashed(file, 'sha256', signal)).toString('hex') === pkg.sha256
+}
+
+async function isPinned(archive: string, pkg: EnginePackage, signal: AbortSignal): Promise<boolean> {
+  if (!await lstat(archive).then((info) => info.isFile(), () => false)) return false
+  return 'sha512-' + (await hashed(archive, 'sha512', signal)).toString('base64') === pkg.integrity
+}
+
+async function hashed(file: string, how: 'sha256' | 'sha512', signal: AbortSignal): Promise<Buffer> {
+  const hash = createHash(how)
   for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
-  return hash.digest('hex') === pkg.sha256
+  return hash.digest()
 }
 
 async function download(pkg: EnginePackage, path: string, signal: AbortSignal): Promise<void> {
@@ -145,6 +155,8 @@ interface InstallOptions {
  *  covers a second start on the same computer and cleanup after a process was killed. */
 export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous }: InstallOptions): Promise<string> {
   const root = join(folder, 'engine'), stage = join(root, '.incoming')
+  // Kept while it is not unpacked yet: it is the pinned one, and 160 MB.
+  const archive = join(root, 'package.tgz'), forget = () => rm(archive, { force: true, maxRetries: 3, retryDelay: 50 })
   const dest = join(root, pkg.version), file = join(dest, pkg.binary)
   const clear = () => rm(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   try {
@@ -159,27 +171,42 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
       })
       if (installed?.isDirectory()) {
         secureStateDirectory(dest, false)
-        if (await verified(file, pkg, signal)) return file
+        if (await verified(file, pkg, signal)) {
+          await forget()
+          return file
+        }
       }
       if (previous && pkg.previous && pkg.previous.version !== pkg.version) {
         const old = join(root, pkg.previous.version, pkg.binary)
         if (await lstat(dirname(old)).then((info) => info.isDirectory(), () => false) && await verified(old, pkg.previous, signal)) previous(old)
       }
-      if (await space(root) < MAX_ARCHIVE + pkg.bytes) throw new InstallFailed('disk')
+      const isKept = await isPinned(archive, pkg, signal)
+      if (await space(root) < pkg.bytes + (isKept ? 0 : MAX_ARCHIVE)) {
+        await forget()
+        throw new InstallFailed('disk')
+      }
       // Before the fetch, which is for nothing without it. Alpine has it in /bin alone.
       const tar = process.platform === 'win32' ? systemProgram('tar.exe') : ['/usr/bin/tar', '/bin/tar'].find((path) => existsSync(path))
       if (!tar) throw new InstallFailed('unavailable')
       secureStateDirectory(stage)
       try {
-        const archive = join(stage, 'package.tgz'), binary = join(stage, pkg.binary)
-        await download(pkg, archive, signal)
+        const binary = join(stage, pkg.binary)
+        if (!isKept) {
+          const incoming = join(stage, 'package.tgz')
+          await forget()
+          await download(pkg, incoming, signal)
+          await rename(incoming, archive)
+        }
         await unpack(tar, archive, binary, pkg, signal)
-        await unlink(archive)
         if (process.platform !== 'win32') await chmod(binary, 0o700)
         signal.throwIfAborted()
         await rm(dest, { recursive: true, force: true })
         await rename(stage, dest)
+        await forget()
         return file
+      } catch (error) {
+        if (failure(error, signal).kind === 'disk') await forget()
+        throw error
       } finally { await clear() }
     }, { waitMs: FETCH_MS + UNPACK_MS, stepMs: 250 })
   } catch (error) { throw failure(error, signal) }
@@ -215,8 +242,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
     if (!previous || !taken || retiring || users || stop.signal.aborted) return
     clearTimeout(held)
     retiring = rm(dirname(previous), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
-      .then(() => { previous = undefined }, () => {
-        if (!held) log('[chief] earlier engine could not be removed yet, tried again each minute')
+      .then(() => { previous = undefined }, (error: unknown) => {
+        if (!held) log(`[chief] earlier engine could not be removed yet, tried again each minute · ${errorKind(error)}`)
         held = setTimeout(retire, HELD_MS)
         held.unref()
       })

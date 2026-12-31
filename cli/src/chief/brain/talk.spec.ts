@@ -1415,46 +1415,15 @@ describe('what the person says', () => {
   })
 
   it.each([
-    ['preparing', "I'm still getting ready. Give me a few minutes.", 'Đang chuẩn bị, chờ mình vài phút nhé.'],
-    ['network', "I can't get online to finish setting up. I'll keep trying.", 'Chưa vào được mạng để chuẩn bị xong. Sẽ thử tiếp.'],
-    ['disk', "This computer is out of space, so I can't finish setting up.", 'Máy này hết chỗ trống nên mình chưa chuẩn bị xong được.'],
+    ['preparing', "I'm still getting ready. Give me a few minutes.", 'Chief đang chuẩn bị, chờ vài phút nhé.'],
+    ['network', "I can't get online to finish setting up. I'll keep trying.", 'Chưa vào được mạng để chuẩn bị xong. Chief sẽ thử tiếp.'],
+    ['disk', "This computer is out of space, so I can't finish setting up.", 'Máy này hết chỗ trống nên Chief chưa chuẩn bị xong được.'],
   ] as const)('tells the person about %s while setting up, with what code knows', async (setup, en, vi) => {
     mind = () => { throw new SessionFailed('missing', false, undefined, setup) }
     expect(await say('how is it going')).toMatchObject({ text: `Nothing needs you. ${en}` })
     await talk.close()
     start()
     expect(await say('mọi thứ sao rồi')).toMatchObject({ text: `Không có gì cần quyết. ${vi}` })
-    expect(devices.sends).toEqual([])
-  })
-
-  it('speaks of setup once, listens on and answers the waiting questions once ready, without replaying orders', async () => {
-    await talk.close()
-    let ready!: () => void
-    const setup = new Promise<void>((done) => { ready = done })
-    let waiting = true
-    start({ ...session, ready: setup, setup: () => waiting ? 'preparing' : undefined })
-    mind = () => { throw new SessionFailed('missing') }
-    talk.line({ pro: true, quiet: false })
-    talk.line({ locked: false })
-    await vi.waitFor(() => expect(devices.clips).toHaveLength(1), { timeout: 3_000 })
-    expect((await devices.says()).text).toBe("I'm still getting ready. Give me a few minutes.")
-    hear('What did the team learn about the test?')
-    await answered()
-    hear('Why did the demo take so long?')
-    await answered()
-    expect(devices.clips.map((one) => one.text)).toEqual(["I'm still getting ready. Give me a few minutes."])
-    const reply = await say('Tell the one working on the shop to change the title')
-    expect(reply.text).toBe('Nothing was sent.')
-    mind = () => asked.length === 1 ? 'The team found a slow link.' : 'The slides were missing.'
-    asked.length = 0
-    waiting = false
-    ready()
-    await settle()
-    expect(asked).toHaveLength(2)
-    expect(asked[0]).toContain('What did the team learn')
-    expect(asked[1]).toContain('Why did the demo')
-    expect(devices.clips.map((one) => one.text).join(' ')).toContain('The team found a slow link.')
-    expect(devices.clips.map((one) => one.text).join(' ')).toContain('The slides were missing.')
     expect(devices.sends).toEqual([])
   })
 

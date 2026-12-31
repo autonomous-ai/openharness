@@ -128,7 +128,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
-  const session = openSession({ engine, name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
+  const session = openSession({ name: 'talk', engine, system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
 
   /** A Pro is plugged in at one of their computers: not before the devices have said so. */
   let isPlugged = false
@@ -150,7 +150,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
-      const own = openSession({ engine, name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {
         session: own,
@@ -174,7 +174,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged && !!engine.file(),
           looks: tools.looks,
-          open: () => openSession({ engine, name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
+          open: () => openSession({ name: 'ideas', engine, system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))

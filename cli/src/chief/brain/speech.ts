@@ -436,14 +436,16 @@ export function crowdSaid(n: number, order: string, tongue: Tongue): string {
   const what = goesOut(order, tongue), count = COUNTS[tongue][n] ?? String(n)
   return tongue === 'vi' ? `Cả ${count}, ${what} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${what}?`
 }
+/** An answer that comes long after the question: [said], with what they had asked (about [who]) before it. */
+export function lateSaid({ heard, said, who }: { heard: string; said: string; who?: string }, tongue: Tongue): string {
+  const asked = heard.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (letter) => letter.toLowerCase()), isShort = asked.length <= 60
+  return `${tongue === 'vi' ? (who ? `Lúc nãy hỏi về ${who}: ` : isShort ? `Lúc nãy hỏi: ${asked}? ` : '') : who ? `You asked about ${who}: ` : isShort ? `You asked: ${asked}? ` : ''}${said}`
+}
 /** Chief is back: with the answer to what they had asked meanwhile ([late], about [who]), else with what waits, in half a sentence. */
 export function backSaid_(late: { heard: string; said: string; who?: string } | undefined, topics: string[], tongue: Tongue): string {
   const isVi = tongue === 'vi', [first] = topics, n = topics.length, count = COUNTS[tongue][n] ?? String(n)
   const begun = isVi ? '[cheerful] Có lại rồi.' : "[cheerful] I'm back."
-  if (late) {
-    const asked = late.heard.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (letter) => letter.toLowerCase()), isShort = asked.length <= 60
-    return `${begun} ${isVi ? (late.who ? `Lúc nãy hỏi về ${late.who}: ` : isShort ? `Lúc nãy hỏi: ${asked}? ` : '') : late.who ? `You asked about ${late.who}: ` : isShort ? `You asked: ${asked}? ` : ''}${late.said}`
-  }
+  if (late) return `${begun} ${lateSaid(late, tongue)}`
   if (!first) return begun
   if (isVi) return `${begun} ${n === 1 ? `Còn ${first} đang chờ.` : `Có ${count} việc đang chờ, ${first} trước.`}`
   return `${begun} ${n === 1 ? `${first.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} waits for you.` : `${count.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} things wait, ${first} first.`}`
@@ -718,9 +720,9 @@ export const SAID = {
   whichStops: { en: '[curious] Who should I tell to stop?', vi: '[curious] Nhắn ai dừng lại đây?' },
   whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
-  preparing: { en: "[concerned] I'm still getting ready. Give me a few minutes.", vi: '[concerned] Mình đang chuẩn bị, chờ mình vài phút nhé.' },
-  setupNetwork: { en: "[concerned] I can't get online to finish setting up. I'll keep trying.", vi: '[concerned] Mình chưa vào được mạng để chuẩn bị xong. Mình sẽ thử tiếp.' },
-  setupDisk: { en: "[concerned] This computer is out of space, so I can't finish setting up.", vi: '[concerned] Máy này hết chỗ trống nên mình chưa chuẩn bị xong được.' },
+  preparing: { en: "[concerned] I'm still getting ready. Give me a few minutes.", vi: '[concerned] Chief đang chuẩn bị, chờ vài phút nhé.' },
+  setupNetwork: { en: "[concerned] I can't get online to finish setting up. I'll keep trying.", vi: '[concerned] Chưa vào được mạng để chuẩn bị xong. Chief sẽ thử tiếp.' },
+  setupDisk: { en: "[concerned] This computer is out of space, so I can't finish setting up.", vi: '[concerned] Máy này hết chỗ trống nên Chief chưa chuẩn bị xong được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and
  *  "So you don't need that one any more?" told them nothing of what they let go of (the walk, 2026-12-29). */

@@ -128,7 +128,7 @@ describe('Chief’s own engine', () => {
     packed = archive(shipped, 'package/other')
     pkg.integrity = integrity(packed)
     await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
-    expect(files()).toEqual([])
+    expect(files()).toEqual(['package.tgz'])
   })
 
   it('rejects changed package bytes even when the executable inside is the expected one', async () => {
@@ -143,7 +143,7 @@ describe('Chief’s own engine', () => {
     packed = archive(Buffer.alloc(shipped.length, 65))
     pkg.integrity = integrity(packed)
     await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
-    expect(files()).toEqual([])
+    expect(files()).toEqual(['package.tgz'])
   })
 
   it('never reuses a changed file of the same size and repairs it from the pinned package', async () => {
@@ -207,7 +207,7 @@ describe('Chief’s own engine', () => {
       return output
     })
     await expect(install({ signal: stop.signal })).rejects.toMatchObject({ kind: 'cancelled' })
-    expect(files()).toEqual([])
+    expect(files()).toEqual(['package.tgz'])
   })
 
   it('starts only on demand and ignores an install that finishes after shutdown', async () => {
@@ -291,6 +291,38 @@ describe('Chief’s own engine', () => {
       await vi.advanceTimersByTimeAsync(600_000)
       expect(tries.mock.calls).toHaveLength(before)
     } finally { await engine.close() }
+  })
+
+  it('fetches a package once, however often what comes after it fails', async () => {
+    const spawn = tied.spawnTied
+    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    for (let i = 0; i < 2; i++) await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    expect([requests.length, files()]).toEqual([1, ['package.tgz']])
+    started.mockRestore()
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect([requests.length, files().sort()]).toEqual([1, ['2.1.358', join('2.1.358', 'claude')]])
+  })
+
+  it('needs no room for the one it kept, and leaves it on no full disk', async () => {
+    const spawn = tied.spawnTied
+    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    const room = (free: number) => ensureEngine(folder, pkg, { signal: new AbortController().signal, space: async () => free })
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    await expect(room(pkg.bytes)).rejects.toMatchObject({ kind: 'integrity' })
+    expect([requests.length, files()]).toEqual([1, ['package.tgz']])
+    await expect(room(pkg.bytes - 1)).rejects.toMatchObject({ kind: 'disk' })
+    expect([requests.length, files()]).toEqual([1, []])
+    started.mockRestore()
+  })
+
+  it('fetches it again where the one it kept is not the pinned one, or the disk was full', async () => {
+    const spawn = tied.spawnTied
+    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    writeFileSync(join(folder, 'engine', 'package.tgz'), 'changed')
+    started.mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) })
+    await expect(install()).rejects.toMatchObject({ kind: 'disk' })
+    expect([requests.length, files()]).toEqual([2, []])
   })
 
   it.skipIf(process.platform === 'win32')('unpacks with the tar of Alpine, and fetches nothing where there is none', async () => {
