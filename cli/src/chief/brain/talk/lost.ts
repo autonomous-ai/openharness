@@ -6,7 +6,7 @@ import type { Again, Turn } from '../deliver.js'
 import { sentOf } from './says.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
-import { arrivedSaid, lostSaid, stillSaid } from '../speech.js'
+import { arrivedSaid, lostSaid, notYetSaid, stillSaid } from '../speech.js'
 import type { Talking } from './talking.js'
 
 export interface Lost {
@@ -90,9 +90,9 @@ export function openLost(talk: Talking): Lost {
   }
   /** Asks whether what did not arrive the second time either goes again. */
   const askAgain = async (all: string[]): Promise<{ text: string; stands: Stands; ids: string[] }> => {
-    const isUnknown = since.get(all[0]!)?.isUnknown === true, bare = all.filter((id) => !hasNewer(id) && (since.get(id)?.isUnknown === true) === isUnknown), ids = bare.length ? bare : all.slice(0, 1), again = ids.map((id) => talk.lost.get(id)!)
+    const isUnknown = since.get(all[0]!)?.isUnknown === true, isUnsent = talk.lost.get(all[0]!)?.words !== undefined, bare = all.filter((id) => !hasNewer(id) && (since.get(id)?.isUnknown === true) === isUnknown && (talk.lost.get(id)?.words !== undefined) === isUnsent), ids = bare.length ? bare : all.slice(0, 1), again = ids.map((id) => talk.lost.get(id)!)
     const [{ agent }] = again as [Again]
-    return { ids, text: !bare.length && !isUnknown ? stillSaid(talk.nameOf(agent), again[0]!.text.split('\n')[0]!, talk.tongue) : lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue, isUnknown), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
+    return { ids, text: isUnsent ? notYetSaid([...new Set(again.map((one) => talk.nameOf(one.agent)))], talk.tongue) : !bare.length && !isUnknown ? stillSaid(talk.nameOf(agent), again[0]!.text.split('\n')[0]!, talk.tongue) : lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue, isUnknown), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
   }
   const write = (what: Pick<Exchange, 'landed' | 'unwanted'>): void => {
     const line: Exchange = { t: talk.iso(talk.now()), heard: '', said: '', ...what }

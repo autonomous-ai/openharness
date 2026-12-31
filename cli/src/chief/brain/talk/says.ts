@@ -15,13 +15,13 @@ import { onItsScreen } from '../still.js'
 import { leavesUntold } from '../untold.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
-import type { Again, Sent } from '../deliver.js'
+import type { Again, Sent, ToGo } from '../deliver.js'
 import { asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
-import { handles, mentioned, NAMED, namedIn } from '../names.js'
+import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
 import { asksToLeave, tappedSaid, unheard } from '../sound.js'
 import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
@@ -41,6 +41,8 @@ const WRITING_MS = 1_500
 const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?=\p{L})(\p{L})/iu
 /** A send that is over by then is told as it is: only a longer one gets a word before. */
 const GOT_MS = 250
+/** An order that has not gone: [message] is what the model would have sent. */
+export interface Unsent { agent: string; words: string; message?: string }
 /** What stands between two orders and says nothing of either. */
 const JOINS_ONLY = /^(?:(?:and|then|also|please|okay|ok|oh|hey|chief|và|rồi|còn|với|nhé|nha|em|ơi)(?: |$))*$/u
 /** What is said by what stood before it. */
@@ -82,6 +84,10 @@ export interface Says {
   isClosed(turn: Answering): boolean
   /** What of its orders has neither gone nor been refused, as they said it; '' where it cannot go by itself, undefined where there is none. */
   ordersLeft(turn: Answering): string | undefined
+  /** All of its orders that nobody got yet: called off by code (callsOff.ts), or asked about where the talk was taken from them. */
+  toGo(turn: Answering): Unsent[]
+  /** What they said in [turn] for these agents alone; '' where one of them got a part of it already. */
+  wordsFor(turn: Answering, agents: string[]): string
   exchange(turn: Answering, said: string): Exchange
   /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
   hold(turn: Answering, isLast?: boolean): void
@@ -283,9 +289,9 @@ export function openSays(talk: Talking): Says {
   /** Its clip has its last piece, or is over, and the turn goes on. */
   const isClosed = ({ clip }: Answering): boolean => clip !== undefined && (clip.isWhole || clip.isOver)
   const ordersLeft = (turn: Answering): string | undefined => {
-    const { calls, judged, sent, done } = turn, heard = turn.whole ?? turn.heard, wordsOf = ({ input }: { input: unknown }): string => String((input as { words?: unknown }).words ?? '')
+    const { calls, judged } = turn, heard = turn.whole ?? turn.heard, wordsOf = ({ input }: { input: unknown }): string => String((input as { words?: unknown }).words ?? '')
     // Claude Code runs what the model calls one after another: the last may not have begun.
-    const left = [...new Set([...judged?.values() ?? [], ...calls?.all.slice(calls.begun).filter(({ name }) => name === 'tell' || name === 'decide').map((one) => (one.name === 'tell' ? wordsOf(one) : '')) ?? []])]
+    const left = [...new Set([...[...judged?.values() ?? []].map((one) => one.words), ...calls?.all.slice(calls.begun).filter(({ name }) => name === 'tell' || name === 'decide').map((one) => (one.name === 'tell' ? wordsOf(one) : '')) ?? []])]
     if (!left.length) return undefined
     // What went stays out, so whatever stands in none of these orders would be lost: "but not before six", or whom "it" is.
     let rest = heard
@@ -293,8 +299,31 @@ export function openSays(talk: Talking): Says {
       if (!one || !rest.includes(one)) return ''
       rest = rest.replace(one, () => ' ')
     }
-    const words = left.join(' '), hasGone = (id: string): boolean => sent.some(({ agent }) => agent === id) || [...done.keys()].some((key) => key.startsWith(`tell ${id} `))
-    return !JOINS_ONLY.test(plain(rest)) || LEANS.test(plain(words)) || mentioned(talk.reader.agents(), words).some(({ agent }) => hasGone(agent.id)) ? '' : words
+    const words = left.join(' ')
+    return !JOINS_ONLY.test(plain(rest)) || LEANS.test(plain(words)) || mentioned(talk.reader.agents(), words).some(({ agent }) => hasGone(turn, agent.id)) ? '' : words
+  }
+  const hasGone = ({ sent, done }: Answering, id: string): boolean => sent.some(({ agent }) => agent === id) || [...done.keys()].some((key) => key.startsWith(`tell ${id} `))
+  const toGo = (turn: Answering): Unsent[] => {
+    if (turn.isGuess || turn.spoken || turn.signal.aborted || turn.hush !== undefined || turn.isRooms || turn.isCall) return []
+    const agents = talk.reader.agents(), idsOf = (names: readonly string[]): string[] => names.flatMap((one) => {
+      if (one.trim().toLowerCase() === 'everyone') return agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').map(({ id }) => id)
+      const found = agents.some(({ id }) => id === one) ? { ok: true as const, agent: { id: one } } : findAgent(agents, one)
+      return found.ok ? [found.agent.id] : []
+    })
+    const called = (turn.calls?.all.slice(turn.calls.begun) ?? []).flatMap(({ name, input }): ToGo[] => {
+      const its = input as { agents?: string[]; words?: string; message?: string; decision?: string }, d = its.decision === undefined ? undefined : talk.decisions.get(its.decision)
+      return name === 'tell' && its.agents ? [{ agents: its.agents, words: its.words ?? '', message: its.message }] : name === 'decide' && d ? [{ agents: [d.agent], words: '' }] : []
+    })
+    const all = [...turn.judged?.values() ?? [], ...called].flatMap(({ agents: names, words, message }) => idsOf(names).map((agent): Unsent => ({ agent, words, ...(message && { message }) })))
+    // The model may not have called it yet, or not all of them.
+    for (const words of sentences(turn.whole ?? turn.heard)) for (const agent of isOrder(words) ? whomTold(words, agents) : []) if (!all.some((one) => one.agent === agent) && !hasGone(turn, agent)) all.push({ agent, words })
+    return all.filter((one, i) => all.findIndex(({ agent }) => agent === one.agent) === i)
+  }
+  const wordsFor = (turn: Answering, only: string[]): string => {
+    if (only.some((id) => hasGone(turn, id))) return ''
+    const heard = turn.whole ?? turn.heard, left = sentences(heard).filter((one) => { const to = whomTold(one, talk.reader.agents()); return !to.length || to.some((id) => only.includes(id)) }).join(' ')
+    // "Tell Site to hang it up." is of what stood before it: all of it is heard then, and the others get nothing by code (`Turn.notTo`).
+    return LEANS.test(plain(left)) ? heard : left
   }
   /** The Pro takes no other clip before that one is heard. */
   const untilHeard = async ({ clip }: Answering): Promise<void> => {
@@ -833,5 +862,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, exchange, hold, watch, cutOff, failed }
+  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, exchange, hold, watch, cutOff, failed }
 }

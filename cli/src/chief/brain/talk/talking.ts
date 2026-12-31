@@ -1,4 +1,5 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
+import type { CalledOff } from '../callsOff.js'
 import type { MaybeName } from '../nearName.js'
 import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
@@ -23,7 +24,7 @@ import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
 import type { Late } from './late.js'
 import type { Order } from '../undone.js'
-import type { Says } from './says.js'
+import type { Says, Unsent } from './says.js'
 import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
@@ -96,6 +97,10 @@ export interface Answering extends Turn {
   outlasts?: true
   /** They had heard that it goes, could speak, and went on to something else: where it does not get there they are told. */
   isLeftGoing?: true
+  /** They call off what they had said in [was], before it went. [waiting]: whom that was for. */
+  off?: CalledOff & { was: Answering; waiting: Unsent[] }
+  /** Code has all of the answer to it. */
+  codes?: { text: string; stands?: Stands }
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true

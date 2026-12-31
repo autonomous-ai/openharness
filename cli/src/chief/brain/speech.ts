@@ -512,6 +512,14 @@ export function promisedAsk(text: string, names: readonly string[]): { rest: str
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
+/** They called it off before it went. */
+export const calledOffSaid = (who: string[], tongue: Tongue): string => `${tongue === 'vi' ? 'Chưa gửi cho' : 'Not sent to'} ${namesSaid(who, tongue)}.`
+/** An order of theirs that has not gone, and that code does not send by itself any more. [isWhich]: of several they may want one. */
+export function notYetSaid(who: string[], tongue: Tongue, isWhich = false): string {
+  const names = namesSaid(who, tongue), isOne = who.length < 2
+  if (tongue === 'vi') return `${names} chưa nhận được. ${isWhich && !isOne ? 'Vẫn gửi cho bên nào?' : 'Gửi nhé?'}`
+  return `${names} ${isOne ? 'has' : 'have'} not got it yet. ${isWhich && !isOne ? 'Which one should still go?' : 'Send it?'}`
+}
 export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue, /** Nobody knows whether they got there. */ isUnknown = false): string {
   const to = [...new Set(who)], names = list(to, tongue === 'vi' ? 'và' : 'and')
   if (isUnknown) return sendingSaid('unknown', to, tongue, { what: isAnswer ? 'answer' : 'message' })
