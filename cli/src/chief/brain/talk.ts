@@ -610,6 +610,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { before, talking } = talk, words = turn.whole ?? turn.heard, agents = talk.reader.agents(), known = louds(), voice = nearer(turn.loud, known)
     // What stood there from a talk that is over asks nobody any more.
     if (!talking || !before || (lastTalk !== undefined && before.at < lastTalk.at) || turn.before === '') return false
+    // Whoever stopped Chief with a finger wanted none of its words: where others are about, what comes then is as much theirs, and the judge says whose it is.
+    if (turn.isAfterStop && room.hasOthers()) return false
     // As loud as whoever talks with Chief, right behind its last word: who else was heard in this talk before that says nothing against it.
     const isNear = known.length > 0 && turn.loud !== undefined && voice >= 0
     // The model gave what was said before to somebody in the room: that was somebody else too.
@@ -640,7 +642,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })
     if (signal.aborted) return
     if (silent.ends && turn.clip) await talk.speak({ text: '', ends: true, keeps: talk.before, from: [turn.step] }, turn.clip)
-    else await talk.listenOn(silent.as === 'room' && !isBegun ? undefined : true)
+    else await talk.listenOn(silent.as === 'room' ? undefined : true)
   }
   /** They are owed a word: what they were offered once more, or one short question back, or that there is no answer. */
   const saysSo = async (turn: Answering): Promise<void> => {
