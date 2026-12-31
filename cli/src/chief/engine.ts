@@ -1,5 +1,5 @@
 /** One private installation per Chief. Only the verified executable is published. */
-import { createHash } from 'node:crypto'
+import { createHash, type Hash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { chmod, lstat, readdir, rename, rm, statfs } from 'node:fs/promises'
@@ -17,12 +17,16 @@ import type { Log } from './types.js'
 export { enginePackage, type EnginePackage } from './enginePackage.js'
 
 const MAX_ARCHIVE = 200 * 1024 ** 2
-const FETCH_MS = 15 * 60_000
+/** A fetch that moves is not cut, however slow: at 1 Mbit/s it takes 21 minutes. */
 const IDLE_MS = 60_000
 const UNPACK_MS = 2 * 60_000
+/** Another process that has the folder is waited for so long, then tried again. */
+const LOCK_MS = 17 * 60_000
 const RETRY_MS = [5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000]
 /** The pin and the registry disagree: no wait of minutes mends that, and each try is the whole package again. */
-const WRONG = 3, WRONG_MS = 24 * 60 * 60_000
+const WRONG = 3, REST_MS = 24 * 60 * 60_000
+/** Fetched for nothing, it rests as long. After so much of a fetch the line is there, and it goes on soon. */
+const MOST_FETCHED = 3 * MAX_ARCHIVE, MOVED = 1024 ** 2
 /** Windows holds a program for as long as anything runs or reads it. */
 const HELD_MS = 60_000
 
@@ -76,33 +80,49 @@ async function hashed(file: string, how: 'sha256' | 'sha512', signal: AbortSigna
   return hash.digest()
 }
 
-async function download(pkg: EnginePackage, path: string, signal: AbortSignal): Promise<void> {
-  const stop = new AbortController()
-  const until = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(FETCH_MS)])
+/** The archive into [part], from where an earlier fetch of it stopped. What is there after a cut stays, for the next one. */
+async function download(pkg: EnginePackage, part: string, signal: AbortSignal, got: (bytes: number) => void): Promise<void> {
+  const stop = new AbortController(), until = AbortSignal.any([signal, stop.signal])
   const idle = setTimeout(() => stop.abort(), IDLE_MS)
+  const isWhole = (hash: Hash): boolean => 'sha512-' + hash.copy().digest('base64') === pkg.integrity
+  const none = () => rm(part, { force: true, maxRetries: 3, retryDelay: 50 })
   try {
-    const response = await fetch(pkg.url, { redirect: 'error', signal: until, headers: { 'accept-encoding': 'identity' } })
-    if (response.status !== 200 || !response.body) throw new InstallFailed('network')
-    const expected = Number(response.headers.get('content-length'))
+    let hash = createHash('sha512'), bytes = 0
+    if (await lstat(part).then((info) => info.isFile(), () => false)) {
+      for await (const chunk of createReadStream(part, { signal }) as AsyncIterable<Buffer>) { hash.update(chunk); bytes += chunk.length }
+      if (isWhole(hash)) return
+    }
+    idle.refresh()
+    const response = await fetch(pkg.url, { redirect: 'error', signal: until, headers: { 'accept-encoding': 'identity', ...(bytes > 0 && { range: `bytes=${bytes}-` }) } })
+    const goesOn = response.status === 206 && response.headers.get('content-range')?.startsWith(`bytes ${bytes}-`) === true
+    if ((response.status !== 200 && !goesOn) || !response.body) {
+      // What is there is no part of it.
+      if (response.status === 206 || response.status === 416) await none()
+      throw new InstallFailed('network')
+    }
+    if (!goesOn) { hash = createHash('sha512'); bytes = 0 }
+    const length = Number(response.headers.get('content-length')), expected = length && bytes + length
     if (expected > MAX_ARCHIVE) throw new InstallFailed('integrity')
-    const hash = createHash('sha512')
-    let bytes = 0
-    // not a state file: private staging, opened exclusively and removed before publication
-    const out = createWriteStream(path, { flags: 'wx', mode: 0o600 })
+    // not a state file: a private part of the archive, which is read whole and checked before it is used
+    const out = createWriteStream(part, { flags: goesOn ? 'a' : 'w', mode: 0o600 })
     await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
       for await (const chunk of chunks) {
         idle.refresh()
         bytes += chunk.length
+        got(chunk.length)
         if (bytes > MAX_ARCHIVE) throw new InstallFailed('integrity')
         hash.update(chunk)
         yield chunk
       }
     }, out, { signal: until })
     if (expected && bytes !== expected) throw new InstallFailed('network')
-    if ('sha512-' + hash.digest('base64') !== pkg.integrity) throw new InstallFailed('integrity')
+    if (!isWhole(hash)) throw new InstallFailed('integrity')
   } catch (error) {
     stop.abort()
-    if (error instanceof InstallFailed) throw error
+    if (error instanceof InstallFailed) {
+      if (error.kind === 'integrity') await none()
+      throw error
+    }
     const code = (error as NodeJS.ErrnoException)?.code
     if (code === 'ENOSPC' || code === 'EDQUOT') throw new InstallFailed('disk')
     throw new InstallFailed('network')
@@ -154,14 +174,17 @@ interface InstallOptions {
   previous?: (file: string) => void
   /** It is not here, or not whole: it has to be fetched. */
   absent?: () => void
+  /** So many bytes came of the fetch. */
+  got?: (bytes: number) => void
 }
 
 /** Keep the other version intact until the sessions using it have ended. The lock also
  *  covers a second start on the same computer and cleanup after a process was killed. */
-export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous, absent }: InstallOptions): Promise<string> {
+export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous, absent, got = () => {} }: InstallOptions): Promise<string> {
   const root = join(folder, 'engine'), stage = join(root, '.incoming')
   // Kept while it is not unpacked yet: it is the pinned one, and 160 MB.
-  const archive = join(root, 'package.tgz'), forget = () => rm(archive, { force: true, maxRetries: 3, retryDelay: 50 })
+  const archive = join(root, 'package.tgz'), part = join(root, `${pkg.version}.part`)
+  const forget = async (): Promise<void> => { for (const file of [archive, part]) await rm(file, { force: true, maxRetries: 3, retryDelay: 50 }) }
   const dest = join(root, pkg.version), file = join(dest, pkg.binary)
   const clear = () => rm(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   try {
@@ -170,6 +193,7 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
     return await withFileLock(join(root, 'install.lock'), async () => {
       signal.throwIfAborted()
       await clear()
+      for (const name of await readdir(root)) if (name.endsWith('.part') && join(root, name) !== part) await rm(join(root, name), { force: true, maxRetries: 3, retryDelay: 50 })
       const installed = await lstat(dest).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error
         return undefined
@@ -187,7 +211,8 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
       }
       absent?.()
       const isKept = await isPinned(archive, pkg, signal)
-      if (await space(root) < pkg.bytes + (isKept ? 0 : MAX_ARCHIVE)) {
+      const has = await lstat(part).then((info) => info.size, () => 0)
+      if (await space(root) < pkg.bytes + (isKept ? 0 : MAX_ARCHIVE - has)) {
         await forget()
         throw new InstallFailed('disk')
       }
@@ -198,10 +223,8 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
       try {
         const binary = join(stage, pkg.binary)
         if (!isKept) {
-          const incoming = join(stage, 'package.tgz')
-          await forget()
-          await download(pkg, incoming, signal)
-          await rename(incoming, archive)
+          await download(pkg, part, signal, got)
+          await rename(part, archive)
         }
         await unpack(tar, archive, binary, pkg, signal)
         if (process.platform !== 'win32') await chmod(binary, 0o700)
@@ -214,11 +237,11 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
         if (failure(error, signal).kind === 'disk') await forget()
         throw error
       } finally { await clear() }
-    }, { waitMs: FETCH_MS + UNPACK_MS, stepMs: 250 })
+    }, { waitMs: LOCK_MS, stepMs: 250 })
   } catch (error) { throw failure(error, signal) }
 }
 
-/** `checking`: whether it is here is not known yet. `resting`: three packages were not the pinned one, and it is tried again in a day. */
+/** `checking`: whether it is here is not known yet. `resting`: three packages were not the pinned one, or 600 MB came to nothing, and it is tried again in a day. */
 export type EngineStatus = 'checking' | 'preparing' | 'ready' | 'resting' | Failure
 
 /** One owner for all three minds. A local Pro starts it, never a remote one.
@@ -227,7 +250,7 @@ export function openEngine({ folder, log, package: pinned, install }: {
   folder: string
   log: Log
   package?: EnginePackage
-  install?: (signal: AbortSignal) => Promise<string>
+  install?: (signal: AbortSignal, got: (bytes: number) => void) => Promise<string>
 }) {
   const stop = new AbortController()
   let state: EngineStatus = 'checking', file: string | undefined
@@ -235,11 +258,12 @@ export function openEngine({ folder, log, package: pinned, install }: {
   const ready = new Promise<void>((done) => { release = done }), absent = new Promise<void>((done) => { isAbsent = done })
   let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0, wrong = 0
   let previous: string | undefined, retiring: Promise<void> | undefined, held: NodeJS.Timeout | undefined, taken = false, isAlone = false
-  let users = 0
+  let users = 0, fetched = 0
+  const got = (bytes: number): void => { fetched += bytes }
   const fetchOne = async (signal: AbortSignal): Promise<string> => {
     const pkg = pinned ?? await localPackage()
     if (pkg.previous && pkg.previous.version !== pkg.version) previous = join(folder, 'engine', pkg.previous.version, pkg.binary)
-    return ensureEngine(folder, pkg, { signal, previous: (old) => {
+    return ensureEngine(folder, pkg, { signal, got, previous: (old) => {
       if (!signal.aborted) { file = old; release() }
     }, absent: () => {
       if (state === 'checking') state = 'preparing'
@@ -269,7 +293,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
     if (pending || timer || state === 'ready' || stop.signal.aborted) return
     // Its day is over, and it is fetched again.
     if (state === 'resting') state = 'preparing'
-    pending = (install ?? fetchOne)(stop.signal).then((path) => {
+    const before = fetched
+    pending = (install ?? fetchOne)(stop.signal, got).then((path) => {
       if (stop.signal.aborted) return
       file = path
       state = 'ready'
@@ -279,8 +304,9 @@ export function openEngine({ folder, log, package: pinned, install }: {
       if (stop.signal.aborted) return
       state = (error as InstallFailed)?.kind ?? 'unavailable'
       isAbsent()
-      if (state === 'integrity' && ++wrong >= WRONG) state = 'resting'
-      const wait = state === 'resting' ? WRONG_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
+      if (fetched - before >= MOVED) tries = 0
+      if ((state === 'integrity' && ++wrong >= WRONG) || fetched >= MOST_FETCHED) { state = 'resting'; fetched = 0 }
+      const wait = state === 'resting' ? REST_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
       log(`[chief] engine: ${state}, retry in ${wait / 1000} s`)
       timer = setTimeout(() => { timer = undefined; start() }, wait)
       timer.unref()
