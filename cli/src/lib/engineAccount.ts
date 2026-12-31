@@ -261,14 +261,18 @@ async function savedBearerApi(dataDir: string): Promise<boolean> {
   } catch { return false }
 }
 
+/** A daemon the app or launchd started never read the person's shell profile: a key or a config folder exported in ~/.zshrc
+ *  is seen through the login shell's environment, captured once per process (loginShellEnv.ts), with the daemon's own on
+ *  top. The engine is found on that shell's PATH (enginePath.ts). */
+async function ownEnvironment(): Promise<NodeJS.ProcessEnv> {
+  const [shell] = await Promise.all([warmLoginShellEnvironment(), shellPathSoon()])
+  return withEnginePath({ ...shell, ...process.env })
+}
+
 /** Claude Code and Codex only; every other engine answers unknown. */
 export async function engineAccount(engine: AgentEngine, deps: EngineAccountDeps = {}): Promise<EngineAccount> {
   const home = deps.home ?? accountHome()
-  // A daemon the app or launchd started never read the person's shell profile: a key or a config
-  // folder exported in ~/.zshrc is seen through the login shell's environment, captured once per
-  // process (loginShellEnv.ts), with the daemon's own on top.
-  // Its CLI is found on that shell's PATH (enginePath.ts).
-  const env = deps.env ?? await Promise.all([warmLoginShellEnvironment(), shellPathSoon()]).then(([shell]) => withEnginePath({ ...shell, ...process.env }))
+  const env = deps.env ?? await ownEnvironment()
   // A model API saved on this computer (Models ▸ APIs) serves Claude Code without a
   // subscription, so the machine can run Claude Code on it (headless run, 2026-11-03: a working OpenRouter key saved,
   // and the account read "not signed in").
