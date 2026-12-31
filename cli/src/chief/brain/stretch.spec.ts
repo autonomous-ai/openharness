@@ -123,7 +123,7 @@ describe('what is told of it', () => {
 
   // What left the page is told as done, and never as how something is.
   it('takes nothing for stuck, waiting or under way that left the page, nor for done what is stuck there since', () => {
-    expect(say({ left: [left('Garden', 'Stuck: the gate fails to open', 20), left('Shop', 'The prices wait for your word', 20), left('Docs', 'The guide is being written', 20)] })).toBe('Nothing new in the last hour.')
+    expect(say({ left: [left('Garden', 'Stuck: the gate fails to open', 20), left('Shop', 'The prices wait for your word', 20), left('Docs', 'The guide is being written', 20), left('Docs', 'Mia is choosing a cover', 20), left('Porch', 'Working on the roof plan', 20)] })).toBe('Nothing new in the last hour.')
     expect(say({ page: pageOf({ Garden: [['Stuck: the gate fails to open again', 5]] }), left: [left('Garden', 'The gate is ready', 20)] })).toBe('Garden: the gate fails to open again.')
   })
 
@@ -148,6 +148,7 @@ describe('what is told of it', () => {
   it.each(['The guide went to the printer', 'The order page moved to the new server', 'Docs picked the blue cover', 'The old shop page is removed', 'The guide is finished, with no errors left', 'The read-only page is live', 'The second half of the guide is finished', 'The next release is out',
     'The guide is half finished', 'Two orders are open', 'The launch is on Friday', 'The guide is ready to be written', 'The list has to be sent', 'The guide should be finished by noon', 'The page is 60 percent built', 'The page was finished but taken down', 'The build is queued', 'Two of five pages are written',
     'People can sign in with Google now', 'Mia signed the lease, only the keys are missing', 'Customers can pay by card again', 'The oven starts again', 'The next release went to the first ten customers', 'The menu is in Spanish and French, German is still to come',
+    'The oven is working again', 'Payments are going through again', 'The shop is taking cards now', 'The menu is showing the new prices', 'The app is running on the new server',
     'Docs picked the blue cover, not the green one', 'The failed payment went through on the second try', 'The import that failed is through now', 'The page that would not open is back',
   ])('leaves "%s", gone from the page, to the model', (gone) => {
     const its = { page: pageOf({ Shop: [['The launch is on Monday', 5]] }), left: [left('Docs', gone, 20)] }
@@ -187,6 +188,10 @@ describe('what is told of it', () => {
   it('is of the one they asked about, too, where a sentence names another in passing', () => {
     const page = pageOf({ Shop: [['The menu page is live', 90]], Docs: [['The guide for the shop is finished', 5]] })
     expect(say({ page, before: [{ t: ago(2), heard: 'How is Docs?', said: 'The guide for the shop is finished.' }] })).toBe('Nothing new in the last hour.')
+  })
+  it('takes two things for heard that were told in one sentence', () => {
+    const page = pageOf({ Docs: [['The guide is finished', 5], ['The photos are in', 6]] })
+    for (const said of ['In Docs, the guide is finished and the photos are in.', 'Docs finished the guide, and the photos are in.']) expect(say({ page, before: [{ t: ago(2), heard: 'How is everything?', said }] })).toBe('Nothing new in the last hour.')
   })
   it('takes no thing for heard whose words are all in another that they heard', () => {
     const page = pageOf({ Shop: [['The first page of the new summer menu is printed', 5], ['The guide is drawn', 6], ['The word list is ready', 7], ['The new summer menu is printed', 8]] }), first = say({ page })!, before = [{ t: ago(0), heard: 'Anything in the last hour?', said: first }]

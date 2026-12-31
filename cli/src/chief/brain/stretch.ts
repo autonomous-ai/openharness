@@ -150,7 +150,7 @@ const UNDER_WAY = /\b(?:not?|never|yet|still|next|will|would|should|can|could|ma
 const FOLLOWS = /^(?:next|then|later|planned|to do)\b/iu
 /** It was surely not done: stuck, or being worked on. Any other line without a word of being done is for the model: "Customers can pay by card again". */
 const isNotDone = (text: string): boolean => FOLLOWS.test(text) || waitsForThem(text) || /^(?:stuck|working on|waiting)\b/iu.test(text) || (hasFailed(text) && !/\b(?:again|back|through|now)\b/iu.test(text))
-  || /^[^,:;]*\b(?:is|are) (?:(?:now|still) )?\p{L}+ing\b/iu.test(text)
+  || (/^[^,:;]*\b(?:is|are) (?:still )?(?:being|working on|writing|building|drawing|making|choosing|looking|testing|checking|fixing|planning|preparing|waiting)\b/iu.test(text) && !/\b(?:again|now)\b/iu.test(text))
 /** It takes back something that was done. */
 const UNDOES = /\b(?:taken (?:down|off|out|back)|offline|roll(?:ed|s|ing)? back|pulled|(?:down|off|back)\b.{0,12}\bagain|undone|reverted|removed|deleted|cancell?ed|reopened|rebuilt|withdrawn|broken)\b/iu
 const isAllDone = (text: string): boolean => DONE.test(text) && !UNDER_WAY.test(text) && !hasFailed(text) && !waitsForThem(text)
@@ -200,7 +200,7 @@ function wasTold(thing: Thing, before: readonly Before[], projects: readonly str
       if (is === 'needs them') return false
       // What says another thing in its very words is of that one, also where these are in them: "the first page of the menu is printed".
       const isIts = has(said, own)
-      if (all.some((other) => other !== thing && other.project === project && has(said, other.own) && (!isIts || plain(other.own!).length > plain(own!).length))) return false
+      if (all.some((other) => other !== thing && other.project === project && has(said, other.own) && plain(other.own!) !== plain(own ?? '') && holds(wordsOf(other.text), subject))) return false
       // In its own very words it is so too where the sentence names another in passing: "The guide for the shop is finished."
       if (isIts && [...asked, ...names].includes(project)) return true
       if (!of.includes(project)) return false
