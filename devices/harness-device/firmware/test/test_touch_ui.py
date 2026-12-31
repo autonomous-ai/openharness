@@ -209,6 +209,7 @@ static void display_sleep(void) { if (!fake_asleep) { fake_asleep = true; power(
 static void display_wake(void) { wakes++; if (fake_asleep) { fake_asleep = false; display_bump_activity(); power(true); } }
 static int64_t wall_ms(void);
 static bool audio_client_active(void) { return recording; }
+static bool chief_face_talking(void) { return false; }   // chief_switch_check.py has him
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
 static void audio_client_cancel(const char *id) { (void)id; }

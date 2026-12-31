@@ -84,7 +84,12 @@ static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_glass_session(void) {}
 static unsigned chief_welcomes, chief_fresh, chief_unlinks;
 static bool chief_named, chief_anew;
-static bool ui_chief_welcome(bool chief, bool fresh) { chief_welcomes++; chief_fresh += fresh; chief_named = chief; return chief_anew; }
+static unsigned chief_moves;
+static bool ui_chief_welcome(bool chief, bool fresh, bool moved)
+{
+    chief_welcomes++; chief_fresh += fresh; chief_moves += moved; chief_named = chief;
+    return chief_anew;
+}
 static void ui_chief_unlinked(void) { chief_unlinks++; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
@@ -467,10 +472,15 @@ static void chief(void) {
     say(WELCOME_CHIEF); assert(pet_refusals == 1); chief_welcomes--;
     link_down("unplug"); assert(!chief_unlinks);
     say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
+    // Another computer before the silence of the last one is over, with an unplug between or none; after that silence it is the first one.
+    assert(!chief_moves);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    link_down("unplug"); say("{\"t\":\"welcome\",\"machine\":{\"id\":\"a third\"},\"features\":[\"chief\"]}"); assert(chief_moves == 2);
     session_down("test"); assert(chief_unlinks == 1);
+    say(WELCOME_CHIEF); assert(chief_moves == 2);
     // There was no memory for his face, and this welcome answers the greeting that no longer names him: today's lists begin from nothing, as after a
     // new connection. The link has not gone, nor has what crosses it.
-    say(WELCOME_CHIEF);
     s_agents_lock = 1; s_agent_count = 3; unsigned asked = agents_asked, machines = machines_asked, cleared = forgets, offs = disconnects;
     chief_anew = true; say(WELCOME_OLD); chief_anew = false;
     assert(!s_agent_count && agents_asked == asked + 1 && machines_asked == machines + 1 && forgets == cleared + 1);

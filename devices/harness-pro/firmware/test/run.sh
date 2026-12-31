@@ -158,10 +158,12 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
 cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
                "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-# Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' two: board max and the update path). With
+# Three times: as the Pro builds pro_cable.c, as the Max does (its CMakeLists' two: board max and the update path), and as
+# the round dial does, which gives it its tables as Chief comes (pro_cable_room.h). With
 # needs.c, whose menu keys (ht_need_keys) the cable reads and writes (#5326).
-for build in pro max; do
+for build in pro max round; do
     modes=()
+    if [[ "$build" == round ]]; then modes=(-DPRO_CABLE_ROOM -DPOD_AGENTS_MAX=100); fi
     if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1 -DPOD_AGENTS_MAX=100); fi
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
        -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"

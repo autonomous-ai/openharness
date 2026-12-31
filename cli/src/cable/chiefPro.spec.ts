@@ -161,6 +161,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     connected: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
+    face: { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() },
     notes: { keep: vi.fn<ChiefDeskDeps['notes']['keep']>(), take: vi.fn<ChiefDeskDeps['notes']['take']>(() => []) },
     look: vi.fn(async () => {}),
     soon: vi.fn(),
@@ -1680,6 +1681,16 @@ describe('what Chief may say in a moment', () => {
 // With the voice and the model refused for hours the Pro looked alive: it listened, it thought, and it said nothing (2026-12-29).
 describe('a voice or a model that is out', () => {
   const ISO = expect.stringMatching(/^\d{4}-.*Z$/)
+
+  it('tells of its model alone whether a round dial may show him: a voice that is out may only be away', async () => {
+    const { desk, deps } = deskOf()
+    desk.isOut('voice', true); desk.isOut('voice', false)
+    expect([deps.face.came.mock.calls.length, deps.face.refused.mock.calls.length]).toEqual([0, 0])
+    desk.isOut('model', false)
+    expect([deps.face.came.mock.calls.length, deps.face.refused.mock.calls.length]).toEqual([1, 0])
+    desk.isOut('model', true)
+    expect([deps.face.came.mock.calls.length, deps.face.refused.mock.calls.length]).toEqual([1, 1])
+  })
 
   it('takes Chief off every Pro, ends the talk, and no clip is taken; both back, it is there again with all it shows', async () => {
     const { desk, lines, states, plug } = deskOf()

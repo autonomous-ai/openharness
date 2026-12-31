@@ -45,9 +45,10 @@ void ui_enter_boot_loading(void);
 void ui_land_after_reload(void);
 // Global commander connection indicator (shown on every tile's header).
 void ui_set_connected(bool connected);
-// Every welcome: whether this computer has Chief, whose face then takes the glass, and whether a session begins with it. And the end of the session:
-// his face stays, with nobody there. True: the session begins anew with this welcome, as there was no memory for his face (faces.h).
-bool ui_chief_welcome(bool chief, bool fresh);
+// Every welcome: whether this computer has Chief, whose face then takes the glass, and whether a session begins with it, and whether
+// it is another computer than the last one (`moved`), of which his face then keeps nothing. And the end of the session: his face stays, with nobody there.
+// True: the session begins anew with this welcome, as there was no memory for his face (faces.h).
+bool ui_chief_welcome(bool chief, bool fresh, bool moved);
 void ui_chief_unlinked(void);
 // Whether the hello may name Chief, in a session or outside one.
 bool ui_chief_may_name(bool session);

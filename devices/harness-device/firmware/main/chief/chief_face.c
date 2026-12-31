@@ -2,7 +2,9 @@
 
 #include <stdatomic.h>
 
-#include "app/pod_glue.h"
+#include "app/pro_app.h"
+#include "pro_app_api.h"
+#include "cable/pro_cable.h"
 #include "chief_panel.h"
 #include "pod/home/ph.h"
 #include "pod/pod_draw.h"
@@ -16,16 +18,18 @@
 #endif
 
 typedef struct {
-    pod_ui_t ui;
     ht_scene_t scene[2];
     int front;   // the scene of the last picture. The render task alone moves it, so a face that begins anew leaves it
+    bool drawn;  // there has been one
     int seen;    // how much of what make() makes there was for that picture
     uint16_t arena[BAKE_ARENA_PX];
+    _Alignas(8) uint8_t rooms[];   // pro_app.c's tables, then pro_cable.c's
 } chief_face_t;
 static chief_face_t *s_face;
 _Static_assert(CHIEF_PARTS_MAX == HT_DAMAGE_MAX, "every part that ht_damage names");
 
-size_t chief_face_size(void) { return sizeof *s_face; }
+static size_t app_room(void) { return (pro_app_room_size() + 7) & ~(size_t)7; }
+size_t chief_face_size(void) { return sizeof *s_face + app_room() + pro_cable_room_size(); }
 
 // ---- what his face needs besides its room --------------------------------------------------------------------
 // The colours of his light, and LIVE's keys: worked out once, as he comes for the first time, and kept until the dial restarts, also where he goes. It
@@ -71,52 +75,80 @@ static void begin_making(void)
 }
 
 // ---- the face ------------------------------------------------------------------------------------------------
+// The task that draws, which pro_app wakes with every change (display_habitat.c names it).
+#ifdef ESP_PLATFORM
+static void *renderer(void)
+{
+    void *task = xTaskGetHandle("habitat_render");
+    if (!task) ESP_LOGE("chief", "no task draws: his face changes once a second");
+    return task;
+}
+#else
+static void *renderer(void) { return NULL; }
+#endif
 
+static bool linked(void)
+{
+    pro_app_lock();
+    const bool up = pro_app_test_pod()->model.linked;
+    pro_app_unlock();
+    return up;
+}
+static void redraw(void)   // by the next tick
+{
+    pro_app_lock();
+    pro_app_test_pod()->dirty = true;
+    pro_app_unlock();
+}
+
+// The display lock is taken before pro_app's, never the other way: pro_app and what it calls take none of the dial's.
 void chief_face_begin(void *room)
 {
     s_face = room;
-    pod_ui_init(&s_face->ui);
+    pro_app_begin(s_face->rooms, renderer());
+    if (!pro_cable_begin(s_face->rooms + app_room())) WARN("no memory for a lock: he cannot hear");
     pod_cell_bake_into(s_face->arena);
     begin_making();
 }
 
-void chief_face_link(bool up)
+void chief_face_end(void)
 {
-    // Whether Chief is there was the last session's word: the light goes out. As the Pro has it (pro_app_link).
-    if (!up) s_face->ui.model.chief = (struct pod_chief){.theirs = s_face->ui.model.chief.theirs};
-    pod_ui_link(&s_face->ui, up);
+    pro_cable_end();
+    pro_app_end();
 }
+bool chief_face_ended(void) { return pro_app_end(); }
+
+void chief_face_link(bool up) { if (up != linked()) pro_app_link(up, NULL); }
 
 bool chief_face_touch(bool down, int x, int y, uint32_t now_ms)
 {
-    bool changed = false;
-    pod_ui_touch(&s_face->ui, down, x, y, now_ms, &changed);
-    s_face->ui.dirty |= changed;
-    return changed;
+    (void)now_ms;   // pro_app has the same clock, and tells the render task of what changed
+    pro_app_touch(down, x, y);
+    return false;
 }
 
-void chief_face_touch_cancel(void) { pod_ui_touch_cancel(&s_face->ui); }
-void chief_face_button(uint32_t now_ms) { pod_ui_button(&s_face->ui, now_ms); }
-void chief_face_button_held(void) { pod_ui_button_held(&s_face->ui); }
-bool chief_face_talking(void) { return pod_ui_talking(&s_face->ui); }
+void chief_face_touch_cancel(void) { pro_app_touch_cancel(); }
+void chief_face_button(uint32_t now_ms) { (void)now_ms; pro_app_dial_button(); }
+void chief_face_button_held(void) { pro_app_dial_button_held(); }
+bool chief_face_talking(void) { return pro_app_talking(); }
 
 bool chief_face_take(uint32_t now_ms, bool whole)
 {
+    (void)now_ms;
     const int there = made();   // asked before the picture is drawn: what comes meanwhile is in the next
-    s_face->ui.dirty |= there != s_face->seen;
+    if (there != s_face->seen || (whole && !s_face->drawn)) redraw();
     s_face->seen = there;
-    const bool due = pod_ui_clock_tick(&s_face->ui, now_ms);
-    if (!pod_ui_take_changed(&s_face->ui) && !due && !whole) return false;
+    pro_app_tick();
+    if (!pro_app_take_scene(&s_face->scene[s_face->front ^ 1])) return whole;   // whole: the last one again
     s_face->front ^= 1;
-    ht_scene_t *scene = &s_face->scene[s_face->front];
-    ht_scene_clear(scene, 0);
-    pod_ui_render(&s_face->ui, scene, now_ms);
+    s_face->drawn = true;
     return true;
 }
 
 uint32_t chief_face_wake_ms(uint32_t now_ms)
 {
-    const uint32_t wake = pod_ui_wake_ms(&s_face->ui, now_ms);
+    (void)now_ms;
+    const uint32_t wake = pro_app_next_wake_ms();
     const bool making = atomic_load(&s_making);   // asked first: once it says no, made() has its last word
     if (made() != s_face->seen) return 1;
     return making && wake > 100 ? 100 : wake;
