@@ -491,6 +491,12 @@ export function takesYes(question: string): boolean {
 }
 /** Where what they said yes to is answered. */
 export const isThereSaid = (app: string, tongue: Tongue): string => (tongue === 'vi' ? `Đang ở ${app}.` : `It is in ${app}.`)
+/** The same of several: by their names only where they are not all in one app. */
+export const areThereSaid = (all: ReadonlyArray<{ name: string; app: string }>, tongue: Tongue): string => {
+  const [one, ...more] = all, vi = tongue === 'vi'
+  if (more.every(({ app }) => app === one!.app)) return more.length ? (vi ? `Đều đang ở ${one!.app}.` : `They are in ${one!.app}.`) : isThereSaid(one!.app, tongue)
+  return vi ? `${list(all.map(({ name, app }) => `${name} ở ${app}`), 'và')}.` : `${list(all.map(({ name, app }) => `${name} is in ${app}`), 'and')}.`
+}
 /** All of them, for when they ask what they can choose from. Nothing where there are not two: that is no choice. */
 export const optionsSaid = (options: string[], tongue: Tongue): string => {
   const each = options.map(bareOption).filter((one) => one.trim())

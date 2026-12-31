@@ -44,7 +44,7 @@ import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { placeChosen, placeFor, wantsRead } from '../readOut.js'
 import { hasNameOf, isAnothers, isPlaceOnly, namedOf, optionAt, saidTo, toldOf } from '../whichOpen.js'
 import { besideYes } from '../room.js'
-import { askedSaid, askingSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
+import { askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -174,6 +174,8 @@ const SAID_OF_IT = 40
 const NONE = /^(?:none|neither|nobody|no one|không cái nào|không ai)(?: |$)/u
 /** And of these, what is a yes all the same. */
 const SAYS_YES = /^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u
+/** Chief said that something waits (speech.ts), and not whose it is. */
+const WAITS_FOR_YOU = /(?<!\p{L})waits? for you(?!\p{L})|việc (?:đang chờ|cần quyết)/iu
 /** Something else begins with it, and is not there yet. */
 const BEGINS_ANEW = /^(?:(?:and|so|oh|also|well|hey|wait|but|listen|look|okay|ok|rồi|à|mà) ?)*(?:(?:you know what|guess what|one more thing|another thing|by the way|còn nữa|à mà)?)$/u
 
@@ -1754,6 +1756,17 @@ export function openByCode(talk: Talking): ByCode {
       talk.lean.add(left.id)
       if (another) return did('they take it for the one like it that they settled: what this one is comes once more', () => talk.finish(turn, another, { asks: left.id }))
       return did(isFar ? 'they let go of something, and it was asked a while ago: they are asked about it by name' : 'it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
+    }
+    // One waits for them in its app, and they were told so in no words of code's, or not yet: a yes is to that, and met silence (2027-01-01).
+    if ((!asked || asked.isAtKeyboard) && !turn.question && !turn.put && !turn.second && !putsOwn(turn.stands) && !turn.before.includes('?') && SAYS_YES.test(plain(heard)) && isYesOrNo(heard) && isYes(yesOrNoIn(heard) ?? heard) && !talk.past.at(-1)?.sent?.some(({ ok }) => ok)) {
+      const waiting = talk.decisions.open().filter((d) => d.isAtKeyboard && !isIdea(d)).flatMap((d) => talk.reader.agent(d.agent) ?? []), told = mentioned(waiting, turn.before).map(({ agent }) => agent)
+      const there = (turn.before ? told : waiting).flatMap(({ id, app }) => (app === undefined ? [] : [{ name: talk.nameOf(id), app }]))
+      if (there.length) return did('a yes, and what waits is answered in its app: nothing is sent, and they hear where', () => talk.finish(turn, areThereSaid(there, talk.tongue)))
+      // "One thing waits for you." names nobody: they hear who that is.
+      const apps = waiting.flatMap(({ id, app }) => (app === undefined ? [] : [{ who: [talk.nameOf(id)], app }]))
+      if (apps.length && !told.length && WAITS_FOR_YOU.test(turn.before) && talk.decisions.open().every((d) => d.isAtKeyboard || isIdea(d))) return did('a yes to what waits, and that is answered in its app: they hear who it is and where', () => talk.finish(turn, leaveSaid(apps, talk.tongue)))
+      // Several in Harness, each at its own screen: as to one of them.
+      if (told.length) return did('a yes to what is answered at its own screen: nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue]))
     }
     // "Okay", "great", with nothing asked: they heard it.
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)

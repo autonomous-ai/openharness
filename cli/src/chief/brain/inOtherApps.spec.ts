@@ -178,3 +178,97 @@ describe('a yes to one that is answered in its app', () => {
     for (const { text } of devices.clips) expect(text).not.toMatch(/undefined|null|^\s*,|(?:^|[\s,])(?:or|hay)\s*\?/u)
   })
 })
+
+// They had written to it last and gone to a browser: it waited in silence for good, and to their "Yes." nothing was said (2027-01-01).
+describe('one that asks after the last word they wrote to anybody', () => {
+  beforeEach(() => { decisions.follow(() => talk.changed()) })
+  const row = (agent: ChiefAgent, spoken = THERE): Decision => decisions.add({ kind: 'access', agent: agent.id, message: reader.agent(agent.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+  const heardLast = (agent: ChiefAgent): void => {
+    const at = new Date().toISOString()
+    reader.is = { there: true, since: new Date(Date.now() - 60_000).toISOString(), lastWord: at }
+    reader.write(agent, 'person', 'Hang the door.', { state: 'working', ...(agent === docs && { app: 'iTerm' }) })
+  }
+  it('in another app is told once, two minutes after it asked, at the next break', async () => {
+    heardLast(docs)
+    await pass(5_000)
+    waits(); row(docs)
+    await pass(110_000)
+    expect(devices.clips).toEqual([])
+    await pass(4 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringContaining(THERE)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } }); talk.line({ over: 'silence' })
+    await pass(3 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+  })
+  it('in another app and asks it in what it wrote, with nothing on its screen: the same', async () => {
+    heardLast(docs)
+    await pass(5_000)
+    reader.write(docs, 'agent', 'Which door is it?', { state: 'idle', app: 'iTerm' })
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: ['Red', 'Blue'], facts: [], spoken: 'Docs asks which door it is: red or blue?', topic: 'the door', pick: -1, why: '', brought: 'think' })
+    await pass(110_000)
+    expect(devices.clips).toEqual([])
+    await pass(4 * 60_000)
+    expect(devices.clips.map(({ text }) => text).join(' ')).toMatch(/door/)
+  })
+  it('in another app and was answered there in those two minutes: not a word', async () => {
+    heardLast(docs)
+    waits(); const d = row(docs)
+    await pass(60_000)
+    reader.write(docs, 'agent', 'It is the red one.', { state: 'working', app: 'iTerm', question: undefined })
+    decisions.close(d.id, 'moved_on')
+    await pass(60 * 60_000)
+    expect(devices.clips).toEqual([])
+  })
+  it('in Harness stays with them, as it did', async () => {
+    heardLast(shop)
+    reader.write(shop, 'agent', 'May I run it?', { state: 'asking', question: { id: 'p2', text: 'May I run it?', options: ['Yes', 'No'], isLeave: true } }); row(shop, 'Shop needs you at the computer.')
+    await pass(60 * 60_000)
+    expect(devices.clips).toEqual([])
+  })
+  it.each([['Yes.', 'It is in iTerm.'], ['Yeah.', 'It is in iTerm.'], ['Yes, please.', 'It is in iTerm.']])('gets no silence for "%s", though nobody has told of it yet', async (yes, said) => {
+    heardLast(docs)
+    waits(); row(docs)
+    await pass(30_000)
+    expect(await say(yes)).toBe(said)
+    expect(took).toEqual([])
+  })
+  it('and none where the model has told of it', async () => {
+    waits(); row(docs)
+    says = 'Docs is waiting for you to say which door it is.'
+    await say('How is Docs doing?')
+    expect(await say('Yes.')).toBe('It is in iTerm.')
+  })
+  const shopWaits = (app?: string): void => { reader.write(shop, 'agent', 'May I run it?', { state: 'asking', ...(app && { app }), question: { id: 'p2', text: 'May I run it?', options: ['Yes', 'No'], isLeave: true } }); row(shop, 'Shop needs you.') }
+  it.each([['iTerm', 'They are in iTerm.'], ['Terminal', 'Docs is in iTerm and Shop is in Terminal.']])('of two, the other in %s, both are meant', async (app, said) => {
+    waits(); row(docs); shopWaits(app)
+    expect(await say('Yes.')).toBe(said)
+  })
+  it('two that Chief told of by itself: a yes gets where they are, and is met with silence no more', async () => {
+    waits(); row(docs); shopWaits('iTerm')
+    await pass(5 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringMatching(/Docs and Shop in iTerm need you\. Open them to answer\./)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } })
+    expect(await say('Yes.')).toBe('They are in iTerm.')
+    expect(took).toEqual([])
+  })
+  it('and two in Harness: a yes gets a word too', async () => {
+    reader.write(docs, 'agent', 'May I?', { state: 'asking', app: undefined, question: { id: 'p1', text: 'May I?', options: ['Yes', 'No'], isLeave: true } }); row(docs); shopWaits()
+    await pass(5 * 60_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/permission/)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    expect(await say('Yes.')).toBe('Noted.')
+  })
+  it('nor where Chief had said only that one thing waits: they hear who it is', async () => {
+    waits(); row(docs)
+    says = 'Nothing new since yesterday. One thing waits for you.'
+    await say('How did the garden turn out?')
+    expect(devices.clips.at(-1)!.text).toMatch(/One thing waits for you/)
+    expect(await say('Yes.')).toBe(THERE)
+  })
+  it('but "Okay." to what became of an order is none for it', async () => {
+    waits(); row(docs)
+    order = { to: shop, message: 'count the bags' }
+    await say('Tell Shop to count the bags.')
+    expect(await say('Okay.')).toBe('')
+  })
+})

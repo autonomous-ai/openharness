@@ -120,6 +120,8 @@ export interface Talk {
 export const TALK_HOLDS = 30_000
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
 const TALK_IDLE_MS = 60_000
+/** How long what an agent in another app asks is left to them alone, where it is the one they wrote to last. */
+const WITH_APP_MS = 2 * 60_000
 /** Who shuts the light so soon after it opened had not meant to open it. */
 const UNMEANT_MS = 1_000
 /** So long after that tap the end of its recording may still come. */
@@ -1643,11 +1645,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!last || last.state === 'gone' || wrote < Date.parse(since) || (talked && Date.parse(talked.t) >= wrote)) return undefined
     return sentByChief(talk.past, last.id, wrote) ? undefined : last.id
   }
-  const isWith = (id: string): boolean => {
+  /** Until when [id] is of the agent they are talking with. In another app nobody sees whether they still look at it: what it asks there is
+   *  theirs alone for two minutes, and then they are told where it is. They had gone to a browser, and it waited in silence for good (2027-01-01). */
+  const withUntil = (id: string): number => {
     const agent = talkingWith()
-    if (agent === undefined) return false
+    if (agent === undefined) return 0
     const d = talk.decisions.get(id)
-    return d ? [d, ...d.also ?? []].some((side) => side.agent === agent) : talk.reports.rows().some((one) => one.id === id && one.agent === agent)
+    if (!(d ? [d, ...d.also ?? []].some((side) => side.agent === agent) : talk.reports.rows().some((one) => one.id === id && one.agent === agent))) return 0
+    return d && !isIdea(d) && talk.reader.agent(agent)?.app !== undefined ? Date.parse(d.t) + WITH_APP_MS : Infinity
   }
   talk.late = openLate(talk)
   const isLate = (id: string): boolean => id.startsWith('deadline:')
@@ -1670,7 +1675,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const isOwn = own !== undefined && !(own.isLast && [...first, ...then].some(({ id }) => !talk.begun.raised.has(id)))
       return [...first, ...(isOwn ? [{ id: own.id, topic: '', agent: '' }] : []), ...then]
     },
-    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isOwed: (id) => talk.owedNow().some((one) => one.id === id), isFirst: (id) => [FIRST, HELLO, REST, SETUP].includes(id) || isWaited(id) || (isLate(id) && talk.late.breach(id)), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    now: talk.now, isIdea: isAnIdea, isStill, withUntil, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isOwed: (id) => talk.owedNow().some((one) => one.id === id), isFirst: (id) => [FIRST, HELLO, REST, SETUP].includes(id) || isWaited(id) || (isLate(id) && talk.late.breach(id)), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.isQuiet(), locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined, onLive: talk.onLive(),
       // They heard the introduction and are waiting for the count.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),

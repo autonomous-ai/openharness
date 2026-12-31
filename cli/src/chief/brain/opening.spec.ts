@@ -16,7 +16,7 @@ const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, ag
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (now = Date.now): Opening => opening = openOpening({
   now,
-  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isOwed: (id) => owed.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun, moment,
+  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isOwed: (id) => owed.has(id), withUntil: (id) => id === talkingWith ? Infinity : 0, around: () => around, begun: () => begun, moment,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })

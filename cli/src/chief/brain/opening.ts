@@ -128,7 +128,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isSet = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isOwed = () => false, isBack = () => false, reminder = () => undefined, moment, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, withUntil = () => 0, isSet = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isOwed = () => false, isBack = () => false, reminder = () => undefined, moment, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -146,8 +146,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   /** It is an idea of Chief's own: told once as news are, but where they said when, then. */
   isIdea?: (id: string) => boolean
   /** It is of the agent they are talking with now: nothing of it is brought until they leave it, but a deadline it set at its last
-   *  useful moment, and a time they said (part 5). */
-  isWith?: (id: string) => boolean
+   *  useful moment, and a time they said (part 5). Until when that is, where time alone ends it, else Infinity. */
+  withUntil?: (id: string) => number
   /** What became of a piece of news, or an idea, that was told already. */
   toldOf?: (id: string) => Raised | undefined
   /** It is what came of an order or a question of theirs: said as their hands rest, by itself and before all else. */
@@ -313,10 +313,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   }
   /** What was let be at the last look because they talk with its agent: while they still do, only its deadline wakes Chief. */
   let withIt = new Set<string>()
-  const rest = (): void => { const next = Math.min(...open().map((id) => withIt.has(id) && isWith(id) ? warning(id) : dueAt(id))); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
+  const comesAt = (id: string): number => withIt.has(id) && withUntil(id) > now() ? Math.min(warning(id), withUntil(id)) : dueAt(id)
+  const rest = (): void => { const next = Math.min(...open().map(comesAt)); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
   /** What else comes due before that break is not held back by it: a time they said is none that waits for one. */
   const waitFor = (next: Next, at: number): void => {
-    wait(Math.min(next.at, ...open().map((id) => (withIt.has(id) && isWith(id) ? warning(id) : dueAt(id))).filter((due) => due > at)) - at)
+    wait(Math.min(next.at, ...open().map(comesAt).filter((due) => due > at)) - at)
   }
   const attempt = async (): Promise<void> => {
     if (isBeginning || isClosed) return
@@ -352,7 +353,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       return false
     })
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
-    withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id) && !promised(id)))
+    withIt = new Set(ready.filter((id) => withUntil(id) > at && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id) && !promised(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
     // Said at its time, and nobody was there: it is the first they hear of.
     const priority = (id: string) => promised(id) || (isSet(id) && raised(id)?.isMissed === true) || (isWarning(id) && dueAt(id) <= at) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
