@@ -17,10 +17,13 @@
 // Bring Pod up and start the render task (24 KB stack, core 1, priority 5). Needs pro_display_init() to have run.
 void pro_app_start(void);
 #ifdef PRO_APP_ROOM
-// On the round dial instead: `room` is pro_app_room_size() bytes, zero, which the caller holds until the next begin. `renderer`: its task that
-// draws, told of each change. As after a start each time. Nothing else here may be called before the first.
+// On the round dial instead: `room` is pro_app_room_size() bytes, zero, which the caller holds until pro_app_end says true or the next begin.
+// `renderer`: its task that draws, told of each change. As after a start each time. While there is no room every call here does nothing.
 size_t pro_app_room_size(void);
 void pro_app_begin(void *room, void *renderer);
+// He goes: from the first call on every other one here is refused, the clip stops and the recording is dropped. True once the speaker and the
+// recorder have let go: only then may the room be freed. Asked again until it is.
+bool pro_app_end(void);
 #endif
 
 void pro_app_lock(void);

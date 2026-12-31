@@ -1423,6 +1423,9 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
 {
     (void)version;
     (void)ctx;
+#ifdef PRO_CABLE_ROOM
+    if (!s_both) return;
+#endif
     if (type == CABLE_TYPE_FW) {
         // A slice is proof of life like a JSON frame, and the last one blocks this reader (the read-back hash).
         s_last_rx_us = esp_timer_get_time();
@@ -1533,11 +1536,15 @@ static void replug_tick(int64_t now)
 void pro_cable_tick(void *ctx)
 {
     (void)ctx;
+#ifdef PRO_CABLE_ROOM   // the round dial's reader is its own cable session's, which outlives this one: it is watched there
+    if (!s_both) return;
+#else
     // Under the task watchdog like the render task, so a hang here is a TASK_WDT panic with a backtrace, not a silent
     // hardware reset. Joined on the first tick (this runs on the link's reader task, which this file does not create).
     static bool watched;
     if (!watched) { watched = esp_task_wdt_add(NULL) == ESP_OK; }
     else esp_task_wdt_reset();
+#endif
     last_words_phase(LW_CABLE, fw_update_active() ? "ota" : "cable.read");
     last_words_rx((uint32_t)(s_last_rx_us / 1000));
     fw_update_tick((uint32_t)(esp_timer_get_time() / 1000));
@@ -1638,10 +1645,15 @@ size_t pro_cable_room_size(void) { return sizeof *s_both; }
 bool pro_cable_begin(void *room)
 {
     if (!s_upload_lock) s_upload_lock = xSemaphoreCreateMutex();
-    session_down("a new start");   // nothing of the one before
+    if (s_both) session_down("a new start");   // nothing of the one before
     s_both = room;
     s_last_rx_us = esp_timer_get_time();
     return s_upload_lock != NULL;
+}
+void pro_cable_end(void)
+{
+    if (s_both) session_down("his face went");
+    s_both = NULL;
 }
 #endif
 
