@@ -19,8 +19,8 @@ import type { Place } from './types.js'
 export type FilePlace = Extract<Place, { at: number }>
 /** What the core's events last said of an agent; 'untold' where none tells, and its file is read at each growth. */
 export type AgentStands = 'work' | 'rest' | 'untold'
-/** [most]: its first reading takes so many bytes of its end, and no more. */
-export interface FileConversation { key: string; engine: AgentEngine; path: string; place?: FilePlace; most?: number }
+/** [most]: its first reading takes so many of the first [size] bytes, the last of them, and all that has come since it was that long. */
+export interface FileConversation { key: string; engine: AgentEngine; path: string; place?: FilePlace; first?: { most: number; size: number } }
 /** `changedAt`: when the file was last written, in ms, for a line that tells no time. `isOld`: only to be read with, as
  *  Cursor's before the place its reading goes on from. */
 export interface FileNews { key: string; line: string; place: FilePlace; changedAt: number; isOld?: true }
@@ -399,7 +399,7 @@ export class Files {
       return
     }
     const known = one.known
-    const { most = BACK_MAX } = one, isCut = one.most !== undefined && !(known && size - known.at <= most)
+    const { first } = one, most = first ? first.most + Math.max(0, size - first.size) : BACK_MAX, isCut = first !== undefined && !(known && size - known.at <= most)
     // What it takes of the end is read once: to find where it begins, and then to be told.
     const growth = isCut ? await readGrowth(handle, info, size - most, most) : known && known.at <= size ? await readGrowth(handle, info, known.at) : []
     const head = await bytesAt(handle, 0, Math.min(HEAD, size))
@@ -413,7 +413,7 @@ export class Files {
       if (isLeft() || one.known !== known) return
       one.known = { f: nameOf(one.engine, String(info.ino), head.length, digest(head)), at, last }
       one.isOpen = true
-      one.most = undefined
+      one.first = undefined
       if (isCursor) one.told = at
       if (known && !isSame) this.deps.anew(one.key, size)
     }
