@@ -3957,8 +3957,7 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
-    const isOther = segments?.isOther, theirsOf = note?.to === undefined ? chief?.theirs(true) : undefined
-    const theirs = (words: string) => segments?.isOther === isOther ? theirsOf?.(words) ?? words : words
+    const theirs = note?.to === undefined ? chief?.theirs(true) : undefined
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3970,7 +3969,7 @@ export class CableSession {
       if (!current()) return sent
       const level = segments?.level(), loud = level && loudnessOf(level.loud)
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(theirs(words), ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
+      else chief?.heard(theirs?.(words, !!segments?.isOther) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

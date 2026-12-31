@@ -9,7 +9,10 @@ describe('Vietnamese, as a recognizer writes it', () => {
   ])('is: %s', (text) => { expect(isVietnamese(text)).toBe(true) })
 
   // What came of English in a stream for Vietnamese: marks here and there, and words that are none.
-  it.each(['', '...', 'Yes.', 'What do they need from us?', 'How long do you usuly take?', 'Read mebacory list.', 'Tell them to ra ft towardsign for', 'What did you Just chào share.', 'Stop.'])('is not: %s', (text) => {
+  it.each(['', '...', 'Yes.', 'What do they need from us?', 'How long do you usuly take?', 'Read mebacory list.', 'Tell them to ra ft towardsign for', 'What did you Just chào share.', 'Stop.',
+    // Names that are said in both.
+    'Tell Minh to check it.', 'Send it to Trang.', 'Ask Linh about the report.', 'Call Vinh back.', 'What did Bao say?', 'Email Theo.', 'Is Kia open?', 'Ask Anh about it.', 'Tell Hai to check it.',
+  ])('is not: %s', (text) => {
     expect(isVietnamese(text)).toBe(false)
   })
 
@@ -19,10 +22,10 @@ describe('Vietnamese, as a recognizer writes it', () => {
 })
 
 /** One stream as the ears drive it: what it has so far, and what it ends with. */
-function streamOf(ends: string | Error | null, { soFar = '', spoken = 900, waits = true }: { soFar?: string | null; spoken?: number; waits?: boolean } = {}) {
+function streamOf(ends: string | Error | null, { soFar = '', spoken = 900, waits = true, isSure = soFar !== '' }: { soFar?: string | null; spoken?: number; waits?: boolean; isSure?: boolean } = {}) {
   let end = (_: string): void => {}
   return {
-    waits, push: vi.fn(), abort: vi.fn(), wentOn: vi.fn(), paused: vi.fn(), isSure: vi.fn(() => soFar !== ''), again: vi.fn(async () => ({ text: 'again', end: 'answered' as const })),
+    waits, push: vi.fn(), abort: vi.fn(), wentOn: vi.fn(), paused: vi.fn(), isSure: vi.fn(() => isSure), again: vi.fn(async () => ({ text: 'again', end: 'answered' as const })),
     finish: vi.fn((_isVoice?: boolean) => ends instanceof Error ? Promise.reject(ends) : ends === null ? new Promise<string>((resolve) => { end = resolve }) : Promise.resolve(ends)),
     ends: (text: string) => end(text), soFar: () => soFar === null ? undefined : { text: soFar, isFinal: true }, spokenFrom: () => spoken, spokenAfter: () => soFar?.length ?? 0, unsure: () => [soFar], level: () => ({ heard: true }),
     mayHaveSpoken: () => 1_000, counts: () => ({ segments: 1, early: 0, retries: 0 }), speaks: () => true, isNear: () => false,
@@ -62,7 +65,7 @@ describe('two streams for what is said to Chief', () => {
 
   // It is taken back in the end, and until then Chief may think about the English.
   it('takes English for theirs while its own has one word of a whole sentence, and is not sure of it before the end', async () => {
-    const own = streamOf('', { soFar: 'Hào' }), other = streamOf('What is new?', { soFar: 'What is new?' }), { ears, more, missed } = earsOf(own, other)
+    const own = streamOf('', { soFar: 'Hào', isSure: false }), other = streamOf('What is new?', { soFar: 'What is new?' }), { ears, more, missed } = earsOf(own, other)
     expect([missed(), more.mock.calls.length]).toEqual([true, 1])
     expect(ears.soFar()).toEqual({ text: 'What is new?', isFinal: false, isOther: true })
     // They go on: its own may well make that out.
@@ -70,10 +73,23 @@ describe('two streams for what is said to Chief', () => {
     expect(ears.soFar()).toEqual({ text: 'Hào', isFinal: true })
     await expect(ears.finish()).resolves.toBe('What is new?')
     // Half of a Vietnamese sentence stays that: a third transcriber is asked for all of it, as ever.
-    const half = earsOf(streamOf('Hào', { soFar: 'Hào' }), streamOf('How long is it?', { soFar: 'How long is it?' }))
+    const half = earsOf(streamOf('Hào', { soFar: 'Hào', isSure: false }), streamOf('How long is it?', { soFar: 'How long is it?' }))
     half.missed()
     await expect(half.ears.finish()).resolves.toBe('Hào')
     expect(half.ears.soFar()).toEqual({ text: 'Hào', isFinal: true })
+  })
+
+  it('is not done with wrong words that its own is sure of, while the other may have the right ones', () => {
+    const words = 'Read mebacory list for all.', own = streamOf(words, { soFar: words }), { ears, missed, more } = earsOf(own, streamOf('', { soFar: 'Read me the whole bakery list for all of them.' }))
+    expect(ears.soFar()).toEqual({ text: words, isFinal: false })
+    missed()
+    expect([ears.soFar(), more.mock.calls.length]).toEqual([{ text: 'Read me the whole bakery list for all of them.', isFinal: false, isOther: true }, 1])
+    // Nobody else hears them.
+    expect(earsOf(own, streamOf('', { waits: false })).ears.soFar()).toEqual({ text: words, isFinal: true })
+    // Nor is there anything to look at anew where its own is sure of Vietnamese.
+    const vietnamese = earsOf(streamOf('Để mai.', { soFar: 'Để mai.' }), streamOf('', { soFar: 'Day my hours are gone.' }))
+    vietnamese.missed()
+    expect([vietnamese.ears.soFar(), vietnamese.more.mock.calls.length]).toEqual([{ text: 'Để mai.', isFinal: true }, 0])
   })
 
   it('waits for no English where its own has their words', async () => {

@@ -14,16 +14,15 @@ import type { VoiceStream } from './voiceStream.js'
 const PLAIN = /^(?:ngh|ng|nh|gh|gi|kh|ph|th|tr|ch|qu|[bcdghklmnprstvx])?[iuoy]?[aeiouy]{1,2}(?:ng|nh|m|n)?$/
 const isMarked = (word: string): boolean => /[đ\p{M}]/u.test(word.normalize('NFD'))
 /** Words of every day that have no mark either, and are none in English: "Ok anh." is Vietnamese, and so is "Check mail cho anh." */
-const EVERYDAY = new Set(('anh em ba bao cao cau chay chia cho chung ghi giao hai khi khoan khuya kia linh lui mai minh nay nga ngay nghe nghi ngon ngoan nha nhanh nhau nhe nhi quan quay quen '
-  + 'sai sao sau tay thanh thay thi theo thu tinh trang tranh tri trong trung tuy vinh xanh xem xin xoay xong xuy').split(' '))
-/** Of one of these so many words in the other language say nothing: "Web bakery sao rồi?" is Vietnamese. */
+const EVERYDAY = new Set('anh em ba cao cau chay chia cho ghi giao hai khi khoan khuya lui nay ngay nghe nghi ngon ngoan nha nhanh nhau nhe quay quen sai sao sau tay thay thi tinh tranh trong tuy xanh xem xin xoay xong'.split(' '))
+/** Beside a marked one so many words in the other language say nothing: "Web bakery sao rồi?" is Vietnamese. Beside one of every day a single one does, as it can be a name: "Ask Anh about it." */
 const OTHERS_FOR_ONE = 3
 
 /** [text] is Vietnamese, as a recognizer for it writes that: what it makes of English has hardly a mark, and words that are no syllable. [names]: words that are said in both. */
 export function isVietnamese(text: string, names: ReadonlySet<string> = new Set()): boolean {
-  const words = text.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? [], own = words.filter((word) => isMarked(word) || EVERYDAY.has(word))
-  const others = words.filter((word) => !own.includes(word) && !PLAIN.test(word) && !names.has(word)).length
-  return words.length > 0 && others <= OTHERS_FOR_ONE * own.length
+  const words = text.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? [], marked = words.filter(isMarked).length, everyday = words.filter((word) => EVERYDAY.has(word)).length
+  const others = words.filter((word) => !isMarked(word) && !PLAIN.test(word) && !names.has(word)).length
+  return words.length > 0 && others <= OTHERS_FOR_ONE * marked + everyday
 }
 
 /** How long the other stream's last words are waited for behind the first's: both are asked for them at once, and have them in a third of a second. */
@@ -36,7 +35,7 @@ export class VoiceEars implements VoiceRecording {
   private readonly timer: SegmentTimer
   private readonly more: () => void
   private readonly log: (line: string) => void
-  /** They paused, and its own is sure of nothing, or of far too little, by when it would be. */
+  /** They paused, and by when it would be its own is sure of nothing, of far too little, or of what is no Vietnamese. */
   private isMissed = false
   /** Whose words they are, once it is over. */
   private taken?: VoiceStream
@@ -90,10 +89,12 @@ export class VoiceEars implements VoiceRecording {
 
   get isOther(): boolean { return this.ear === this.other }
 
-  /** The other one's are for thinking about them ahead: its own has the say in the end. */
+  /** Before the end the other one's are for thinking about them ahead, as its own has the say; and so are its own that are no Vietnamese, as the other one may have the right ones. */
   soFar(): VoiceSoFar | undefined {
     const { ear } = this, words = ear.soFar()
-    return words && ear === this.other ? { ...words, isOther: true, isFinal: false } : words
+    if (!words) return words
+    if (ear === this.other) return { ...words, isOther: true, isFinal: false }
+    return this.taken || !this.other.waits || isVietnamese(words.text, this.names) ? words : { ...words, isFinal: false }
   }
 
   spokenAfter(): number { return this.ear.spokenAfter() }
@@ -102,8 +103,8 @@ export class VoiceEars implements VoiceRecording {
   /** A third transcriber is asked only for what both have missed. */
   paused(): void {
     this.own.paused(() => {
-      this.isMissed = true
-      this.more()
+      this.isMissed = !this.own.isSure() || !isVietnamese(this.own.soFar()?.text ?? '', this.names)
+      if (this.isMissed) this.more()
       return this.other.isSure()
     })
   }

@@ -2666,6 +2666,9 @@ describe('others are heard farther off', () => {
     pro.control('pause')
     const first = perhapsIn(lines).at(-1)!
     expect(asidesIn(lines).at(-1)).toMatchObject({ id: first.id, isBefore: true })
+    // Nor where the end alone is in the other language.
+    desk.through(first.id, { aside: { n: asidesIn(lines).at(-1)!.n, isTheirs: false } })
+    expect([false, true].map((isOther) => pro.pro.theirs(true)('M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', isOther))).toEqual(['M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', 's\u00e1u'])
     // Fewer letters than those, and new all the same.
     says('G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch', 3_600, false)
     const second = perhapsIn(lines).at(-1)!

@@ -1056,14 +1056,15 @@ export class ChiefPro {
     this.listened()
   }
 
-  /** What of [text], all the words of this recording, is theirs: without what others in the room said. What is not known by its end ([isOver]) goes where they were in the middle of something. */
-  theirs(isOver = false): (text: string) => string {
-    const others = this.asides.filter(({ isTheirs }) => !isTheirs), { counted } = this
+  /** What of [text], all the words of this recording, is theirs: without what others in the room said. What is not known by its end ([isOver]) goes where they were in the middle of something.
+   *  Of words in the other language it says nothing: they stand elsewhere in those. */
+  theirs(isOver = false): (text: string, isOther?: boolean) => string {
+    const others = this.asides.filter(({ isTheirs }) => !isTheirs), { counted, isOther: was } = this
     if (!others.length) return (text) => text
     const isOut = isOver && this.perhaps && isMiddle(this.perhaps.known) ? others.filter(({ isTheirs }) => isTheirs === false) : others.filter(({ isTheirs, isBefore }) => !(isOver && isBefore && isTheirs === undefined))
     // What came with the last of them, too late for a look.
     const isRest = isOver && others.at(-1)!.to === counted && !others.at(-1)!.isBefore && isOut.length > 0
-    return (text) => wordsOf(text).filter((_, at) => !(isRest && at >= counted) && !isOut.some(({ from, to }) => at >= from && at < to)).join(' ')
+    return (text, isOther = was) => isOther !== was ? text : wordsOf(text).filter((_, at) => !(isRest && at >= counted) && !isOut.some(({ from, to }) => at >= from && at < to)).join(' ')
   }
 
   /** No word came for a second, as far as the recognizer has listened. A breath can take most of a second, and then their voice is there before its first word

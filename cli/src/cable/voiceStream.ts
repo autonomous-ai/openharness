@@ -273,12 +273,12 @@ export class VoiceStream implements VoiceRecording {
     })
   }
 
-  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. [isKnown]: whether somebody else is sure of it. */
+  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. [isKnown]: asked by when it would be sure of them: whether somebody else is. */
   paused(isKnown?: () => boolean): void {
     if (this.sure !== undefined || this.aheads >= AHEAD_MOST || this.finishing || this.phase !== 'live' || this.ahead()) return
     this.sure = this.timer.set(() => {
       this.sure = undefined
-      if (this.phase !== 'live' || !this.isFit() || this.isSure() || isKnown?.()) return
+      if (this.phase !== 'live' || !this.isFit() || isKnown?.() || this.isSure()) return
       this.aheads++
       this.aheadAt = this.now()
       const ask = this.ask()

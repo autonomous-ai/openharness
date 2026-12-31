@@ -948,7 +948,7 @@ describe('a note to Chief of which the stream has no word', () => {
 // People change between Vietnamese and English from one sentence to the next, and a stream keeps to one language (voiceEars.ts).
 describe('what is said to Chief on a dial whose language is Vietnamese', () => {
   const sound = Buffer.concat([spoken('a sentence with pauses', { rms: 2_400, room: 270 }), unspoken(450, 270)])
-  /** They say it: what each stream makes of it, by its language. */
+  /** They say it: what each stream makes of it, by its language. [isLate]: neither says that it is through. */
   const said = async (made: Record<string, string>, lang = 'vi', to?: string, isLate = false) => {
     const server = new WebSocketServer({ port: 0, host: '127.0.0.1' }), opened: string[] = [], streams = new Map<string, ServerSocket>(), got = new Map<string, number>()
     onTestFinished(() => new Promise<void>((resolve) => { for (const client of server.clients) client.terminate(); server.close(() => resolve()) }))
@@ -962,7 +962,7 @@ describe('what is said to Chief on a dial whose language is Vietnamese', () => {
         if (isBinary) {
           got.set(language, (got.get(language) ?? 0) + data.length)
           if (got.get(language) === sound.length && text) socket.send(JSON.stringify({ type: 'partial', text, final: true, start: 0, end: sound.length / 32_000 }))
-        } else if (JSON.parse(data.toString()).type === 'finalize' && !(isLate && language === lang)) socket.send(JSON.stringify({ type: 'done', text }))
+        } else if (JSON.parse(data.toString()).type === 'finalize' && !isLate) socket.send(JSON.stringify({ type: 'done', text }))
       })
     })
     const url = (language: string) => `ws://127.0.0.1:${(server.address() as AddressInfo).port}?lang=${language}`
@@ -997,6 +997,36 @@ describe('what is said to Chief on a dial whose language is Vietnamese', () => {
     streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Kh\u00f4ng, \u0111\u1eebng g\u1eedi.' }))
     await vi.waitFor(() => expect(notes()).toEqual(['Kh\u00f4ng, \u0111\u1eebng g\u1eedi.']))
     expect(logged.join('\n')).not.toMatch(/get it|g\u1eedi/)
+  })
+
+  it('nor on wrong words that its own is sure of', async () => {
+    const garbled = 'Read mebacory list for all.', en = 'Read me the whole bakery list for all of them.', { lines, notes, over, port, streams } = await said({ vi: garbled, en }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.text] : []).at(-1)).toBe(en))
+    over()
+    await settle()
+    expect(notes()).toEqual([])
+    for (const [language, text] of [['vi', garbled], ['en', en]] as const) streams.get(language)!.send(JSON.stringify({ type: 'done', text }))
+    await vi.waitFor(() => expect(notes()).toEqual([en]))
+  })
+
+  it('leaves no Vietnamese word out by where a colleague stood in the English', async () => {
+    const { desk, lines, notes, over, port, streams } = await said({ en: 'Now you in light bang' }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    await vi.waitFor(() => expect(lines.some((line) => 'perhaps' in line)).toBe(true))
+    // Behind the key that opens each clip, and before the next look of a second.
+    const farther = spoken('a sentence with pauses', { rms: 700, room: 270 }).subarray(300 * 32, 1_500 * 32)
+    port.pcm(farther)
+    streams.get('en')!.send(JSON.stringify({ type: 'partial', text: 'my hope yeah', final: true, start: 0, end: (sound.length + farther.length) / 32_000 }))
+    await vi.waitFor(() => expect(lines.some((line) => 'aside' in line)).toBe(true))
+    const { id, n } = lines.flatMap((line) => 'aside' in line ? [line.aside] : [])[0]!
+    desk.through(id, { aside: { n, isTheirs: false } })
+    port.say({ t: 'chief.control', op: 'resume' })
+    port.pcm(sound)
+    over()
+    await settle()
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1 cho kh\u00e1ch \u0111i nh\u00e9' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1 cho kh\u00e1ch \u0111i nh\u00e9']))
   })
 
   it('sends nothing up for the English stream that breaks off behind the end', async () => {
