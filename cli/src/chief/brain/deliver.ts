@@ -496,7 +496,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "Shall I ask Mail?" holds the question they had just asked, and the end of a whole project was put to them by its name (ending.ts).
     if ((isQuestion(goes.words) && offersToAsk(asks)) || endingIn(goes.words)) return true
     // "Is that for Docs?", "The kitchen?": the question adds nothing to what they have just said but whom it is for. That goes, to those it names, whole or as the model wrote it.
-    if (isWhom && turn.last !== undefined && (plain(turn.last) === plain(goes.words) || (stands(goes.words, turn.last, ours()) && goes.agents.every((id) => mentioned(reader.agents(), asks).some(({ agent }) => agent.id === id))))) return true
+    // A yes to "Garden or Shop?" says neither.
+    const isEither = goes.agents.length === 1 && namesIn(reader.agents(), asks).named.length > 1
+    if (isWhom && !isEither && turn.last !== undefined && (plain(turn.last) === plain(goes.words) || (stands(goes.words, turn.last, ours()) && goes.agents.every((id) => mentioned(reader.agents(), asks).some(({ agent }) => agent.id === id))))) return true
     // Of a long order the question says only how it begins, and that the rest is as they said it.
     if (SAYS_REST.test(question) ? saidIt(goes.words, turn.theirs ?? '') : stands(goes.words, question, ours())) return true
     turn.onAsked?.(goes)

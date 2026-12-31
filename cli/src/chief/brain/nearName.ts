@@ -6,7 +6,7 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { isYes, isYesOrNo } from './heard.js'
+import { isYes, isYesOrNo, shares } from './heard.js'
 import { mentioned, NAMED, namesOf, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
@@ -71,6 +71,8 @@ const START = '(?:^|[\\s,.])', END = '(?=[\\s,.?!]|$)', LAST = '(?=[.?!,]|$)', D
 /** Where the name of somebody told or asked stands, and of whoever a question is about. Whether what stands there is a name code cannot tell: "nhắn lại câu đó", "đọc xong chưa". */
 const ENGLISH = [
   ...at(`${START}(?:[Tt]ell|[Aa]sk|[Rr]emind|[Mm]essage|[Hh]ave|[Gg]et|[Ll]et) `, ',? (?:to|that|if|whether|for|about|what|how|when|why|not|know) '),
+  // "Have shot sort the labels." says no "to". Only as a sentence begins: "they have ducks" tells nobody. Nor does "get ducks": that is fetched.
+  ...at("(?:^|[.!?,] )(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*(?:[Hh]ave|[Ll]et|[Aa]sk) ", ' '),
   ...at(`${START}(?:[Tt]ell|[Tt]old|[Aa]sk|[Aa]sked) `, LAST), ...at('^(?:[Gg]ive|[Ss]end|[Pp]ass|[Tt]ake) (?:it|that|this|them) to ', LAST),
   // Not "send the list to Mia and Jo": who stands in an order is whom the agent shall write to.
   ...at(`^(?:[Aa]nd |[Ss]o )?(?:[Ww]hat about|[Hh]ow about|[Aa]ny(?:thing| [a-z]+)? from) `, LAST),
@@ -82,9 +84,18 @@ const VIETNAMESE = [
   ...at('^(?:[Cc]hief,? )?', ` (?:đang|vừa|nhận được|nói|cần|hỏi|trả lời|viết|làm|xong|còn|có|chưa)${END}`),
 ]
 /** What in [heard] stands where a name does, is none, and sounds like one of theirs. */
-export function nearIn(agents: ChiefAgent[], heard: string): Near | undefined {
+export const nearIn = (agents: ChiefAgent[], heard: string): Near | undefined =>
   // One that has stopped is named too: they hear that it has.
-  if (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE)) return undefined
+  (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE) ? undefined : nearest(agents, heard))
+/** The model asked by itself, in whatever words, whether the one that nobody has is that agent: "Nobody here is called Gordon, do you mean Garden?" What they had said is kept with that question too, or their yes
+ *  had a second one to the same order. [said] names that one alone, and nothing of what is to be done: a yes to "Shall I tell Garden to water them?" is to that. */
+export function nearAsked(agents: ChiefAgent[], heard: string, said: string): Near | undefined {
+  if (!said.trimEnd().endsWith('?')) return undefined
+  const near = nearest(agents, heard), named = mentioned(agents, said).filter(({ score }) => score >= NAMED)
+  if (!near || named.length !== 1 || !near.agents.includes(named[0]!.agent.id)) return undefined
+  return shares(said, withName(near, '')) ? undefined : { ...near, agents: [named[0]!.agent.id] }
+}
+function nearest(agents: ChiefAgent[], heard: string): Near | undefined {
   const running = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = namesOf(agents)
   // Of a longer name each word may be what they said, but not one that others have too.
   const wordsOf = ({ id }: ChiefAgent): string[] => names.get(id)!.say.split(' ').filter((one) => /\p{L}{2}/u.test(one)), lower = (one: string): string => one.normalize('NFC').toLowerCase()
@@ -92,9 +103,9 @@ export function nearIn(agents: ChiefAgent[], heard: string): Near | undefined {
   const found = (ways: readonly RegExp[]): string[] => ways.flatMap((way) => way.exec(heard)?.slice(1) ?? []), english = found(ENGLISH)
   // A name that stands there right is no other one: "Read me shops question" has it, and so has "nói Sóng", which sounds like Nhãn.
   const isTheirs = (word: string): boolean => agents.some((agent) => wordsOf(agent).some((one) => [lower(one), `${lower(one)}s`].includes(lower(word))))
-  const all = [...english, ...found(VIETNAMESE)].filter((word) => !KIN.has(lower(word)) && !word.split(' ').some(isTheirs))
-  // "Docs, wait for Jorge." calls one of them: whoever else is in it is theirs.
-  if (agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
+  const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !word.split(' ').some(isTheirs))
+  // "Docs, wait for Jorge." and "Have Docs ask Jorge" call one of them: whoever else is in it is theirs.
+  if (stands.some(isTheirs) || agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
   const least = (word: string): number => (english.includes(word) ? NEAR_ENGLISH : NEAR)
   const near = all.map((word) => ({ word, its: running.map(({ id }) => ({ id, score: Math.max(0, ...own.get(id)!.map((one) => heardAs(word, one))) })).sort((a, b) => b.score - a.score) })).filter(({ word, its }) => (its[0]?.score ?? 0) >= least(word))
   const best = near.reduce<(typeof near)[number] | undefined>((most, one) => (most && most.its[0]!.score >= one.its[0]!.score ? most : one), undefined)
