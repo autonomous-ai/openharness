@@ -1309,6 +1309,9 @@ export class ChiefPro {
       if (typeof msg.offset === 'number') clip?.acked(msg.offset)
     } else if (t === 'chief.played') {
       clip?.played(msg.ok === true)
+    } else if (t === 'chief.control' && msg.op === 'voices') {
+      // People began to talk near it, or are through: no touch, and no sign of whom it is. The Pro says it once, so one that was dropped behind many touches would keep Chief silent for good.
+      if (msg.by === 'on' || msg.by === 'off') this.desk.tell({ voices: msg.by === 'on' })
     } else if (t === 'chief.control' && this.paced()) this.touched(msg)
   }
 

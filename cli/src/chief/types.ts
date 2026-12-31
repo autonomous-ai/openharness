@@ -198,6 +198,8 @@ export type ChiefLine =
   | { seen: true }
   /** They went to that agent in a window of this computer's. For the count alone (opened.ts): the brain is told nothing of it. */
   | { opened: string }
+  /** People began to talk near the Pro while nobody records, or are through: a yes or no, and no sound. No sign that the person is there. */
+  | { voices: boolean }
   /** Whether this computer's screen is locked: as the stream opens, and on each change. */
   | { locked: boolean }
   /** They began to say something to Chief, or stopped with nothing to hear: `heard` follows otherwise. */
