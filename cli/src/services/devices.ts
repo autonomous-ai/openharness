@@ -108,6 +108,7 @@ import { createOrcaChatAdapter, ORCA_CHAT_ADAPTER } from '../cable/hosts/orcaCha
 import { ORCA_CHAT_TIMEOUT_MS, OrcaChatSource } from '../cable/hosts/orcaChatSource.js'
 import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import type { OutsideList } from '../cable/hosts/outsideList.js'
+import type { Recent } from '../cable/hosts/recent.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { codexStarted, scanViews } from '../cable/hosts/scanView.js'
@@ -1492,6 +1493,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const museHooks = deps.listen ? createMuseHookSetup({ port: () => savedDaemonPort(core.dataDir, env.PORT), log }) : null
   /** The agents outside Harness, written down for Chief: there while it listens (chiefListens). */
   let outsideList: OutsideList | undefined
+  /** With it: the conversations that an engine's store alone tells of. */
+  let recentTalks: Recent | undefined
   /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
    *  Held only while the open scan runs, from before Muse's folder is there: the first ever is told too. */
   let museWatch: (() => void) | undefined
@@ -1535,6 +1538,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       await chiefObserved!.scanOpen()
       // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
       await refresh()
+      await recentTalks?.scanned()
       outsideList?.scanned()
     })
     if (rowsDial) await observed!.scanOpen()
@@ -2518,7 +2522,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     : source === cableHost.harness || source === observed || source === dialogs || !areAppsChiefs())
   cableHost.setRegistry(registry)
   /** Every agent outside Harness there is, for Chief's list. */
-  const everyone = new HostRegistry(sources.map((source) => source === observed && chiefObserved ? chiefObserved : source))
+  const everyone = new HostRegistry([...sources.map((source) => source === observed && chiefObserved ? chiefObserved : source),
+    { id: 'recent', list: () => recentTalks?.list() ?? [], capabilities: () => ({ status: false, voice: false, focus: false, answer: false }) }])
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
   const legacyDialLog = join(core.dataDir, 'dial.log')
@@ -5312,14 +5317,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const last = outsideList
       outsideList = undefined
       await last?.close()
+      recentTalks?.close()
+      recentTalks = undefined
       const machineId = core.machine.id()
       if (!isOn || stopped || !scan || !chiefObserved || !machineId) return
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
         folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => everyone.entries(),
-        observed: chiefObserved,
+        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId) ?? recentTalks?.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId) },
         own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
+      })
+      const { openRecent } = await import('../cable/hosts/recent.js')
+      recentTalks = openRecent({
+        paths: externalPaths(), providers: scan.providers, dataDir: core.dataDir, platform: apps.platform, own: () => core.agents.all(), processes: () => scanList,
+        watch: deps.watchStore ?? watchNearest, log, changed: () => part.call('outside', () => outsideList?.changed()),
       })
       // Only now: a list still open would say of every agent whose source stops that it ended.
     })).then(() => readForChief(outsideList !== undefined && !stopped))

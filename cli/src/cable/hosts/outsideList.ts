@@ -124,6 +124,8 @@ const keyOf = (engine: string, conversation: string): string => `${engine}\0${co
 type Table = ReadonlyMap<number, RunningProcess>
 const tableOf = (rows: readonly RunningProcess[] | null | undefined): Table => new Map(rows?.map((row) => [row.pid, row]))
 const processOf = (pid: number, generation: string): string => createHash('sha256').update(`${pid} ${generation}`).digest('hex').slice(0, 32)
+/** One that no process runs, of an engine that marks no script's run, or not always: anybody may have written it. */
+const isAnybodys = (engine: ProcessEngine, isResting: boolean): boolean => isResting && isToldByProcess(engine)
 const isOurs = (engine: string): engine is ProcessEngine => PROCESS_ENGINES.some((one) => one === engine)
 
 export function openOutsideList(deps: OutsideListDeps): OutsideList {
@@ -177,8 +179,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       seenBy: now, after: 0, inTerminal: false, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
-    // A source may name no process for a while; one that is listed anew has none but the one it names.
-    const pid = agent.callerPid ?? (one.isListed ? one.pid : undefined), isSame = pid === one.pid
+    // A source may name no process for a while; one that is listed anew, or that anybody may have written, has none but the one it names.
+    const isResting = agent.resting === true, pid = agent.callerPid ?? (one.isListed && !isAnybodys(engine, isResting) ? one.pid : undefined), isSame = pid === one.pid
     // Back after it was over, in the same process too: who had it meanwhile nobody saw.
     const isBack = !one.isListed && one.row.state === 'stopped'
     one.pid = pid
@@ -189,7 +191,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one.isListed || path !== one.path || folder !== one.folder || (state === 'working' && one.row.state !== 'working')) due(one)
     const waits = state === 'asking' ? deps.observed.waitsFor(id) ?? deps.observed.waitsFor(agent.id) : undefined
     stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
-    Object.assign(one, { path, folder, isListed: true, isResting: agent.resting === true, activeAt: agent.lastActivityAt })
+    Object.assign(one, { path, folder, isListed: true, isResting, activeAt: agent.lastActivityAt })
     Object.assign(one.row, { name: agent.name, app: agent.app === UNKNOWN_APP ? agentPlaceName(agent) : hostDisplayName(agent.app) })
   }
 
@@ -341,8 +343,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
 
   /** In a terminal, only one a person has or had before them. One that ended before anybody looked had one, for all that is known; and
    *  Windows names none. */
-  const mayBeRead = ({ pid, tty, hadTty, isPersons }: Held): boolean =>
-    isPersons === true || pid === undefined || (tty === null ? !hadTty : tty === undefined && process.platform === 'win32')
+  const mayBeRead = ({ row, pid, tty, hadTty, isPersons, isResting }: Held): boolean =>
+    isPersons === true || (pid === undefined ? !isAnybodys(row.engine, isResting) : tty === null ? !hadTty : tty === undefined && process.platform === 'win32')
 
   /** The list of processes, read now. Undefined: too soon after another. */
   async function readNow(): Promise<Table | undefined> {

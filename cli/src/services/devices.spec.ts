@@ -39338,7 +39338,8 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
 
   /** The scan is in, and what no head was found of in five seconds is told of all the same. */
   const headWait = async () => {
-    await eventually(() => expect(readers.scans).toBeGreaterThan(0))
+    // It is told of once each store has answered, whose finders are loaded by then.
+    await eventually(() => expect(existsSync(file())).toBe(true), 5_000)
     for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(1_000); await new Promise((resolve) => { realTimeout(resolve, 5) }) }
   }
 
@@ -40493,7 +40494,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
       void all.plug()
       await settle()
       expect((await all.agents()).map(({ name }) => name)).not.toContain('lair')
-      expect([all.rows(), JSON.stringify(seen.cable.calls).includes('lair')]).toEqual([[], false])
+      expect(JSON.stringify([all.rows(), seen.cable.calls])).not.toContain('lair')
       expect(logs.join('\n')).not.toMatch(/lair|made/)
     })
 

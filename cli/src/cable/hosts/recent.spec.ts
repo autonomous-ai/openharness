@@ -171,7 +171,8 @@ describe('what is listed', () => {
         `INSERT INTO message VALUES ('m1', 'ses_${engine}', ${now}), ('m2', 'ses_run', ${now})`).close()
     }
     mkdirSync(paths.hermesRoot)
-    fixtureStore(join(paths.hermesRoot, 'state.db'), HERMES, `INSERT INTO sessions VALUES ('20261231_080000_abc123', 'cli', ${now / 1_000}, '/work/garden'), ('20261231_080000_abc124', 'cron', ${now / 1_000}, '/work/garden')`).close()
+    fixtureStore(join(paths.hermesRoot, 'state.db'), HERMES, `INSERT INTO sessions VALUES ('20261231_080000_abc123', 'cli', ${now / 1_000}, '/work/garden'), ('20261231_080000_abc124', 'cron', ${now / 1_000}, '/work/garden')`,
+      `INSERT INTO messages VALUES ('20261231_080000_abc123', ${now / 1_000}), ('20261231_080000_abc124', ${now / 1_000})`).close()
     const openclaw = openclawAgentDb(paths.openclawStateDir, 'main'), recorded = join(import.meta.dirname, '../../engines/openclaw/__fixtures__')
     mkdirSync(dirname(openclaw), { recursive: true })
     fixtureStore(openclaw, readFileSync(join(recorded, 'schema.sql'), 'utf8'), readFileSync(join(recorded, 'plain.sql'), 'utf8'), `UPDATE session_nodes SET last_activity_at = ${now}`).close()
@@ -192,7 +193,7 @@ describe('what is listed', () => {
 })
 
 const OPENCODE = 'CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, permission TEXT, title TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER)'
-const HERMES = 'CREATE TABLE sessions (id TEXT, source TEXT, started_at REAL, cwd TEXT)'
+const HERMES = 'CREATE TABLE sessions (id TEXT, source TEXT, started_at REAL, cwd TEXT); CREATE TABLE messages (session_id TEXT, timestamp REAL)'
 
 describe('which process has one', () => {
   const tied = async (): Promise<Recent> => { const recent = await open(); await scan(recent); return recent }
@@ -264,6 +265,7 @@ describe('which process has one', () => {
     const recent = await tied()
     expect(world.asked).toEqual([])
     talk('talk-1')
+    await soon(MINUTE)
     await change(piFolder('/work/garden'), 'made-up.jsonl')
     for (let n = 0; n < 3; n++) await scan(recent)
     expect(world.asked).toEqual([[7]])
