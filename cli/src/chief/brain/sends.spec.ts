@@ -583,7 +583,7 @@ describe('a word that the recognizer itself doubts', () => {
   it('sends nothing that rests on it before they said yes to it, whoever would send it', async () => {
     const d = beta()
     await tap()
-    expect(await doubt('yes', 'yes')).toBe('Open it, yes?')
+    expect(await doubt('yes', 'yes')).toBe('Open it, to Site?')
     expect(devices.sends).toEqual([])
     expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
@@ -651,7 +651,7 @@ describe('a word that the recognizer itself doubts', () => {
     const d = beta()
     await tap()
     const asked = [await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.'), await doubt('Yes.', 'Yes.')]
-    expect(asked).toEqual(['Open it, yes?', 'Open it, yes?', "It's too noisy for me to hear clearly. I'll pause here."])
+    expect(asked).toEqual(['Open it, to Site?', 'Open it, to Site?', "It's too noisy for me to hear clearly. I'll pause here."])
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
 
@@ -781,7 +781,7 @@ describe('a change of mind just after it was sent, with the next question before
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please stop that|Dừng việc vừa rồi)/) }])
   })
 
-  it.each([['no wait yes', 'open it, yes?'], ['yes. wait. no.', 'Keep it closed, yes?']])('"%s" is asked about, and not sent as it is', async (words, back) => {
+  it.each([['no wait yes', 'open it, to Site?'], ['yes. wait. no.', 'Keep it closed, to Site?']])('"%s" is asked about, and not sent as it is', async (words, back) => {
     const d = beta()
     await tap()
     tries = everyWay(d, words)
@@ -807,7 +807,7 @@ describe('a yes with a limit behind it', () => {
     const d = beta()
     await tap()
     talk.line({ heard: { id: `v${++voices}`, text: 'yes', unsure: ['yes'] } })
-    await devices.until(() => devices.clips.at(-1)?.text === 'Open it, yes?')
+    await devices.until(() => devices.clips.at(-1)?.text === 'Open it, to Site?')
     expect([await say(words), devices.sends, decisions.get(d.id)!.how]).toEqual([expect.stringMatching(/\?$/), [], undefined])
   })
   const NO_LIMIT = ['Yes, but yes.', 'Yes, but the.', 'Yes, but.', 'Yes but okay', 'Yes, but well.', 'Ừ, nhưng ừ.']
@@ -977,10 +977,10 @@ describe('words that were all doubted go to nobody before they were said back', 
   it('the third time is counted in one talk', async () => {
     beta()
     await tap()
-    for (let i = 0; i < 2; i++) expect(await doubt('Yes.')).toBe('Open it, yes?')
+    for (let i = 0; i < 2; i++) expect(await doubt('Yes.')).toBe('Open it, to Site?')
     talk.line({ over: 'silence' })
     await tap()
-    expect(await doubt('Yes.')).toBe('Open it, yes?')
+    expect(await doubt('Yes.')).toBe('Open it, to Site?')
   })
 })
 

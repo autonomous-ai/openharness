@@ -4,6 +4,7 @@ import type { Tongue } from '../heard.js'
 import type { Talking } from './talking.js'
 import { warningSaid } from './warning.js'
 import { isBreach } from '../check.js'
+import { isQuiet } from '../still.js'
 
 const DAY = 86_400_000
 const LIMIT = 80
@@ -61,7 +62,7 @@ export function openLate(talk: Talking) {
     const onScreen = agent.state === 'asking' && !!d.screen && agent.question?.id === d.screen
     // An open question can be the end of the turn. Silence since then is evidence only if it has stopped working.
     const atRest = !!asked && !later.length && agent.last === d.message && agent.state === 'idle'
-      && await talk.reader.runs(d.agent).catch(() => null) === 0
+      && await isQuiet(talk.reader, agent)
     return result(d, later, onScreen || atRest, d.saw?.at ?? asked?.at)
   }
   const active = (d: Decision): boolean => !talk.toldOf(key(d)) && (d.warning?.did ? isBreach(d) : !d.how || d.how === 'moved_on')

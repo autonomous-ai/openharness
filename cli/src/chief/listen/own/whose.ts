@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { programFilePath } from '../../../agentClient/program.js'
 import { beginningOf, timesByItself, wordOf } from '../again.js'
 import { SCHEDULED, type Said } from '../history.js'
+import { GIVEN_MS, givenDigest, type Given } from '../../shared/outsideFile.js'
 import type { Log } from '../../types.js'
 import type { Kept, KeptLine } from '../kept.js'
 import { BACK_MOST, programWords, shortened } from '../theirs.js'
@@ -16,8 +17,9 @@ import { BACK_MOST, programWords, shortened } from '../theirs.js'
 export type Line = Omit<KeptLine, 'n'>
 
 /** What is known of the times of an agent outside Harness (shared/outsideFile.ts): with no `from` it is in an app. [over]: since then it
- *  isn't known to run. [runs]: a process outside has it. [isShut]: its words may not be read now, and whose they are nobody can tell. */
-export interface OutsideTimes { from?: string; until?: string; awaySince?: string; over?: string; runs?: true; isShut?: true }
+ *  isn't known to run. [runs]: a process outside has it. [isShut]: its words may not be read now, and whose they are nobody can tell. [given]:
+ *  what Harness put into its engine's queue for the person. */
+export interface OutsideTimes { from?: string; until?: string; awaySince?: string; over?: string; runs?: true; isShut?: true; given?: readonly Given[] }
 /** The agent of Harness that has a conversation. [bound]: since when, ISO, where that is known: not before its engine first tells of
  *  itself, which may be with its first prompt or never. */
 export interface HeldBy { agent: string; bound?: string }
@@ -39,6 +41,10 @@ export interface Waiting {
   asked?: number
   /** Its engine marks it as no person's, or a schedule's call had these words. */
   isMarked?: boolean
+  /** Harness put it in for the person: theirs, wherever they were. */
+  isOurs?: true
+  /** It came out of its engine's queue, which does not say who put it there: a program's, unless Harness did for the person. */
+  isQueued?: true
   /** Its line tells when it was written. */
   hasTime: boolean
   /** It was waited for once: an answer for its keys, or anything for a file that couldn't be read. */
@@ -74,10 +80,18 @@ function rowsOf(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+/** Whether Harness's own plugin put it in, for the person: what they say to an agent outside Harness, to Chief or at a dial, goes there that way
+ *  (plugins/harness-device/hooks/device.js). Taken for a program's, what came of an order was never told (2026-12-31). */
+export function isOurs(engine: string, line: string): boolean {
+  if (engine !== 'claude' || !line.includes('"harness-device"')) return false
+  const { kind, name, asUser } = record(record(JSON.parse(line)).origin)
+  return kind === 'plugin' && name === 'harness-device' && asUser === true
+}
+
 /** Whether Claude Code's own [line] marks its prompt as no person's: one it gives itself, a notification's, a script's. By the
  *  line's own fields: its words may say the same. Of the prompts that waited in its box its reader gives the person's alone. */
 export function isMarked(engine: string, line: string): boolean {
-  if (engine !== 'claude') return false
+  if (engine !== 'claude' || isOurs(engine, line)) return false
   const { promptSource, origin, entrypoint } = record(JSON.parse(line)), { kind } = record(origin)
   // Another entrypoint is an app the person types in.
   return promptSource === 'system' || (kind !== undefined && kind !== 'human') || (promptSource === 'sdk' && /^(?:sdk-(?:cli|ts|py)|mcp)$/.test(String(entrypoint)))
@@ -96,8 +110,8 @@ const known = (text: string): string => beginningOf(text) && beginningOf(program
 const isPrompt = ({ from, program }: Line): boolean => from === 'person' || program === true
 
 /** What is looked for in the messages' files: keys pressed in an agent, and what a program had typed into it. */
-interface Given { at: number; to: string[]; words?: string }
-function givenIn(text: string): Given[] {
+interface Sent { at: number; to: string[]; words?: string }
+function givenIn(text: string): Sent[] {
   // Most of the time there is none: its 2,000 messages are not gone through for that, where it is there to its end.
   if (!/"replied"|"keys":/.test(text) && /\}\s*$/.test(text)) return []
   const { history } = record(JSON.parse(text))
@@ -120,7 +134,7 @@ interface Span { at: number; until: number }
 export interface About {
   /** A program owns the harness of one. */
   isProgram: boolean | null
-  given: Given[] | null
+  given: Sent[] | null
   /** When guests had control. */
   spans: Span[] | null
   /** The turn of one was stopped by the switch of its account. */
@@ -131,11 +145,11 @@ export interface About {
 
 /** Whether another agent pressed keys, of those [given], while a question stood from [asked] until [answered]: keys that were
  *  asked for later were for the next one. */
-export const isPressed = (given: readonly Given[], asked: number, answered: number): boolean =>
+export const isPressed = (given: readonly Sent[], asked: number, answered: number): boolean =>
   given.some(({ at, words }) => words === undefined && at >= asked - PRESSED_MS && at <= answered + OFF_MS)
 
 /** Whether a program's `harness reply` typed it: its words were given before, and not longer than they can wait. */
-function isReply({ prompt, line }: Waiting, given: readonly Given[]): boolean {
+function isReply({ prompt, line }: Waiting, given: readonly Sent[]): boolean {
   if (prompt === undefined) return false
   const words = digest(oneLine(prompt)), said = Date.parse(line.at)
   return given.some(({ at, words: its }) => its === words && at <= said + PRESSED_MS && at >= said - REPLY_MS)
@@ -181,7 +195,14 @@ export function stretchesOf(had: readonly Stretch[], row: OutsideTimes | undefin
   return all.slice(-STRETCHES_MOST)
 }
 
-export const isUnsure = ({ line }: Waiting, doubt: Doubt | undefined): boolean => doubt !== undefined && line.at >= doubt.from && line.at > doubt.after
+/** Which of [given] the queued one is: the same words, sent before it came and not long before. */
+export const givenAs = ({ line, prompt, hasTime }: Waiting, given: readonly Given[]): Given | undefined => {
+  if (prompt === undefined || !hasTime) return undefined
+  const words = givenDigest(prompt), said = Date.parse(line.at)
+  return given.find(({ at, words: its }) => its === words && Date.parse(at) <= said + OFF_MS && Date.parse(at) >= said - GIVEN_MS)
+}
+
+export const isUnsure = ({ line, isOurs }: Waiting, doubt: Doubt | undefined): boolean => doubt !== undefined && !isOurs && line.at >= doubt.from && line.at > doubt.after
 
 /** Whether it was typed in one of [stretches]. One whose line tells no time may have been typed at any. */
 const isIn = ({ line, hasTime }: Waiting, stretches: readonly Stretch[]): boolean =>
@@ -211,7 +232,7 @@ export class Whose {
     for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined) || (isSwitched && one.asked !== undefined && STOPPED.test(one.line.text))) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
     for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
-    for (const one of theirs) if (stretches && isTheirs(one) && !isIn(one, stretches)) { notTheirs(one); one.line.d = true }
+    for (const one of theirs) if (stretches && !one.isOurs && isTheirs(one) && !isIn(one, stretches)) { notTheirs(one); one.line.d = true }
     const lines = all.map(({ line, asked }): Line => {
       if (line.from !== 'person' || asked === undefined) return line.from === 'other' ? shortened(line) : line
       const answered = Date.parse(line.at)

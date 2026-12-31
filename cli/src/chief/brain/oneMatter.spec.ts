@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Answer } from './look.js'
-import { oneMatter } from './oneMatter.js'
+import { isOneMatter, oneMatter } from './oneMatter.js'
 
 const WROTE = 'The harbour walk badge is drafted with a space for one bird, and the map\'s teal-or-amber choice (due 4 pm) also stays with you.\n\nWhich bird goes on the badge, the heron or the gull (due by 5 pm)?'
 const card: Answer = {
@@ -22,9 +22,18 @@ it('where the agent asks both at once the other is told when they ask for more, 
   expect(its).toMatchObject({ options: ['Heron', 'Gull'] })
   expect(its.facts).toEqual([...card.facts, 'Map cover: teal or amber?'])
 })
+it('tells a card of two matters from one of one', () => {
+  const one = { question: 'Which bird?', spoken: 'The badge has room for one bird. Heron, or gull?', options: ['Heron', 'Gull'] }
+  expect(isOneMatter(one)).toBe(true)
+  expect(isOneMatter(oneMatter(card, WROTE))).toBe(true)
+  for (const more of [{ options: card.options }, { question: card.question }, { spoken: 'Teal or amber for the map? Heron or gull for the badge?' }]) expect(isOneMatter({ ...one, ...more }), JSON.stringify(more)).toBe(false)
+  // "Is it printed? Heron or gull?" asks one thing to choose.
+  expect(isOneMatter({ ...one, question: 'Is it to be printed? Heron or gull?' })).toBe(true)
+  expect(isOneMatter({ ...one, options: card.options }, card.options.join('; '))).toBe(true)
+})
 it('leaves a card that is one matter, and bundles that the agent offers as such', () => {
   for (const [options, wrote] of [
-    [['Heron', 'Gull', 'Tern'], WROTE], [['Plum, which costs less', 'Pear, which keeps longer'], 'Plum or pear?'], [['Yes, heron', 'Yes, gull', 'No, heron', 'No, gull'], WROTE], [['Heron, small', 'Gull, large', 'Tern, round'], WROTE],
+    [['Heron', 'Gull', 'Tern'], WROTE], [['Plum, which costs less', 'Pear, which keeps longer'], 'Plum or pear?'], [['Yes, heron', 'Yes, gull', 'No, heron', 'No, gull'], WROTE], [['Heron, small', 'Gull, large', 'Tern, round'], WROTE], [['Merge and deploy', 'Merge and wait', 'Close and wait'], 'How shall this go in?'], [['Small, Paris', 'Small, Tokyo', 'Large, Paris'], 'Which one shall I start?'],
     [['Teal, heron', 'Teal, gull', 'Amber, heron', 'Amber, gull'], 'Four sets are printed: teal, heron; teal, gull; amber, heron; amber, gull. Which one?'],
   ] as const) expect(oneMatter({ ...card, options: [...options] }, wrote).options, options.join('; ')).toEqual(options)
 })

@@ -215,6 +215,10 @@ it.each([
   ['tuần trước có gì hỏng không', 'Không có gì hỏng tuần trước.', 'Không có ghi chép tuần trước.'],
   ['did anything break last week', 'I have no notes of anything breaking last week, so it was a quiet one.', 'I have no record of last week.'],
   ['did anything break last week', 'I have no notes from last week, and nothing broke.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week, probably it was quiet.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week: nothing happened.', 'I have no record of last week.'],
+  ['what did we do last week', 'I have no notes from last week. Which project do you mean?', 'I have no notes from last week. Which project do you mean?'],
+  ['tuần trước mình làm gì', 'Không có ghi chép tuần trước, chắc là tuần yên ắng.', 'Không có ghi chép tuần trước.'],
   ['tuần trước có gì hỏng không', 'Không có ghi chép nào, nên chắc không có gì hỏng.', 'Không có ghi chép tuần trước.'],
 ])('but that nothing happened then is more than anybody knows: "%s"', async (heard, answer, none) => {
   says = [answer]
@@ -228,6 +232,17 @@ it.each([
   expect(await say(heard)).toContain(plain)
   expect(asks).toBe(1)
 })
+it.each([
+  ['how is Falcon doing', 'The build is green on CI. The PR waits for a rebase. After that it can go live.', 'The PR waits for a rebase. After that it can go live.'],
+  ['how is Falcon doing', 'CI is red on two specs. Falcon merged the PR. But the menu itself is ready.', 'Falcon merged the PR. But the menu itself is ready.'],
+])('and one that leans on another keeps that before it: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+})
+it.each([['wake me at nine', "Okay, set for nine. I'll wake you then.", "I can't set reminders yet."], ['chín giờ gọi mình dậy nha', 'Đã đặt chín giờ. Chín giờ mình nhắc nha.', 'Hiện chưa đặt được lời nhắc.']])('nor is it said to be set: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+})
 it('and the answer behind that word is heard', async () => {
   says = ["Got it, the gate is half painted. I'll wake you then."]
   expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
@@ -235,4 +250,69 @@ it('and the answer behind that word is heard', async () => {
 it('nor does a word that it will be done stand before that it cannot be', async () => {
   says = ["Will do, nine it is. The gate is half painted. I'll wake you then."]
   expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
+})
+it.each([
+  ['is the gate painted', 'No, it dries until Friday.'],
+  ['is the gate painted', 'Not yet. It dries until Friday.'],
+  ['did the crates arrive?', 'Yes, all six stand in the hall.'],
+  ['cổng sơn xong chưa', 'Chưa, thứ sáu mới khô.'],
+])('to a yes-or-no question the yes or the no is the answer, and is heard: "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})
+it.each([
+  ['how many crates arrived', 'Yes, all six stand in the hall.', 'All six stand in the hall.'],
+  ['is the gate painted', 'Okay, it dries until Friday.', 'It dries until Friday.'],
+  ['how is the gate', 'No, it dries until Friday.', 'It dries until Friday.'],
+])('but no other word in front of it is: "%s", "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+})
+it('nor that one where another Chief is near: it would be taken for its own person\'s', async () => {
+  says = ['No, it dries until Friday.']
+  talk.line({ heard: { id: randomUUID(), text: "I couldn't make that out. Once more?" } })
+  talk.line({ heard: { id: randomUUID(), text: "I'm Chief" } })
+  expect(await say('is the gate painted')).toBe('It dries until Friday.')
+})
+it('what waits and they had not brought up is left out by itself, and what else it asks them stays', async () => {
+  const d = waits('Ribbon', 'The market ribbon is cut. Tie the ribbon on the small box, or the tall one?', { options: ['The small box', 'The tall one'], topic: 'Market ribbon' })
+  says = ['Thirty-one. Is it for the calendar? Tie the ribbon on the small box, or the tall one?']
+  expect(await say('how many days are in May')).toBe('Thirty-one. Is it for the calendar?')
+  expect(decisions.get(d.id)!.how).toBeUndefined()
+})
+it.each([
+  ['What is the downside of circles?', 'Circles leave less room for longer guest names. Circle or square?', 'Circles leave less room for longer guest names.'],
+  ['What is the downside of circles?', 'Circles leave less room for longer guest names. Circle, then?', 'Circles leave less room for longer guest names. Circle, then?'],
+])('what they have just heard is not said again behind an answer, with what Chief would do: "%s" "%s"', async (heard, answer, is) => {
+  const d = waits('Lamp', 'This is the visitor pass. Circle or square?', { options: ['Circle', 'Square'], topic: 'Visitor pass', pick: 0, why: 'Friendlier feel.' })
+  expect(await say('Read me Lamp question.')).toBe(d.spoken)
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+  // It is before them all the same.
+  says = ['']
+  await say('The square one.')
+  expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Square'])
+})
+it.each([
+  ['how is Falcon doing', 'CI is red on two specs. The PR waits for a rebase. But the menu itself is ready. Want to see it?', 'But the menu itself is ready. Want to see it?'],
+  ['how many pages does Falcon have now', "It is on the last chapter. Nobody has said how many pages. Is it for the printer?", 'Nobody has said how many pages. Is it for the printer?'],
+])('where only one sentence has room beside its question that is the plain one, or that nobody has said it: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toContain(is)
+})
+it.each([['cổng sơn xong chưa', 'Xong rồi, từ trưa nay.'], ['cổng sơn xong chưa', 'Xong rồi. Mai sơn hàng rào.'], ['hôm nay sơn cổng được không', 'Được, chiều nay rảnh.']])('nor is the commonest yes in Vietnamese lost: "%s" "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})
+it.each(['yes', 'okay'])('a bare yes behind that answer sends nothing: at most the question comes again: "%s"', async (then) => {
+  const d = waits('Otter', 'The gate is dry. Open it tonight?', { topic: 'Gate', yes: 0, no: 1 })
+  await say('Read me Otter question.')
+  says = ['It dried since noon. Open it tonight?']
+  expect(await say('How long did it dry?')).toBe('It dried since noon.')
+  says = ['Sure.']
+  talk.line({ heard: { id: randomUUID(), text: then } })
+  await new Promise((done) => setImmediate(done))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  if (then === 'yes') await devices.until(() => devices.clips.at(-1)!.text === d.spoken)
+  expect(devices.sends).toEqual([])
 })

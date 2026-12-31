@@ -88,6 +88,9 @@ describe('an order for two, of whom one takes nothing', () => {
   it.each([
     [THERE, 'Not sent to Docs. Docs in iTerm needs you. Open it to answer.', 'Chưa gửi cho Docs. Docs trong iTerm đang chờ trả lời. Mở lên để trả lời nhé.'],
     ["I can't reach Docs in iTerm, so tell it there.", "Not sent to Docs. I can't reach Docs in iTerm, so tell it there.", 'Chưa gửi cho Docs. Không gửi được tới Docs trong iTerm, nói trực tiếp ở đó nhé.'],
+    // In a tmux of which nobody knows where it is.
+    ['Docs needs you. Open it to answer.', 'Not sent to Docs. Docs needs you. Open it to answer.', 'Chưa gửi cho Docs. Docs đang chờ trả lời. Mở lên để trả lời nhé.'],
+    ["I can't reach Docs, so tell it there.", "Not sent to Docs. I can't reach Docs, so tell it there.", 'Chưa gửi cho Docs. Không gửi được tới Docs, nói trực tiếp ở đó nhé.'],
     [BLOCKED.question.reason, "Docs can't take a message right now.", 'Lúc này Docs chưa nhận được tin nhắn.'],
   ])('is not said to have sent nothing: %s', (reason, en, vi) => {
     for (const more of [{}, { held: true }]) {

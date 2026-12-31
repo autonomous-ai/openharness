@@ -19,7 +19,8 @@ import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
 import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
+import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
+import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -41,6 +42,8 @@ export interface AsksBack {
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
    *  likely said. */
   sayBack(turn: Answering, d: Decision, choice: Choice, isHeard?: boolean): Promise<void>
+  /** One option said back as a question, with what it is for and whom it goes to. */
+  backOf(d: Decision, option: string): string
   /** Where to what was read back they said something that is no yes to it, and nobody can put it in: they are asked for all of it. */
   askWhole(turn: Answering, d?: Decision): Promise<void> | undefined
   /** What they said cannot be put to them: they are asked for all of it. */
@@ -175,6 +178,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   const unseen = (heard: string, words: string = SAID.unseen[talk.tongue], turn?: Answering): { text: string; offer?: Stands['offer'] } => {
+    if (asksOwnMind(heard)) return { text: SAID.notToldMe[talk.tongue] }
     const who = talk.brief.near(heard)
     return who && !(turn && isBesideIt(turn, who)) ? { text: `${words} ${askSaid(talk.nameOf(who.id), talk.tongue)}`, offer: { agent: who.id, words: heard } } : { text: words }
   }
@@ -199,6 +203,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
    *  likely said. */
+  const backOf = (d: Decision, option: string): string => saidBackTo(option, { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic, who: talk.nameOf(d.agent) }, talk.tongue)
   const sayBack = async (turn: Answering, d: Decision, choice: Choice, isHeard = false): Promise<void> => {
     // "Do you mean yes?", to "the doubles are enough": a yes to that is to all of it.
     const whole = choice.option !== leaving(d) ? askWhole(turn, d) : undefined
@@ -208,14 +213,14 @@ export function openAsksBack(talk: Talking): AsksBack {
     const more = await talk.delivery.whole(turn, { decision: d.id, option: choice.option })
     if (more) return askSecond(turn, more)
     const option = d.options[choice.option]
-    const say = (of: string): string => (isHeard ? heardSaid(of, talk.tongue) : backSaid(of, talk.tongue))
+    const say = (of: string): string => (!isIdea(d) ? talk.backOf(d, of) : isHeard ? heardSaid(of, talk.tongue) : backSaid(of, talk.tongue))
     const text = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS ? say(option)
       : await askShort(turn, d, 'Saying it back, short and in their language', `They most likely mean this choice: "${option}" Say only that choice back to them as one yes-or-no question, such as ${talk.tongue === 'vi' ? '"Phần mở đầu lên trước, đúng không?"' : '"The primer up front, yes?"'}`)
     talk.trace({ id: turn.step, code: turn.code })
     // The model may have said the other one: a yes is to what they heard.
     const near = (of: string): number => { const known = new Set(content(of)); return content(text ?? '').filter((word) => known.has(word)).length }
     const isIt = text !== undefined && d.options.every((other, index) => index === choice.option || near(other) < Math.max(1, near(option)))
-    await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { asks: d.id, put: { of: d.id, option: choice.option, how: choice.how ?? 'back' } })
+    await talk.finish(turn, isIt ? (isIdea(d) || text.includes(`${talk.nameOf(d.agent)}`) ? text : toWhomSaid(text, talk.nameOf(d.agent), talk.tongue)) : say(bareOption(option).split(/[:;,]/)[0]), { asks: d.id, put: { of: d.id, option: choice.option, how: choice.how ?? 'back' } })
   }
   const askUnread = async (turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way, to?: string): Promise<void> => {
     // Whom they named stays in the question: they had said Shop, and were offered Timer again.
@@ -399,5 +404,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords, notSent }
+  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords, notSent }
 }

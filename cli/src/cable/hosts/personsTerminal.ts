@@ -9,7 +9,7 @@ import { argvTokens, commandOf } from '../../lib/processTable.js'
 import { processTtys } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
-import { FRONT_NONE, frontAppId } from './frontApp.js'
+import { FRONT_NONE, frontAppId, linuxAppId } from './frontApp.js'
 import { bundleProduct } from './hostDetect.js'
 import { ask, isAgent } from './personsRun.js'
 import { appRoots, bundleOf, isItermServer, parentChain, ptyHostOf, ptyMaker, readBundleId } from './scannedApp.js'
@@ -112,7 +112,7 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
   async function isTerminals(maker: RunningProcess): Promise<boolean> {
     const name = commandOf(maker)
     if (ptyHostOf(name) || APPS_HOSTS.has(basename(name)) || isItermServer(name, accountHome()) || LOGIN.test(name) || REMOTE_EDITOR.test(maker.args)) return true
-    if (platform !== 'darwin') return LINUX_TERMINALS.has(basename(name)) || frontAppId(basename(name)) !== FRONT_NONE
+    if (platform !== 'darwin') return LINUX_TERMINALS.has(basename(name)) || linuxAppId(basename(name)) !== FRONT_NONE
     const bundle = bundleOf(name, appRoots(accountHome()))
     const id = bundle && await once(bundle, () => bundleId(bundle).catch(() => undefined))
     return !!id && (frontAppId(id) !== FRONT_NONE || bundleProduct(id) !== 'unlisted' || MAC_TERMINALS.has(id))

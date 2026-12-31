@@ -6,7 +6,7 @@
  */
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
-import { couldDo } from '../could.js'
+import { couldDo, wantsOf } from '../could.js'
 import { asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
@@ -171,7 +171,7 @@ export function openEarly(talk: Talking): Early {
     if (of && typeof choice === 'object') void talk.delivery.aheadOf(turn, of, choice.option)
     if (isPlain) return void talk.devices.ready(id, true)
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
-    if (couldDo(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
+    if (couldDo(heard, talk.reader.agents()) || wantsOf(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
     void forPerson(turn)
     // Whether it answers what stands before them is asked of a question too, before code does anything: asked only once they were through, it took 0.4 s more (2026-12-31).
     const stands = talk.putTo(turn)

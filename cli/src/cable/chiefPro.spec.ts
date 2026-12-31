@@ -5,6 +5,7 @@ import { OUT } from '../chief/standby.js'
 import { usedUpSaid } from '../chief/usedUp.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
 import { loud } from './chiefLoud.js'
+import { VoiceLevel } from './voiceLevel.js'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
@@ -63,6 +64,8 @@ class FakePro {
   /** The end of its sound is as loud as their voice. */
   isLoud = false
   isNear = true
+  /** What its microphone heard, where the test plays that. */
+  hears: VoiceLevel | undefined
   /** Where in the sound the first near voice is. */
   nearFromMs = 0
   /** How loud that is in it so far. */
@@ -75,7 +78,9 @@ class FakePro {
     mac: 'pro-1',
     words: () => this.words,
     speaks: () => this.isLoud,
-    isNear: (_from: number, to = Infinity) => (to < this.nearFromMs ? false : this.isNear),
+    isNear: (from: number, to = Infinity) => this.hears ? this.hears.isNear(from, to) : to < this.nearFromMs ? false : this.isNear,
+    isNearAnew: (from: number) => this.hears ? this.hears.isNearAnew(from) : this.port.isNear(from),
+    isOneBreath: (from: number, to: number) => this.hears?.isOneBreath(from, to) ?? false,
     loud: () => this.loud,
     hasSpeech: () => this.hasSpeech,
     focus: (agentId) => { this.focused.push(agentId) },
@@ -3073,6 +3078,109 @@ describe('others are heard farther off', () => {
     await pass(450)
     pro.control('pause')
     expect([perhapsIn(lines).at(-1)!.text, asidesIn(lines).map(({ text }) => text)]).toEqual(['Is the boat painted?', ['He plays the trombone.']])
+  })
+
+  // "Yes, Shop." was "Yes." to Chief, 8 times in a day: the recognizer tells of a word some time after it was said, and near voices were looked for only behind the
+  // look before that, which is the pause behind the "Yes." (2026-12-31).
+  const tone = (rms: number, ms: number): Buffer => { const pcm = Buffer.alloc(32 * ms); for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(i % 2 ? rms : -rms, i * 2); return pcm }
+  /** They say [first], pause for [gap] ms, and then [rest] is heard for [ms] as loud as [rms]; its words are told [late] ms after it. */
+  const says = async (first: string, gap: number, rest: string, { rms = 4_000, ms = 400, late = 700, before = 0 } = {}) => {
+    const all = deskOf(), pro = all.plug(), from = before + 400, end = from + 350
+    pro.control('talk'); pro.talks = 'chief'; pro.pro.begun()
+    const sound = pro.hears = new VoiceLevel(16_000), look = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: false, unsure: [] }; pro.pro.listened() }
+    sound.add(tone(before ? 1_600 : 40, before)); sound.add(tone(40, 400)); sound.add(tone(4_000, 350)); sound.add(tone(40, gap))
+    look(first, end + 150)
+    await pass(200)
+    sound.add(tone(rms, ms)); sound.add(tone(40, late))
+    for (let at = end + 350; at < end + gap + ms + late - 100; at += 250) look(first, at)
+    look(`${first} ${rest}`, end + gap + ms + late)
+    return { ...all, pro, isThere: () => pro.pro.theirs(true)(`${first} ${rest}`), isDoubted: () => pro.pro.doubted()(`${first} ${rest}`) !== undefined, look }
+  }
+  it.each([['Yes.', 'Shop.', 300], ['Yes.', "Read me shop's question.", 1_200], ['No.', 'Docs.', 350], ['Okay.', 'Tell Shop to wait.', 1_000]])('a short word, a pause, and the rest as loud is all theirs: "%s %s"', async (first, rest, ms) => {
+    for (const gap of [150, 400, 650, 900]) {
+      const { isThere, isDoubted, lines } = await says(first, gap, rest, { ms })
+      expect([gap, isThere(), isDoubted(), asidesIn(lines)]).toEqual([gap, `${first} ${rest}`, false, []])
+    }
+  })
+  it.each([['Yes.', 'Shop.', 300], ['Use the small print.', 'but not the price', 900], ['Tell Shop to open.', 'tomorrow', 450], ['Tell Docs it is fine.', 'do not send it yet', 1_000]])('and so is what they say in one breath as their voice drops, but a send is read back where nobody could tell: "%s %s"', async (first, rest, ms) => {
+    for (const gap of [0, 200, 500, 650]) {
+      const { desk, lines, isThere, isDoubted } = await says(first, gap, rest, { ms, rms: 1_500 })
+      desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true })
+      expect([gap, isThere(), isDoubted()]).toEqual([gap, `${first} ${rest}`, true])
+    }
+  })
+  it('that it is theirs is sure once Chief says so', async () => {
+    const { desk, lines, isThere, isDoubted } = await says('Use the small print.', 300, 'but not the price', { rms: 1_500, ms: 900 })
+    desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: true } })
+    expect([isThere(), isDoubted()]).toEqual(['Use the small print. but not the price', false])
+  })
+  it('one or two words tell nobody whose they are: they stay, in doubt, whatever is said of them', async () => {
+    const { desk, lines, isThere, isDoubted } = await says('Yes.', 300, 'Shop.', { rms: 1_500 })
+    desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: false } })
+    expect([isThere(), isDoubted()]).toEqual(['Yes. Shop.', true])
+  })
+  it('somebody else who cuts in is left out where Chief hears that it is another, and what went without it is read back', async () => {
+    const { desk, lines, isThere, isDoubted } = await says('Tell Shop to open.', 300, 'hey Tom, what about lunch?', { rms: 1_500, ms: 1_200 })
+    desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: false } })
+    expect([isThere(), isDoubted()]).toEqual(['Tell Shop to open.', true])
+  })
+  /** They say [first], told [early] ms before its end, and [gap] ms later somebody [as] loud says [rest], word by word, 300 ms each and told 250 ms behind. Chief answers each aside with [isTheirs] [after] so many ms, or never. */
+  const follows = async (first: string, gap: number, rest: string, { early = -150, as = 1_200, isTheirs = false as boolean | null, isLoud = false, after = 200, isPause = true, still = 700 } = {}) => {
+    const all = deskOf(), { desk, lines } = all, pro = all.plug()
+    if (isLoud) desk.loud.add(pro.port.mac)
+    pro.control('talk'); pro.talks = 'chief'; pro.pro.begun()
+    const sound = pro.hears = new VoiceLevel(16_000), words = rest.split(' '), end = 1_400, told = new Set<number>(), read = new Set<string>()
+    const loudAt = (at: number) => at >= 400 && at < end ? 4_000 : at >= end + gap && at < end + gap + words.length * 300 && (at - end - gap) % 300 < 240 ? as : 40
+    const stop = end + gap + words.length * 300 + still
+    let from = 0, text = ''
+    for (let at = 100; at <= stop; at += 100) {
+      for (; from < at; from += 20) sound.add(tone(loudAt(from), 20))
+      await pass(100)
+      if (isPause && at === end + 500) pro.control('pause')
+      const known = words.filter((_, n) => at >= end + gap + (n + 1) * 300 + 250)
+      text = at >= end - early ? [first, ...known].join(' ') : ''
+      if (text) { pro.words = { text, behindMs: 0, listenedMs: at, isFinal: false, unsure: [] }; pro.pro.listened() }
+      // It was all, as their model has it.
+      for (const { id } of perhapsIn(lines)) if (!read.has(id)) { read.add(id); desk.through(id, { chance: 1, ready: true }) }
+      for (const { id, n } of asidesIn(lines)) if (!told.has(n)) { told.add(n); if (isTheirs !== null) setTimeout(() => desk.through(id, { aside: { n, isTheirs } }), after) }
+    }
+    const theirs = pro.pro.theirs(true)(text), isDoubted = pro.pro.doubted()(theirs) !== undefined
+    return { theirs, isDoubted, logged: pro.logged.filter((line) => line.startsWith('chief: words behind')) }
+  }
+  it('a colleague who talks on right behind them is left out, though each word of theirs is told and asked about by itself', async () => {
+    for (const gap of [200, 500]) expect([gap, await follows('Tell Shop to open.', gap, 'hey Tom what about lunch we could go')]).toEqual([gap, { theirs: 'Tell Shop to open.', isDoubted: expect.any(Boolean), logged: [expect.stringMatching(/kept=0 out=[1-8] /)] }])
+  })
+  it('and in a room where others are known to speak that is no doubt, whether Chief had told or not', async () => {
+    for (const isTheirs of [false, null]) for (const rest of ['lunch', 'hey Tom what about lunch']) expect(await follows('Tell Shop to open.', 300, rest, { isLoud: true, isTheirs })).toMatchObject({ theirs: 'Tell Shop to open.', isDoubted: false })
+  })
+  it('nor does it go with theirs unread where Chief tells only after it was waited for, or where the Pro hears no pause', async () => {
+    for (const [after, isTheirs, isPause] of [[750, false, true], [1_200, false, true], [200, null, false], [200, null, true]] as const) for (const gap of [200, 400]) for (const still of [700, 1_500, 2_500, 3_500]) {
+      const { theirs, isDoubted } = await follows('Tell Shop to open.', gap, 'hey Tom what about lunch', { after, isTheirs, isPause, still })
+      expect([after, isTheirs, isPause, gap, still, theirs === 'Tell Shop to open.' || isDoubted]).toEqual([after, isTheirs, isPause, gap, still, true])
+    }
+  })
+  it('a hum behind them is nothing', async () => {
+    for (const hum of ['Mm', 'uh huh', 'Hmm.']) expect([hum, await follows('Yes.', 300, hum)]).toMatchObject([hum, { theirs: 'Yes.', isDoubted: false }])
+  })
+  it('nor is the end of their own word, told while it sounds, a near voice behind it', async () => {
+    for (const early of [100, 200]) for (const gap of [300, 900, 1_200]) {
+      const { theirs, isDoubted } = await follows('Tell Shop to open.', gap, 'hey', { early })
+      expect([early, gap, theirs === 'Tell Shop to open.' || isDoubted]).toEqual([early, gap, true])
+    }
+  })
+  it('one who comes after a while is left out as before, and in doubt only where nobody could tell', async () => {
+    for (const isKnown of [true, false]) {
+      const { desk, lines, isThere, isDoubted } = await says('Tell Shop to open.', 1_100, 'hey Tom, what about lunch?', { rms: 1_500, ms: 1_200 }), { id } = perhapsIn(lines)[0]!
+      desk.through(id, { chance: 1, ready: true })
+      if (isKnown) desk.through(id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: false } })
+      expect([isKnown, isThere(), isDoubted()]).toEqual([isKnown, 'Tell Shop to open.', !isKnown])
+    }
+  })
+  it('how many words were left out or are in doubt is told once, with why, and none of them', async () => {
+    const { pro, isThere } = await says('Yes.', 300, 'Shop.', { rms: 1_500 })
+    isThere()
+    const told = pro.logged.filter((line) => line.startsWith('chief: words behind theirs'))
+    expect(told).toEqual(['chief: words behind theirs · kept=1 out=0 · nobody told, one breath'])
   })
 
   it('their own word before the pause that is made out late is none of it', async () => {

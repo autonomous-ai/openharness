@@ -162,6 +162,9 @@ export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) 
 const FACT = /(?:^| )(?:when|how (?:many|much|long|far|old|big|often|high|deep)|which|what (?:time|day|date|size|number)|where|bao (?:nhiêu|lâu|giờ|xa)|mấy|(?:hôm|khi|lúc|ngày|tháng|cỡ|chỗ) nào|ở đâu)(?= |$)/u
 /** They ask for one certain thing, a time, a number or a place, and not how something stands. */
 export const asksFact = (text: string): boolean => isQuestion(text) && FACT.test(plain(text)) && !asksStatus(text) && !asksTaste(text) && !asksDecided(text)
+const OPENS_ASKING = /^(?:(?:so|and|but|well|oh|ok|okay|hey|also|then|now|chief|hm+|um|uh) )*(?:how|what|whats|when|where|who|whom|whose|which|why)(?= |$)/u, ASKS_WHAT_VI = /(?:^| )(?:sao|gì|ai|nào|đâu|mấy|bao)(?= |$)/u
+/** They ask whether it is so: "Is the gate painted?" To that a yes or a no is the answer, and to "How is the gate?" none. */
+export const asksWhether = (text: string): boolean => isQuestion(text) && !asksFact(text) && !OPENS_ASKING.test(plain(text)) && !ASKS_WHAT_VI.test(plain(text))
 /** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
  *  it is a question, and "I wonder if the page is up." is one without. */
 const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu

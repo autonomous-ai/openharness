@@ -139,6 +139,15 @@ describe('an order that nothing was sent of', () => {
     says = ['Blue it is. The title is red so far.']
     expect(await say('tell Docs to make the title green')).toBe('The title is red so far.')
     expect(devices.sends).toEqual([])
+    // That was another order than the one Chief had asked about: no yes behind it sends the older.
+    talk.line({ heard: { id: randomUUID(), text: 'yes' } })
+    await vi.waitFor(() => expect(talk.turn()).toBeUndefined())
+    expect(devices.sends.map((one) => one.text)).not.toContainEqual(expect.stringContaining('blue'))
+  })
+  it('nor with a yes in front of it, which comes back only before the sentence it stood at', async () => {
+    says = ['Yes, blue went out. The title is red so far.']
+    expect(await say('is the title done')).toBe('The title is red so far.')
+    expect(judged.flatMap(({ sentences }) => sentences)).toContain('Blue went out.')
   })
   // Two readings of three took it for a word that something went, and "I have no answer to that." was all they heard (2026-12-31).
   it('and that an agent has not told what they ask is no such word, whatever is made of it: that agent is asked', async () => {

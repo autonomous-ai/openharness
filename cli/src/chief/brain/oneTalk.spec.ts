@@ -3284,12 +3284,9 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     back()
     mind = () => '<say>[calm] It looks cleaner. Make it thin?</say>'
-    // What they ask of it is answered, and the question, which they have heard, is put again to the first word that may be a yes.
-    const heard = await say(words)
-    expect(heard).toMatch(words === 'Why is that?' ? /cleaner\.$/ : /\?$/)
+    expect(await say(words)).toMatch(/\?$/)
     expect(devices.sends).toEqual([])
     await say('Do it.')
-    if (!heard.endsWith('?')) { expect(devices.sends).toEqual([]); expect(last()).toMatch(/Make it thin\?$/) }
     if (!devices.sends.length) await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
   })
@@ -4117,7 +4114,7 @@ describe('the talk', () => {
     it.each(['sure. Just', 'yes, but', 'okay, and', 'yes, but only', 'yeah, maybe', 'no, because', 'yes, I', 'okay, so', 'ừ, mà', 'được, chỉ'])('"%s": with nothing behind it that is not lost, and is said back', async (words) => {
       await begins(words)
       // Where a limit was to come they are asked for it, as a yes to the whole would leave it out.
-      expect(said).toMatch(/(?:but|chỉ|and)(?: only)?$/u.test(words) ? /^(?:But what|And what|Chỉ sao)\? / : /, (?:yes|đúng không)\?$/)
+      expect(said).toMatch(/(?:but|chỉ|and)(?: only)?$/u.test(words) ? /^(?:But what|And what|Chỉ sao)\? / : /, (?:to Site|gửi Site nhé)\?$/)
       expect(devices.sends).toEqual([])
     })
     it('what they add to that belongs to it', async () => {
@@ -4183,7 +4180,7 @@ describe('the talk', () => {
     })
     it('another question of theirs is not taken for the rest', async () => {
       await begins('yes, but')
-      expect(await say('how is Shelf')).not.toMatch(/, yes\?$/)
+      expect(await say('how is Shelf')).not.toMatch(/, to \w+\?$/)
       expect(await later(9_000)).toBe('')
     })
   })
@@ -4614,7 +4611,7 @@ describe('they wanted a moment, and are back', () => {
   it('"Leave it." may be the option of that name, or that they need longer: it is said back', async () => {
     const d = await after('Let me think about it.')
     await pass(9_000)
-    expect(await say('Leave it.')).toBe('Leave it, yes?')
+    expect(await say('Leave it.')).toBe('Beta: leave it, to Site?')
     expect(devices.sends).toEqual([])
     await say('Yes.')
     expect(decisions.get(d.id)).toMatchObject({ call: 1, how: 'said' })
@@ -4887,7 +4884,7 @@ describe('what they say while Chief still thinks about what they said a moment b
   // As where it is all they say, and where both are in one breath.
   it.each(YESES.slice(1))('"%s", and a question behind it: that yes is read back, and not lost', async (yes) => {
     const { d, said } = await inARow([yes, ORDERS])
-    expect(said).toBe('Do it?')
+    expect(said).toBe('Beta: do it, to Site?')
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
   // The same the other way round: it is to what Chief had asked, which "Let me look." has not taken away (reviewSlow.spec.ts T3 on a busy Mac, 2026-12-31).
@@ -5558,9 +5555,9 @@ it('and "What do you say?" is that', async () => {
 // To the one that asks, by Chief: "Tell him no." went there in these very words, and "Say yes." was asked back.
 describe('a yes or a no that they have passed on', () => {
   // Its mark was lost on the way: "Yes?" was said back, and "tell him yes?" sent (2026-12-30).
-  it.each([['Tell him yes?', /^Do it, yes\?$/], ['Tell them yes?', /^Do it, yes\?$/], ['Answer yes?', /^Do it, yes\?$/], ['Tell him no?', /^Leave it, yes\?$/],
+  it.each([['Tell him yes?', /^Beta: do it, to Site\?$/], ['Tell them yes?', /^Beta: do it, to Site\?$/], ['Answer yes?', /^Beta: do it, to Site\?$/], ['Tell him no?', /^Beta: leave it, to Site\?$/],
     // What would only want their nod behind "open it" is all of the answer here.
-    ['Tell him okay?', /^Do it, yes\?$/], ['Tell them ok?', /^Do it, yes\?$/], ['Tell him all right?', /^Do it, yes\?$/], ['Just say okay?', /^Do it, yes\?$/], ['Bảo nó ok?', /^Do it, đúng không\?$/], ['Nói với nó là ok?', /^Do it, đúng không\?$/]])('"%s" is asked rather than said: it is said back, and sends nothing', async (words, back) => {
+    ['Tell him okay?', /^Beta: do it, to Site\?$/], ['Tell them ok?', /^Beta: do it, to Site\?$/], ['Tell him all right?', /^Beta: do it, to Site\?$/], ['Just say okay?', /^Beta: do it, to Site\?$/], ['Bảo nó ok?', /^Beta: do it, gửi Site nhé\?$/], ['Nói với nó là ok?', /^Beta: do it, gửi Site nhé\?$/]])('"%s" is asked rather than said: it is said back, and sends nothing', async (words, back) => {
     const [d] = await there('Beta')
     talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     expect(await say(words)).toMatch(back)
@@ -5692,7 +5689,7 @@ describe('"được chưa?" to what they were just asked', () => {
   })
   it.each(['Không?', 'Chưa?', 'Dạ không?', 'Ok, không.', 'Có. Không.'])('"%s" is a no they are not sure of: it is said back', async (words) => {
     const d = await asks()
-    expect(await say(words)).toMatch(/đúng không\?$/)
+    expect(await say(words)).toMatch(/gửi Site nhé\?$/)
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
   it.each(['Để sau được không?', 'Chờ chút được không?', 'Mai được không?'])('"%s" puts it off, as before', async (words) => {
@@ -5703,7 +5700,7 @@ describe('"được chưa?" to what they were just asked', () => {
 })
 
 describe('"No, okay?" is the no', () => {
-  it.each([['No, okay?', /^Leave it, yes\?$/], ['No, okay.', /^Leave it, yes\?$/], ['No, alright?', /^Leave it, yes\?$/], ['No, yes.', /^Do it, yes\?$/], ['No, wait. Okay.', /^Do it, yes\?$/]])('"%s"', async (words, back) => {
+  it.each([['No, okay?', /^Beta: leave it, to Site\?$/], ['No, okay.', /^Beta: leave it, to Site\?$/], ['No, alright?', /^Beta: leave it, to Site\?$/], ['No, yes.', /^Beta: do it, to Site\?$/], ['No, wait. Okay.', /^Beta: do it, to Site\?$/]])('"%s"', async (words, back) => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     expect(await say(words)).toMatch(back)
     expect(devices.sends).toEqual([])

@@ -46,14 +46,14 @@ describe('to a question that waits', () => {
   it.each(YES)('"%s" is a yes', async (words) => { await say(words); expect(sends()).toEqual(['Yes, open it']) })
   it.each(NO)('"%s" is a no', async (words) => { await say(words); expect(sends()).toEqual(['No, keep it closed']) })
   it.each([...NEARLY_YES.map((words) => [words, 'Yes, open it']), ...NEARLY_NO.map((words) => [words, 'No, keep it closed'])])('"%s" is said back, and goes with their yes', async (words, option) => {
-    expect(await say(words!)).toMatch(option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/)
+    expect(await say(words!)).toMatch(option === 'Yes, open it' ? /^Shop: open it, (?:to Van|gửi Van nhé)\?$/ : /^Shop: keep it closed, (?:to Van|gửi Van nhé)\?$/)
     expect(sends()).toEqual([])
     await say('yes')
     expect(sends()).toEqual([option])
   })
   // As a recognizer writes a voice that goes up: it may be what they want, and may be what they ask.
   it.each([...YES.filter((words) => words !== 'dạ').map((words) => [words, 'Yes, open it']), ...NO.map((words) => [words, 'No, keep it closed']), ['Open it', 'Yes, open it'], ['Yes, open it', 'Yes, open it'], ['Keep it closed', 'No, keep it closed'], ['Move forward with it', 'Yes, open it']])('"%s?" is said back, and goes when they say it once more', async (words, option) => {
-    const back = option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/
+    const back = option === 'Yes, open it' ? /^Shop: open it, (?:to Van|gửi Van nhé)\?$/ : /^Shop: keep it closed, (?:to Van|gửi Van nhé)\?$/
     expect(await say(`${words}?`)).toMatch(back)
     expect(sends()).toEqual([])
     await say(/^(?:yes|no)/i.test(option!) && YES.includes(words!) ? `${words}?` : 'Yes?')
@@ -94,7 +94,7 @@ describe('to a question that waits', () => {
   it.each(['ừ, để mai', 'yes, tonight we are open', 'yes, tomorrow is Friday', 'yes, in five minutes?', 'yes, see you tomorrow'])('"%s" is no yes with a time', async (words) => { await say(words); expect(sends()).toEqual([]) })
   // "Yes, but only" was sent as it stands (2026-12-30). With the mark of its end nothing more is waited for (oneTalk.spec.ts).
   it.each([['sure. Just...', 'Yes, open it'], ['open it, just', 'Yes, open it'], ['no. Just.', 'No, keep it closed'], ['ừ, mà.', 'Yes, open it'], ['không, tại.', 'No, keep it closed']])('"%s" breaks off behind an answer: that is said back in one go, and goes with their yes', async (words, option) => {
-    expect(await say(words)).toMatch(option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/)
+    expect(await say(words)).toMatch(option === 'Yes, open it' ? /^Shop: open it, (?:to Van|gửi Van nhé)\?$/ : /^Shop: keep it closed, (?:to Van|gửi Van nhé)\?$/)
     expect(sends()).toEqual([])
     await say('yes')
     expect(sends()).toEqual([option])
@@ -104,7 +104,7 @@ describe('to a question that waits', () => {
     await say('yes')
     expect(sends()).toEqual([])
   })
-  it.each(['well, just.', 'of course not', 'yes, please', 'yes, that', 'no, not that'])('"%s" breaks off behind none', async (words) => { expect(await say(words)).not.toMatch(/^Open it, yes\?$/) })
+  it.each(['well, just.', 'of course not', 'yes, please', 'yes, that', 'no, not that'])('"%s" breaks off behind none', async (words) => { expect(await say(words)).not.toMatch(/open it, to Van\?$/) })
   it.each(['khỏi cần đâu', 'thôi khỏi đâu', 'không cần đâu'])('"%s" lets go of it, and asks nothing', async (words) => {
     await say(words)
     expect(sends()).toEqual([expect.stringMatching(/not needed/)])
@@ -126,14 +126,14 @@ describe('to "this, or that?"', () => {
   })
   // Who says one of them back may ask what that is: it was their choice, and sent, at the first word (2026-12-30).
   it.each([['Dark green?', 0], ['Light green?', 1]])('"%s" is said back, and goes with their yes', async (words, option) => {
-    expect(await say(words)).toBe(`${['Dark green', 'Light green'][option]}, yes?`)
+    expect(await say(words)).toBe(`${['Dark green', 'Light green'][option]} for the green box, to Van?`)
     expect(sends()).toEqual([])
     await say('yes')
     expect(sends()).toEqual([['Dark green', 'Light green'][option]])
   })
   it('and the other one is said back too', async () => {
     await say('Dark green?')
-    expect(await say('Light green?')).toBe('Light green, yes?')
+    expect(await say('Light green?')).toBe('Light green for the green box, to Van?')
     expect(sends()).toEqual([])
   })
   it('without the mark it goes at once', async () => { await say('Light green.'); expect(sends()).toEqual(['Light green']) })

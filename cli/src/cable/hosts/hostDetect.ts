@@ -102,6 +102,15 @@ export function agentPlaceName(agent: { host: string; app: string }): string {
   return hostDisplayName(agentPlace(agent))
 }
 
+/** Multiplexers with no window of their own. */
+const isSeenThrough = (id: string): boolean => id === 'tmux' || id === 'zellij'
+
+/** The name of the app a person opens to be at an agent. Empty for one in tmux or Zellij while nobody knows which app that is in. */
+export function openedInName(agent: { host: string; app: string }): string {
+  const all = [agent.app, agent.host], app = all.find((id) => id !== UNKNOWN_APP && !isSeenThrough(id))
+  return app === undefined && all.some(isSeenThrough) ? '' : hostDisplayName(app ?? UNKNOWN_APP)
+}
+
 /** "Other" for the unknown app, so its page never reads as Apple's Terminal; a host's own name for the rest. */
 export function appDisplayName(id: string): string {
   return id === UNKNOWN_APP ? 'Other' : hostDisplayName(id)

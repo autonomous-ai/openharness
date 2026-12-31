@@ -20,6 +20,7 @@ import type { Reports } from '../report.js'
 import type { Reason } from '../reason.js'
 import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
+import type { Fronted } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
@@ -96,6 +97,10 @@ export interface Answering extends Turn {
   isUnheard?: true
   /** It is said that their words are on their way, and what came of them is to follow. */
   outlasts?: true
+  /** When the clip that ended before its orders were through was heard: the microphone is open since. */
+  opened?: Promise<number>
+  /** What came of its orders waits until they are through, and is said or kept then: the turn is not over before. */
+  saying?: Promise<void>
   /** They had heard that it goes, could speak, and went on to something else: where it does not get there they are told. */
   isLeftGoing?: true
   /** They call off what they had said in [was], before it went. [waiting]: whom that was for. */
@@ -130,6 +135,8 @@ export interface Answering extends Turn {
   clip?: Clip
   taken?: Promise<boolean>
   words: string
+  /** The yes or no that the model answered with, where it is heard. */
+  front?: Fronted
   /** How many of [sent] they were told of. */
   told: number
   /** What code did, for whoever watches, and what the model made of it each time it was asked. */
@@ -456,6 +463,10 @@ export interface State {
   closed: boolean
   /** From their first word on, looks give way. */
   speaking?: { release: () => void; late: NodeJS.Timeout }
+  /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
+  isThrough?: (() => void) | undefined
+  /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */
+  hasBegun?: boolean
   moments: number
   greeted: number
   /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */
@@ -482,6 +493,8 @@ export interface Turns {
   /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
   /** The last short question that the model wrote for one of theirs: none of its words need be in that. */
   askedShort?: { of: string; said: string }
+  /** What they said a bare no to, and Chief has not asked again since: no bare yes is to that. */
+  turnedDown: ReadonlySet<string>
   matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>

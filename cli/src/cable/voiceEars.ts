@@ -123,4 +123,6 @@ export class VoiceEars implements VoiceRecording {
   counts(): SegmentCounts { return this.own.counts() }
   speaks(wordMs: number): boolean { return this.own.speaks(wordMs) }
   isNear(fromMs: number, toMs?: number): boolean { return this.own.isNear(fromMs, toMs) }
+  isNearAnew(fromMs: number): boolean { return this.own.isNearAnew(fromMs) }
+  isOneBreath(fromMs: number, toMs: number): boolean { return this.own.isOneBreath(fromMs, toMs) }
 }

@@ -1064,7 +1064,7 @@ describe('a decision', () => {
     await tap()
     expect((await say('what would you do')).text).toMatch(/shady/)
     const back = (await say(words)).text
-    expect([back, asked]).toEqual(['Sunny at the gate, yes?', []])
+    expect([back, asked]).toEqual(['Sunny at the gate, to Site?', []])
     await say('yes')
     expect(decisions.get(ferns.id)).toMatchObject({ call: 1, how: 'said' })
   })
@@ -1122,7 +1122,7 @@ describe('a decision', () => {
     open(site, 'Approve the primer?', ros)
     await tap()
     mind = () => 'Phần mở đầu lên trước, đúng không?'
-    expect(await say('ừ làm đi')).toMatchObject({ text: 'Phần mở đầu lên trước, đúng không?' })
+    expect(await say('ừ làm đi')).toMatchObject({ text: 'Phần mở đầu lên trước, gửi Site nhé?' })
     expect(asked[0]).toContain('in Vietnamese')
     expect((await say('ừ')).text).toMatch(WENT_VI)
     expect(devices.sends[0].text).toMatch(/^Approve as proposed: one-screen primer up front, depth at the back\n/)
@@ -1131,7 +1131,7 @@ describe('a decision', () => {
       await tap()
       mind = () => (typeof answer === 'string' ? answer : answer())
       // Not in their language, no question, or not at once: code has words of its own.
-      expect((await say('ừ làm đi')).text).toBe('Approve as proposed, đúng không?')
+      expect((await say('ừ làm đi')).text).toBe('Approve as proposed, gửi Docs nhé?')
     }
     expect(devices.sends).toHaveLength(1)
   })
@@ -1172,7 +1172,7 @@ describe('a decision', () => {
     expect(asked[0]).toContain('What it wrote that needs them: "Primer first, or skip it?"')
     expect(asked[1]).toContain('That is what they have just heard')
     // It is still the same decision that they answer. Which of the two a yes to the new words is, nobody can tell.
-    expect((await say('yes')).text).toBe('Primer up front, yes?')
+    expect((await say('yes')).text).toBe('Primer up front, to Site?')
     expect((await say('yes')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Primer up front\n/)
   })
@@ -1929,9 +1929,10 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes, but without the video')
     await pass(9_000)
+    talk.line({ said: { id: last()!.id!, ok: true } })
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(5_000)
-    // By itself: a clip is open for six seconds of silence, and no longer.
+    // By itself: a clip is open for six seconds of silence, and no longer. And once they had time to begin, as the microphone is open.
     expect(last()).toMatchObject({ text: 'That did not reach Docs. It has stopped. Send it again?' })
     expect(last()).not.toHaveProperty('answers')
     // The very same words go again with their yes, and never by themselves.
@@ -2036,6 +2037,14 @@ describe('it begins to speak with its first sentence', () => {
     goOn()
     await devices.until(() => devices.clips.length > 0)
     expect(devices.clips.at(-1)!.text).toBe(whole)
+  })
+  it('nor is a reminder promised behind them that never comes', async () => {
+    const goOn = slow('The gate is half painted. I', "'ll wake you at nine.")
+    hear('how far is the gate, and wake me for it at nine')
+    await devices.until(() => devices.pieces.length > 0)
+    goOn()
+    await devices.until(() => devices.clips.length > 0)
+    expect(devices.clips.at(-1)!.text).toBe("The gate is half painted. I can't set reminders yet.")
   })
   it('while the rest is still being written (the owner waited 3 to 7 s for the first sound)', async () => {
     const goOn = slow('Site is live since ten. The f', 'irst orders came in.')
@@ -2275,22 +2284,6 @@ describe('it begins to speak with its first sentence', () => {
     })
   })
 
-  // "Is it tested?" "Two checks fail." "Yes.": they took note of that, or they want it all the same. Nobody can tell, and it went to the agent as their yes.
-  it.each(['Yes.', 'Yeah.', 'Okay.', 'No.'])('a bare "%s" to an answer about it sends nothing: the question is put again, or nothing is said', async (words) => {
-    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
-    await tap(); mind = () => 'Two checks fail.'
-    await say('Is it tested?'); await answered()
-    hear(words); await settle(); await answered()
-    expect([devices.sends.length, decisions.get(beta.id)!.how]).toEqual([0, undefined])
-    if (words !== 'Okay.') expect(devices.clips.at(-1)!.text).toMatch(/Open it to the testers tonight\?$/)
-  })
-  it.each(['Do it.', 'Yes, open it.', 'Open it.', 'Go ahead.'])('and "%s" is their answer', async (words) => {
-    const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
-    await tap(); mind = () => 'All 31 checks pass.'
-    await say('Is it tested?'); await answered()
-    await say(words)
-    expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
-  })
   it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     // After a tap that said the question alone, "more" is first the words it left out.
@@ -2493,7 +2486,6 @@ describe('it begins to speak with its first sentence', () => {
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
     expect(devices.pieces.slice(from).map(({ text, more }) => [text, more === true])).toEqual([['All 31 passed.', true], ['', false]])
-    expect((await say('yes')).text).toMatch(/Open the beta to the testers tonight\?$/)
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(d.id)).toMatchObject({ call: 0 })
   })
@@ -2701,7 +2693,7 @@ describe('a yes that is hummed', () => {
   it('says what it thinks it heard when the words are none of the options, and sends none of them', async () => {
     open(site, 'Drop the label?', label)
     await tap()
-    expect(await say('Trouble label on rock.')).toMatchObject({ text: 'Drop the label?' })
+    expect(await say('Trouble label on rock.')).toMatchObject({ text: 'Drop the label, to Site?' })
     expect(devices.sends).toEqual([])
     expect((await say('Yup.')).text).toMatch(WENT)
     expect(devices.sends).toHaveLength(1)
@@ -2907,13 +2899,12 @@ describe('a yes is to what Chief asked last', () => {
     expect(await delivery.decide({ ...d, heard: 'yes', before: 'What would you like instead?', question: 'What would you like instead?', table: decisions.open()[0].id, signal: new AbortController().signal, sent: [], done: new Map(), step: '' } as never, { decision: decisions.open()[0].id, words: 'yes' })).toMatchObject({ ok: false })
   })
 
-  it('and to the decision once that was put again, where they had asked of it', async () => {
+  it('and to the decision when it was that again, in a few of its words', async () => {
     const d = open(site, 'Open the beta to the testers tonight?', beta)
     await tap()
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
     const before = asked.length
-    expect((await say('yes')).text).toMatch(/Open it to the testers tonight\?$/)
     expect((await say('yes')).text).toMatch(WENT)
     expect(asked).toHaveLength(before)
     expect(decisions.get(d.id)).toMatchObject({ call: 0 })

@@ -26,6 +26,9 @@ const GONE_MS = 60_000
 /** More agents than are open outside Harness on one computer. */
 export const ROWS_MOST = 200
 const NAME_MOST = 200
+/** Of so many of the last words that Harness gave one it is known, and for so long: an agent at work takes them only once its turn is over. */
+const GIVEN_MOST = 20
+export const GIVEN_MS = 86_400_000
 const PATH_MOST = 4_096
 
 const STATES = ['working', 'idle', 'asking', 'failed', 'stopped'] as const satisfies readonly ChiefState[]
@@ -42,7 +45,7 @@ export interface OutsideRow {
   name: string
   /** By its name alone. */
   folder: string
-  /** The app it is in, by name. */
+  /** The app it is in, by name. Empty where nobody knows it: it is in a tmux. */
   app: string
   state: (typeof STATES)[number]
   /** Since when it stands so, ISO. */
@@ -63,7 +66,14 @@ export interface OutsideRow {
   process?: string
   /** When the dial last sent it a Clarify, ISO: the prompt at that time is not the person's. */
   clarifiedAt?: string
+  /** What Harness put into its engine's queue of late, for the person, and when, ISO, the newest last: the engine tells of none who put
+   *  it there. By a digest (`givenDigest`), never the words. */
+  given?: Given[]
 }
+export interface Given { at: string; words: string }
+
+/** What words in an engine's queue are known by when they come: it may keep their spaces otherwise. */
+export const givenDigest = (words: string): string => createHash('sha256').update(words.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 32)
 
 /** A UUID of version 5 and nothing else: a file's name on every system, and never the id of an agent of Harness, which is of version 4. */
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -88,18 +98,28 @@ function questionIn(value: unknown): OutsideRow['question'] {
   return { id: DIGEST.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32), kind: known }
 }
 
+/** Undefined where it is no such list. */
+function givenIn(value: unknown): Given[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const all = value.slice(-GIVEN_MOST).map((one): Given | undefined => {
+    const { at, words } = (one ?? {}) as Record<string, unknown>, time = timeIn(at)
+    return time && typeof words === 'string' && DIGEST.test(words) ? { at: time, words } : undefined
+  })
+  return all.every((one) => one !== undefined) ? all : undefined
+}
+
 /** [value] with what a row may hold and nothing else, as it is written and as it is read. Null where any of it is wrong. */
 function rowIn(value: unknown): OutsideRow | null {
-  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, awaySince, process: run, clarifiedAt } = (value ?? {}) as Record<string, unknown>
-  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), left = timeIn(until), away = timeIn(awaySince), clarified = timeIn(clarifiedAt)
+  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, awaySince, process: run, clarifiedAt, given } = (value ?? {}) as Record<string, unknown>
+  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), left = timeIn(until), away = timeIn(awaySince), clarified = timeIn(clarifiedAt), gave = givenIn(given)
   if (typeof id !== 'string' || !ID.test(id) || !ours || typeof conversation !== 'string' || !PLAIN.test(conversation)) return null
   if (typeof name !== 'string' || typeof folder !== 'string' || typeof app !== 'string' || !stands || !at || typeof hasTerminal !== 'boolean') return null
   if ((path !== undefined && !isPlace(path)) || (store !== undefined && !isPlace(store)) || (path !== undefined && store !== undefined)) return null
-  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (awaySince !== undefined && !away) || (run !== undefined && !(typeof run === 'string' && DIGEST.test(run))) || (clarifiedAt !== undefined && !clarified)) return null
+  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (awaySince !== undefined && !away) || (run !== undefined && !(typeof run === 'string' && DIGEST.test(run))) || (clarifiedAt !== undefined && !clarified) || (given !== undefined && !gave)) return null
   return {
     id, engine: ours, conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }),
     name: nameIn(name), folder: nameIn(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? ''), app: nameIn(app),
-    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(away && { awaySince: away }), ...(run !== undefined && { process: run as string }), ...(clarified && { clarifiedAt: clarified }),
+    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(away && { awaySince: away }), ...(run !== undefined && { process: run as string }), ...(clarified && { clarifiedAt: clarified }), ...(gave?.length && { given: gave }),
   }
 }
 

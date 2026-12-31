@@ -4,9 +4,11 @@
  * It had gone to the older of two, as that one was still before them (2026-12-31).
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { shares, afterYes, content, isGlad, isQuestion, isYesOrNo, plain, understood, type Tongue } from './heard.js'
+import { isDismay } from './change.js'
+import { shares, afterYes, content, isGlad, isNo, shortOf, isQuestion, isYesOrNo, plain, understood, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { hasAll } from './second.js'
+import { drops } from './words.js'
 import { list, questionsIn, sentences } from './speech.js'
 
 const ONE = '(?:(first|1st|đầu|thứ nhất)|(second|2nd|thứ hai)|(third|3rd|thứ ba)|(last|final|cuối)|(other|former|latter|kia|còn lại))'
@@ -110,6 +112,9 @@ export function isBareTo(d: Decision, rest: string): boolean {
   const its = new Set(content(wordsOf(d))), behind = afterYes(rest)
   return behind !== rest && isYesOrNo(rest.slice(0, rest.length - behind.length)) && !content(behind).some((word) => its.has(word))
 }
+const TURNS_DOWN = /^(?:(?:oh|um|well|ok|okay|à|ờ|ừ) )*(?:(?:no )?(?:not (?:now|yet|today|tonight|really)|leave (?:it|that)|let it be|skip (?:it|that)|drop (?:it|that)|later|maybe later|another time|no need)|(?:thôi )?(?:để sau|lát nữa|chưa|khoan|không cần|khỏi cần))(?: (?:for now|then|thanks|thank you|alone|there|đi|đã|nha|nhé|ạ))*$/u
+/** A no by itself to what Chief has just asked, be it that they want none of it, or not now: "Thôi.", "No thanks.", "Leave it.". After it a bare yes is no answer to that. "Drop it.", to "Drop it?", is the yes. */
+export const turnsDown = (d: Decision, words: string): boolean => !words.includes('?') && !isDismay(words) && (isNo(words) || (!shares(wordsOf(d), words) && (drops(plain(words)) || shortOf(words) === 'nothing' || TURNS_DOWN.test(plain(words)))))
 const POINTS = /(?:^| )(?:it|its|that|this|they|them|those|these|nó|đó|này|kia|vậy|thế|chúng|tụi)(?= |$)/u
 const FIRST = { en: ['First', 'Second', 'Third'], vi: ['Thứ nhất', 'Thứ hai', 'Thứ ba'] }
 const within = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())

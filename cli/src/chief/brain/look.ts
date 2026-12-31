@@ -9,6 +9,7 @@ import { prompt } from './prompts.js'
 import { jsonIn, type LookAccess, LookFailed, oddsOf, reason, type Reasoning, untilFree } from './reason.js'
 import { flat } from './describe.js'
 import { content, plain, tongueOf, type Tongue } from './heard.js'
+import { brokenCard, withoutAnother } from './oneMatter.js'
 import { asSaid } from './sound.js'
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
@@ -76,6 +77,8 @@ const FACTS = 8
  *  the words; without, they took 1 to 5 s (2026-12-31). */
 const WORDS_TOKENS = 1_000
 const WORDS_MS = 30_000
+/** And for writing them once more: there is a card already, and they wait for it. */
+const AGAIN_MS = 8_000
 const MOST_WAYS = 4
 
 const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -157,7 +160,7 @@ function isShort(all: string[], options: string[]): boolean {
     return own.length > 0 && !options.some((option) => { const its = new Set(content(option)); return own.some((word) => its.has(word)) })
   })
 }
-type Words = (Partial<Answer> & { isBare?: true }) | LookFailed['kind']
+type Words = (Partial<Answer> & { isBare?: true; /** It was written broken at first, or still is. */ isAgain?: 'mended' | 'broken' }) | LookFailed['kind']
 const TONGUES: Record<Tongue, string> = { en: 'English', vi: 'Vietnamese' }
 
 /** What an agent said, quoted: one line, so that nothing in it stands beside our own. */
@@ -172,23 +175,29 @@ async function wordsFor(text: string, of: Answer, access: LookAccess, { first, l
     ways.length && `The ways it leaves open, each of which stands in options, in a few words:${ways.slice(0, MOST_WAYS).map(quoted).join('')}`,
     tongue && `The person writes ${TONGUES[tongue]}: every word of yours is ${TONGUES[tongue]}.`,
   ].filter(Boolean).join('\n')
+  let kept: Words | undefined, wrong = ''
   for (let i = 0; i < 2; i++) {
     const from = Date.now()
     try {
-      const { text: out, ...run } = await reason({ system: prompt(WORDS_PROMPT), text: told, access, thinking: 0, maxTokens: WORDS_TOKENS, timeoutMs: WORDS_MS * 1.5 ** Math.min(tries, 4), signal, first, last })
+      const { text: out, ...run } = await reason({ system: prompt(WORDS_PROMPT), text: `${told}${wrong}`, access, thinking: 0, maxTokens: WORDS_TOKENS, timeoutMs: kept ? AGAIN_MS : WORDS_MS * 1.5 ** Math.min(tries, 4), signal, first, last })
       const said = jsonIn(out), found = said && readAnswer(JSON.stringify({ ...said, need: of.need, bring: true, asks: of.asks }))
       runs.push({ ...run, out, isWords: true, ...(!found?.spoken && { failed: 'unreadable' }) })
       if (found?.spoken) {
-        const { question, options, pick, pick_why, kind, spoken, facts, topic, tone, due, yes, no, action, instruction } = found
-        return { question, options, pick, pick_why, kind, spoken, facts, ...(topic && { topic }), ...(tone && { tone }), ...(due && { due }), ...(yes !== undefined && { yes }), ...(no !== undefined && { no }), ...(action && { action }), ...(instruction && { instruction }) }
+        const { question, options, kind, facts, topic, tone, due, yes, no, action, instruction } = found, broken = brokenCard(found, text)
+        // Two matters on one card, and one yes would answer both (2026-12-31): it is written once more, and then goes without a suggestion.
+        const pick = broken ? broken.pick : found.pick, pick_why = pick < 0 ? '' : found.pick_why, spoken = withoutAnother(found)
+        const its: Words = { ...((broken || kept) && { isAgain: broken ? 'broken' as const : 'mended' as const }), question, options, pick, pick_why, kind, spoken, facts, ...(topic && { topic }), ...(tone && { tone }), ...(due && { due }), ...(yes !== undefined && !broken?.isTwice && { yes }), ...(no !== undefined && !broken?.isTwice && { no }), ...(action && { action }), ...(instruction && { instruction }) }
+        if (!broken || i > 0) return its
+        kept = its
+        wrong = `\n\nYou wrote it once already, and ${broken.why}:${[found.spoken, ...options].map(quoted).join('')}\nWrite it again, for the one thing it needs them for and nothing beside that.`
       }
     } catch (error) {
       const failed = error instanceof LookFailed ? error.kind : 'model'
       runs.push({ out: '', ms: Date.now() - from, isWords: true, failed })
-      if (failed !== 'timeout' && failed !== 'model' && failed !== 'unreadable') return failed
+      if (failed !== 'timeout' && failed !== 'model' && failed !== 'unreadable') return failed === 'cancelled' ? failed : kept ?? failed
     }
   }
-  return { question: of.asks, options: ways.slice(0, MOST_WAYS), pick: -1, isBare: true }
+  return kept ?? { question: of.asks, options: ways.slice(0, MOST_WAYS), pick: -1, isBare: true }
 }
 
 /** Three looks at one agent, [text] being all they are told. They decide alone; the words are asked for as soon as one would bring it, and are the same for all that would for the same need. */
@@ -203,14 +212,14 @@ export async function lookAt(text: string, access: LookAccess, { only = [...NUMB
       const mine = finding.get(its.need) ?? { words: wordsFor(text, its, access, options, said) }
       finding.set(its.need, mine)
       const had = await mine.words
-      // A way that a look found is never lost: where the words leave it out they are asked for once more, with all that were found. Without better ones the first stay.
-      if (typeof had !== 'string' && !had.isBare && !mine.isAnew && its.ways && isShort(its.ways, had.options ?? [])) {
+      // A way that a look found is never lost: where the words leave it out they are asked for once more, with all that were found. Without better ones the first stay, and so where a second matter came in with those ways.
+      if (typeof had !== 'string' && !had.isBare && !had.isAgain && !mine.isAnew && its.ways && isShort(its.ways, had.options ?? [])) {
         mine.isAnew = true
-        mine.words = wordsFor(text, its, access, options, said, [...new Set([...its.ways, ...known])]).then((more) => (typeof more === 'string' || more.isBare ? had : more))
+        mine.words = wordsFor(text, its, access, options, said, [...new Set([...its.ways, ...known])]).then((more) => (typeof more === 'string' || more.isBare || more.isAgain === 'broken' || (more.isAgain && isShort(its.ways!, more.options ?? [])) ? had : more))
       }
       const words = await mine.words
       if (typeof words === 'string') return { run: { ...look.run, failed: words }, failed: words }
-      const { isBare: _, ...found } = words
+      const { isBare: _, isAgain: __, ...found } = words
       Object.assign(its, found)
     }
     if (look.answer) onAnswer?.(look.answer, number)

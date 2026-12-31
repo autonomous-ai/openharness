@@ -1,5 +1,6 @@
 /** Whether an answer leaves open just what they asked: a time, a number or a place of an agent's matter. Then that agent is asked (talk/says.ts `whoKnows`). */
 import { plain } from './heard.js'
+import { saysTheyKeptIt } from './ownMind.js'
 import { asDigits, namesDay } from './sound.js'
 import { endsUntold } from './speech.js'
 
@@ -8,4 +9,8 @@ const LEFT_OUT = /[,;–—]\s*(?:but |nhưng |mà )?(?:not|chưa|without) (?:ye
 /** A number or a day stands in it, so it may tell what they ask. */
 const tellsOne = (text: string): boolean => /\d/.test(text) || namesDay(text) || plain(text).split(' ').some((word) => word !== asDigits(word))
 /** What answers who asks for a time, a number or a place leaves open just that, in whatever words: "Docs only said that it is at it, not how many pages.", "I don't know when." */
-export const leavesUntold = (text: string, names: string[]): boolean => endsUntold(text, names) || (!tellsOne(text) && (LEFT_OUT.test(text) || UNSAID.test(plain(text))))
+export const leavesUntold = (text: string, names: string[]): boolean => {
+  // "You are leaning toward squares now, though you have not told Shop yet." answers them, and was taken for a gap (2026-12-31).
+  const left = text.split(/(?<=[,;])\s+/u).filter((part) => !saysTheyKeptIt(part, names)).join(' ')
+  return endsUntold(left, names) || (!tellsOne(left) && (LEFT_OUT.test(left) || UNSAID.test(plain(left))))
+}

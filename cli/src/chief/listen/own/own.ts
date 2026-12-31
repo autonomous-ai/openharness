@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import type { AgentEngine } from '../../../engines/types.js'
 import { errorKind } from '../../../lib/log.js'
 import { atomicWriteJson, jsonObject, pauseSync, requireState } from '../../../lib/secureState.js'
-import { isOutsideId } from '../../shared/outsideFile.js'
+import { isOutsideId, type Given } from '../../shared/outsideFile.js'
 import type { ChiefMessage, Log } from '../../types.js'
 import type { Standing, Word } from '../history.js'
 import { isFileName, Kept, KEPT_BYTES, shared, type KeptLine, type Mark, type Reached } from '../kept.js'
@@ -18,7 +18,7 @@ import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from '
 import { agentWords, BACK_MOST, messageIn, PRESSED, programWords, PROGRAMS } from '../theirs.js'
 import { historyOf, Lines, timeOf } from './lines.js'
 import type { OpenStores, Place, StoreNews } from './types.js'
-import { isMarked, isPressed, isUnsure, PRESSED_MS, promptDigest, stretchesOf, Whose, type About, type Decided, type Doubt, type HeldBy, type Line, type OutsideTimes, type Stretch, type Waiting } from './whose.js'
+import { givenAs, isMarked, isOurs, isPressed, isUnsure, PRESSED_MS, promptDigest, stretchesOf, Whose, type About, type Decided, type Doubt, type HeldBy, type Line, type OutsideTimes, type Stretch, type Waiting } from './whose.js'
 
 /** An agent's conversation: in a file of its own, or in a store with others; with neither, its words may not be read now. */
 export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string }
@@ -128,6 +128,8 @@ const SCHEDULERS_MAX = 200
 /** How long an answer waits, with all that comes after it, for keys another agent may have pressed to be written down; and what
  *  the person may have written, for a file of the daemon's that can't be read. */
 const KEYS_MS = 1_000
+/** Of so many words that Harness gave it is known that they came. */
+const CAME_MOST = 1_000
 /** The same of what was typed after its agent outside Harness was last known to run: as the devices' process starts it knows of none
  *  whether it does until its first scan of this computer is in, some seconds later. */
 const RUNS_MS = 30_000
@@ -331,13 +333,13 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     }, '', Infinity, since)
   }
 
-  /** [marked]: whether its engine marks a prompt as no person's. */
-  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
+  /** [marked]: whether its engine marks a prompt as no person's. [ours]: whether Harness put it in for them. */
+  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean, ours: () => boolean = () => false, isQueued = false): void => {
     one.waiting.push({
       // In this order: a search takes a line's time and author from its start, and `update` from its end (search.ts).
       line: { at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) }, hasTime,
       // Now: only a schedule that was set before it can have asked it.
-      ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))) }),
+      ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))), ...(ours() ? { isOurs: true } : {}), ...(isQueued ? { isQueued } : {}) }),
       ...(answers ? { asked: one.asked ?? (Date.parse(one.waiting.at(-1)?.line.at ?? kept.find(machine, one.agent, ({ aside }) => !aside)?.at ?? '') || 0) } : {}),
     })
   }
@@ -363,12 +365,31 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     one.isDue = true
     queueMicrotask(() => { one.isDue = false; if (byKey.get(one.key) === one) flush(one) })
   }
+  /** Which words that Harness gave have come, and where: `<agent> <when> <digest>`. */
+  const came = new Map<string, string>()
+  /** Those out of its engine's queue that Harness put there are the person's: by now that may be known. */
+  const placeQueued = (one: Reading): void => {
+    const queued = one.waiting.filter(({ isQueued, isOurs }) => isQueued && !isOurs)
+    if (!queued.length) return
+    const given = source.outsiders?.().find(({ agent }) => agent === one.agent)?.given ?? [], keyOf = ({ at, words }: Given): string => `${one.agent} ${at} ${words}`
+    for (const waiting of queued) {
+      const place = JSON.stringify(waiting.line.p), its = givenAs(waiting, given.filter((each) => [undefined, place].includes(came.get(keyOf(each)))))
+      if (!its) continue
+      came.set(keyOf(its), place)
+      if (came.size > CAME_MOST) came.delete(came.keys().next().value!)
+      waiting.isOurs = true
+      waiting.isMarked = false
+    }
+  }
+  /** The devices' process tells of what it gave as it does, and that may be here only after the turn it began. */
+  const isUnplaced = ({ line, isQueued, isOurs }: Waiting): boolean => isQueued === true && !isOurs && now() - Date.parse(line.at) < KEYS_MS
   /** [isLast]: also what is waited for. */
   const flush = (one: Reading, isLast = false): void => {
     if (one.isUncut) return
     let about: About | undefined
     const doubt = doubts.get(one.agent)
-    const at = isLast ? -1 : one.waiting.findIndex((waiting) => waiting.line.from === 'person' && !waiting.isLooked && (isUnsure(waiting, doubt) || isHeld(waiting, about ??= whose.about(agentsOf(one)))))
+    placeQueued(one)
+    const at = isLast ? -1 : one.waiting.findIndex((waiting) => waiting.line.from === 'person' && !waiting.isLooked && (isUnplaced(waiting) || isUnsure(waiting, doubt) || isHeld(waiting, about ??= whose.about(agentsOf(one)))))
     // They may have been forgotten since they were read.
     const waiting = one.waiting.splice(0, at < 0 ? Infinity : at).filter(({ line }) => !isForgotten(one, line.at))
     if (at < 0) release(one)
@@ -575,7 +596,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const stores = openStores({ log, now, told: (news) => { const one = byKey.get(news.key); if (one) safely(one, () => fromStore(one, news)) } })
 
   const fromFile = (one: Reading, { line, place, changedAt, isOld }: FileNews): void => {
-    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), { isAnothers } = lines, time = timeOf(one.engine, line)
+    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), { isAnothers, isQueued } = lines, time = timeOf(one.engine, line)
     // Where no line ever tells one, when its file was last written.
     const own = time !== null ? new Date(time).toISOString() : isTimeless(one) ? null : one.at || null, at = own ?? new Date(changedAt).toISOString()
     const { resume } = one, goesOnAt = resume && isAt(resume.w) ? resume.w.at : -1
@@ -595,7 +616,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       // All before the last of its words that were written is of before, and with none of them all before the last prompt.
       if (one.isUncut && (isThere || (word.from === 'person' && !one.isMet))) { one.waiting = []; one.isMet ||= isThere }
       if (isPast || isThere || (place.at === goesOnAt && i < resume!.i)) return
-      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line))
+      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line), () => isOurs(one.engine, line), isQueued)
     })
     keepQuestion(one, words, at, lines.standing)
     if (place.at >= goesOnAt && !isOld) one.resume = undefined

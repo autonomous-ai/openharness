@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { OUTSIDE_FILE, type OutsideRow } from '../../chief/shared/outsideFile.js'
+import { givenDigest, OUTSIDE_FILE, type OutsideRow } from '../../chief/shared/outsideFile.js'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { OutsideAgent, Verdict } from './conversation.js'
 import { observedAgentId, ObservedSource, type ObservedDeps } from './observed.js'
@@ -210,6 +210,19 @@ describe('how each one stands', () => {
     list.clarified('nobody')
     await soon()
     expect([row(1)!.clarifiedAt, row(2)!.clarifiedAt]).toEqual([at, at])
+  })
+
+  it('what Harness put into its queue, by a digest and not in words, and not what it would not take', async () => {
+    const list = await begun()
+    hook('session-start', 1, { engine: 'codex' })
+    list.given('codex', 'talk-1', 'Paint the shed')
+    const refused = list.given('codex', 'talk-1', 'Look at the door')
+    list.given('codex', 'talk-9', 'Nobody knows that one')
+    refused()
+    await soon()
+    const mine = rows().find(({ engine }) => engine === 'codex')!
+    expect(mine.given).toEqual([{ at: expect.any(String), words: givenDigest('Paint the shed') }])
+    expect(JSON.stringify(mine)).not.toContain('Paint')
   })
 
   it('a process that no terminal holds says so', async () => {
@@ -1381,6 +1394,14 @@ describe('who is on it', () => {
     hook('turn-start')
     await soon()
     expect(rows().map(({ id, state, app }) => [id, state, app])).toEqual([[idOf(1), 'working', 'Terminal'], [idOf(2), 'working', 'iTerm2'], [idOf(3), 'idle', 'herdr']])
+  })
+
+  it('one in tmux or Zellij is in the app they are in, and in none that has a name while nobody knows it', async () => {
+    const list = await begun()
+    listed = [agent(1, { host: 'tmux', app: 'ghostty', nest: 'tmux' }), agent(2, { host: 'tmux', app: 'terminal', nest: 'tmux' }), agent(3, { host: 'tmux', app: 'tmux' }), agent(4, { host: 'zellij', app: 'zellij' })]
+    list.changed()
+    await soon()
+    expect(rows().map(({ app }) => app)).toEqual(['Ghostty', '', '', ''])
   })
 
   it('none of Harness\'s own, whoever lists it, and not one it takes over', async () => {
