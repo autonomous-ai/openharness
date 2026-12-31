@@ -95,6 +95,34 @@ describe('what they typed to an agent a moment ago', () => {
     expect(seen).toContain(first.id)
     expect(devices.clips.at(-1)!.text).not.toMatch(/red labels/i)
   })
+  // Their answer was lost: the card closed while Chief waited, and "Take them, but only the blue ones." was asked about anew (2026-12-31).
+  it('keeps the question that Chief has just asked: what they answer goes to its agent', async () => {
+    let isTyped = false
+    still = async (id) => { if (!isTyped) return true; await new Promise((done) => setTimeout(done, 1_400)); if (decisions.open().some((d) => d.id === id)) decisions.close(id, 'typed', { words: 'Take them.', call: 0 }); return false }
+    await talk.close(); await start()
+    const d = waits('Red labels')
+    mind = () => `<say>${d.spoken}</say>`
+    talk.line({ touch: 'next', decision: d.id }); await pass(6_000)
+    const from = devices.sends.length
+    isTyped = true; reader.write(reader.agent(d.agent)!, 'person', 'I am here.')
+    await pass(500)
+    talk.line({ heard: { id: `v${++voices}`, text: 'Take them, but only the blue ones.' } }); await pass(6_000)
+    expect(devices.sends.slice(from).map(({ agentId, text }) => [agentId, text])).toEqual([[d.agent, expect.stringContaining('only the blue ones')]])
+  })
+  it('waits once for each time they typed, where nothing can be read of it', async () => {
+    let asked_ = 0
+    still = async () => { asked_ += 1; await new Promise((done) => setTimeout(done, 2_000)); return true }
+    await talk.close(); await start()
+    const d = waits('Red labels')
+    reader.write(reader.agent(d.agent)!, 'person', 'I am here.')
+    await pass(500)
+    mind = () => '<say>It is a warm day.</say>'
+    talk.line({ heard: { id: `v${++voices}`, text: 'Is it warm today?' } }); await pass(3_000)
+    const before = asked_
+    expect(before).toBeGreaterThan(0)
+    expect(await say('Is it warm outside?')).toBe('It is a warm day.')
+    expect(asked_).toBe(before)
+  })
   it('costs no moment where it was known already, or is long ago', async () => {
     const { asked: seen, first } = await typed(false)
     decisions.stands(first.id, new Date().toISOString())

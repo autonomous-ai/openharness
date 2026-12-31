@@ -806,7 +806,7 @@ describe('what two of three looks would bring', () => {
       const wipe: Answer = { ...cookie, kind: 'delete', question: 'Delete the old photos, or keep them?', topic: 'Old photos', options: ['Delete the old photos', 'Keep them'], spoken: 'The disk is full. Delete the old photos, or keep them?' }
       for (const more of [{ old: at('Both look fine.') }, { old: at('Not walnut.') }, { old: at('Walnut or lemon, I will see.') }, { wrote: `${ask} Walnut also doubles the price.` }, { look: wipe, wrote: wipe.spoken, old: at('Delete the old photos') }, { check: () => settled('cafe', 4) },
         // A refusal, a changed mind, a price that names neither, a way with a "no" of its own.
-        { old: at('Skip walnut.') }, { old: [...old, [-40, 'person', 'Take lemon after all.']] as Said[] }, { wrote: `The supplier has doubled the price of nuts. ${ask}` },
+        { old: at('Skip walnut.') }, { old: [...old, [-40, 'person', 'Actually the other one.']] as Said[] }, { old: [...old, [-40, 'person', 'Take lemon after all.']] as Said[] }, { wrote: `The supplier has doubled the price of nuts. ${ask}` },
         { look: { ...cookie, options: ['No sugar', 'Honey'], spoken: 'No sugar, or honey?' }, wrote: 'No sugar, or honey?', old: at('No sugar.') }]) {
         const it = told(more)
         await it.turn(0)

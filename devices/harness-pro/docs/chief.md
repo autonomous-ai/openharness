@@ -810,7 +810,8 @@ Chief to devices:
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
   long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`). **What they typed to its agent a moment ago**
-  is read before Chief speaks of it at all, in 1.4 s and 2 at most (`typedFirst`, `brain/talk/stands.ts`): "Read me Bakery's question." read out one that they had just settled at its keyboard.
+  is read before Chief speaks of it at all, in 1.4 s and 2 at most (`typedFirst`, `brain/talk/stands.ts`): "Read me Bakery's question." read out one that they had just settled at its keyboard. Each
+  time they typed is waited for once, and never for the question that they are answering: that one stays theirs to answer.
 - **Words that are caught up on are read once.** A computer that is heard again brings all that its agents wrote meanwhile: 13 agents that came back had the models asked 5,047 times in two minutes, 4,535
   of them cancelled (2026-12-31). Words older than a minute as they come are held until they stand still for two seconds, 15 at most, and then judged together as live ones are: the agent's last words, and
   up to three questions that nobody wrote to it after (`readOnce` in `brain/think.ts`). What someone answered since is not read.

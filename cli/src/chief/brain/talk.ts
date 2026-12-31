@@ -1216,7 +1216,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (!turn.isRooms && !turn.signal.aborted) talk.watch(turn)
       if (turn.asked && talk.isAt(turn, turn.asked) === undefined) turn.isFar = true
       if (turn.verdict && !turn.codes) goesAnew(turn)
-      const typed = turn.forRoom || turn.signal.aborted ? undefined : talk.typedFirst()
+      const typed = turn.forRoom || turn.signal.aborted ? undefined : talk.typedFirst(turn)
       if (typed) await typed
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.codes) await talk.finish(turn, turn.codes.text, turn.codes.stands)

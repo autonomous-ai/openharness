@@ -121,26 +121,28 @@ export function askedWith(name: string, d: { topic?: string; options: string[]; 
 const DENIES = /\b(?:not|no|never|without|except|instead|but|rather|neither|nor|if|unless|when|once|out|too)\b|n['’]t\b|(?:^|\s)(?:không|đừng|chưa|trừ|thay|nhưng|nếu|khi|quá)(?=[\s,.!?]|$)/iu
 /** What one says as one picks. With any other word that the other agent had not written it is no plain pick: "Skip walnut.", "Walnut is too expensive." */
 const PICKS = words('please choose chose pick picked take took want like prefer select use using say go with definitely final sure great perfect chọn lấy dùng muốn thích')
-/** Which of [options] they took by [said], what they told another agent, [known] being all that was said there before: by a word or a number that is of that way alone. Undefined where they
- *  name none or two, or say more of it than that. */
+/** They turn it down, or think again, also in words that the other agent had used itself. */
+const TURNS = /\b(?:skip|drop|leave|stop|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
+/** Which of [options] they took by [said], what they told another agent, [known] being what was said there before: by a word or a number that is of that way alone. Undefined where they
+ *  name none or two, say more of it than that, or think again anywhere in it. */
 export function optionSaid(options: string[], said: string, known: string): number | undefined {
   const own = ownMarks(options), there = words(`${known}\n${options.join('\n')}`), named = saysOf(said).flatMap((one) => { const has = marksOf(one); return own.flatMap((marks, n) => ([...marks].some((mark) => has.has(mark)) ? [{ n, one }] : [])) })
-  return new Set(named.map(({ n }) => n)).size === 1 && named.every(({ one }) => !one.endsWith('?') && !DENIES.test(one) && [...words(one)].every((word) => there.has(word) || PICKS.has(word))) ? named[0]!.n : undefined
+  return !TURNS.test(said) && new Set(named.map(({ n }) => n)).size === 1 && named.every(({ one }) => !one.endsWith('?') && !DENIES.test(one) && [...words(one)].every((word) => there.has(word) || PICKS.has(word))) ? named[0]!.n : undefined
 }
-/** Whether [said], which they told that agent later, speaks of one of these ways again: they may have changed their mind. */
-export const namesWay = (options: string[], said: string): boolean => { const has = marksOf(said); return ownMarks(options).some((marks) => [...marks].some((mark) => has.has(mark))) }
 /** Until when the answer is asked for, which is new each time. "At nine" and "tonight" may be what is chosen. */
 const CLOCK = String.raw`(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2} giờ(?: (?:sáng|trưa|chiều|tối|đêm))?|\d{1,2}(?=[.,?!]|$)|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)`
 const DAY = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tonight|tomorrow|hôm nay|tối nay|ngày mai)`
 const UNTIL = new RegExp(String.raw`(?<![\p{L}\d])(?:(?:by|before|trước) (?:${CLOCK}(?:,? (?:on )?${DAY})?|${DAY})|(?:within|in the next|trong) (?:the )?\d{1,3} (?:minutes?|hours?|phút|giờ))(?![\p{L}\d])`, 'giu')
-/** What is new in any sentence of it is heard, whatever that names. */
-const WEIGHS = /\b(?:pric|cost|pay|paid|charg|fee|bill|doubl|dollar|euro|expens|delet|remov|los[est]|eras|wip|break|broke|fail|risk|danger|warn|cancel)\w*|(?<!\p{L})(?:giá|phí|tiền|đắt|xóa|xoá|mất|hỏng|lỗi|hủy|huỷ)(?!\p{L})/giu
-/** Whether nothing more hangs on [option] here than in [known], what was said there. What they told this agent themselves is not of it: with a subject of its own it is another question. */
-export const isNoMoreHere = (its: Asks, option: string, known: string): boolean => {
-  // What it quotes may end with a mark of its own: the question behind that is a sentence by itself.
-  const bare = (text: string): string => text.replace(UNTIL, ' ').replace(/([.!?])["”’']+(?=\s)/gu, '$1'), message = bare(its.message), there = words(known)
-  const isNew = [...message.match(/\d+(?:[.,:]\d+)*/g) ?? [], ...message.match(WEIGHS) ?? []].some((one) => ![...words(one)].every((word) => there.has(word)))
-  return !isNew && isNoMore({ question: '', options: [], spoken: '', facts: [] } as unknown as Decision, { question: bare(its.question), options: its.options, spoken: bare(its.spoken), message }, option, known)
+/** That its own work is done, before it asks. */
+const REPORTS = words('ready done finished final complete completed prepared drafted xong sẵn sàng')
+/** Whether [its] says nothing that was not said there, in [known], but until when it is asked for: no other thing, number or consequence, whatever that names. What it quotes is its work. What
+ *  they told this agent themselves is not of it: with a subject of its own it is another question. */
+export const isNoMoreHere = (its: Asks, known: string): boolean => {
+  const there = words(known), means = new Set(content(known)), message = its.message.replace(/["“][^"“”]*["”]/gu, ' ')
+  return !DENIES.test(`${its.question}\n${its.spoken}`) && [its.question, its.spoken, message, ...its.options].every((text) => (text.replace(UNTIL, ' ').match(/[\p{L}\p{N}]+/gu) ?? []).every((one) => {
+    const all = [...words(one)]
+    return all.every((word) => SMALL_TALK.has(word) || REPORTS.has(word)) || (all.every((word) => there.has(word)) && content(one).every((word) => means.has(word)))
+  }))
 }
 /** In what is said of a way: it is that way only with this. */
 const LIMITS = /\b(?:not|no|only|but|and|except|without|with|if|unless|until|after|before|then|also|plus|when|once|while|for|as|on|at|in)\b|\d|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ|nếu|sau|trước|kèm|rồi|khi|cho)(?!\p{L})/iu
@@ -171,7 +173,7 @@ const small = (way: string): string => (/^\p{Lu}(?!\p{Lu})/u.test(way) ? way.cha
 /** The question in one breath: whether [option], which they have just chosen, goes for the agent [name] too. */
 export function askedToo(name: string, option: string, spoken: string): string {
   // "No sugar" is no answer to a question: said as "sugar too?", a yes sent the other thing.
-  const isVi = tongueOf(spoken) === 'vi', said = small(option.replace(/^(?:yes|no|có|ừ|không)(?=\s*(?:[,:–—-]|[.!]?$))[\s,:–—-]*/iu, '').replace(/[\s.!?]+$/u, ''))
+  const isVi = tongueOf(spoken) === 'vi', said = small(option.replace(/^(?:yes|no|có|ừ|không)(?=\s*(?:[,:–—]|-\s|[.!]?$))[\s,:–—-]*/iu, '').replace(/[\s.!?]+$/u, ''))
   const full = isVi ? `${name} cũng hỏi vậy: ${said} luôn nhé?` : `${name} asks the same: ${said} too?`
   if (said && full.length <= BREATH) return full
   return isVi ? `${name} cũng hỏi vậy. Trả lời như lúc nãy nhé?` : `${name} asks the same. The same answer there?`

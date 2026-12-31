@@ -5,7 +5,7 @@ import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
-import { content, isHum, isYesOrNo, lastTongues, type Tongue } from '../heard.js'
+import { content, isHum, isQuestion, isYesOrNo, lastTongues, type Tongue } from '../heard.js'
 import { againMs, type Raised, restMs } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { hasAll } from '../second.js'
@@ -14,7 +14,7 @@ import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whic
 import { putsOwn, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What they typed is read within so long, also where the first try fails, and Chief waits for it no longer than this: it takes 1.4 s. */
-const TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000
+const DONE = Promise.resolve(), TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
 const PAST = 50
 
@@ -31,7 +31,7 @@ export interface StandsOn {
   whichFor: Talking['whichFor']
   askWhichOpen: Talking['askWhichOpen']
   /** What they have just typed to an agent is read before Chief speaks of what that waits for. */
-  typedFirst(): Promise<unknown> | undefined
+  typedFirst(turn: { heard: string; asked?: { id: string } }): Promise<unknown> | undefined
   /** The next of what they picked, while it still waits. */
   nextUp(): Promise<Decision | undefined>
   /** They have heard this one: a "yes" is about it. */
@@ -194,14 +194,23 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
 
   /** They have just written to an agent whose question waits, at its own keyboard. Whether that was the answer is known a moment later: "Read me Bakery's question." read out the one that they
-   *  had settled there, and the next one was not told (2026-12-31). What Chief sent itself costs no moment. */
-  const typedFirst = (): Promise<unknown> | undefined => {
+   *  had settled there, and the next one was not told (2026-12-31). Each time they typed is waited for once. Not for the one that Chief has just asked, unless they ask something: what they say
+   *  may be the answer to it, and keeps its question. */
+  const typed = new Map<string, Promise<unknown>>()
+  const typedFirst = (turn: { heard: string; asked?: { id: string } }): Promise<unknown> | undefined => {
     const wroteTo = (d: Decision, { agent, message }: { agent: string; message: number }): boolean => {
       const it = talk.reader.agent(agent)
       return it !== undefined && it.person > message && talk.now() - Date.parse(it.personAt) < TYPED_MS && (!d.still || it.personAt > d.still)
     }
-    const just = talk.decisions.open().filter((d) => !isIdea(d) && [d, ...(d.also ?? [])].some((side) => wroteTo(d, side)))
-    return just.length ? Promise.all(just.map((d) => talk.still(d.id, TYPED_WAIT_MS))) : undefined
+    const answers = isQuestion(turn.heard) ? [] : [turn.asked?.id, talk.onTable()?.id], just = talk.decisions.open().filter((d) => !answers.includes(d.id) && !isIdea(d) && [d, ...(d.also ?? [])].some((side) => wroteTo(d, side)))
+    const waits = just.flatMap((d) => {
+      const key = [d.id, ...[d, ...(d.also ?? [])].map((side) => talk.reader.agent(side.agent)?.person)].join(' '), known = typed.get(key)
+      if (known) return known === DONE ? [] : [known]
+      const one = talk.still(d.id, TYPED_WAIT_MS).finally(() => { typed.set(key, DONE) })
+      typed.set(key, one)
+      return [one]
+    })
+    return waits.length ? Promise.all(waits) : undefined
   }
   /** The next of what they picked, while it still waits. */
   const nextUp = async (): Promise<Decision | undefined> => {

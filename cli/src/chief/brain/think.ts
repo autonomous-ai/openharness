@@ -37,7 +37,7 @@ import { leaveSaid } from './speech.js'
 import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { askedAgain, askedToo, askedWith, isNoMore, isNoMoreHere, LATELY_MS, namesWay, optionSaid, sameOption, sameWays, wasAnswered } from './too.js'
+import { askedAgain, askedToo, askedWith, isNoMore, isNoMoreHere, LATELY_MS, optionSaid, sameOption, sameWays, wasAnswered } from './too.js'
 import { oneMatter } from './oneMatter.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import type { ToldChief } from './toldChief.js'
@@ -1204,9 +1204,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const same = card && await sameAgain({ ...its, answers: answers.map((a) => ({ ...a, bring: true }) as Answer) }, card)
     if (same?.asks) return { asks: same.asks, at: answers.findIndex((a) => a.question === same.by!.question && a.options === same.by!.options), code: [`${settled}. ${its.name} never got that and waits.`, ...same.code] }
     const [here, there, newest] = said.from === 'person' ? await Promise.all([reader.read(its.agent.id, { before: its.message + 1, limit: 1 }), reader.read(agent, { before: said.n + 1, limit: 10 }), reader.read(agent, { limit: 20 })]) : [[], [], []]
-    const message = here.find((m) => m.n === its.message)?.text, known = there.map((m) => m.text).join('\n'), later = newest.filter((m) => m.from === 'person' && m.n > said.n)
+    const message = here.find((m) => m.n === its.message)?.text, known = there.map((m) => m.text).join('\n'), isLater = newest.some((m) => m.from === 'person' && m.n > said.n)
     for (const [at, a] of message === undefined || lastingOf(message) ? [] : answers.entries()) {
-      const yes = optionSaid(a.options, said.text, there.filter((m) => m !== said && m.n !== said.n).map((m) => m.text).join('\n')), spoken = yes === undefined || later.some((m) => namesWay(a.options, m.text)) || lastingIn(a) || !isNoMoreHere({ ...a, message: message! }, a.options[yes]!, known) ? undefined : askedAgain(its.name, a, yes)
+      const yes = optionSaid(a.options, said.text, there.filter((m) => m !== said && m.n !== said.n).map((m) => m.text).join('\n')), spoken = yes === undefined || isLater || lastingIn(a) || !isNoMoreHere({ ...a, message: message! }, known) ? undefined : askedAgain(its.name, a, yes)
       if (spoken) return { at, asks: { spoken, yes: yes!, fact: `What did they say to ${handles(reader.agents()).get(agent) ?? 'the other agent'}? "${flat(said.text, 200)}"` }, code: [`${settled}. ${its.name} never got that and waits, so they are asked whether it is the same here.`] }
     }
     return { code: [`${settled}. ${its.name} never got that and waits, so it is asked in its own words.`] }
