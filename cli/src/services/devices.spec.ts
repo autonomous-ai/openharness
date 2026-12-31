@@ -39351,3 +39351,549 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(logs.join('\n')).not.toMatch(/sess-1/)
   })
 })
+
+// Last too, as Chief listens in each of these.
+describe('what finds the agents outside Harness, while Chief listens here (services/devices.ts chiefListens)', () => {
+  const OPEN_SCAN_MS = 60_000
+  const CMUX = join(homedir(), '.cmuxterm')
+  const CTERM = join(homedir(), 'Library', 'Application Support', 'CTerm')
+  const OPENCODE = join(homedir(), '.local', 'state', 'opencode')
+  const ORCA_BIN = '/opt/orca/bin/orca'
+  const MUSE_SETTINGS = join(env.MUSE_CONFIG_DIR, 'settings.json')
+  const THREAD = '7d3e9a10-2b4c-4d5e-8f60-1a2b3c4d5e6f'
+  const ASLEEP = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+  const RESTING = '5d6e7f80-1a2b-4c3d-8e9f-0a1b2c3d4e5f'
+  const MUSE = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+  const HOOKED = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f'
+  const OTHER = 'machine-1'
+  /** The account's computers with a dial on the other one. */
+  const ELSEWHERE = { status: 200, body: { success: true, data: { machines: [
+    { machineId: OTHER, computerId: 'computer-1', name: 'This', status: 'running', dial: true }, { machineId: 'machine-b', computerId: 'computer-b', name: 'Studio', status: 'running' },
+  ] } } }
+  /** What holds a watch or a connection open, by whose it is, and each source with an agent on this computer. */
+  const WATCHES = ['claude-app', 'cmux', 'codex-app', 'cterm', 'herdr', 'herdr-app', 'muse', 'opencode']
+  const SOURCES = ['claude-app', 'cmux', 'codex-app', 'cterm-sleeping', 'herdr', 'herdr-app', 'observed', 'opencode', 'orca-chat']
+  const { createDialSetup } = dialSetupModule
+  const folders = [CMUX, CTERM, OPENCODE, env.MUSE_HOME, env.MUSE_CONFIG_DIR]
+  const nameOf = (folder: string): string => folder.startsWith(CTERM) ? 'cterm' : folder.startsWith(env.MUSE_HOME) ? 'muse' : folder.endsWith('.codex') ? 'codex-app' : 'claude-app'
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOON_UTC)
+    vi.stubEnv('HC_SESSION', undefined)
+    vi.stubEnv('HC_SOCKET', undefined)
+    vi.stubEnv('HARNESS_APPLICATIONS_DIR', undefined)
+    for (const folder of [CMUX, CTERM, OPENCODE, env.MUSE_HOME]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(CTERM, 'sleeping.json'), JSON.stringify({ alpha: ASLEEP }))
+    for (const [n, id] of ['in-terminal', 'found-cmux', 'found-hc'].entries()) {
+      readers.known.set(id, 'terminal')
+      readers.owners.set(id, { engine: 'claude', pid: 4241 + n })
+      readers.rows.set(id, { cwd: '/work/terminal', transcriptPath: null })
+      readers.working.set(id, false)
+    }
+  })
+  afterEach(() => { for (const folder of folders) rmSync(folder, { recursive: true, force: true }) })
+
+  /** What is under way lands. */
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) { await vi.advanceTimersByTimeAsync(20); await new Promise((resolve) => { realTimeout(resolve, 5) }) }
+  }
+
+  /** A Mac with an agent in every app the devices know, none of them started yet. [isOther]: the account's dial is on another
+   *  computer, for which the send-only lane is held. */
+  const computer = async (over: Parameters<typeof start>[0] = {}, isOther = false) => {
+    const begun: string[] = [], ended: string[] = [], focused: Array<(pane: string) => void> = [], asked: unknown[] = []
+    /** What is held open now, by whose it is. */
+    const open = new Map<object, string>()
+    /** One held for [name], a start of it where it held none. */
+    const hold = (name: string): (() => void) => {
+      const one = {}
+      if (![...open.values()].includes(name)) begun.push(name)
+      open.set(one, name)
+      return () => { if (open.delete(one) && ![...open.values()].includes(name)) ended.push(name) }
+    }
+    const has = { chatGpt: true, cmux: true }
+    /** What is held lands only once a spec lets it go. */
+    const held = { cmux: false, chatGpt: false, waiting: [] as Array<() => void> }
+    const wait = (isHeld: boolean): Promise<void> => isHeld ? new Promise((resolve) => { held.waiting.push(resolve) }) : Promise.resolve()
+    const setup: string[] = []
+    vi.spyOn(dialSetupModule, 'createDialSetup').mockImplementation((deps) => {
+      const made = createDialSetup(deps)
+      return { ...made, started: async () => { setup.push('started') }, attached: async () => { setup.push('attached') }, scanned: async () => { setup.push('scanned') }, accountDialSeen: async () => {} }
+    })
+    let turned: (isOn: boolean) => Promise<void> = async () => {}
+    const { asked: looked, reads } = fakeReads(4545)
+    const orcaReads = fakeOrcaReads({ watches: true })
+    const homes = fakeOrcaHomes()
+    const listener = fakeListener()
+    // Its own folder: a spec that runs two finds no card of the first in the second.
+    const folder = mkdtempSync(join(dataDir, 'computer-'))
+    const core = fakeCore({
+      dataDir: folder,
+      ...(isOther && { machine: { id: vi.fn(() => 'machine-b'), computerId: vi.fn(() => 'computer-b'), name: vi.fn(() => 'Studio') }, account: {
+        machines: vi.fn(async () => ELSEWHERE) } as never }),
+    })
+    const started = start({
+      core, listen: listener.listen, faults: isOther ? [] : ['fleet'], now: () => Date.now(), tty: async () => undefined, dialogs: reads, orcaReads: orcaReads.reads, orcaHomes: homes,
+      peers: { get: (machineId) => isOther && machineId === OTHER ? { machineId, pub: 'pub', label: 'This', linkedAt: 1 } : null },
+      chief: { start: () => ({ stop: () => {} }), voice: async () => null, listens: (turn) => { turned = turn } },
+      orca: {
+        ...orca, platform: 'darwin', onPath: ((name: string) => `/opt/${name}/bin/${name}`) as typeof orca.onPath, mtime: (() => ({ realPath: ORCA_BIN, mtimeMs: 1 })) as never,
+        run: async (file: string, args: string[], timeoutMs: number) => {
+          orcaRuns.push([file, args, timeoutMs])
+          if (args.join(' ') === 'agent --help') return { code: 0, stdout: 'Usage: orca agent <command> [options]\n\nCommands:\n  list               List agents\n\n' }
+          return { code: 0, stdout: args.join(' ') === 'agent list --json' ? JSON.stringify({ ok: true, result: { agents: [
+            { kind: 'chat', hostId: 'local', orcaSessionId: 'orca-1', agent: 'claude', updatedAt: Date.now(), worktreeId: 'wt-1::/work/orca', title: 'Tidy up', state: 'idle' }] } }) : '' }
+        },
+      },
+      herdr: {
+        ...herdr, socketStamp: () => '1:1',
+        request: async () => ({ ok: true, result: { type: 'agent_list', agents: [
+          { pane_id: 'w1:p1', agent: 'claude', agent_status: 'blocked', cwd: '/work/herdr', agent_session: { kind: 'id', agent: 'claude', value: 'in-herdr' } }] } }),
+        subscribe: (entries, to) => {
+          if (entries[0].type === 'pane.focused') focused.push((pane) => to.event('pane.focused', { pane_id: pane }))
+          queueMicrotask(() => to.started())
+          return { close: hold('herdr') }
+        },
+      },
+      hc: {
+        ...hc, socketStamp: () => '1:1',
+        subscribe: (to) => {
+          queueMicrotask(() => to.snapshot([{ address: 't7', live: true, space: true, tab: 'tbaaaa', status: 'working', kind: 'claude', cwd: '/work/hc' },
+            // Two whose programs the scan finds: only this app, or cmux, says where they are.
+            { address: 't8', live: true, space: true, tab: 'tbaaab', status: 'idle', kind: 'claude', cwd: '/work/terminal', foregroundPid: 4243 }]))
+          return { close: hold('herdr-app') }
+        },
+      },
+      cmux: {
+        ...noCmux, binary: () => has.cmux ? CMUX_APP_BINARY : null,
+        sessions: async () => {
+          await wait(held.cmux)
+          return { ok: true, sessions: [{ word: 'claude', kind: 'claude', surface: '9F8E7D6C-0000-4000-8000-00000000000C', workspace: '5A1B2C3D-0000-4000-8000-00000000000A',
+            pid: process.pid, lifecycle: 'idle', updatedAt: 1, sessionId: 'found-cmux', cwd: '/work/terminal' }, { word: 'claude', kind: 'claude', surface: '9F8E7D6C-0000-4000-8000-00000000000B', workspace: '5A1B2C3D-0000-4000-8000-00000000000A',
+            pid: process.pid, lifecycle: 'idle', updatedAt: 1, sessionId: 'in-cmux', cwd: '/work/cmux' }] }
+        },
+      },
+      opencode: {
+        ...opencode, registration: () => ({ stamp: 's1' }), find: async () => ({ stamp: 's1' }) as never,
+        request: async (_method, path) => ({ ok: true, json: { data: path.startsWith('/api/session?')
+          ? [{ id: 'ses_a1', projectID: 'p', cost: 0, title: 'Fix it', location: { directory: '/work/opencode' }, time: { created: Date.now() - 9_000, updated: Date.now() - 6_000, idle: Date.now() - 6_000, viewed: Date.now() } }]
+          : path === '/api/session/active' ? {} : [], cursor: {} } }),
+        events: (onEvent) => { queueMicrotask(() => onEvent({ type: 'server.connected', data: {} })); return { close: () => {} } },
+      },
+      claudeAppStore: { ...emptyClaudeStore, folders: async () => ({ roots: ['/r'], accounts: ['/r/a'], orgs: ['/r/a/o'] }),
+        read: async () => ({ sessions: [{ localId: 'local_8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b', sessionId: RESTING, cwd: '/work/app', title: 'Rest', lastActivityAt: Date.now() }], parsed: 1, skipped: 0, over: 0, more: false }) },
+      codexAppThreads: { there: () => true, forget: () => {}, names: (ids) => new Map(ids.map((id) => [id, 'Named by the app'])),
+        read: async () => ({ ok: true, order: [THREAD, HOOKED], listed: [{ id: THREAD, cwd: '/work/chatgpt', name: 'Thread', at: Date.now(), inProject: false }, { id: HOOKED, cwd: '/work/hooked', name: 'Named by the app', at: Date.now(), inProject: false }], rows: 2, skipped: 0 }) },
+      bundleId: async () => { await wait(held.chatGpt); return has.chatGpt ? 'com.openai.codex' : undefined },
+      watchStore: (watchedOnes) => hold(nameOf(watchedOnes[0])),
+      ...over,
+    })
+    if (isOther) {
+      seen.fleet!.answers.laneAsk = (async (_machineId: string, type: string, payload: Record<string, unknown>) => {
+        asked.push(JSON.parse(JSON.stringify({ type, payload })))
+        if (type === 'notice_close') return { ok: true, answer: { closed: (payload.ids as string[]).length } }
+        const ids = (what: unknown) => ((what ?? []) as Array<{ id: string }>).map(({ id }) => id)
+        return payload.kind === 'post' ? { ok: true, answer: { taken: [...ids(payload.rows), ...ids(payload.cards)], limited: [], dial: true } } : { ok: false, error: 'UNSUPPORTED' }
+      }) as never
+    }
+    started.port.swarms(null)
+    ;(seen.cable as unknown as { connected: boolean }).connected = false
+    await settle()
+    seen.cable.calls.length = 0
+    setup.length = 0
+    return {
+      ...started, core, listener, has, held, asked, looked, orcaReads, homes, setup, focused,
+      turned: (isOn: boolean) => turned(isOn),
+      letGo: () => { for (const go of held.waiting.splice(0)) go() },
+      /** What the dial elsewhere was sent, one line each, with no id of its own time. */
+      words: () => asked.map((one) => JSON.stringify(one).replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'uuid').replace(/"[a-z]?[0-9a-f]{8}"/g, '"id"')),
+      /** Every watch that was started, and how many of them ended. */
+      starts: () => [...watched.calls.map(() => 'cmux'), ...watchedFolders.calls.map(() => 'opencode'), ...begun].sort(),
+      stops: () => watched.stopped + watchedFolders.stopped + ended.length,
+      chats: () => orcaRuns.filter(([, args]) => args.join(' ') === 'agent list --json').length,
+      /** Chief's own list: the sources that have an agent on it. */
+      chiefs: () => [...new Set((outsideLists.open.mock.lastCall![0]).entries().map(({ source }) => source.id))].filter((id) => id !== 'harness').sort(),
+      /** The dial's: each agent as the dial has it, by name. */
+      agents: async () => (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents
+        .map(({ name, host, caps, state }) => ({ name, host, caps, state })).sort((a, b) => a.name.localeCompare(b.name)),
+      /** Its pages. */
+      dials: async () => (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot({ apps: true })).apps?.apps.map(({ id }) => id).sort(),
+      plug: () => { (seen.cable as unknown as { connected: boolean }).connected = true; return Promise.resolve(seen.host.watching!(true)) },
+      pull: () => { (seen.cable as unknown as { connected: boolean }).connected = false; void seen.host.watching!(false) },
+      rows: () => (seen.dial as unknown as DaemonCableHost).needRows!(),
+    }
+  }
+  const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+    engine: 'codex', sessionId: HOOKED, event, cwd: '/work/hooked', callerPid: 4242, transcriptPath: '/t/hooked.jsonl', hostHints: { __CFBundleIdentifier: 'com.openai.codex' }, ...over,
+  })
+
+  /** An agent a hook told of in an app whose own source lists it too, or names it: cmux, Herdr Core, an Orca chat. */
+  const HOOKED_THERE: ObservedHookEvent[] = [
+    ['in-cmux', { TERM_PROGRAM: 'ghostty', CMUX_SURFACE_ID: '9F8E7D6C-0000-4000-8000-00000000000B', CMUX_WORKSPACE_ID: '5A1B2C3D-0000-4000-8000-00000000000A' }],
+    ['typed', { TERM_PROGRAM: 'ghostty', CMUX_SURFACE_ID: '9F8E7D6C-0000-4000-8000-00000000000D', CMUX_WORKSPACE_ID: '5A1B2C3D-0000-4000-8000-00000000000A' }],
+    ['in-hc', { HC_TERMINAL_ID: 't7', TERM_PROGRAM: 'ghostty' }],
+    ['in-chat', { ORCA_AGENT_SESSION_ID: 'orca-1', __CFBundleIdentifier: 'com.stablyai.orca' }],
+  ].map(([sessionId, hostHints], n) => hook('session-start', {
+    engine: sessionId === 'typed' ? 'codex' : 'claude', sessionId: sessionId as string, cwd: `/work/${String(sessionId)}`, callerPid: 4300 + n, transcriptPath: `/t/${String(sessionId)}.jsonl`, hostHints: hostHints as Record<string, string>,
+  }))
+
+  it('with no dial each source starts once and its agents are listed, and nothing else of a dial\'s comes with it', async () => {
+    const all = await computer()
+    all.homes.changed = true
+    await all.turned(true)
+    await settle()
+    expect(all.starts()).toEqual(WATCHES)
+    expect(all.chiefs()).toEqual(SOURCES)
+    expect(all.chats()).toBe(1)
+    // The person goes from app to app, and herdr's focus with them.
+    for (const app of ['orca', 'cmux', 'wezterm']) { all.listener.front(app); await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS) }
+    for (const tell of all.focused) tell('w1:p1')
+    await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+    expect(readers.scans).toBe(4)
+    expect([all.starts(), all.stops()]).toEqual([WATCHES, 0])
+    expect(all.rows(), 'no need').toEqual([])
+    expect(seen.cable.calls, 'no ring, question, reminder or card').toEqual([])
+    expect(all.looked, 'no dialog look').toMatchObject({ processes: 0, tty: [], reads: [] })
+    expect([all.orcaReads.probes.count, all.orcaReads.orders.length, all.orcaReads.watches.length], 'no focus or order read').toEqual([0, 0, 0])
+    expect(orcaRuns.filter(([, args]) => args.includes('list-clients')), 'no focus poll').toEqual([])
+    expect(all.core.clients.dialWatching, 'no greeting').not.toHaveBeenCalled()
+    expect(all.setup, 'no hook or skill of a dial\'s').toEqual([])
+    expect(existsSync(MUSE_SETTINGS), 'no hook in Muse').toBe(false)
+    expect(logs.filter((line) => /focus|remind|dialogs|muse hooks/.test(line))).toEqual([])
+    // Of what is found, a dial's list has the terminals' alone: the scan's agents stay on it as a dial goes, too.
+    expect(await all.dials()).toEqual(['terminal'])
+  })
+
+  it('nor is a lane held, or a status said', async () => {
+    const all = await computer({ faults: [] })
+    vi.mocked(all.core.clients.sendLocal).mockClear()
+    await all.turned(true)
+    await settle()
+    await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    expect(all.starts()).toEqual(WATCHES)
+    expect(seen.fleet!.calls.filter(([name, [hold]]) => /^lane/.test(name) && hold !== false && name !== 'laneAsk')).toEqual([])
+    expect(seen.fleet!.calls.filter(([name]) => name === 'laneAsk' || name === 'dialsChanged')).toEqual([])
+    expect(all.core.clients.sendLocal).not.toHaveBeenCalled()
+  })
+
+  it('what the setup of a dial missed of Orca\'s homes meanwhile is its first scan\'s', async () => {
+    const all = await computer()
+    all.homes.changed = true
+    await all.turned(true)
+    await settle()
+    all.homes.changed = false
+    expect(all.setup).toEqual([])
+    void all.plug()
+    await settle()
+    expect(all.setup).toEqual(['attached', 'started', 'scanned'])
+    expect(existsSync(MUSE_SETTINGS)).toBe(true)
+  })
+
+  it('as Chief stops each source stops, and no timer, watch or list of processes is left', async () => {
+    const list = vi.fn(async () => [])
+    readers.listProcesses.mockImplementation(list)
+    readers.lists = 99
+    const all = await computer(), timers = vi.getTimerCount()
+    await all.turned(true)
+    await settle()
+    const { processes } = outsideLists.open.mock.lastCall![0]
+    expect(processes()).not.toBeNull()
+    await all.turned(false)
+    expect(all.stops()).toBe(WATCHES.length)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(vi.getTimerCount()).toBe(timers)
+    expect(processes()).toBeNull()
+    const { scans } = readers, chats = all.chats()
+    all.listener.front('orca')
+    await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+    expect([readers.scans, all.chats(), all.starts()]).toEqual([scans, chats, WATCHES])
+    // On again is a start of each.
+    await all.turned(true)
+    await settle()
+    expect(all.starts()).toHaveLength(2 * WATCHES.length)
+  })
+
+  it('a dial that comes meanwhile is told what it is told without Chief, and as it goes the sources go on', async () => {
+    const run = async (isListening: boolean) => {
+      for (const list of [watched, watchedFolders]) Object.assign(list, { calls: [], stopped: 0 })
+      orcaRuns.length = 0
+      const all = await computer()
+      if (isListening) await all.turned(true)
+      all.port.observed(hook('turn-start'))
+      all.port.observed({ engine: 'codex', sessionId: HOOKED, event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/hooked' })
+      for (const event of HOOKED_THERE) all.port.observed(event)
+      await settle()
+      const before = [all.starts(), all.stops()] as const
+      const lists = [await all.agents()]
+      seen.cable.calls.length = 0
+      let hasGreeting = false
+      void all.plug().then(() => { hasGreeting = true })
+      await settle()
+      expect(hasGreeting).toBe(true)
+      // By name: a page's place goes by when its agents last did something, and one is found sooner with Chief.
+      const apps = (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot({ apps: true })).apps!.apps
+        .sort((a, b) => a.id.localeCompare(b.id))
+      lists.push(await all.agents())
+      await vi.advanceTimersByTimeAsync(20_000)
+      const told = seen.cable.calls.map(([name, args]) => name === 'question' ? [name, args[2]] : name === 'turnStarted' ? [name, args[1]] : [name])
+      const looks = all.looked.processes
+      all.pull()
+      await settle()
+      const after = [all.starts(), all.stops()] as const
+      const gone = await all.dials()
+      lists.push(await all.agents())
+      seen.cable.calls.length = 0
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      const end = { gone, quiet: seen.cable.calls.length, looks: all.looked.processes - looks, polls: all.orcaReads.watches.length }
+      const chiefs = isListening ? all.chiefs() : []
+      await all.port.stop()
+      return { before, after, chiefs, lists, dial: { apps, told: [...new Set(told.map((one) => JSON.stringify(one)))].sort(), questions: told.filter(([name]) => name === 'question').length, end } }
+    }
+    const without = await run(false), listening = await run(true)
+    expect(without.before).toEqual([[], 0])
+    expect(without.dial.questions).toBe(1)
+    expect(without.dial.told.filter((one) => /turnStarted/.test(one)).length).toBeGreaterThan(1)
+    expect(listening.dial).toEqual(without.dial)
+    // The one the scan found before the dial came is the one more, until it comes: an earlier dial's stays on the list too.
+    const [before, ...rest] = without.lists
+    expect(without.lists[1].map(({ name }) => name)).toEqual(expect.arrayContaining(['Named by the app', 'Tidy up']))
+    expect(listening.lists[0].filter(({ name }) => name !== 'terminal')).toEqual(before)
+    expect(listening.lists.slice(1)).toEqual(rest)
+    expect(listening.before).toEqual([WATCHES, 0])
+    expect(listening.after).toEqual([WATCHES, 0])
+    // Those a hook told of in cmux and in Orca's chat are the observed source's.
+    expect(listening.chiefs).toEqual(SOURCES.filter((id) => !['cmux', 'orca-chat'].includes(id)))
+  })
+
+  it('a dial\'s greeting waits for a first read that began for Chief', async () => {
+    const all = await computer()
+    all.held.cmux = true
+    await all.turned(true)
+    await settle()
+    let hasGreeting = false
+    void all.plug().then(() => { hasGreeting = true })
+    await settle()
+    expect(hasGreeting).toBe(false)
+    all.letGo()
+    await settle()
+    expect(hasGreeting).toBe(true)
+    expect(await all.dials()).toContain('cmux')
+  })
+
+  it('nor does a dial that comes with cmux in front turn to its agent before a list of cmux\'s that began for Chief is in', async () => {
+    const events = fakeCmuxLog()
+    events.append(cmuxEventLine('surface.focused', { workspace: '5A1B2C3D-0000-4000-8000-00000000000A', surface: '9F8E7D6C-0000-4000-8000-00000000000B' })
+      + cmuxEventLine('window.keyed', { window: '7C6B5A49-0000-4000-8000-00000000000D' }, { workspace_id: '5A1B2C3D-0000-4000-8000-00000000000A' }))
+    const all = await computer({ cmuxEvents: events })
+    all.held.cmux = true
+    await all.turned(true)
+    ;(seen.dial as unknown as DaemonCableHost).front('cmux')
+    await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    void all.plug()
+    await settle()
+    expect([events.opens, calls('followLocal')]).toEqual([0, []])
+    all.letGo()
+    await settle()
+    expect(calls('followLocal')).toEqual([[expect.any(String), 'pane']])
+  })
+
+  it('words on their way to an app\'s agent as the dial goes end with it, though the app\'s source goes on', async () => {
+    const all = await computer()
+    await all.turned(true)
+    void all.plug()
+    await settle()
+    const sent = (seen.dial as unknown as DaemonCableHost).sendTurn(observedAgentId('claude', RESTING), 'run the tests')
+    await settle()
+    all.pull()
+    expect(await sent).toMatchObject({ ok: false })
+    expect(logs).toContain('[claude-app] wake · stopped')
+    expect(all.stops()).toBe(0)
+  })
+
+  it('nor is Orca\'s worktree list read, which is for a dial\'s page', async () => {
+    const all = await computer()
+    await all.turned(true)
+    await settle()
+    all.listener.dial()
+    all.listener.orcaFront(['term_00000000-0000-4000-8000-000000000001'], 'identity:key-9')
+    await settle()
+    const worktrees = () => orcaRuns.filter(([, args]) => args[0] === 'worktree')
+    expect([all.chats() > 1, worktrees()]).toEqual([true, []])
+    void all.plug()
+    await settle()
+    expect(worktrees()).toHaveLength(1)
+  })
+
+  it('a chat of Orca\'s and a Muse Code that a hook tells of are read for Chief too', async () => {
+    const all = await computer()
+    await all.turned(true)
+    await settle()
+    expect(all.chats()).toBe(1)
+    all.port.observed({ ...HOOKED_THERE[3], sessionId: 'in-other-chat', hostHints: { ...HOOKED_THERE[3].hostHints, ORCA_AGENT_SESSION_ID: 'orca-2' } })
+    await settle()
+    expect(all.chats()).toBe(2)
+    readers.known.set(MUSE, 'terminal')
+    readers.owners.set(MUSE, { engine: 'muse', pid: 77 })
+    readers.rows.set(MUSE, { cwd: '/work/muse', transcriptPath: null })
+    readers.working.set(MUSE, false)
+    all.port.observed(hook('session-start', { engine: 'muse', sessionId: MUSE, cwd: '/work/muse', callerPid: 77, transcriptPath: undefined, hostHints: {} }))
+    await settle()
+    expect((outsideLists.open.mock.lastCall![0]).entries().map(({ agent }) => agent.engine)).toContain('muse')
+  })
+
+  it('a dialog\'s row closes as the dial goes, though the scan goes on', async () => {
+    const all = await computer()
+    await all.turned(true)
+    void all.plug()
+    await settle()
+    expect(all.rows().map(({ text }) => text)).toContain('Trust this folder?')
+    all.pull()
+    await settle()
+    expect(all.rows().map(({ text }) => text)).not.toContain('Trust this folder?')
+  })
+
+  it('an app installed since Chief listens is found as a dial comes, and one that was there starts no second time', async () => {
+    rmSync(OPENCODE, { recursive: true })
+    rmSync(dirname(OPENCODE), { recursive: true })
+    rmSync(CTERM, { recursive: true })
+    const all = await computer()
+    Object.assign(all.has, { chatGpt: false, cmux: false })
+    await all.turned(true)
+    await settle()
+    expect(all.starts()).toEqual(['claude-app', 'herdr', 'herdr-app', 'muse', 'opencode'])
+    Object.assign(all.has, { chatGpt: true, cmux: true })
+    for (const folder of [OPENCODE, CTERM]) mkdirSync(folder, { recursive: true })
+    void all.plug()
+    await settle()
+    expect(all.starts()).toEqual([...WATCHES, 'opencode'].sort())
+    // opencode's watch of a folder that wasn't there.
+    expect(all.stops()).toBe(1)
+  })
+
+  it('Chief coming and going while a dial is attached changes nothing of the dial\'s', async () => {
+    const all = await computer()
+    all.port.observed(hook('turn-start'))
+    void all.plug()
+    await settle()
+    const list = async () => (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot({ apps: true }))
+    const before = await list()
+    const minute = async (): Promise<number> => {
+      const { scans } = readers
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      return readers.scans - scans
+    }
+    // The first minute ends what the attach left to be done once.
+    await minute()
+    const scans = [await minute()]
+    const timers = vi.getTimerCount()
+    seen.cable.calls.length = 0
+    await all.turned(true)
+    await settle()
+    expect(all.chiefs()).toEqual(SOURCES)
+    await all.turned(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect([all.starts(), all.stops()]).toEqual([WATCHES, 0])
+    expect((await list()).agents.map(({ id }) => id)).toEqual(before.agents.map(({ id }) => id))
+    expect(seen.cable.calls).toEqual([])
+    scans.push(await minute())
+    expect(vi.getTimerCount()).toBe(timers)
+    expect(scans[1]).toBe(scans[0])
+    // The reminder of a turn under way.
+    expect(calls('turnStarted').length).toBeGreaterThan(1)
+    all.pull()
+    expect(all.stops()).toBe(WATCHES.length)
+  })
+
+  it('a dial elsewhere is sent the same rows and cards, and its dialog look ends with its lane while the sources go on', async () => {
+    const run = async (isListening: boolean) => {
+      for (const list of [watched, watchedFolders]) Object.assign(list, { calls: [], stopped: 0 })
+      const all = await computer({}, true)
+      if (isListening) await all.turned(true)
+      await settle()
+      await seen.fleet!.deps.machines.refresh()
+      await settle()
+      all.port.observed(hook('turn-start'))
+      await settle()
+      all.port.observed({ engine: 'codex', sessionId: HOOKED, event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/hooked' })
+      // Those that ask the person: herdr's own, whose card goes with it as the lane does, one an app's own list has, and one the
+      // app names.
+      all.listener.notice({ text: 'Waiting · Go on?', engine: 'claude', sessionId: 'in-herdr', folder: 'herdr' })
+      all.listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'in-cmux', folder: 'cmux' })
+      all.listener.notice({ text: 'Waiting · Ship it?', engine: 'codex', sessionId: HOOKED, folder: 'hooked' })
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      const looks = all.looked.processes, rows = all.rows().length
+      vi.mocked(all.core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: [] } } } as never)
+      await seen.fleet!.deps.machines.refresh()
+      await settle()
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      const last = all.looked.processes - looks, left = all.rows().map(({ kind, text }) => `${kind} ${text}`)
+      // The lane once more: what it looked at is asked anew.
+      vi.mocked(all.core.account.machines).mockResolvedValue(ELSEWHERE as never)
+      await seen.fleet!.deps.machines.refresh()
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      // In no order: a post of herdr's card waits for no read of herdr where Chief had it read.
+      const state = { posted: all.words().sort(), looks, rows, left, last }
+      vi.mocked(all.core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: [] } } } as never)
+      await seen.fleet!.deps.machines.refresh()
+      const { scans } = readers
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      const goesOn = readers.scans > scans, stops = all.stops()
+      await all.port.stop()
+      return { state, goesOn, stops }
+    }
+    const without = await run(false), listening = await run(true)
+    expect(without.state.looks).toBeGreaterThan(1)
+    expect(without.state.posted.join('')).toMatch(/Merge it\?.*Ship it\?|Ship it\?.*Merge it\?/)
+    expect(listening.state).toEqual(without.state)
+    expect(without.state.last).toBe(0)
+    expect([without.goesOn, listening.goesOn, listening.stops]).toEqual([false, true, 0])
+  })
+
+  it.each<[string, (all: Awaited<ReturnType<typeof computer>>) => Promise<unknown>, boolean]>([
+    ['Chief stops', (all) => all.turned(false), false],
+    ['the devices stop', (all) => all.port.stop(), false],
+    ['Chief goes off and on', (all) => { void all.turned(false); return all.turned(true) }, true],
+  ])('during a slow start nothing starts late: %s', async (_, end, isOn) => {
+    const all = await computer()
+    Object.assign(all.held, { chatGpt: true, cmux: true })
+    all.homes.held = true
+    await all.turned(true)
+    await settle()
+    expect(all.starts()).toEqual(WATCHES.filter((name) => name !== 'codex-app' && name !== 'muse'))
+    await end(all)
+    const { scans } = readers
+    all.letGo()
+    for (const land of all.homes.pending.splice(0)) land(true)
+    Object.assign(all.held, { chatGpt: false, cmux: false })
+    await settle()
+    all.letGo()
+    await settle()
+    // herdr's subscription opens again a second after the last.
+    await vi.advanceTimersByTimeAsync(2_000)
+    const running = all.starts().length - all.stops()
+    expect([running, readers.scans > scans]).toEqual(isOn ? [WATCHES.length, true] : [0, false])
+    await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    expect(all.starts().length - all.stops()).toBe(running)
+  })
+
+  it('one whose list opens as the devices stop starts nothing', async () => {
+    const all = await computer()
+    const asked = all.turned(true)
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+    outsideLists.open.mockClear()
+    await all.port.stop()
+    await asked
+    await settle()
+    expect(outsideLists.open).toHaveBeenCalledTimes(1)
+    expect([all.starts(), readers.scans]).toEqual([[], 0])
+  })
+
+  it('with neither nothing runs', async () => {
+    const all = await computer()
+    outsideLists.open.mockClear()
+    all.listener.front('orca')
+    await vi.advanceTimersByTimeAsync(5 * OPEN_SCAN_MS)
+    expect([all.starts(), all.stops(), readers.scans, all.chats()]).toEqual([[], 0, 0, 0])
+    expect(outsideLists.open).not.toHaveBeenCalled()
+  })
+})
