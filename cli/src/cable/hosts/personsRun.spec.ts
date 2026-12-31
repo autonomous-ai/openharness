@@ -135,7 +135,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('at its screen', () => {
       + `spawn(process.execPath, [${JSON.stringify(program)}], { stdio: ["pipe", "inherit", "inherit"] })\nsetInterval(() => {}, 1000)\n`)
     const all = [
       await typed('NODE'), await typed('NODE -p'), await typed('echo x | NODE'), await typed('NODE -p &'), await typed(`bash '${script}'`),
-      await typed(`bash '${behind}'`), await typed(`'${process.execPath}' '${above}'`), await typed('echo x | NODE | less'),
+      await typed(`bash '${behind}'`), await typed(`'${process.execPath}' '${above}'`), await typed('echo x | NODE | less'), await typed('NODE | less'),
     ]
     // The shell takes its terminal back a moment after it put one in the background.
     await vi.waitFor(async () => expect(await atTheirScreen(new Map(all))).toEqual(new Set([all[0][0]])))
@@ -159,7 +159,7 @@ describe('what is asked of the system', () => {
       most = Math.max(most, ++now)
       await new Promise((done) => setImmediate(done))
       now--
-      return command === 'ps' ? '1 S+\n 2 S\n 3 S+\n' : command === 'lsof' ? 'p1\nf0\nn/dev/ttys001\np3\nf0\nn->0x1\n' : 'lflags: -icanon isig\n'
+      return command === 'ps' ? '1 S+\n 2 S\n 3 S+\n' : command === 'lsof' ? 'p1\nf0\nn/dev/ttys001\nf1\nn/dev/ttys001\np3\nf0\nn/dev/ttys002\nf1\nn->0x1\n' : 'lflags: -icanon isig\n'
     })
     const all = new Map(Array.from({ length: 10 }, (_, n) => [n + 1, `/dev/ttys00${n < 2 ? 1 : n}`]))
     expect(await atTheirScreen(all, exec, 'darwin')).toEqual(new Set([1]))
@@ -170,14 +170,14 @@ describe('what is asked of the system', () => {
     expect(calls[10][1].join(' ')).toContain('-p 1,3 ')
   })
 
-  it('on Linux its input is asked of the system itself', async () => {
-    const exec = async (command: string): Promise<string> => command === 'ps' ? '1 S+\n2 S+\n3 S+\n' : 'isig -icanon iexten\n'
+  it('on Linux its input and its output are asked of the system itself', async () => {
+    const exec = async (command: string): Promise<string> => command === 'ps' ? '1 S+\n2 S+\n3 S+\n4 S+\n' : 'isig -icanon iexten\n'
     const input = async (path: string): Promise<string> => {
-      if (path === '/proc/1/fd/0') return '/dev/pts/3'
-      if (path === '/proc/2/fd/0') return 'pipe:[7]'
+      if (path.startsWith('/proc/1/fd/') || path === '/proc/4/fd/0') return '/dev/pts/3'
+      if (path === '/proc/2/fd/0' || path === '/proc/4/fd/1') return 'pipe:[7]'
       throw new Error('gone')
     }
-    expect(await atTheirScreen(new Map([1, 2, 3].map((pid) => [pid, '/dev/pts/3'])), exec, 'linux', input)).toEqual(new Set([1]))
+    expect(await atTheirScreen(new Map([1, 2, 3, 4].map((pid) => [pid, '/dev/pts/3'])), exec, 'linux', input)).toEqual(new Set([1]))
   })
 
   it('one that doesn\'t answer is not known to be', async () => {

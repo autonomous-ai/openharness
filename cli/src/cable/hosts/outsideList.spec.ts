@@ -20,6 +20,8 @@ const world = vi.hoisted(() => ({
   /** Whose processes have their screen, whose were looked at, and whose terminal `ps` was asked for. */
   screens: new Set<number>(),
   looked: [] as number[],
+  /** From when a person had its terminal before them, where not from its start; null: nobody has. */
+  since: new Map<number, number | null>(),
   asked: [] as number[],
   told: [] as OutsideRow[][],
 }))
@@ -32,6 +34,9 @@ vi.mock('../../lib/sessionSearch/externals/support.js', async (real) => ({
 vi.mock('./personsRun.js', async (real) => ({
   ...await real<typeof import('./personsRun.js')>(),
   atTheirScreen: async (all: ReadonlyMap<number, string>) => { world.looked.push(...all.keys()); return new Set([...all.keys()].filter((pid) => world.screens.has(pid))) },
+}))
+vi.mock('./personsTerminal.js', () => ({
+  inPersonsTerminal: async (pids: number[]) => new Map(pids.flatMap((pid) => world.since.get(pid) === null ? [] : [[pid, world.since.get(pid) ?? 0] as const])),
 }))
 // The real file, with what it was told noted down.
 vi.mock('../../chief/shared/outsideFile.js', async (real) => {
@@ -72,6 +77,7 @@ function open(): OutsideList {
     folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own, observed, 
     processes: async () => { if (!processes) throw new RangeError('talk-1'); return processes },
     readProcesses: async () => { reads++; const now = running ?? processes; if (!now) throw new RangeError('talk-1'); return now },
+    tmux: async () => ({ state: 'absent', reason: 'made up' }),
     conversations: { places: { claude: { roots: () => homes }, codex: { roots: () => [] } }, dataDir: '/data' } as unknown as Parameters<typeof openOutsideList>[0]['conversations'],
   })
   observed.onChange(() => list.changed())
@@ -95,7 +101,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   folder = mkdtempSync(join(tmpdir(), 'outside-list-'))
   logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []; running = null; reads = 0
-  world.ttys.clear(); world.gone.clear(); world.screens.clear(); world.told.length = 0; world.looked.length = 0; world.asked.length = 0
+  world.ttys.clear(); world.gone.clear(); world.screens.clear(); world.since.clear(); world.told.length = 0; world.looked.length = 0; world.asked.length = 0
   world.ask = async (one) => { asked.push(one); return words(one) }
   observed = new ObservedSource({
     now: () => Date.now(), platform: 'darwin', processes: async () => [], alive: (pid: number) => !world.gone.has(pid),
@@ -252,6 +258,23 @@ describe('whether a person is at it, where only its process tells', () => {
     list.scanned()
     await soon()
     expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
+  })
+
+  it('in a terminal nobody has before them: its state alone, and from when a person comes there its words', async () => {
+    world.since.set(1, null)
+    const list = await begun()
+    expect(shown()).toEqual({ ...ALONE, from: expect.any(String) })
+    const came = Date.now() + MINUTE
+    await soon(2 * MINUTE)
+    world.since.set(1, came)
+    list.scanned()
+    await soon()
+    expect(shown()).toEqual({ ...WORDS, from: new Date(came).toISOString() })
+    // It stays theirs as they leave it there, and from when it was.
+    world.since.set(1, null)
+    list.scanned()
+    await soon()
+    expect(shown()).toEqual({ ...WORDS, from: new Date(came).toISOString() })
   })
 
   it('one that begins after a scan and is over before the next has its words', async () => {
