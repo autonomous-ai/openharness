@@ -10,7 +10,7 @@ import { againMs, type Raised, restMs } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { hasAll } from '../second.js'
 import { bareOption, isUntold } from '../speech.js'
-import { namedOf, saidTo, whichOf, whichOpenSaid } from '../whichOpen.js'
+import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whichOpen.js'
 import { putsOwn, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
@@ -227,8 +227,13 @@ export function openStandsOn(talk: Talking): StandsOn {
       turn.code.push('they name one agent, and what is before them is of another: nothing is sent, and it is put to them again')
       return await talk.finish(turn, its[0]!.spoken, { asks: its[0]!.id })
     }
+    const { rest } = saidTo(talk.reader.agents(), turn.heard), asked = its.find(({ id }) => id === turn.asked?.id)
+    if (asked && new Set(its.map(({ agent }) => agent)).size === its.length) {
+      turn.code.push('they name one agent, and what is before them is of another: nothing is sent, and they are asked which of the two')
+      const all = [asked, ...its.filter((d) => d !== asked)]
+      return await talk.finish(turn, whichAgentSaid(all.map(({ agent }) => talk.nameOf(agent)), talk.tongue), { place: { ids: all.map(({ id }) => id), words: turn.heard, rest, asked: asked.id } })
+    }
     turn.code.push('a place in a list, or a yes, and more than one question of that agent is open: nothing is sent, and they are asked which')
-    const { rest } = saidTo(talk.reader.agents(), turn.heard)
     await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
   }
 

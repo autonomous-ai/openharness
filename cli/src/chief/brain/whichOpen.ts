@@ -66,11 +66,16 @@ const BESIDE = new Set('for the one ones i mean meant it s is that to of a an wi
 export function toldOf(all: readonly Decision[], { heard, rest, named }: Said): Decision | undefined {
   if (heard.includes('?') || named.some((id) => !all.some((d) => d.agent === id))) return undefined
   const its = namedOf(all, rest), [d] = its
+  // "Docs.", "For Docs.": of two that ask one thing each, the name is enough.
+  const whose = all.filter(({ agent }) => named.length === 1 && named[0] === agent)
+  if (whose.length === 1 && plain(rest).split(' ').every((word) => !word || BESIDE.has(word))) return whose[0]
   if (d) { const known = new Set([...content(wordsOf(d)), ...plain(wordsOf(d)).split(' ')]); return its.length === 1 && plain(rest).split(' ').every((word) => BESIDE.has(word) || known.has(word) || content(word).some((one) => known.has(one))) ? d : undefined }
   const words = plain(rest), [, ...at] = STANDS.test(words) ? PLACE.exec(words) ?? [] : [], place = at.findIndex((one) => one !== undefined)
   if (place < 0 || place === 4 || !words.replace(PLACE, ' ').trim().split(/\s+/u).every((word) => !word || BESIDE.has(word))) return undefined
   return place === 3 ? all.at(-1) : all[place > 4 ? place - 5 : place]
 }
+/** They named another agent than the one that asks: "For Site, or for Docs?" What each of them asks is no word of theirs. */
+export const whichAgentSaid = (names: string[], tongue: Tongue): string => (tongue === 'vi' ? `${names.map((one, at) => `${at ? 'cho' : 'Cho'} ${one}`).join(', hay ')}?` : `${names.map((one, at) => `${at ? 'for' : 'For'} ${one}`).join(', or ')}?`)
 /** "For the desk or the gate?" Where one has no name of its own, the questions themselves. */
 export function whichOpenSaid(all: ReadonlyArray<{ topic?: string; spoken: string }>, tongue: Tongue): string {
   const topics = all.map(({ topic = '' }) => topic.replace(/^the /iu, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
