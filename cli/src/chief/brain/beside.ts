@@ -49,7 +49,7 @@ function yoursOf(heard: string): RegExp | undefined {
 const ASKS_ON = /^(?:(?:and|but|so) )?how$|(?:^| )(?:why|how come|how so|since when|what for|vì sao|tại sao|sao vậy|sao thế|từ khi nào)(?= |$)/u, TIME_IS_IT = /(?:^| )what (?:time|day|date|month|year) is it(?= |$)/u
 const asksOn = (heard: string): boolean => { const said = plain(heard); return (ASKS_ON.test(said) || OF_IT.test(said)) && !TIME_IS_IT.test(said) }
 /** With more of it the model takes longer to its first word than it did for its own look. */
-const MOST_LETTERS = 4_000, LAST_LETTERS = 700
+const MOST_LETTERS = 4_000
 
 interface Beside { nameOf(agent: ChiefAgent): string; now: number; /** What Chief said to them last. */ before?: string }
 type Line = { at: string; line: string }
@@ -93,21 +93,19 @@ export async function beside(reader: Reader, heard: string, { nameOf, now, befor
 
 /** The newest that these agents wrote, as far as it goes on where the line on them in the page's news ends ([shown] letters): "Bakery hasn't said which costs less." was
  *  said of a message whose last sentence told it (2026-12-31). Whoever they write to themselves or not: it is what the two are talking of. */
-export async function lastOf(reader: Reader, ids: readonly string[], { nameOf, shown }: { nameOf: Beside['nameOf']; shown: number }): Promise<string[]> {
+export async function lastOf(reader: Reader, ids: readonly string[], heard: string, { nameOf, shown }: { nameOf: Beside['nameOf']; shown: number }): Promise<string[]> {
   const agents = reader.agents().filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
-  const all = await Promise.all(agents.map(async (agent) => ({ agent, message: (await reader.read(agent.id, { limit: 8 })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
-  return all.flatMap(({ agent, message }) => {
-    const text = message && outward(withoutOrders(message.text), { most: LAST_LETTERS, flat: true })
-    return text && text.length > shown ? [`${stamp(message.at)} · ${nameOf(agent)} wrote last: "${text}"`] : []
-  })
+  const all = await Promise.all(agents.map(async (agent) => ({ agent, message: (await reader.read(agent.id, { limit: NEWEST })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
+  const cut = all.flatMap(({ agent, message }) => (message && outward(withoutOrders(message.text), { flat: true }).length > shown ? [{ agent, message }] : []))
+  return linesOf(cut, wordsFor(heard).words.join(' '), nameOf).map(({ line }) => line)
 }
 
 /** Where none of that tells it: what was written of it at any time, and the newest of the agents it is about, without what they were [given] already. The model called
  *  a tool for this, and each time that was a round of its own: 0.7 to 3 s, for a look of 0.1 s (2026-12-31). [isAll]: there is no more to be found by other words. */
-export async function further(reader: Reader, heard: string, { nameOf, before = '', given }: Beside & { given: readonly string[] }): Promise<{ lines: string[]; isAll: boolean }> {
+export async function further(reader: Reader, heard: string, { nameOf, before = '', given, of = [] }: Beside & { given: readonly string[]; /** Whom the two are talking of, where neither names one. */ of?: readonly string[] }): Promise<{ lines: string[]; isAll: boolean }> {
   const { words } = wordsFor(heard, before), all = theirs(reader), near = words.join(' ')
-  const spoken = [heard, before].map((said) => mentioned(reader.agents(), said).map(({ agent }) => agent.id)), ids = spoken.find((some) => some.length) ?? []
-  const agents = all.filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
+  const spoken = [heard, before].map((said) => mentioned(reader.agents(), said).map(({ agent }) => agent.id)), ids = spoken.find((some) => some.length) ?? of
+  const agents = (of.length ? reader.agents() : all).filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
   const [found, read] = await Promise.all([
     words.length ? reader.search(near, { agents: all.map(({ id }) => id), by: ['person', 'agent'], limit: SHOWN * 4 }) : [],
     Promise.all(agents.map(async (agent) => (await reader.read(agent.id, { limit: NEWEST })).filter(({ from }) => from === 'person' || from === 'agent').map((message) => ({ agent, message })))),

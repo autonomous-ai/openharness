@@ -101,3 +101,26 @@ describe('what the agent that is talked of wrote last is before the model whole'
     await say('Tell shop to stop.'); expect(asks.at(-1)).not.toContain('Oat biscuits cost less.')
   })
 })
+
+describe('nobody is said not to have told it before code has looked in what they wrote', () => {
+  const OLD = 'Ginger biscuits keep longer. Oat biscuits cost less.'
+  const talkOf = async (isVi: boolean): Promise<void> => {
+    reader.write(bakery, 'agent', OLD)
+    for (const one of ['The tins are washed.', 'The stand is booked.']) reader.write(bakery, 'agent', one)
+    talk.changed(); await say(isVi ? 'Bakery đang làm gì vậy?' : 'What does bakery do now?', isVi ? '[calm] Bakery giữ quầy rồi.' : '[calm] Bakery booked the stand.')
+  }
+  it.each([
+    ['Which ones cost less?', "Bakery hasn't said which costs less.", 'The oat biscuits cost less.'], ['Which ones cost less?', "I don't know which costs less.", 'The oat biscuits cost less.'], ['Which ones cost less?', 'Nobody has said which costs less.', 'The oat biscuits cost less.'],
+    ['Which ones cost less?', "Bakery booked the stand, but it hasn't said which costs less.", 'The oat biscuits cost less.'], ['Which ones cost less?', "Bakery booked the stand. It isn't known which costs less.", 'The oat biscuits cost less.'],
+    ['Loại nào rẻ hơn?', 'Bakery chưa nói loại nào rẻ hơn.', 'Bánh yến mạch rẻ hơn.'], ['Loại nào rẻ hơn?', 'Chưa rõ loại nào rẻ hơn.', 'Bánh yến mạch rẻ hơn.'],
+  ])('"%s" "%s" "%s"', async (words, first, then) => {
+    await talkOf(/nào/u.test(words)); const said = await sayAnew(words, `[calm] ${first}`, `[calm] ${then}`)
+    expect(asks.at(-1)).toContain('Oat biscuits cost less.')
+    expect(said).toContain(then); expect(said).not.toContain(first)
+  })
+  it('and where nothing more is there, it is said at once, with no second look by the model', async () => {
+    await say('What does bakery do now?', '[calm] Nothing yet.'); const n = asks.length
+    expect(await say('Which ones cost less?', "[calm] Bakery hasn't said which costs less.")).toContain("Bakery hasn't said which costs less.")
+    expect(asks.length).toBe(n + 1)
+  })
+})
