@@ -49,7 +49,7 @@ GitProcessStarter _commands({
   String prefix = '',
   String error = '',
 }) => (arguments, environment) async {
-  final command = arguments.skip(3).join(' ');
+  final command = arguments.skip(7).join(' ');
   if (fail != null && command.startsWith(fail)) {
     return _GitProcess(code: 1, error: error);
   }
@@ -201,7 +201,7 @@ void main() {
       insideCheckout: _checkout,
       refresh: true,
       startProcess: (arguments, environment) async {
-        final command = arguments.skip(3).join(' ');
+        final command = arguments.skip(7).join(' ');
         if (command.startsWith('ls-remote')) return stalled;
         return _GitProcess(
           output: switch (command) {

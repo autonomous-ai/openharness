@@ -80,6 +80,10 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
   String? _path, _requestedPath, _error;
   List<String> _entries = [];
   bool _loading = true, _truncated = false;
+
+  /// Above [_path], the top of a drive, are the machine's drives. Its own word:
+  /// an older one has no list of them, and a guest is not shown any.
+  bool _belowDrives = false;
   bool get _blocking => _loading && (_path == null || _requestedPath != _path);
   int _request = 0, _edit = 0, _selected = -1;
   double _rowHeight = 36;
@@ -88,6 +92,7 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
       !_blocking &&
       _error == null &&
       _path != null &&
+      _path != _drives &&
       _location.text.trim() == _path;
 
   bool get _composing => !_location.value.composing.isCollapsed;
@@ -101,8 +106,17 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
         : p.Style.posix,
   );
 
+  /// The path the list of drives stands at: nothing to type, nothing to select.
+  static const _drives = '';
+
+  /// A folder that did not open leaves the one before it shown: Up goes back there.
+  bool get _notOpened =>
+      _error != null && _path != null && _requestedPath != _path;
+
   String? get _parentPath {
-    if (_path == null) return null;
+    if (_notOpened) return _path;
+    if (_path == null || _path == _drives) return null;
+    if (_belowDrives) return _drives;
     final parent = _paths.dirname(_path!);
     return parent == _path ? null : parent;
   }
@@ -110,7 +124,8 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
   @override
   void initState() {
     super.initState();
-    _load(widget.initialPath);
+    final initial = widget.initialPath;
+    _load(initial == null || initial.isEmpty ? null : initial);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _locationFocus.requestFocus();
     });
@@ -146,14 +161,18 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
     });
     Map<String, dynamic> result;
     try {
-      result = await widget.notifier.listRemoteFolder(widget.machineId, path);
+      result = path == _drives
+          ? await widget.notifier.listRemoteDrives(widget.machineId)
+          : await widget.notifier.listRemoteFolder(widget.machineId, path);
     } catch (_) {
       result = {'error': 'UNREACHABLE'};
     }
     if (!mounted || request != _request) return;
     final resolved = result['path'];
     final error = result['error'];
-    if (error != null || resolved is! String || resolved.isEmpty) {
+    if (error != null ||
+        resolved is! String ||
+        resolved.isEmpty != (path == _drives)) {
       setState(() {
         _loading = false;
         _error = edit != _edit
@@ -170,6 +189,7 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
     setState(() {
       _loading = false;
       _path = resolved;
+      _belowDrives = path != _drives && result['drives'] == true;
       _entries = [
         for (final entry in result['entries'] as List? ?? const [])
           if (entry is Map &&
@@ -223,7 +243,15 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
   void _up() {
     if (_blocking || _composing) return;
     final parent = _parentPath;
-    if (parent != null) _load(parent, highlight: _paths.basename(_path!));
+    final from = _notOpened ? _requestedPath : _path;
+    if (parent == null) return;
+    // A drive is listed by its whole path.
+    _load(
+      parent,
+      highlight: from == null || parent == _drives
+          ? from
+          : _paths.basename(from),
+    );
   }
 
   void _select() {
@@ -612,6 +640,7 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
                             ),
                             const SizedBox(height: 12),
                             if (_path != null &&
+                                _path != _drives &&
                                 _location.text.trim() != _path) ...[
                               Text(
                                 'Showing $_path',
@@ -817,7 +846,9 @@ class _RemoteFolderPickerDialogState extends State<_RemoteFolderPickerDialog> {
                         children: [
                           Expanded(
                             child: Text(
-                              _path != null && _location.text.trim() != _path
+                              _path != null &&
+                                      _path != _drives &&
+                                      _location.text.trim() != _path
                                   ? 'Showing $_path'
                                   : 'Folders',
                               maxLines: 1,

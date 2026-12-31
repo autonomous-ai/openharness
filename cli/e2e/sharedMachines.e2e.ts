@@ -10,7 +10,7 @@
  * sharing ends the session and takes the trust back on both sides.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import WebSocket from 'ws'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
@@ -143,6 +143,15 @@ describe('a machine shared across accounts', () => {
       .toMatchObject({ folders: [{ path: project, write: false }] })
     expect(await viaKim.request('guest_folders', {}, 30_000)).toEqual({ requestId: expect.any(String),
       workspace: expect.stringMatching(/\/hg_[0-9a-f]{12}\/work$/), folders: [{ path: project, write: false }] })
+    // With write too, he chooses no folder of hers by himself: not one outside it, nor what Git says of one.
+    expect(await onDee.request('shared_machines', { action: 'set_folders', folders: [{ path: project, write: true }] }, 30_000))
+      .toMatchObject({ folders: [{ path: project, write: true }] })
+    symlinkSync('/', join(project, 'way-out'), 'junction')
+    for (const type of ['fs_list_dir', 'git_project_info', 'scm_project_info', 'project_preview']) {
+      for (const payload of [{ path: '/' }, { path: `${project}/../..` }, { path: join(project, 'way-out') }, { drives: true }]) {
+        expect(await viaKim.request(type, payload, 30_000), type).toMatchObject({ error: 'GUEST_NOT_ALLOWED' })
+      }
+    }
     // Sealed end to end: the relay saw the outer type and never what was in it.
     const relayed = [...backend.webSent.values()].flat().filter((frame) => frame.type === 'agents_list' || frame.type === 'shared_machines' || frame.type === 'guest_folders')
     expect(relayed.some((frame) => frame.type === 'guest_folders')).toBe(true)

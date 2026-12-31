@@ -3,8 +3,9 @@ import { open, opendir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
-import { checkFolder, checkFolderAgain } from './folderCheck.js'
-import { insideGitCheckout } from './gitProject.js'
+import { checkFolder } from './folderCheck.js'
+import { folderFirst } from './folderFirst.js'
+import { insideGitCheckout, ownSettings } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { withinRoots } from './pathContainment.js'
 import { accountHome } from './accountHome.js'
@@ -12,15 +13,17 @@ import { accountHome } from './accountHome.js'
 const exec = promisify(execFile)
 
 /** Existing local content only. Paths/README symlinks stay inside the browsable
- * home or an agent's known workspace; all Git commands are read-only/bounded. */
-export async function projectPreview(path: string, knownRoots: string[] = []) {
+ * home or an agent's known workspace, unless the account's owner asks, who may choose
+ * [anywhere]; all Git commands are read-only/bounded, and run no program that the
+ * repository's own settings name: a person only looks at the folder. */
+export async function projectPreview(path: string, knownRoots: string[] = [], anywhere = false) {
   if (!isAbsolute(path) || path.length > 4096 || /[\x00-\x1f\x7f]/.test(path)) return { error: 'INVALID_PATH' }
   // A person's request, asked with a call before any other on the folder: on Windows in the core's process, where a call
   // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
-  if (await checkFolderAgain(path) === 'not-answering') return { error: 'UNREADABLE' }
+  if (await folderFirst(path, anywhere) === 'not-answering') return { error: 'UNREADABLE' }
   try {
     const target = await realpath(path)
-    if (!(await withinRoots(target, [accountHome(), ...knownRoots], checkFolder))) return { error: 'FORBIDDEN' }
+    if (!anywhere && !(await withinRoots(target, [accountHome(), ...knownRoots], checkFolder))) return { error: 'FORBIDDEN' }
     if (!(await stat(target)).isDirectory()) return { error: 'NOT_FOUND' }
     const files: string[] = []
     let readme: string | undefined
@@ -44,17 +47,22 @@ export async function projectPreview(path: string, knownRoots: string[] = []) {
     const git = async (args: string[]) => {
       if (!checkout) return undefined
       try {
-        return (await exec(await gitPath(), ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', target, ...args], {
+        return (await exec(await gitPath(), ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', '-c', 'log.showSignature=false', '-C', target, ...args], {
           timeout: 2000, maxBuffer: 32 * 1024,
-          // Without the GIT_* the daemon may have inherited, so git finds what insideGitCheckout found.
-          env: Object.fromEntries(Object.entries({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' })
+          // Without the GIT_* the daemon may have inherited, so git finds what insideGitCheckout found. No protocol: what a
+          // partial clone left out would be fetched, by the ssh its settings name.
+          env: Object.fromEntries(Object.entries({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_ALLOW_PROTOCOL: 'none' })
             .filter(([key]) => !['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_NAMESPACE', 'GIT_PREFIX'].includes(key))),
         })).stdout.trim()
       } catch { return undefined }
     }
+    // Git compares a changed file through its filter, a program: with one of the repository's own, or one it has Git LFS
+    // start, nothing is counted.
+    const filtered = checkout && (await ownSettings(target))?.some((key) => /^(?:filter|lfs\.extension)\./.test(key)) !== false
     const [branch, status, last, authors] = await Promise.all([
       git(['symbolic-ref', '--quiet', '--short', 'HEAD']),
-      git(['status', '--porcelain=v1', '--untracked-files=no']),
+      // `dirty`: a repository inside this one has filters of its own.
+      filtered ? undefined : git(['status', '--porcelain=v1', '--untracked-files=no', '--ignore-submodules=dirty']),
       git(['log', '-1', '--format=%s%n%an%n%aI']),
       git(['log', '-100', '--format=%an']),
     ])

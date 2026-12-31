@@ -149,6 +149,47 @@ void main() {
     expect(homes, everyElement(homeDir()));
   });
 
+  test('Git only reads repositories by their own folder', () async {
+    final sub = p.join(repo, 'sub');
+    await git(['init', '--bare', sub]);
+    await git(['config', 'core.worktree', '.'], sub);
+    await git(['config', 'core.bare', 'false'], sub);
+    expect(await readLocalGitProject(sub), {'isGit': false});
+    expect((await readLocalGitProject(repo))['branch'], 'main');
+  });
+
+  test('reading a project starts no file watcher that it names', () async {
+    final ran = p.join(root.path, 'ran');
+    final program = File(p.join(root.path, 'watcher'));
+    await program.writeAsString('#!/bin/sh\necho ran >> "$ran"\n');
+    await Process.run('chmod', ['+x', program.path]);
+    await git(['config', 'core.fsmonitor', program.path]);
+    await git(['status']);
+    expect(await File(ran).exists(), isTrue, reason: 'Git itself starts it');
+    await File(ran).delete();
+    expect((await readLocalGitProject(repo))['isGit'], isTrue);
+    expect((await runLocalGit(repo, ['status', '--porcelain'])).code, 0);
+    expect(await File(ran).exists(), isFalse);
+  }, skip: Platform.isWindows ? 'The program is a shell script' : false);
+
+  test('a working copy of a repository that has none of its own is read, and a '
+      'worktree made for a start from it is taken back', () async {
+    final bare = p.join(root.path, 'bare.git');
+    final copy = p.join(root.path, 'copy');
+    await git(['clone', '--bare', repo, bare]);
+    await git(['worktree', 'add', copy, 'main'], bare);
+    expect((await readLocalGitProject(copy))['branch'], 'main');
+    final made = await ProjectFolderRequest.worktree(
+      copy,
+      branchRef: 'refs/heads/main',
+      branchName: 'witty-finch',
+      placeholder: true,
+    ).prepareLocal(projectHome: p.join(root.path, 'harnesses'));
+    expect(await discardPreparedWorktree(made), isTrue);
+    expect(await Directory(made).exists(), isFalse);
+    expect(await git(['branch', '--list', 'witty-finch'], bare), isEmpty);
+  });
+
   test('refresh coalesces requests for one repository and preserves offline choices', () async {
     final remote = p.join(root.path, 'remote.git');
     await git(['clone', '--bare', repo, remote]);
