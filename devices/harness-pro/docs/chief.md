@@ -655,7 +655,7 @@ Chief to devices:
   minutes with none of that. Then Listen says what is new since they went: what opened, what ended
   without them, and what an agent finished that they had asked it for themselves.
   When the keyboard and the mouse were last touched the system itself counts, and one small program tells it as they are touched (`osascript`, on a Mac: no
-  permission, and silent while nobody is there), with in how many of the last seconds there were keys, and clicks, scrolls or drags. What was typed is never looked at, and no time of it is kept but the last. A `-dev` build on a Mac, and no
+  permission, 24 MB, 0.14 % of a core while somebody works, and silent while nobody is there), with in how many of the last seconds there were keys, and clicks, scrolls or drags. What was typed is never looked at, and no time of it is kept but the last. A `-dev` build on a Mac, and no
   released one, also takes `dev-touch` in Chief's folder, touched, for one touch at that moment, to be tried with nobody at the computer; it is taken out on 4 January 2027. On Windows and
   Linux, and where that program ends, what they write to an agent on any of their computers counts in its place.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
