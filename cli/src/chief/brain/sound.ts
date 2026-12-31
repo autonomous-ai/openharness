@@ -36,7 +36,7 @@ export const WEIGHS = new RegExp(`\\b(?:${[
 /** Beside these a question has words of its own. */
 const HELPS = /^(?:shall|should|could|would|can|want)$/u
 /** It speaks of what stood before it: "as soon as I start, they go out", "this deletes it". "The spare list after it" says only when. */
-const POINTS = /(?:^| )(?<!(?:^| )(?:after|before|sau|trước) )(?:it|they|them|these|those|nó|chúng|cái đó|cái này)(?= |$)|^(?:this|that)(?= )/u
+export const POINTS = /(?:^| )(?<!(?:^| )(?:after|before|sau|trước) )(?:it|they|them|these|those|nó|chúng|cái đó|cái này)(?= |$)|^(?:this|that)(?= )/u
 /** Where to begin in [told] so that whoever hears the sentence [at] knows what its "they" is: two before it at most, or a tap would say the whole message. */
 export function startOf(told: string[], at: number): number {
   let from = at

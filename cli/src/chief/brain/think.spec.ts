@@ -791,6 +791,16 @@ describe('what two of three looks would bring', () => {
     }
   })
 
+  it('a card is the one matter that its agent asks about, whatever the looks put beside it', async () => {
+    const text = 'The harbour badge has room for one bird, and the teal-or-amber choice for the map also stays with you. Which bird goes on the badge, the heron or the gull?'
+    const both: Answer = { ...yes, kind: 'design', question: 'Map cover: teal or amber? Harbour badge: heron or gull?', topic: 'Harbour badge bird', options: ['Teal, heron', 'Teal, gull', 'Amber, heron', 'Amber, gull'], spoken: 'The harbour badge has room for one bird. Heron on it?', pick: 1, pick_why: '', yes: 0, facts: [] }
+    const it_ = open(kept({ shop: [[-9, 'person', 'Draft the badge'], [0, 'agent', text]] }), { looks: () => [both, both, both] })
+    await it_.turn(0)
+    expect(it_.made[0]).toMatchObject({ options: ['Heron', 'Gull'], spoken: expect.stringMatching(/heron.* or .*gull\?$/i) })
+    expect(it_.made[0]!.spoken).not.toMatch(/teal|amber/i)
+    expect(it_.made[0]).not.toHaveProperty('yes')
+    expect(it_.steps.flatMap(({ code = [] }) => code).join(' ')).toContain('were of two matters at once')
+  })
   describe('that looks like one they settled', () => {
     const KEY = { question: 'Give the shop its key?', options: ['Yes, here it is', 'No, later'], spoken: 'The shop needs its key. Give it now?', topic: 'Shop key', yes: 0, no: 1, kind: 'access' as const }
     const first: Answer = { ...yes, ...KEY, facts: [] }, second: Answer = { ...first, question: 'Give the shop another key, for the tests?', spoken: 'The key was refused all afternoon. Get another one?' }

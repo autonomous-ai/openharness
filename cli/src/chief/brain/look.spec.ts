@@ -195,6 +195,80 @@ describe('the words for what the looks would bring', () => {
     expect(await asks(['option 1', 'option 2', 'option 3'], ['Option 1', 'Option 2'])).toBe(2)
     expect(await asks(['sơn đỏ', 'sơn xanh lá'], ['Paint it red', 'Paint it green'])).toBe(1)
   })
+  const birds = { ...found, question: 'Which bird goes on the badge?', options: ['Heron', 'Gull'], pick: 1, spoken: 'The badge has room for one bird. Heron, or gull?' }, asksBird = { ...decides, asks: 'which bird goes on the badge, the heron or the gull' }
+  const TWO = { ...birds, question: 'Cover: teal or amber? Badge: heron or gull?', options: ['Teal, heron', 'Teal, gull', 'Amber, heron', 'Amber, gull'], spoken: 'Heron on it?' }
+  // It asked about a badge, and had said beside that that a cover waited too: the card held both, and an answer of theirs to the one before stood in front (2026-12-31).
+  it.each([
+    ['of two matters at once', TWO], ['whose suggestion is none of its ways', { ...birds, pick: 2 }], ['whose question names a way that is not in it', { ...birds, options: ['Heron', 'Teal'] }],
+    ['whose ways are all of the other one', { ...birds, options: ['Teal', 'Amber'] }], ['that asks for two yeses', { ...birds, question: 'Merge it?', options: ['Yes, merge it', 'No, wait'], spoken: 'The badge is ready. Merge it? Delete the old branch too?' }],
+  ])('are written once more where the card is one %s', async (_, broken) => {
+    let words = 0
+    const { access, asked } = await model((one) => JSON.stringify(isWords(one) ? (++words === 1 ? broken : birds) : asksBird))
+    const { answers } = await lookAt('=== shop\n| The cover waits too. Which bird?', access)
+    expect(answers.map((one) => [one.options, one.pick, one.spoken])).toEqual(Array.from({ length: LOOKS }, () => [birds.options, birds.pick, birds.spoken]))
+    // It hears what was wrong with it, and has what it wrote before it as a quote.
+    const [, again] = asked.filter(isWords).map((one) => one.body.messages[0]!.content)
+    expect(asked.filter(isWords)).toHaveLength(2)
+    expect(again).toContain(`You wrote it once already`)
+    expect(again).toContain(`\n| ${broken.spoken}`)
+  })
+  it.each([['the same again', undefined], ['nothing that can be read', 'Sorry.'], ['no answer', 500]] as const)('and with %s they go without a suggestion, and are not asked for a third time', async (_, then) => {
+    let words = 0
+    const { access, asked } = await model((one) => (isWords(one) ? (++words === 1 || then === undefined ? JSON.stringify(TWO) : then) : JSON.stringify(asksBird)))
+    const { answers } = await lookAt('=== shop\n| Which bird?', access)
+    expect(answers.map((one) => [one.options, one.pick, one.pick_why])).toEqual(Array.from({ length: LOOKS }, () => [TWO.options, -1, '']))
+    // A server that is busy is asked again by itself, for the same words.
+    expect(new Set(asked.filter(isWords).map((one) => one.body.messages[0]!.content)).size).toBe(2)
+  })
+  it.each([
+    ['You picked teal for the cover. One bird fits. Heron, or gull?', 'One bird fits. Heron, or gull?'], ['Bạn vừa chọn màu xanh cho bìa. Con diệc, hay con mòng?', 'Con diệc, hay con mòng?'],
+    // What it asks them for hangs on these.
+    ...['You approved forty dollars. The bill is ninety. Pay it?', 'You decided nothing gets removed without asking. It cleared the old photos. Bring them back?', 'You picked the free plan. It allows ten customers. Move to the paid one?', 'You chose the fast road, and ice lies on it. Wait, or go around?',
+      'Bạn đã chọn cổng cũ. Bên đó đang lỗi. Đổi cổng nhé?', 'Đã duyệt bản dịch. Đăng bài viết luôn nhé?'].map((all) => [all, all]),
+  ])('leave out what they decided about something else, at once, and nothing that the question hangs on: "%s"', async (spoken, said) => {
+    const { access, asked } = await model((one) => JSON.stringify(isWords(one) ? { ...birds, question: spoken.split('. ').at(-1), options: [], pick: -1, spoken } : asksBird))
+    expect([(await lookAt('=== shop\n| Which bird?', access)).answers[0]!.spoken, asked.filter(isWords).length]).toEqual([said, 1])
+  })
+  it('keep a suggestion that their question names, where only another way is in other words', async () => {
+    const { access } = await model((one) => JSON.stringify(isWords(one) ? { ...birds, question: 'Keep the old logs, or delete them?', options: ['Keep', 'Remove'], pick: 0, spoken: 'Keep the old logs, or delete them?' } : asksBird))
+    expect((await lookAt('=== shop\n| Which?', access)).answers[0]).toMatchObject({ options: ['Keep', 'Remove'], pick: 0, pick_why: birds.pick_why })
+  })
+  it('stay a card of one matter, whatever ways of another the looks found beside it', async () => {
+    let words = 0
+    const ways = ['Teal', 'Amber', 'Heron', 'Gull'], { access, asked } = await model((one) => JSON.stringify(isWords(one) ? (++words === 1 ? birds : TWO) : { ...asksBird, ways }))
+    expect((await lookAt('=== shop\n| Which bird?', access)).answers.map((one) => [one.options, one.pick])).toEqual(Array.from({ length: LOOKS }, () => [birds.options, birds.pick]))
+    expect(asked.filter(isWords)).toHaveLength(3)
+    // Written broken, and then well: that is it.
+    await new Promise((done) => server!.close(done)); words = 0
+    const second = await model((one) => JSON.stringify(isWords(one) ? (++words === 1 ? TWO : birds) : { ...asksBird, ways }))
+    expect((await lookAt('=== shop\n| Which bird?', second.access)).answers[0]).toMatchObject({ options: birds.options, pick: birds.pick })
+    expect(second.asked.filter(isWords)).toHaveLength(2)
+  })
+  it('answer no bare yes where they still ask for two', async () => {
+    const both = { ...birds, question: 'Merge it?', options: ['Yes, merge it', 'No, wait'], yes: 0, no: 1, spoken: 'The badge is ready. Merge it? Delete the old branch too?' }, { access } = await model((one) => JSON.stringify(isWords(one) ? both : asksBird))
+    const its = (await lookAt('=== shop\n| Merge it?', access)).answers[0]!
+    expect([its.options, its.pick, its.yes, its.no]).toEqual([both.options, -1, undefined, undefined])
+  })
+  it('take a third way that the looks found, though it was written broken at first', async () => {
+    let words = 0
+    const three = { ...birds, options: ['Heron', 'Gull', 'Tern'], spoken: 'One bird fits. Which one?', question: 'Which bird goes on the badge?' }, { access } = await model((one) => JSON.stringify(isWords(one) ? [birds, TWO, three][words++] : { ...asksBird, ways: ['Heron', 'Gull', 'Tern'] }))
+    expect((await lookAt('=== shop\n| Which bird?', access)).answers[0]!.options).toEqual(three.options)
+  })
+  it('are nobody\'s once the look is called off, though a first card is there', async () => {
+    let words = 0
+    const off = new AbortController(), { access } = await model((one) => { if (!isWords(one)) return JSON.stringify(asksBird); if (++words === 1) return JSON.stringify(TWO); off.abort(); return undefined })
+    const heard: unknown[] = [], { answers } = await lookAt('=== shop\n| Which bird?', access, { signal: off.signal, onAnswer: (one) => heard.push(one) })
+    expect([heard, answers.filter((one) => one.spoken)]).toEqual([[], []])
+  })
+  it.each([
+    ['one matter', birds], ['no suggestion', { ...birds, pick: -1 }], ['a yes and a no', { ...birds, question: 'Put it up tonight?', options: ['Yes, tonight', 'No, wait for Monday'], spoken: 'The page is ready. Put it up tonight?' }], ['open words', { ...birds, options: ['On the lawn', 'By the gate', 'Further down'], spoken: 'Where may the tents go?' }],
+    ['their own word on the very thing', { ...birds, spoken: "You chose the heron, and it doesn't fit. Heron, or gull?" }], ['ways in other words', { ...birds, options: ['Paint the heron', 'Paint the gull instead'] }], ['a number', { ...birds, question: 'Is it 9 or 12 a month?', options: ['9 dollars', '12 dollars'], spoken: 'The page is ready. Is it 9 or 12 a month?' }], ['a way in quite other words', { ...birds, options: ['Try again with a larger tray', 'Investigate why it is stuck'], spoken: 'The import stopped again. Try once more, or look into it?' }],
+    ['nothing to choose', { ...birds, options: [], pick: -1, spoken: 'It needs the code from your phone.' }],
+  ])('are not written again with %s', async (_, its) => {
+    const { access, asked } = await model((one) => JSON.stringify(isWords(one) ? its : { ...asksBird }))
+    const { answers } = await lookAt('=== shop\n| Which bird?', access)
+    expect([asked.filter(isWords).length, answers[0]!.pick, answers[0]!.spoken]).toEqual([1, its.pick, its.spoken])
+  })
   it('are found for each need by itself, as one look may take a choice for a ban', async () => {
     let looks = 0
     const { access, asked } = await model((one) => {
@@ -207,7 +281,7 @@ describe('the words for what the looks would bring', () => {
   it('are asked for once more with the ways of the look that missed one first, and not for a fifth way', async () => {
     let looks = 0
     const { access, asked } = await model((one) => {
-      if (isWords(one)) return JSON.stringify({ ...found, options: ['Paint blue', 'Paint white'] })
+      if (isWords(one)) return JSON.stringify({ ...found, options: ['Paint blue', 'Paint white'], question: 'Which door?', spoken: 'Paint it blue, or white?' })
       return new Promise((done) => setTimeout(() => done(JSON.stringify({ ...decides, ways: ++looks === 1 ? ['paint blue', 'paint white'] : ['blue door', 'white door', 'leave bare'] })), looks * 30))
     })
     await lookAt('x', access, { only: [1, 2] })

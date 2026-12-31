@@ -38,6 +38,7 @@ import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
 import { lastingIn, lastingOf } from './lasting.js'
 import { askedToo, askedWith, isNoMore, LATELY_MS, sameOption, sameWays, wasAnswered } from './too.js'
+import { oneMatter } from './oneMatter.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import type { ToldChief } from './toldChief.js'
 import { openWaits } from './waits.js'
@@ -798,7 +799,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
             : answer.need === 'circles' && !isIn(answer.fails ?? '', its) ? `it goes in circles, but its own words do not say that anything failed again${answer.fails ? `: "${flat(answer.fails, 200)}"` : ''}` : undefined
           const isMadeUp = wrong !== undefined
           if (wrong) doubts.push(`Look ${number} says ${wrong}, so it does not count.`)
-          l.answers.push(isMadeUp ? { ...answer, bring: false } : answer)
+          const its_ = answer.bring && !isMadeUp ? oneMatter(answer, l.about?.text ?? '') : answer
+          if (its_ !== answer) doubts.push(`The options of look ${number} were of two matters at once: those of the one its agent asks about stay.`)
+          l.answers.push(isMadeUp ? { ...answer, bring: false } : its_)
           l.numbers.push(number)
           mute = undefined
           // The check begins with the first that would bring it, while the second still thinks: the light waits for both.

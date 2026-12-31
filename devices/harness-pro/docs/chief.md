@@ -803,7 +803,9 @@ Chief to devices:
   behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, fifteen that ask the person nothing and sixteen that do.
 - **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
   one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
-  where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. Each look drafted and wrote the words by itself before:
+  where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. One card is one matter (`brokenCard` in
+  `brain/oneMatter.ts`): it asks one thing, the ways that its question names stand in it, and its suggestion is one of them or none. Else it is written once more, told what
+  was wrong, for eight seconds at most, and after that goes without a suggestion. What they decided about something else is left out of what is said (`withoutAnother`). Each look drafted and wrote the words by itself before:
   on ten made-up scenes the middle went from 15.2 to 6.0 seconds (2026-12-31).
 - **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
   what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
