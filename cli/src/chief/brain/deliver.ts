@@ -25,7 +25,7 @@ import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
-import { isToAll, justOf, leftOut, mayBe, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
+import { isToAll, justOf, leftOut, pointedAt, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -261,7 +261,7 @@ function unsaid(message: string, talk: string): ReturnType<typeof figures> {
 /** What they call the telling itself. */
 const TELLING = new Set('tell telling told say send sending sent pass know knows hear hears mention share answer reply yourself us secret quiet nói báo gửi nhắn biết kể trả bảo lộ hé riêng kín mình'.split(' '))
 /** What a question may have beside a name that only asks whom an order is for. */
-const ASKS_WHOM = new Set(content('do did you mean is that this for the one agent right just both of them ý là cho con đó phải không hay chỉ một trong hai cả hả'))
+const ASKS_WHOM = new Set(content('do did you mean is that this for the one agent right just both of them ý là cho con đó phải không hay chỉ một trong hai cả hả other isn t it that s đúng đứa kia rồi chứ'))
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
 /** So many of an agent's messages are looked through for what was said last. */
@@ -1128,11 +1128,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         return no(`They say that it is not for ${say(picked.out, ' or ')}. Nothing was sent. ${theOther !== undefined ? `Of those you asked about ${say([theOther], '')} is left: tell that one now.` : `Ask in one short question which of the others it is for${picked.left.length ? `: ${say(picked.left, ' or ')}` : ''}.`}`)
       }
       // "Tell the other one to wait.", after three: it had gone to the one that the model picked.
-      const open = isGiven || earlier || theOther !== undefined ? undefined : mayBe(reader.agents(), { heard, before, talk: said.turn.talk }), spared = open?.agents.length ? namesIn(reader.agents(), heard).named : []
-      if (open?.agents.length && goesTo.some((id) => !spared.includes(id))) {
-        // With one named in the same breath the model asks, behind what it says of that one.
-        if (!spared.length) said.turn.onWhich?.(input.message, open)
-        return no(`"${heard}" fits more than ${open.n === 1 ? 'one' : 'two'} of those you two just spoke of: ${open.agents.map((id) => names.get(id) ?? id).join(', ')}. Nothing was sent. Ask which ${open.n === 1 ? 'one' : 'two'}, with these names.`)
+      const are = isGiven || theOther !== undefined ? undefined : pointedAt(reader.agents(), { heard, earlier, before, talk: said.turn.talk, who: input.who })
+      if (are?.agents.length) {
+        const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and), named = namesIn(reader.agents(), heard).named
+        // "Yes, and tell the other one too": the yes is for the one that was offered.
+        const spared = new Set([...named, ...(afterYes(heard) !== heard ? namesIn(reader.agents(), questionsIn(before)).named : [])]), its = say(goesTo.filter((id) => spared.has(id)), ' and '), count = are.n === 1 ? 'one' : are.n === 2 ? 'two' : String(are.n)
+        if (are.agents.length > are.n && goesTo.some((id) => !spared.has(id))) {
+          // With one named in the same breath the model asks, behind what it says of that one.
+          if (!spared.size) said.turn.onWhich?.(input.message, are)
+          return no(`"${heard}" fits more than ${count} of those you two just spoke of: ${say(are.agents, ', ')}. Nothing was sent. ${its ? `Tell ${its} now, and no other. Then ask` : 'Ask'} which ${count}, with these names.`)
+        }
+        if (are.agents.length === are.n && goesTo.some((id) => !spared.has(id) && !are.agents.includes(id))) return no(`"${heard}" is for ${say(are.agents, ' and ')}, whom you two just spoke of, and for nobody else. Nothing was sent. Tell those, and no other.`)
       }
       const whom = input.isById || isOffered || input.isSure || theOther !== undefined || isToAll(reader.agents(), {
         heard, earlier, to: goesTo, isAll, who: input.who, before, talk: said.turn.talk, sent: said.turn.sent.flatMap(({ agent, ok, unknown }) => (ok || unknown ? agent : [])),
