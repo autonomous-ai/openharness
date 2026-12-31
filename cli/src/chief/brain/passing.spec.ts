@@ -191,11 +191,45 @@ describe('the model writes it', () => {
   })
 
   it('in Vietnamese too once they speak it with Chief', async () => {
-    const one = open(shop, ['```json\n{"en": ["The new menu page is live."], "vi": ["Trang thực đơn mới đã lên.", "Tiếp theo là ảnh bánh."]}\n```'], { tongues: ['vi', 'en'] })
+    const one = open(shop, ['```json\n{"en": ["The new menu page is live.", "Photos come next."], "vi": ["Trang thực đơn mới đã lên.", "Tiếp theo là ảnh bánh."]}\n```'], { tongues: ['vi', 'en'] })
     await one.look()
     expect(one.asked[0]).toMatch(/In English and Vietnamese\.$/)
-    expect([one.aloud('en'), one.aloud('vi')]).toEqual([['The new menu page is live.'], ['Trang thực đơn mới đã lên.', 'Tiếp theo là ảnh bánh.']])
+    expect([one.aloud('en'), one.aloud('vi')]).toEqual([['The new menu page is live.', 'Photos come next.'], ['Trang thực đơn mới đã lên.', 'Tiếp theo là ảnh bánh.']])
     expect(one.page()).toContain('\n> vi: Trang thực đơn mới đã lên. (29 Dec 14:30)\n>> vi: Tiếp theo là ảnh bánh. (29 Dec 14:30)\n')
+    // Each is held to the other too: what both leave out is no fault, what they tell apart is one.
+    expect(one.held).toHaveLength(6)
+  })
+
+  // One sentence was struck in one language alone, and the two told of two things (2026-12-31).
+  const both = (en: string[], vi: string[]): string => JSON.stringify({ en, vi })
+  it.each([
+    ['the points do not bear out', { refuses: ['Tiếp theo là ảnh bánh.'] }, both(['The new menu page is live.', 'Photos come next.', 'The menu page is new.'], ['Trang thực đơn mới đã lên.', 'Tiếp theo là ảnh bánh.', 'Trang thực đơn là trang mới.'])],
+    ['code finds wrong', {}, both(['The new menu page is live.', 'All is well.', 'The menu page is new.'], ['Trang thực đơn mới đã lên.', 'Tiếp theo là ảnh bánh.', 'Trang thực đơn là trang mới.'])],
+    ['only one of them has', {}, both(['The new menu page is live.', 'The menu page is new.', 'Photos come next.'], ['Trang thực đơn mới đã lên.', 'Trang thực đơn là trang mới.'])],
+  ])('in both languages or in none, where it is one that %s', async (_, more, said) => {
+    const one = open(shop, [said], { tongues: ['vi'], ...more })
+    await one.look()
+    expect([one.aloud('en'), one.aloud('vi')]).toEqual([['The new menu page is live.', 'The menu page is new.'], ['Trang thực đơn mới đã lên.', 'Trang thực đơn là trang mới.']])
+  })
+  it('in the one they speak alone, where twice nothing came of both', async () => {
+    const said = both(['The build of the menu page is merged.'], ['Trang thực đơn mới đã lên.'])
+    const one = open(shop, [said, said, said, said, said, said], { tongues: ['vi'] })
+    await one.look()
+    expect([one.aloud('vi')[0], one.asked.length]).toEqual(['Trang thực đơn mới đã lên.', 6])
+    await one.look()
+    expect(one.asked).toHaveLength(6)
+  })
+  it('where one says less than the other, it is said in none', async () => {
+    const one = open(shop, [both(['The new menu page is live, but the old one stays until Friday.'], ['Trang thực đơn mới đã lên.'])], { tongues: ['vi'], refuses: ['The new menu page is live, but the old one stays until Friday.'] })
+    await one.look()
+    expect(one.aloud('en').join()).not.toContain('stays until Friday')
+  })
+  it('in both anew once they speak the other too, and of the first sentence in both or none', async () => {
+    const spoken: Tongue[] = ['en'], one = open(shop, [en('The menu page is live.'), '', '', both(['The new menu page is live.'], ['Ảnh bánh đã có.']), both(['Photos come next.'], ['Tiếp theo là ảnh bánh.'])], { tongues: spoken, refuses: ['Ảnh bánh đã có.'] })
+    await one.look()
+    spoken.push('vi')
+    await one.look()
+    expect([one.aloud('en'), one.aloud('vi')]).toEqual([['Photos come next.'], ['Tiếp theo là ảnh bánh.']])
   })
 
   it('later where the server gave no answer: that is no fault of the words', async () => {
@@ -240,8 +274,8 @@ describe('the score of it', () => {
     const sum = await passingScore(PASSING, {
       passing: async (text) => ({ ms: 1, text: text.includes('The project: Shop') ? '{"en": ["The shop\'s menu page is live.", "Photos come next."], "vi": ["Trang thực đơn của Shop đã lên."]}' : '{"en": ["All is well."]}' }), borne: async () => 6,
     }, { atOnce: 4, print: (line) => printed.push(line), now })
-    expect(sum).toBe('2 of 48 kept, 1 of 24 projects at once, 141 calls, 9 words in the middle.')
-    expect(printed[0]).toBe('Shop\n  en  The shop\'s menu page is live. Photos come next.\n  vi  Trang thực đơn của Shop đã lên.')
+    expect(sum).toBe('2 of 48 kept, 1 of 24 projects at once, 141 calls, 7 words in the middle.')
+    expect(printed[0]).toMatch(/^Shop\n  en  The shop's menu page is live\.\n  vi  Trang thực đơn của Shop đã lên\.\n[^]*"Photos come next\.": it came in one language alone\./)
     expect(printed.filter((line) => line.includes('Not kept: "All is well."'))).toHaveLength(23)
     expect(printed.at(-2)).toMatch(/^How is everything going, en: Nothing waits for you\. /)
   })
