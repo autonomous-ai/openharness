@@ -5,6 +5,8 @@
  *
  * Each is kept as a decision that was `imported` (`Decisions.past`). It waits for nobody, and is in no list, light or count.
  *
+ * What an older way of reading brought in goes only as its own answer is read anew: Claude Code deletes a session after 30 days, and then that is all there is of it.
+ *
  * The person's talk goes before all of it, and what Chief looks at now goes before it in the line (brain/reason.ts). While the model is slow nothing is
  * read: on the day this was made it wrote 25 tokens a second in place of 110.
  */
@@ -13,11 +15,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { Book } from '../shared/book.js'
-import type { Log, PastAnswer, Reader, Trace } from '../types.js'
+import type { Decision, Log, PastAnswer, Reader, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
 import { isHandedOver, isSecretAlone } from './handedOver.js'
-import { flat, isOlder, LOOK, type None, PASS, pastId, read as readOne } from './read.js'
+import { flat, LOOK, markOf, type None, read as readOne, readFrom } from './read.js'
 
 /** Read at once while the model is as fast as ever, and one while nobody can tell. */
 export const AT_ONCE = 4
@@ -33,14 +35,16 @@ const SOON_MS = 10_000, SOON = 3
 /** A computer that was not there for so long is not waited for. */
 const GONE_MS = 7 * 24 * 60 * 60_000
 
-/** `past.json`: which look back it is (`LOOK`; the number 2 is one of before), since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
- *  [isAll]: nothing more is to come. One that says `isOver` in its place had stopped at a thousand decisions, and goes on. */
-interface Saved { pass: string; began: string; looked: number; machines: Record<string, string>; isAll?: true }
+/** `past.json`: which look back it is (`LOOK`), since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
+ *  [isAll]: nothing more is to come, since [ended]. */
+interface Saved { pass: string; began: string; looked: number; machines: Record<string, string>; isAll?: true; ended?: string }
 const ALL = 'all'
 
 export interface Past {
   /** Whether nothing more of it is to come. */
   isOver(): boolean
+  /** When that was, ISO: their own model learns from it then (trainer.ts). */
+  ended(): string | undefined
   close(): Promise<void>
 }
 
@@ -78,11 +82,10 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   let again: NodeJS.Timeout | undefined
   const kept = readState(file, 'cache', jsonObject)
   const is: Saved = kept.state === 'ok' && kept.value.pass === LOOK ? kept.value as unknown as Saved : { pass: LOOK, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
-  /** How far back another computer's Chief had come, which did this before: what it kept is here. Only those with no option say so: a look of before kept none, and
-   *  what it passed over is still to be looked at. */
+  /** How far back another computer's Chief had come, which did this before: what it kept is here. What an older way of reading passed over is still to be looked at. */
   function elsewhere(): Record<string, string> {
     const far: Record<string, string> = {}
-    for (const { id, machine, call, called = '' } of decisions.past()) if (call === null && id.startsWith(`p${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
+    for (const { id, machine, called = '' } of decisions.past()) if (readFrom({ id })?.isOlder === false && called < (far[machine] ?? '~')) far[machine] = called
     return far
   }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
@@ -93,29 +96,47 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   /** How many answers may be under way: none while the model is slow, or does not answer. */
   const room = (): number => { const its = pace?.(); return its === 'usual' ? AT_ONCE : its === undefined ? 1 : 0 }
 
+  /** By what else the same answer is known: a session that was copied to another computer may have another id there. */
+  const marks = ({ words, at, said, form }: Pick<PastAnswer, 'words' | 'at'> & { said?: string; form?: { question: string } }): string[] => {
+    const mine = `${flat(words).slice(0, 200)} ${form?.question ?? ''}`
+    return [`${at.slice(0, 16)} ${mine}`, ...(said ? [`${flat(said).slice(-300)} ${mine}`] : [])]
+  }
+  /** The same of a decision, which does not say whether it was a form's. */
+  const marksOf = ({ words = '', called = '', question }: Decision): string[] => [undefined, { question }].flatMap((form) => marks({ words, at: called, form }))
+  /** Of each older one, kept: there may be thousands, and each answer is held against all of them. */
+  const olderMarks = new Map<string, string[]>()
+  /** What an older way of reading made of [answer], here or on another computer, is taken back. */
+  const takeBackOlder = (answer: PastAnswer): void => {
+    const mark = markOf(answer), its = new Set(marks(answer))
+    for (const d of decisions.past()) {
+      const from = readFrom(d)
+      if (!from?.isOlder) continue
+      if (!olderMarks.has(d.id)) olderMarks.set(d.id, marksOf(d))
+      if (from.mark === mark || olderMarks.get(d.id)!.some((one) => its.has(one))) decisions.takeBack(d.id)
+    }
+  }
+
   const lookAt = async (answer: PastAnswer): Promise<void> => {
     try {
       const found = await read(answer, access, stop.signal, checks)
       if (stop.signal.aborted) return
-      if (typeof found === 'string') return void none.set(found, (none.get(found) ?? 0) + 1)
-      decisions.bringIn(found)
-      told?.()
+      if (typeof found === 'string') none.set(found, (none.get(found) ?? 0) + 1)
+      else for (const one of found) decisions.bringIn(one)
+      takeBackOlder(answer)
+      if (typeof found !== 'string') told?.()
     } catch (error) {
       if (!(error instanceof LookFailed)) throw error
-      const id = pastId(answer), isIts = ['timeout', 'model', 'unreadable'].includes(error.kind)
-      if (isIts) tries.set(id, (tries.get(id) ?? 0) + 1)
-      if ((tries.get(id) ?? 0) < TRIES) throw new Later()
+      const mark = markOf(answer), isIts = ['timeout', 'model', 'unreadable'].includes(error.kind)
+      if (isIts) tries.set(mark, (tries.get(mark) ?? 0) + 1)
+      if ((tries.get(mark) ?? 0) < TRIES) throw new Later()
     }
   }
 
   /** What they typed on [ids], the newest of all of them first, and each once: a session that was copied to another computer, or a message they answered twice in
    *  the same words, is one call. What they had Chief forget is not found again: past.json is gone with the rest, and it begins anew from there. */
   async function* newest(ids: string[]): AsyncGenerator<{ answer: PastAnswer; isKnown: boolean }> {
-    const marks = ({ words, at, said, form }: Pick<PastAnswer, 'words' | 'at'> & Partial<PastAnswer>): string[] => {
-      const mine = `${flat(words).slice(0, 200)} ${form?.question ?? ''}`
-      return [`${at.slice(0, 16)} ${mine}`, ...(said ? [`${flat(said).slice(-300)} ${mine}`] : [])]
-    }
-    const seen = new Set(decisions.past().flatMap(({ words = '', called = '' }) => marks({ words, at: called }))), have = new Set(decisions.past().map(({ id }) => id))
+    // What an older way of reading brought in is not known: it is read once more.
+    const read = decisions.past().filter((d) => readFrom(d)?.isOlder === false), seen = new Set(read.flatMap(marksOf)), have = new Set(read.map((d) => readFrom(d)!.mark))
     // What they decided since Chief is there it saw itself.
     const own = decisions.all()[0]?.t
     const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id] ?? own, more: true }))
@@ -140,7 +161,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       }))
       const next = shelves.filter(({ answers }) => answers.length).sort((a, b) => b.answers[0]!.at.localeCompare(a.answers[0]!.at))[0]
       if (!next) return
-      const answer = next.answers.shift()!, its = marks(answer), isKnown = have.has(pastId(answer)) || its.some((mark) => seen.has(mark))
+      const answer = next.answers.shift()!, its = marks(answer), isKnown = have.has(markOf(answer)) || its.some((mark) => seen.has(mark))
       for (const mark of its) seen.add(mark)
       yield { answer, isKnown }
     }
@@ -176,15 +197,13 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   }
 
   const lookBack = async (): Promise<void> => {
-    const older = decisions.past().filter(isOlder)
-    for (const { id } of older) decisions.takeBack(id)
-    if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
     if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
     await walk(left().filter(({ reachable }) => reachable).map(({ id }) => id))
     if (stop.signal.aborted) return
     if (left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
     is.isAll = true
+    is.ended = new Date(now()).toISOString()
     save()
     const count = decisions.past().length
     log(`[chief] past: looked back, ${is.looked} answers looked at, ${count} kept${[...none].map(([why, times]) => `, ${times} ${why}`).join('')}`)
@@ -208,6 +227,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
 
   return {
     isOver: () => is.isAll === true,
+    ended: () => is.ended,
     async close() {
       stop.abort()
       clearTimeout(again)

@@ -64,14 +64,18 @@ function lastNight(now: number, its: number): number {
 export const momentOf = (folder: string): number => createHash('sha256').update(basename(folder)).digest().readUInt32BE() / 2 ** 32 * HOUR_MS
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
-/** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back. */
-export function isDue(calls: readonly Decision[], state: State, isAll: boolean, now: number, its = 0): boolean {
+/** Whether it is to learn from [calls] now. [isAll]: Chief no longer looks back, since [ended]. [sent]: when it was last sent any, where that is known: it says when
+ *  it had learned, 10 to 30 minutes later. */
+export function isDue(calls: readonly Decision[], state: State, { isAll, ended, sent }: { isAll: boolean; ended?: string; sent?: string }, now: number, its = 0): boolean {
   // Held against how many Chief knew then: its server sets some aside, as an answer that was given again, and by its own count half as many more could be there
   // every hour.
   const { at, calls: learned = 0, knew: before = learned, newest } = state
   // Chief may have read older ones since.
   const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
-  if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
+  if (calls.length < (isAll ? LEAST : FIRST) || now - time(at) < HOUR_MS) return false
+  // What an older way of reading had found was read anew, and there may be fewer now: so once more after that, whatever their number.
+  if (time(sent ?? at) < time(ended)) return true
+  if (fresh < NEW) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
   return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
 }
@@ -135,7 +139,7 @@ export interface Trainer {
 export function openTrainer({ book, decisions, past, decide, log, trace, now = Date.now, againMs = AGAIN_MS }: {
   book: Pick<Book, 'folder' | 'forgot'>
   decisions: Pick<Decisions, 'all' | 'past' | 'follow'>
-  past: Pick<Past, 'isOver'>
+  past: Pick<Past, 'isOver' | 'ended'>
   decide: DecideAccess
   log: Log
   trace: Trace
@@ -144,8 +148,9 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
 }): Trainer {
   const stop = new AbortController(), its = momentOf(book.folder)
   /** Where it stood when it was last asked. */
-  let is: State | undefined, sent = 0, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false, isAsked = false
+  let is: State | undefined, sent = 0, sentAt: string | undefined, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false, isAsked = false
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
+  const isNow = (mine: Decision[], state: State): boolean => isDue(mine, state, { isAll: past.isOver(), ended: past.ended(), sent: sentAt }, now(), its)
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
   const ask = async (what: 'state' | 'calls' | 'forget', body?: object): Promise<State> => {
@@ -167,11 +172,16 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
       if (stop.signal.aborted) return
     }
     if (before?.learning && !is.learning) learned(is)
+    // Sent before this start of Chief, or by another of theirs.
+    if (is.learning) sentAt ??= is.since
     const mine = calls()
-    if (!is.learning && isDue(mine, is, past.isOver(), now(), its)) {
+    if (!is.learning && isNow(mine, is)) {
+      // From here on, as what is new while it is on its way is not in it.
+      const at = new Date(now()).toISOString()
       is = await ask('calls', await packed(await readFile(join(book.folder, 'decisions.jsonl'), 'utf8'), mine, { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, knew: mine.length }))
       if (stop.signal.aborted) return
       sent = mine.length
+      sentAt = at
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }
     said = undefined
@@ -209,7 +219,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   /** Asks its server by day only where something may come of it. */
   const look = (): void => {
     isAsked = working !== undefined
-    if (!isAsked && !said && is && !is.learning && isDue(calls(), is, past.isOver(), now(), its)) begin()
+    if (!isAsked && !said && is && !is.learning && isNow(calls(), is)) begin()
   }
   const nightly = (): void => { night = setTimeout(() => { begin(); nightly() }, lastNight(now(), its) + 24 * HOUR_MS - now()) }
   const unfollow = decisions.follow(look)

@@ -42,7 +42,17 @@ describe('when it learns', () => {
     ['again with half as many more than were known', many(9_000), { ...last(2, 4_000), knew: 6_000, newest: at(8_979) }, true, true],
     ['by night too', many(9_000), { ...last(9, 4_000), knew: 9_000, newest: at(8_999) }, true, false],
     ['and by night older ones count that were read since', many(9_020), { ...last(9, 4_000), knew: 9_000, newest: at(9_019) }, true, true],
-  ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
+  ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, { isAll }, morning)).toBe(is) })
+
+  // Read anew there may be fewer than it had learned from.
+  it.each<[string, number, number, { ended: number; sent?: number }, boolean]>([
+    ['with fewer than before, where it learned before that', 200, 3, { ended: 2 }, true], ['not where it learned since', 200, 2, { ended: 3 }, false],
+    ['where it was sent them before that and learned after it', 200, 2, { ended: 2.1, sent: 2.5 }, true], ['not where it was sent them since', 200, 1.5, { ended: 2.1, sent: 2 }, false],
+    ['not within the hour', 200, 0.9, { ended: 0.5 }, false], ['nor with next to nothing', 99, 3, { ended: 2 }, false],
+  ])('once more as the look back ended: %s', (_, count, learned, { ended, sent }, is) => {
+    const ago = (hours: number): string => new Date(morning - hours * HOUR).toISOString()
+    expect(isDue(many(count), last(learned, 300), { isAll: true, ended: ago(ended), ...(sent !== undefined && { sent: ago(sent) }) }, morning)).toBe(is)
+  })
 
   // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from.
   it.each<[string, number, object]>([['the first', 400, { calls: 0, newest: null, failed: true }], ['a later one', 600, { calls: 300, newest: at(299), failed: true }]])('a night that failed, %s, is tried again the next night and not each hour', (_, count, last) => {
@@ -50,7 +60,7 @@ describe('when it learns', () => {
     let state: Parameters<typeof isDue>[1] = never, nights = 0
     for (let hour = 0; hour < 24; hour++) {
       const now = morning + hour * (HOUR + 60_000)
-      if (isDue(calls, state, true, now)) { nights++; state = { ready: false, learning: false, at: new Date(now + 10 * 60_000).toISOString(), ...last } }
+      if (isDue(calls, state, { isAll: true }, now)) { nights++; state = { ready: false, learning: false, at: new Date(now + 10 * 60_000).toISOString(), ...last } }
     }
     expect(nights).toBe(2)
   })
@@ -115,7 +125,7 @@ describe('what it is sent', () => {
 describe('at work', () => {
   /** Its server as Chief has it: where it stands, or that it cannot be asked. */
   let folder: string, asked: Array<{ what: string; body?: { zone: string; knew: number; calls: Decision[] } }>, state: object, fails: Error | undefined
-  let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
+  let calls: Decision[], isOver: boolean, ended: string | undefined, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
   /** When they had everything forgotten. */
   let forgot: string | undefined
   let decide: DecideAccess
@@ -128,12 +138,12 @@ describe('at work', () => {
   }
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
-    decide = answers; asked = []; fails = undefined; forgot = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
+    decide = answers; asked = []; fails = undefined; forgot = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; ended = undefined; logs = []; steps = []; trainer = undefined; changed = () => {}
   })
   afterEach(async () => { await trainer?.close(); rmSync(folder, { recursive: true, force: true }); vi.useRealTimers() })
   const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
   const open = (againMs = 10, now = () => Date.parse('2027-01-20T03:00:00.000Z')): void => {
-    trainer = openTrainer({ book: { folder, forgot: forgot === undefined ? undefined : { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
+    trainer = openTrainer({ book: { folder, forgot: forgot === undefined ? undefined : { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver, ended: () => ended }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
   }
   const sent = () => asked.filter(({ what }) => what === 'calls')
 
@@ -157,9 +167,47 @@ describe('at work', () => {
       past: { isOver: () => {
         if (!isAsked) { isAsked = true; queueMicrotask(() => { isOver = true; trainer!.look() }) }
         return isOver
-      } } })
+      }, ended: () => undefined } })
     await until(() => sent().length === 1)
     expect(sent()[0]!.body!.calls).toHaveLength(120)
+  })
+
+  it('learns once more as looking back has ended, with fewer than before, and not twice', async () => {
+    let now = Date.parse('2027-01-20T12:00:00.000Z')
+    state = { ready: true, learning: false, at: new Date(now - 2 * HOUR).toISOString(), calls: 300, knew: 300, newest: at(299) }
+    has(many(200))
+    open(10, () => now)
+    await until(() => asked.length === 1)
+    expect(sent()).toEqual([])
+    isOver = true
+    ended = new Date(now).toISOString()
+    now += 1_000
+    trainer!.look()
+    await until(() => sent().length === 1)
+    expect(sent()[0]!.body!.calls).toHaveLength(200)
+    // It says when it had learned by a clock of its own, which may be behind.
+    state = { ready: true, learning: false, at: new Date(now - 60_000).toISOString(), calls: 200, knew: 200, newest: at(199) }
+    await until(() => logs.some((line) => /it learned from 200 calls/.test(line)))
+    now += 2 * HOUR
+    trainer!.look()
+    await new Promise((done) => setTimeout(done, 40))
+    expect(sent()).toHaveLength(1)
+  })
+  it('learns once more too where it was under way as looking back ended, sent by a Chief that has started anew since', async () => {
+    let now = Date.parse('2027-01-20T12:00:00.000Z')
+    state = { ready: true, learning: true, since: new Date(now - 60_000).toISOString(), at: new Date(now - 9 * HOUR).toISOString(), calls: 300, knew: 300, newest: at(299) }
+    isOver = true
+    ended = new Date(now).toISOString()
+    has(many(200))
+    open(10, () => now)
+    await until(() => asked.length > 1)
+    now += 10 * 60_000
+    state = { ready: true, learning: false, at: new Date(now).toISOString(), calls: 300, knew: 300, newest: at(299) }
+    await until(() => logs.some((line) => /it learned from 300 calls/.test(line)))
+    now += 2 * HOUR
+    trainer!.look()
+    await until(() => sent().length === 1)
+    expect(sent()[0]!.body!.calls).toHaveLength(200)
   })
 
   it('learns as soon as there is enough, says what came of it, and asks nobody anything', async () => {
@@ -236,7 +284,7 @@ describe('at work', () => {
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((what: () => void, ms: number) => { if (ms > 1 && ms < 100 * again) waited.push(ms); return real(what, ms > 1 && ms < 100 * again ? 1 : ms) }) as typeof setTimeout)
     try {
       trainer = openTrainer({
-        book: { folder, forgot: undefined }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true }, againMs: again, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
+        book: { folder, forgot: undefined }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true, ended: () => undefined }, againMs: again, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
         decide: async (what, ...rest) => { if (what === 'calls' && full-- > 0) throw Object.assign(new Error('its words'), { code: 'HTTP_429' }); return before(what, ...rest) }, log: (line) => { logs.push(line) }, trace: (() => 's') as Trace,
       })
       while (!sent().length) await new Promise((done) => setImmediate(done))
@@ -287,7 +335,7 @@ describe('at work', () => {
     let away = 3
     const before = decide
     trainer = openTrainer({
-      book: { folder, forgot: { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true }, againMs: 5, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
+      book: { folder, forgot: { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, past: { isOver: () => true, ended: () => undefined }, againMs: 5, now: () => Date.parse('2027-01-20T03:00:00.000Z'),
       decide: async (what, ...rest) => { if (what === 'forget' && away-- > 0) throw Object.assign(new Error('away'), { code: 'HTTP_503' }); return before(what, ...rest) }, log: (line) => { logs.push(line) }, trace: ((step) => { steps.push(step); return 's' }) as Trace,
     })
     await until(() => sent().length === 1)
