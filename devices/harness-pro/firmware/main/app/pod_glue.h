@@ -15,7 +15,10 @@
 enum { POD_MEMBERS_MAX = 24 };   // == POD_PANES_MAX == SWARM_MEMBERS_MAX
 enum { POD_TAP_SLOP = 24 };   // px: farther than this from the DOWN and the contact is a drag, not a tap
 // The travel of a stroke up, and from where on one may lean.
-enum { POD_EDGE_SWIPE = 80, POD_BOTTOM_Y = 620 };
+enum { POD_EDGE_SWIPE = 80 };
+#ifndef POD_BOTTOM_Y
+#define POD_BOTTOM_Y 620
+#endif
 
 // host and caps_off are the agent row's: the app it lives in (NULL: "") and the POD_CAP_* letters that app withholds (0: none),
 // so a zero-filled row is an agent of no app that can do all four, as the cable's row reads.
