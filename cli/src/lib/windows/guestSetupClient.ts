@@ -33,6 +33,13 @@ const COUNTED_NAME = /\.json$/i
 const CLEAR_TRIES = 10
 /** Windows ignores a start while the task still carries out what an ended process asked: started again this often. */
 const START_AGAIN_MS = 10_000
+/** The longest a request waits for its answer. */
+const LONGEST_WAIT_MS = 10 * 60_000
+/** A lock's line is dated when its process began to wait for its turn; then it waits for its answer. One older than both
+ *  is nobody's, whatever has its process number now: a plain account cannot read when a service started. */
+const LOCK_OVER_MS = 2 * LONGEST_WAIT_MS + 60_000
+/** Ahead of the clock counts the same: it was set back. */
+const lockIsOver = ({ since }: { since: number }): boolean => Math.abs(Date.now() - since) > LOCK_OVER_MS
 
 export interface WindowsGuestAccount { user: string; home: string; workspace: string }
 
@@ -189,7 +196,9 @@ export function createGuestSetupClient(options: GuestSetupClientOptions): GuestS
       fs.mkdir(WINDOWS_GUEST_REQUESTS)
       fs.mkdir(WINDOWS_GUEST_ANSWERS)
       try {
-        return await withFileLock(lock, () => exchange(request, timeout), { waitMs: timeout, stepMs: pollMs, reused: lockOwnerReused })
+        return await withFileLock(lock, () => exchange(request, timeout), {
+          waitMs: timeout, stepMs: pollMs, reused: async (owner) => lockIsOver(owner) || await lockOwnerReused(owner),
+        })
       } catch (error) {
         if (error instanceof FileLockBusy) throw new GuestSetupError('TIMEOUT', 'Another guest setup is still running. Try again when it is done.')
         throw error
@@ -212,7 +221,7 @@ export function createGuestSetupClient(options: GuestSetupClientOptions): GuestS
       const pending = (async () => {
         const request = parseGuestSetupRequest(JSON.stringify({ id: newGuestRequestId(), op: 'ensure', email: address }), parseOptions)
         // A first profile may take the one-shot task minutes (lib/windows/guestScript.ts Run-As): wait as a share does.
-        const answer = await send(request, Math.max(timeoutMs, 10 * 60_000))
+        const answer = await send(request, Math.max(timeoutMs, LONGEST_WAIT_MS))
         expectOk(answer)
         if (!answer.ok) throw new GuestSetupError('REQUEST_FAILED', answer.detail)
         return { user: answer.user, home: answer.home, workspace: answer.workspace }
@@ -226,7 +235,7 @@ export function createGuestSetupClient(options: GuestSetupClientOptions): GuestS
         id: newGuestRequestId(), op: 'share', user,
         folders: folders.map((folder) => ({ path: folder.path, write: folder.write })),
       }), parseOptions)
-      expectOk(await send(request, Math.max(timeoutMs, 10 * 60_000)))
+      expectOk(await send(request, Math.max(timeoutMs, LONGEST_WAIT_MS)))
     },
     async removeGuest(user) {
       const request = parseGuestSetupRequest(JSON.stringify({ id: newGuestRequestId(), op: 'remove', user }), parseOptions)

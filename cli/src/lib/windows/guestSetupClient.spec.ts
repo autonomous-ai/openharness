@@ -210,6 +210,13 @@ describe('the guest setup client', () => {
     expect(waiting(fs)).toEqual([`${theirs}.json`])
   })
 
+  it.each([['long ago', -22 * 60_000], ['ahead of a clock set back', 22 * 60_000]])('a lock from %s is nobody\'s, whoever has its number now', async (_when, off) => {
+    const fs = new MemFs()
+    // A live process, and nothing says when it started: what a plain account sees of a service.
+    writeFileSync(join(dir, 'lock'), JSON.stringify({ pid: process.pid, since: Date.now() + off, token: 'theirs' }))
+    await expect(client(fs, setup(fs).startTask, { timeoutMs: 50, pollMs: 5 }).removeGuest(USER)).resolves.toBeUndefined()
+  })
+
   it('is answered when the task still carries out what an ended daemon asked: Windows ignores a start meanwhile', async () => {
     const fs = new MemFs()
     const task = setup(fs)
