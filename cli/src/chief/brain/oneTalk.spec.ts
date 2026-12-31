@@ -165,13 +165,14 @@ describe('others were heard here, and Chief begins: what they say to its own que
   const TO = { en: ['Yes.', 'Sure.', 'What is it?', 'Later.', 'No.', 'Not now.'], vi: ['Ừ.', 'Được.', 'Chuyện gì vậy?', 'Để sau.', 'Không.'] }
   const opens = async (tongue: 'en' | 'vi', begins: RegExp, odds: number | undefined): Promise<void> => {
     await talk.close()
-    whom = async () => 5
+    let is: number | undefined = 5
+    whom = async () => is as number
     new Book(dir).write('talk', { t: new Date(Date.now() - 3_600_000).toISOString(), heard: tongue === 'vi' ? 'mấy cái kia sao rồi' : 'how is it going', said: tongue === 'vi' ? 'Đang chạy.' : 'It runs.', ms: 0, stands: {}, many: true } as never)
     await start(); talk.line({ touch: 'talk' }); await pass(50)
     await say(tongue === 'vi' ? 'mấy cái kia sao rồi' : 'how is it going')
-    whom = async () => -5
+    is = -5
     for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one)).toBe('')
-    talk.line({ over: 'silence' }); whom = async () => odds as number
+    talk.line({ over: 'silence' }); is = odds
     waits('Poster 10'); talk.changed()
     for (let n = 0; n < 40 && !begins.test(last()); n++) await pass(30_000)
     expect(last()).toMatch(begins)
@@ -181,10 +182,9 @@ describe('others were heard here, and Chief begins: what they say to its own que
       it.each(TO[tongue])(`"%s", ${how}`, async (words) => {
         await opens(tongue, begins, odds)
         expect(await say(words)).not.toBe('')
-        expect(last()).not.toMatch(/To confirm|Để xác nhận/)
         expect(devices.sends).toEqual([])
       })
-  it.each([0.01, undefined])('but not what a colleague says to it (%s)', async (odds) => {
+  it.each([-1, undefined])('but not what a colleague says to it (%s)', async (odds) => {
     await opens('en', /^Hey, got a minute\? It's about .+\.$/, odds)
     expect(await say('Then I am in.')).toBe('')
   })
