@@ -99,7 +99,7 @@ describe('a bare yes', () => {
   })
   it('and where it is the question\'s own yes nothing is different', async () => {
     await tap(open(site, BETA, 0))
-    expect((await say('Yes.')).text).toMatch(WENT)
+    expect((await say('Yes.')).text).toBe('Open it, sent to Site.')
     expect(got()).toMatch(/^Yes, open it\n/)
   })
   it('is to it as long as the question stands: also once something else was answered', async () => {

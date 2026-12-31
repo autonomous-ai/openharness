@@ -881,6 +881,8 @@ export function saysWhen(words: string): boolean {
 }
 const SO_MANY = '(?:an|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', LED_BY_YES = /^(?:yes|yeah|yep|yup|sure|definitely|absolutely|vâng|dạ|ừ+m*|ừa|có|được)(?: (?:please|but|then|sure|do it|em|nhưng|thì|làm|mà))* /u
 const IN_SO_LONG = new RegExp(`^(?:(?:in|after) (?:about |around |like |maybe )?(?:${SO_MANY} (?:minutes?|mins?|hours?)|half an hour)|(?:khoảng |tầm |chừng )?(?:${SO_MANY} (?:phút|tiếng|giờ)|nửa tiếng) nữa)(?: (?:please|or so|then|nhé|nha|em|ạ|đi|làm))*$`, 'u')
+/** Only a time, and nothing to do at it: "Tomorrow", "In five minutes". */
+export const onlyWhen = (words: string): boolean => IN_SO_LONG.test(plain(words)) || saysWhen(words)
 /** With one of these in it a time is none to do it at: "but not today", "maybe next month", "để mai". */
 export const NOT_THEN = has('not|no|maybe|perhaps|later|soon|another|other|không|chưa|đừng|chắc|sau|lát|tí|chút|khác|để')
 /** "Yes, tonight.", "yes, in five minutes.": a yes, and when, and nothing else. "In five minutes" by itself, "okay, five minutes" and "yes, one moment" want that time first. */

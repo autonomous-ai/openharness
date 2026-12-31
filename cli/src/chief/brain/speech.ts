@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, wrongTongue, type Tongue } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, onlyWhen, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { withoutOffers } from './offerMark.js'
@@ -187,7 +187,7 @@ export function answerSaid(went: string, to: string[], tongue: Tongue): string |
   const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
   const all = bareOption(sayable(went, 1_000)), first = all.split(/[,;:.!?…] | [–—-] | \(| (?:and|then|và|rồi) /u)[0]!.split(' ')
   const said = all.split(' ').length <= ANSWER_WORDS ? all : first.slice(0, ANSWER_WORDS).join(' ').replace(first.length > ANSWER_WORDS ? /(?<= .*) (?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: (?!(?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: |$))\S+)*$/u : /$/u, ''), rest = all.slice(said.length)
-  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
+  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || onlyWhen(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
   return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
