@@ -1590,6 +1590,32 @@ describe('Chief at the devices', () => {
     await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.' } }))
   })
 
+  // What they had said there arrived, and what came of it was never told: "I'm in another app, and I answer there." (2026-12-31).
+  it('what an agent of another app ends a turn with is told, where that is what they said through Chief', async () => {
+    vi.useFakeTimers()
+    const { lines, open, port, tell } = begin()
+    open()
+    const ID = observedAgentId('claude', 'sess-1'), host = seen.dial as unknown as DaemonCableHost
+    const hook = (event: ObservedHookEvent['event']): ObservedHookEvent => ({ engine: 'claude', sessionId: 'sess-1', event, cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1' } })
+    /** [isTheirs]: they typed what began it at the computer. */
+    const ends = async (answer: string, isTheirs = false): Promise<unknown[]> => {
+      readers.answer.mockResolvedValue(answer)
+      if (isTheirs) port.observed(hook('turn-start'))
+      port.observed(hook('turn-stop'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      return lines.filter((line) => 'outside' in (line as object))
+    }
+    expect(await ends('The lamp hangs.', true)).toEqual([])
+    vi.spyOn(host, 'runsOutside').mockReturnValue(true)
+    vi.spyOn(host, 'sendTurn').mockResolvedValue({ ok: true })
+    const sent = tell('chiefSend', { agentId: ID, text: 'Paint it.' }) as Promise<unknown>
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await sent).toEqual({ ok: true, held: false })
+    expect(await ends('It is painted.')).toEqual([{ outside: { agent: ID, name: expect.any(String), at: expect.stringMatching(/Z$/), text: 'It is painted.' } }])
+    // They went on with it there, and see what it answers.
+    expect(await ends('It is dry.', true)).toHaveLength(1)
+  })
+
   const TEA = { key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }
   /** Its answer, as Chief had read that question. */
   const YES = { agentId: 'a1', text: 'yes', about: { conversation: 's1', screen: { id: 'q1', words: askedDigest('Tea?', ['Yes', 'No']) }, read: [] } }

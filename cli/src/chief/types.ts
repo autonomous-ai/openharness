@@ -214,6 +214,8 @@ export type ChiefLine =
   | { screen: 'light' | 'live' | 'decisions' }
   /** A note from LIVE that an agent took, of a Pro with an older image. */
   | { note: { to: string; text: string } }
+  /** An agent of another app, which nobody reads, ended the turn that a note or an order of theirs began: with [text], or on a failure. */
+  | { outside: { agent: string; name: string; at: string; text: string; failed?: true } }
   /** They tapped the mode on a Pro: the one they went to. */
   | { mode: Mode }
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */

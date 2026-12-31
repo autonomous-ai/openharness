@@ -90,7 +90,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, Clip>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
   /** When they last had to do with each here: a note to it, or something of its that they heard. */
   const lastAt = new Map<string, string>()
-  const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? 'an agent outside Harness'
+  const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? news.nameOf(id) ?? 'an agent of another app'
   const tongueWith = (to: string): Tongue => spoken.get(to) ?? tongue()
 
   const read = (): void => {
@@ -324,6 +324,12 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         news.called(to, text, iso(now()))
         spoken.set(to, tongueOf(text, tongueWith(to)))
         keep({ heard: text, said: '', to })
+        return true
+      }
+      if ('outside' in line) {
+        const { agent, ...its } = line.outside
+        news.apart(agent, its)
+        look()
         return true
       }
       if ('touch' in line && 'to' in line) {

@@ -54,7 +54,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, outside, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
@@ -70,6 +70,7 @@ function lineOf(text: string): ChiefLine | null {
   if (MODES.includes(mode as Mode)) return { mode: mode as Mode }
   if (nothing === true) return { nothing }
   if (screen === 'light' || screen === 'live' || screen === 'decisions') return { screen }
+  if (object(outside) && [outside.agent, outside.name, outside.at, outside.text].every((one) => typeof one === 'string')) return { outside: { agent: outside.agent as string, name: outside.name as string, at: outside.at as string, text: outside.text as string, ...(outside.failed === true && { failed: true }) } }
   if (object(note) && typeof note.to === 'string' && typeof note.text === 'string') return { note: { to: note.to, text: note.text } }
   if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
   if (object(sent) && typeof sent.id === 'string' && typeof sent.agentId === 'string' && typeof sent.ok === 'boolean') {

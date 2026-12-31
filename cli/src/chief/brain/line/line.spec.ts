@@ -958,6 +958,32 @@ it('each agent has a voice of its own, the least used first, and keeps it', asyn
   expect(await speaks(docs)).toBe(voices[1])
 })
 
+describe('an agent of another app, which nobody reads', () => {
+  const ID = 'codex-app-1', ended = (text: string, more: object = {}): Promise<boolean> => take({ outside: { agent: ID, name: 'Harbour', at: new Date().toISOString(), text, ...more } })
+  it('answers as any other: its key turns green as its turn is over, and a press says it, once', async () => {
+    await take({ touch: 'talk', to: ID })
+    await take({ heard: { id: 'n1', text: 'Is the pier open?', to: ID } })
+    // It has them, and nothing is to be said of that.
+    expect([devices.sends, devices.clips, green()]).toEqual([[{ agentId: ID, text: 'Is the pier open?' }], [], []])
+    expect(await ended('The pier opens at nine.')).toBe(true)
+    expect([devices.clips, green()]).toEqual([[], [ID]])
+    await take({ touch: 'next', to: ID })
+    expect(last()).toMatchObject({ to: ID, text: 'The pier opens at nine.', voice: expect.stringMatching(/^v-/) })
+    await hears()
+    expect([green(), devices.orders.at(-1)]).toEqual([[], [ID]])
+    // Of the same moment, and another.
+    await ended('It closes at six.')
+    expect(green()).toEqual([ID])
+  })
+  it('one that failed says so, and one that only begins to look says nothing yet', async () => {
+    await ended('Let me look at the tests first.')
+    expect(green()).toEqual([])
+    writes = () => ''
+    await ended('', { failed: true })
+    await take({ touch: 'next', to: ID })
+    expect(last()!.text).toBe('I stopped on a failure.')
+  })
+})
 describe('how the keys stand', () => {
   const order = (): string[] => devices.orders.at(-1) ?? []
   it('is by whom they had to do with last: a note, a clip that they heard, or words they typed; also after a restart, and from another computer', async () => {
