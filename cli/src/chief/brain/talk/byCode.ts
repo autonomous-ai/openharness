@@ -2,6 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
+import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { askedForSaid, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
@@ -838,8 +839,11 @@ export function openByCode(talk: Talking): ByCode {
     return d && { d, said: deadlineSaid(of, d, talk.nameOf(d.agent), now, talk.tongue) }
   }
   /** What needs no model. True once the turn is answered. */
+  /** The order of theirs in this talk that they ask the reason of. */
+  const whyTheirs = (turn: Answering): TheirOrder | undefined => orderAskedWhy(turn.whole ?? turn.heard, talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0)), talk.nameOf)
   /** "Why that one?" "And the other one?" "Why?": what of Chief's last words they point at (thatOne.ts). 'which': it may be either. 'went': an order of theirs. */
   const pointsOf = (turn: Answering): number[] | 'last' | 'which' | 'went' | undefined => {
+    if (whyTheirs(turn)) return 'went'
     const { heard, before, stands } = turn, asked = turn.asked && isAt(turn, turn.asked) !== undefined ? turn.asked : undefined, last = talk.past.at(-1)
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
@@ -862,6 +866,8 @@ export function openByCode(talk: Talking): ByCode {
   const pointsBack = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean | undefined> => {
     const points = pointsOf(turn), { asked } = turn
     if (points === undefined) return undefined
+    const theirs = points === 'went' ? whyTheirs(turn) : undefined
+    if (theirs) return await did('they ask why they wanted that themselves: no agent knows it, and none is asked', () => talk.finish(turn, theirReasonSaid(theirs, talk.tongue)))
     if (points === 'went') { const { agent } = talk.past.at(-1)!.sent!.find((one) => one.ok)!; return await did('they ask why that went: they had asked for it', () => talk.finish(turn, askedForSaid(talk.nameOf(agent), talk.tongue))) }
     if (points === 'which') return await did('it may be either of what Chief has just spoken of: they are asked which, and nothing is chosen by that', () => talk.finish(turn, whichOneSaid(asked!.options, talk.tongue), { asks: asked!.id, means: true, isBack: true }))
     Object.assign(turn, { points, acting: false, maybe: false })
@@ -1622,7 +1628,7 @@ export function openByCode(talk: Talking): ByCode {
     const rises = endsAsking(heard), answer_ = rises && ((isYesOrNo(unasked(heard)) && !asksByNo(heard)) || (asked && optionOf(asked.options.map(bareOption), heard) !== undefined)) ? unasked(heard) : heard
     const isBare = isYesOrNo(answer_) || agrees_(heard), saysYes = SAYS_YES.test(plain(heard)), isBeside = asked !== undefined && isAside(turn, asked)
     if (asked && !turn.question && (((isBare || isNote) && (!at || (at === 'near' && isNote && !saysYes))) || (isBeside && (isBare || goesAhead(asked, heard) !== undefined)))) {
-      // Behind "I'm asking it." a yes is to the question they had asked about, or to nothing: it is asked back. "Okay" only takes note.
+      // Behind "I'm asking Shop." a yes is to the question they had asked about, or to nothing: it is asked back. "Okay" only takes note.
       const toIts = /^(?:yes|yeah|yep|sure|có|ừ)(?: |$)/u.test(plain(heard)) && talk.past.at(-1)?.sent?.some(({ ok, went }) => ok && went?.endsWith('?')) === true
       if (isNote && !toIts && (!at || (isBeside && !saysYes))) return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.leave(turn, { as: 'heard' }))
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, true))

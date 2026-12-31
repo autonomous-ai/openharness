@@ -40,7 +40,7 @@ const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', G
 
 describe('what they ask of a question that waits', () => {
   it.each([
-    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking Falcon."],
     [TEST, 'How long does it take?', "It hasn't said how long it takes. Start it tonight?", 'How long does the long test take?', "I'm asking Falcon."],
     [GRAMS, 'what does it right them in now', "It hasn't said what it uses now.", 'What do you write the units in now?', "I'm asking Falcon."],
     [TEST, 'What happens if it fails?', "Nobody has said. Start it tonight?", 'What happens if the long test fails?', "I'm asking Falcon."],
@@ -52,7 +52,7 @@ describe('what they ask of a question that waits', () => {
     const said = await say(heard)
     expect(said).not.toMatch(/Should I ask|Hỏi Falcon ‘/)
     expect(said.endsWith(last)).toBe(true)
-    // Behind a question of its own, "I'm asking it." is of nothing they can tell.
+    // Behind a question of its own, "I'm asking Falcon." is of nothing they can tell.
     expect(said).not.toContain('?')
     expect(sent()).toEqual([`Falcon: ${heard[0]!.toUpperCase()}${heard.slice(1).replace(/\?$/, '')}?`])
     // It is no answer: the question is as open as it was.
@@ -60,13 +60,13 @@ describe('what they ask of a question that waits', () => {
   })
   // The model says that nobody has said it, and offers nothing, or asks in words alone. Code knows whose question it is.
   it.each([
-    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", "I'm asking it."],
-    [TEST, 'How long does it take?', "Falcon has not said how long that takes. Start it tonight?", "I'm asking it."],
-    [TEST, 'How long does it take?', "Falcon hasn't said. Should I ask Falcon?", "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", "I'm asking Falcon."],
+    [TEST, 'How long does it take?', "Falcon has not said how long that takes. Start it tonight?", "I'm asking Falcon."],
+    [TEST, 'How long does it take?', "Falcon hasn't said. Should I ask Falcon?", "I'm asking Falcon."],
     [TEST, 'How long does it take?', "It hasn't said how long it takes.", "I'm asking Falcon."],
     [TEST, 'What happens if it fails?', 'Nobody has said yet. Start it tonight?', "I'm asking Falcon."],
     [TEST, 'Why at night?', 'Should I ask it why?', "I'm asking Falcon."],
-    [GRAMS, 'what does it right them in now', "Falcon hasn't said what it uses now.", "I'm asking it."],
+    [GRAMS, 'what does it right them in now', "Falcon hasn't said what it uses now.", "I'm asking Falcon."],
     [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu.', 'Để hỏi Falcon.'],
     [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu. Viết lại phần đọc tệp nhé?', 'Để hỏi Falcon.'],
     [FILES, 'Sao phải viết lại?', 'Falcon chưa nói vì sao.', 'Để hỏi Falcon.'],
@@ -92,7 +92,7 @@ describe('what they ask of a question that waits', () => {
     expect(sent()).toEqual([])
   })
   // With nothing open: whom the talk is about is asked too.
-  it.each([['How long does Falcon need for that?', "Falcon hasn't said how long it needs.", "I'm asking it."], ['Falcon cần bao lâu cho việc đó?', 'Falcon chưa nói cần bao lâu.', 'Để hỏi Falcon.']])('with no question open: "%s" "%s"', async (heard, only, last) => {
+  it.each([['How long does Falcon need for that?', "Falcon hasn't said how long it needs.", "I'm asking Falcon."], ['Falcon cần bao lâu cho việc đó?', 'Falcon chưa nói cần bao lâu.', 'Để hỏi Falcon.']])('with no question open: "%s" "%s"', async (heard, only, last) => {
     says = only
     const said = await say(heard)
     expect([sent(), said.endsWith(last)]).toEqual([[`Falcon: ${heard}`], true])

@@ -1030,10 +1030,12 @@ Chief to devices:
   each and six agents at most, against what that agent has written since. Our own model says of each whether it is there (5 s at most,
   `prompts/asked-for.md`), code says the answer: first what is not there, three aloud. An agent that has not said a word of it is told as that,
   "I've heard nothing from Mail yet", never as not done, and "All of it is done" is said only where each has said so. Chief asks those that
-  were silent, three at most, and none that has just answered: "I'm asking it."; of more it offers to. With the model away: whom they asked for what, and when. Nothing
+  were silent, three at most, and none that has just answered: "I'm asking Mail."; of more it offers to. With the model away: whom they asked for what, and when. Nothing
   of it is stored. Where nobody was asked for it, or it is an agent's own name, it is answered as before.
+- **Why they wanted something no agent can know** (`brain/whyTheirs.ts`). "What was the reason for that change?", behind an order of their own in this talk, goes to nobody: "You asked for it yourself, and you did not say why.", or
+  the reason in their own words where they gave one. So does a "why" all of whose words stand in that order: "Why was the lunch moved to one?" Of a change that an agent made, or where they have spoken of something else since, it is still asked.
 - **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Where the judge of the room leans to somebody else, Chief only offers to. Only what they asked
-  themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
+  themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked Shop, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where it only says that nobody has said it, or asks in words alone
   whether to ask, code knows whose matter it is (`whoKnows`): the agent named there, or the one whose question that is of. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. Beside an order such an offer holds what they ask, and nothing else that they said. So is a question about what an agent asks them, "Start it tonight?"
