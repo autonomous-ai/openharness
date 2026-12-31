@@ -378,6 +378,8 @@ export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'que
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
 /** A day that is named, whichever it is. */
 const DAYS = new RegExp(`\\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\\b|\\b(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b(?!['’])|\\btomorrow\\b|\\bnext (?:week|month)\\b|\\b${MONTH}\\.? \\d{1,2}(?:st|nd|rd|th)?\\b(?!:)|\\b\\d{1,2}(?:st|nd|rd|th)? ${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}\\b|ngày (?:mai|mốt|kia|\\d{1,2})|(?<=(?:sáng|trưa|chiều|tối|đêm|giờ|\\d{2}) )mai(?!\\p{L})|(?:tuần|tháng) (?:sau|tới)|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật`, 'giu')
+/** A day is named in it. */
+export const namesDay = (text: string): boolean => (text.match(DAYS) ?? []).length > 0
 /** The dots of "5:30 p.m." end no sentence: "by 5:30 p.m. today" was cut in two there, and the time was in neither with what it is for (2026-12-31). */
 export const withoutDots = (text: string): string => text.replace(/(?<=\d\s?)([apAP])\.\s?[mM]\b\.?(\s+(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Today|Tomorrow|Tonight)\p{Lu})?/gu, (_, half: string, next = '') => `${half}m${next && `.${next}`}`)
 const CLOCKS = /(?<![\p{L}\d.:]|(?:in|within|trong|sau) )\d{1,2}(?:(?:[:h]| giờ )\d{2}(?!\d)(?:\s*(?:[ap]m|sáng|trưa|chiều|tối)(?!\p{L}))?|\s*(?:[ap]m|o['’]clock|h|giờ(?: rưỡi)?)(?!\p{L}| nữa| đồng hồ)(?:\s*(?:sáng|trưa|chiều|tối)(?!\p{L}))?)|(?<!\p{L})(?:within|trong)(?: the next)? \d+ (?:minutes?|hours?|phút|giờ|tiếng)/giu
