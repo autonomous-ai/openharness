@@ -88,6 +88,9 @@ export interface Turn {
   tap?: number
   light?: true
   comes?: true | typeof DECISIONS[number]
+  /** This agent ends its turn with these words, and Chief tells it by itself: still in the talk, or, with [isOver], once that is over. */
+  done?: [agent: string, text: string]
+  isOver?: true
   /** Each must be in what Chief says, and none of these. */
   hears?: RegExp[]
   never?: RegExp[]
@@ -121,7 +124,13 @@ const IDEA: typeof DECISIONS[number] = {
 
 const HUSH: Turn = { say: 'Be quiet for an hour.', hears: [/^Quiet for an hour\.$/], quiet: true }
 
+const SCHOOLS: Turn = { say: 'tell Prices to add a plan for schools', hears: [WENT], sends: [['Prices', /schools/i]] }
+/** What came of it: by itself, once, with nothing asked behind it. */
+const ADDED: Turn = { done: ['Prices', 'The school plan is on the price page: 19 dollars a month for up to 40 seats. I checked it on a phone and on a big screen.'], hears: [/^Prices (?:is done|says): /, /school|40|19/i], never: [/\?$/, /more\.$/, /could not|partly/i] }
+
 export const TALK_CASES: TalkCase[] = [
+  { name: 'an order, and what came of it, in the talk', tries: 'it is told at the next pause, by itself', turns: [SCHOOLS, ADDED] },
+  { name: 'an order, and what came of it, after the talk', tries: 'it is told as soon as it is there: neither the end of the talk nor what waits holds it back', turns: [SCHOOLS, { ...ADDED, isOver: true }] },
   { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/chart of the restarts/i] }, { say: 'How would that look?', never: [SENT] },
     { say: 'Alright, fine, go on with it.', hears: [WENT], sends: [['Pumps', /^I said yes to this idea of Chief's/]] }] },
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },

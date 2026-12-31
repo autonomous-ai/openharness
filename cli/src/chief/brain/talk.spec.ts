@@ -2217,7 +2217,7 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   describe('of days that the page has no more', () => {
-    const then = new Date(Date.now() - 40 * 86_400_000), day = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}`
+    const then = new Date(Date.now() - 40 * 86_400_000), day = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}${then.getFullYear() < new Date().getFullYear() ? ' last year' : ''}`
     const looks = (...answers: string[]): string[] => {
       const told: string[] = []
       mind = (text) => {

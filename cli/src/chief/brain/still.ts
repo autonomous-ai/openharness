@@ -10,7 +10,7 @@ import { content, plain, shares } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, clocksIn, withDay, withoutDots } from './sound.js'
-import { BESIDE, dueBy } from './when.js'
+import { BESIDE, dueBy, justPassed } from './when.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -164,13 +164,12 @@ export function plan(text: string): string | undefined {
 /** An agent's own time for a choice it will make unless stopped. Count from its words, even on a later look. */
 export function deadline(message: ChiefMessage): number | undefined {
   const said = choice(words(message.text)), clocks = said && VI_CHOICE.test(said) ? clocksIn(said) : []
-  // "Tomorrow at 5 pm" is no time of today, and "5 giờ chiều" is a clock, no five hours.
-  const [, first, second] = /(?<!\p{L})(\p{L}+day)(?: (?:at|by|before))? \d|\d(?: ?[ap]m)?(?: on)? (\p{L}+day)(?!\p{L})/iu.exec(said ?? '') ?? [], day = (first ?? second)?.toLowerCase()
-  if (!said || message.from !== 'agent' || (day && day !== 'today' && day !== new Date(message.at).toLocaleDateString('en-GB', { weekday: 'long' }).toLowerCase()) || /giờ kém|\btomorrow(?: (?:at|by|before))? \d|\d(?: ?[ap]m)? tomorrow\b|\d (?:giờ )?đêm(?!\p{L})/iu.test(said)) return undefined
+  if (!said || message.from !== 'agent' || /giờ kém/iu.test(said)) return undefined
   if (!clocks.length) return namedTime(message, said)
-  const at = clocks.length === 1 ? dueBy(clocks[0]!, message.at) : undefined
-  return at === undefined ? undefined : Date.parse(at)
+  return clocks.length === 1 ? timeOf(clocks[0]!, message.at) : undefined
 }
+/** The time that [said] names as its message says what will be done, also one that is only just over: what was to be done then is done, or is not. */
+const timeOf = (said: string, wrote: string): number | undefined => { const due = dueBy(said, wrote); return due === undefined ? justPassed(said, wrote) : Date.parse(due) }
 
 export function namedTime(message: ChiefMessage, sentence: string | undefined): number | undefined {
   if (message.from !== 'agent' || !sentence) return undefined
@@ -180,8 +179,7 @@ export function namedTime(message: ChiefMessage, sentence: string | undefined): 
   const start = Date.parse(message.at)
   if (!count && !vi) {
     // "The Friday report at 5 pm" is today's: only the day that stands with the time is its own.
-    const due = dueBy(withDay(sentence, times[0]!.index, times[0]!.index + time.length).split(BESIDE)[0]!, message.at)
-    return due === undefined ? undefined : Date.parse(due)
+    return timeOf(withDay(sentence, times[0]!.index, times[0]!.index + time.length).split(BESIDE)[0]!, message.at)
   }
   const n = vi ? Number(vi) || VI_COUNTS.indexOf(vi) + 1
     : count === 'half an' ? 0.5 : /^an?$/.test(count!) ? 1 : Number(asDigits(count!))

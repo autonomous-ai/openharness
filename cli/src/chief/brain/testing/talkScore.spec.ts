@@ -3,7 +3,7 @@ import type { ModelAccess } from '../../types.js'
 import { SessionFailed, type Session } from '../session.js'
 import { readsHalf, readsSent } from './fakes.js'
 import { answerSaid, sendingSaid, wentSaid } from '../speech.js'
-import { SENT, TALK_CASES } from './talkCases.js'
+import { SENT, TALK_CASES, type Turn } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 
 const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', model: 'm', keyHelper: 'none', key: async () => 'k' }
@@ -33,6 +33,13 @@ it('has a decision come, and Chief begin with it', async () => {
   const told = await Promise.all(['hi, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0 })))
   expect(told.map((one) => one.lines.join('\n')).join('\n')).not.toContain('WRONG')
 }, 60_000)
+
+it('has an agent do what it was told, and Chief tell what came of it, in the talk and after it', async () => {
+  // With no model an answer goes, and an order does not.
+  const done: Turn = { done: ['Site', 'The beta is open to all testers now.'], hears: [/^Site says: The beta is open/], never: [/\?$/] }, none = (): Session => ({ ask: async () => { throw new SessionFailed('model') }, close: async () => {} })
+  const told = await Promise.all([done, { ...done, isOver: true as const }].map((last) => converse({ ...named('a plain yes'), turns: [...named('a plain yes').turns, last] }, model, { session: none, pause: 0 })))
+  expect(told.map((one) => one.lines.filter((line) => /WRONG|is done with it|The beta is open/.test(line)))).toEqual(told.map(() => ['they   (Site is done with it)', expect.stringMatching(/^chief {2}Site says: /)]))
+}, 40_000)
 
 // "Told Site: only for the lake." was no word of a sending to it: two right conversations were called wrong (2026-12-31).
 it('knows that it went, in each way there is to say so, and what is no such word', () => {

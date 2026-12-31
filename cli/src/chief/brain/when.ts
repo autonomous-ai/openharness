@@ -89,6 +89,7 @@ function written(text: string, now: number): string {
   const nextOf = (month: number, date: number): number => { const year = new Date(now).getFullYear(), [here, then] = [year, year + 1].map((one) => new Date(one, month - 1, date, 23, 59).getTime()); return here! > now ? here! : then! }
   const slashed = (a: number, b: number, isVi: boolean): string => { const [date, month] = isVi || a > 12 || (b <= 12 && nextOf(b, a) < nextOf(a, b)) ? [a, b] : [b, a]; return month >= 1 && month <= 12 ? ` ${MONTHS[month - 1]} ${date} ` : ` ${a}/${b} ` }
   return text.normalize('NFC').toLowerCase()
+    .replace(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:t(?=\d))?/gu, (all, year: string, month: string, date: string) => { const day = new Date(Number(year), Number(month) - 1, Number(date)); return day.getFullYear() === (nextOf(Number(month), Number(date)) > now ? new Date(nextOf(Number(month), Number(date))).getFullYear() : 0) ? ` ${MONTHS[day.getMonth()]} ${day.getDate()} ` : all })
     .replace(/(ngày )?(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/gu, (_, vi: string | undefined, a: string, b: string) => slashed(Number(a), Number(b), vi !== undefined))
     .replace(new RegExp(`(?<![\\p{L}])(${MONTHS.map((one) => one.slice(0, 3)).join('|')}|sept)\\.?(?= \\d)|(?<=\\d(?:st|nd|rd|th)? )(${MONTHS.map((one) => one.slice(0, 3)).join('|')}|sept)(?!\\p{L})`, 'gu'), (_, a?: string, b?: string) => MONTHS.find((one) => one.startsWith((a ?? b)!.slice(0, 3)))!)
     .replace(/(?<!\p{L})(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?![\p{L}'’])/gu, (one) => DAYS.find((day) => day.startsWith(one.slice(0, 3)))!)
@@ -99,7 +100,7 @@ function written(text: string, now: number): string {
 /** The days that [text] names, as a deadline does: "Friday, January 1", "ngày mai". A weekday is the next there is, today among them. Undefined where one is no day: "next week". */
 function daysOf(text: string, now: number): Date[] | undefined {
   const said = ` ${plain(text)} `, today = new Date(now), all: Date[] = []
-  if (/ (?:next|last) (?:week|month|year) | (?:tuần|tháng|năm) (?:sau|tới) /u.test(said)) return undefined
+  if (new RegExp(` (?:next|last) (?:week|month|year|${DAYS.join('|')}) | (?:tuần|tháng|năm) (?:sau|tới) `, 'u').test(said)) return undefined
   const ofMonth = (month: number, date: number): Date => { const day = new Date(today.getFullYear(), month, date); return at(day, 23, 59) > now ? day : new Date(today.getFullYear() + 1, month, date) }
   for (const [, date, month] of said.matchAll(new RegExp(`(?<= )(?<! giờ )(\\d{1,2})(?:st|nd|rd|th)? (?:of )?(${OF_YEAR})(?= )`, 'gu'))) all.push(ofMonth(MONTHS.indexOf(month!), Number(date)))
   for (const [, month, date] of said.matchAll(new RegExp(`(?<= )(${OF_YEAR}) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?= )(?! giờ)`, 'gu'))) all.push(ofMonth(MONTHS.indexOf(month!), Number(date)))
@@ -114,13 +115,15 @@ type Part = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night'
 /** The hours of the day that a clock may stand for, midnight as 0 and that of the day's end as 24. "Twelve at night" is midnight, and "one at night" just after it. */
 function hoursOf(hour: number, half: string | undefined, part: Part | undefined): number[] {
   if (hour > 12 || (hour === 0 && !part)) return [hour]
-  if (half) return [(hour % 12) + (half === 'pm' ? 12 : 0)]
+  if (half) { const h = (hour % 12) + (half === 'pm' ? 12 : 0); return part === 'night' && h < 5 ? [h, h + 24] : [h] }
   const h = hour % 12
   switch (part) {
     case 'morning': return [h]
     case 'noon': return [h === 0 || h < 4 ? h + 12 : h]
     case 'afternoon': return [h + 12]
-    case 'evening': case 'night': return h < 5 ? [h, h + 24] : [h + 12]
+    // "Four this evening" is in the afternoon still.
+    case 'evening': return h < 4 ? [h, h + 24] : [h + 12]
+    case 'night': return h < 5 ? [h, h + 24] : [h + 12]
     default: return [h, h + 12, h + 24].filter((one) => one > 0)
   }
 }
@@ -128,6 +131,8 @@ function hoursOf(hour: number, half: string | undefined, part: Part | undefined)
 const PAST_MIDNIGHT_MS = 12 * HOUR
 /** But the night belongs to the day before it: "by 12:30 am", written in the morning, is that of the coming midnight. */
 const NIGHT_HOURS = 3
+/** Behind a bare number: "about 12 shops tonight" counts something, and "at 12 tonight" does not. */
+const COUNTS = /^ ?(?!tonight|this|on|at|or|and|sharp|latest|unless|tối|đêm|khuya|nay|$)\p{L}/u
 /** What stands behind a clock where other days are named beside it, and not with it: "On Saturday we are shut. I take oak at 9 pm." See [clocksIn]. */
 export const BESIDE = ' (?) '
 /**
@@ -141,6 +146,18 @@ export function dueBy(said: string, wrote: string, now = Date.parse(wrote)): str
   if (time === undefined || time <= from || time >= Math.max(at(plus(from, 1), NIGHT_HOURS), from + PAST_MIDNIGHT_MS)) return undefined
   return time <= now && new Date(time).toDateString() !== new Date(now).toDateString() ? undefined : new Date(time).toISOString()
 }
+
+/** The time of its own day that had only just passed as [said] was written, where nothing nearer is to come: "at 5 pm", written half past five. Undefined where [dueBy] knows one. */
+export function justPassed(said: string, wrote: string): number | undefined {
+  const from = Date.parse(wrote), [its = ''] = said.split(BESIDE)
+  if (dueBy(said, wrote) !== undefined) return undefined
+  const passed = timeIn(its, at(new Date(from), 0), true), next = timeIn(its, from, true)
+  return passed !== undefined && passed <= from && (next === undefined || next - passed > PAST_MIDNIGHT_MS) && isOfClock(its) ? passed : undefined
+}
+/** A length of time has no hour that could be over. */
+const isOfClock = (said: string): boolean => !/(?<!\p{L})(?:in|within|trong|sau)(?: \p{L}+)* (?:\d+|\p{L}+) (?:min(?:ute)?s?|hours?|days?|phút|giờ|tiếng|ngày)|nữa/iu.test(said)
+/** Whether [said] names the very day of [now]. */
+export const namesToday = (said: string, now: number): boolean => !!daysOf(written(said, now), now)?.some((day) => day.toDateString() === new Date(now).toDateString())
 
 /** The time that [text] names, or undefined. [isDue]: an agent wrote it, of a deadline ([dueBy]). Only a time said as one counts then, "tonight" ends with the day, and a day beside it is never left out. */
 export function timeIn(all: string, now: number, isDue = false): number | undefined {
@@ -160,9 +177,11 @@ export function timeIn(all: string, now: number, isDue = false): number | undefi
   if (!isDue && says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
   if (!isDue && says(said, 'in a few hours')) return now + 3 * HOUR
   if (!isDue && says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
-  const span = says(said, `(?:in|within)(?: the next)?(?: about)? ${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) (?:nữa|sau(?! (?:bữa|khi|giờ)))`) ?? says(said, `(?:sau|trong|chờ|đợi|thêm|cho|cho (?:anh|chị|em|tôi|mình|tui)) ${N} (phút|tiếng|giờ(?! (?:\\d|rưỡi|sáng|trưa|chiều|tối|đêm)))`)
+  // "Finish it within two days" is what an agent is to do, and no time to come back.
+  const IN = isDue ? '(?:in|within)(?: the next)?' : 'in'
+  const span = says(said, `${IN}(?: about)? ${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) (?:nữa|sau(?! (?:bữa|khi|giờ)))`) ?? says(said, `(?:sau|trong|chờ|đợi|thêm|cho|cho (?:anh|chị|em|tôi|mình|tui)) ${N} (phút|tiếng|giờ(?! (?:\\d|rưỡi|sáng|trưa|chiều|tối|đêm)))`)
   if (span) return now + (number(span[1]) ?? 1) * (/^(?:min|phút)/.test(span[2]) ? MINUTE : /^(?:hour|tiếng|giờ)/.test(span[2]) ? HOUR : /^(?:day|ngày)/.test(span[2]) ? 24 * HOUR : 7 * 24 * HOUR)
-  if (says(said, 'in half an hour|nửa tiếng nữa|sau nửa tiếng')) return now + 30 * MINUTE
+  if (says(said, `${IN} half an hour|nửa tiếng nữa|(?:sau|trong) nửa tiếng`)) return now + 30 * MINUTE
   if (!isDue && says(said, 'in a (?:few minutes|moment|minute)|vài phút nữa')) return now + 10 * MINUTE
   if (!isDue && says(said, 'in a (?:bit|while|little)|a bit later|later today|lát nữa|chút nữa|tí nữa')) return now + HOUR
 
@@ -193,16 +212,17 @@ export function timeIn(all: string, now: number, isDue = false): number | undefi
   }
   const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm|a m|p m)')
   // Of a deadline "by 2 people" is no time, and "tonight at 12" is.
-  if (clock && (!isDue || clock[2] || clock[3] || / (?:giờ|o ?clock)(?: |$)/u.test(clock[0]) || part === 'night' || part === 'evening')) {
+  if (clock && (!isDue || clock[2] || clock[3] || / (?:giờ|o ?clock)(?: |$)/u.test(clock[0]) || ((part === 'night' || part === 'evening') && !COUNTS.test(said.slice(said.indexOf(clock[0]) + clock[0].length))))) {
     const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0), half = clock[3]?.replace(' ', '')
-    if (hour > 24 || minute > 59) return undefined
+    // "It is about 24 files" names none, and "24h" does.
+    if (hour > (isDue || / (?:giờ|h)(?: |$)/u.test(clock[0]) ? 24 : 23) || minute > 59) return undefined
     // "At three" is in the afternoon, and "05:30" in the morning.
     const isEarly = isDue && /^0\d/.test(clock[1]!), hours = isEarly && !half && !part ? [hour] : hoursOf(hour, half, part), theirs = !isDue && !half && !part
     const may = theirs && hour >= 1 && hour < 7 ? [hour + 12] : theirs && hour === 12 ? [12] : hours, isAtNight = part === 'night' || part === 'evening'
     // "Today at nine" is over once it is, and "tonight at one" is of the night.
-    const on = (one: Date): number[] => may.filter((of) => of < 24 || isAtNight || !isNamed).map((of) => at(one, of, minute))
+    const on = (one: Date): number[] => may.filter((of) => of < 24 || hour === 24 || isAtNight || !isNamed).map((of) => at(one, of, minute))
     // Of a day to come: "Friday at 5:30" is in the afternoon there too.
-    if (!isToday) return at(day, !isDue && !half && hour === 12 && isAtNight ? 24 : (half || part || isEarly || hour > 6 || hour === 0 ? hours : [hour + 12])[0]!, minute)
+    if (!isToday) return at(day, !isDue && !half && isAtNight && hours[1] !== undefined ? hours[1] : (half || part || isEarly || hour > 6 || hour === 0 ? hours : [hour + 12])[0]!, minute)
     return on(day).find((time) => time > now) ?? (isNamed ? undefined : on(plus(now, 1))[0])
   }
   if (isDue) {
