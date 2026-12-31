@@ -31,7 +31,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, asksChoice, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -124,9 +124,6 @@ const TOOK_LETTERS = 30
 const A_SECOND = 15
 /** Nobody says these aloud. */
 const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
-
-/** What the model offers to do, though it names nobody: "Should I ask it why?" */
-const OFFERS = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|(?:để )?(?:hỏi|nhắn|báo) )/iu
 
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
@@ -634,8 +631,8 @@ export function openSays(talk: Talking): Says {
     const first = also ? undefined : await asksFirst(turn), isPlainQuiet = isQuiet && heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard))
     // What the model offers is asked by code, and kept as it is asked.
     const mayAsk = first === undefined && !isPlainQuiet && !(turn.asked && ordersNothing(turn) && asksTaste(turn.heard)), isOwn = isModels && !stands.offer && !stands.quote && stands.second === undefined
-    // A question that it asks them itself stays, and they are asked no second one: only its own offer gives way to what code asks.
-    const asksOwn = isOwn && sentences(said_).some((one) => one.endsWith('?') && !offersToAsk(one) && !OFFERS.test(one) && !(turn.asked && talk.isItsQuestion(turn.asked, one)))
+    // Where its agent needs to know something first ("The short one, or the long one?") that stays, and they are asked no second question. Any other gives way: what they asked is asked.
+    const asksOwn = isOwn && sentences(said_).some((one) => one.endsWith('?') && asksChoice(one) && !offersToDo(one) && !(turn.asked && (talk.isItsQuestion(turn.asked, one) || shares(one, `${turn.asked.question} ${turn.asked.options.join(' ')}`))))
     const kept: Awaited<ReturnType<Talking['offerOf']>> = isOwn ? await talk.offerOf(turn, said_, mark, mayAsk) : { text: said_ }
     if (turn.signal.aborted) return
     // What went ahead while the rest was written counts too: "Docs hasn't said which day." was all they heard, and Docs was asked nothing (2026-12-31).

@@ -187,6 +187,11 @@ const SPEAKS_OF_REMINDING = /(?:^|[^\p{L}])(?:remind(?:er|ing)?|wake|alarm|timer
 /** [heard]: what they said, of which nobody is named. "Mười phút nữa nhắc nha." to a wish to be reminded promises it as well. */
 export const promisesReminder = (said: string, heard = ''): boolean => sentences(said).some((one) => !one.endsWith('?')
   && (REMINDER_SAID.test(one) || (SPEAKS_OF_REMINDING.test(heard) && (ASKS_THEN.test(one) || (SPEAKS_OF_REMINDING.test(one) && !DENIES.test(one))))))
+const OFFERS_TO_DO = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) (?:i|we)|(?:do|would) you (?:want|like) me to|want me to|(?:để )?(?:hỏi|nhắn|báo|nhắc|bảo) )/iu
+/** The model offers to do something, though it names nobody: "Should I ask it why?" */
+export const offersToDo = (one: string): boolean => one.endsWith('?') && OFFERS_TO_DO.test(one)
+/** They are to choose: "The short one, or the long one?" */
+export const asksChoice = (one: string): boolean => one.endsWith('?') && (WHICH.test(one) || CHOICES.test(one))
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 

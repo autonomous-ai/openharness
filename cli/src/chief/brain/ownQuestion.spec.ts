@@ -315,3 +315,9 @@ it('and the question that waits, put once more, is none of those', async () => {
   await say('How long does it take?')
   expect(sent()).toEqual(['Falcon: How long does it take?'])
 })
+it.each(['Do you still want it tonight?', 'Shall we go ahead?', 'So start it tonight, or wait?', 'Would you like me to find out?', 'Is that okay?'])('nor does any other question keep it from being asked: "%s"', async (question) => {
+  await put('Start it tonight?', ['Yes', 'No'])
+  says = `Falcon hasn't said how long. ${question}`
+  await say('How long does it take?')
+  expect(sent()).toEqual(['Falcon: How long does it take?'])
+})

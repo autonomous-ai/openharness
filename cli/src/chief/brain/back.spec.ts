@@ -121,7 +121,7 @@ describe('what is said of it', () => {
   it('is said without a day where nothing tells its day, and it speaks of the past', () => {
     for (const one of ['The poster was printed in blue.', 'Mia sent the parcel twice.']) expect(said(one)).toBe(one)
     // As it is told of now, or with a day that nothing bears out, it is not.
-    for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.']) expect(said(one)).toBeUndefined()
+    for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.', 'Mia and Omar need the key.', 'The boxes will be shipped next week.', 'On Monday the poster was printed.', 'The poster was printed two weeks ago.', 'Cards never went live.', 'Hàng rào chưa sơn xong.', 'Hàng rào mai là xong.', 'Tuần trước đã sơn hàng rào.']) expect(said(one)).toBeUndefined()
   })
   it('is nothing where nobody can tell of when it is', () => {
     expect(said('All is well there.')).toBeUndefined()

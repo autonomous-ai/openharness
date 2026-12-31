@@ -30,7 +30,7 @@ import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { wantsAll, wantsRead } from '../readOut.js'
 import { leftOutSaid, namedOf } from '../whichOpen.js'
-import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, offersToAsk, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
+import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -113,6 +113,13 @@ export interface ByModel {
 const SINCE_MESSAGES = 3
 /** "How many are red? Also, tell Site …": what joins the two is none of the question. "How many are red? Since when?" is. */
 const JOINS = /\?[\s\p{P}]+(?:(?:oh|ok|okay|and|also|then|but|plus|so|well|one more thing|another thing|với lại|và|rồi|còn|à|ờ|mà|thêm nữa|ngoài ra|tiện thể|sẵn)[\s\p{P}]*)+$/iu
+
+/** That it will be done, in front of a promise. */
+const AGREES = /^(?:\[\w+\] )?(?:will do|got it|sure|okay|ok|of course|done|no problem|rõ rồi|được rồi|dạ|vâng|ừ)(?![\p{L}])/iu
+/** What is said of a thing they had wanted, and names nothing else. */
+const STILL_WANTED = new Set(content('want wanted need needed still again now matter worth follow'))
+/** They ask about [d] itself, and of nothing beside it that only has a word in common with it. */
+const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
 
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
@@ -580,7 +587,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     // An empty look back cannot support an answer about those days, even if today has news. One that says itself that there is nothing is heard as it is.
     const missing = pastQuestion && !acting && !maybe && !did() && !turn.spoken && !turn.hasFound && !turn.past?.length && !written.length
-      && !(reply.text && sentences(reply.text).every((one) => saysUnseen(one) || tellsOfNone(one)))
+      && !(reply.text && sentences(reply.text).every(tellsOfNone))
       ? missingTime(heard, talk.tongue) : undefined
     if (missing) {
       code.push('there is no record of the time they asked about')
@@ -804,6 +811,11 @@ export function openByModel(talk: Talking): ByModel {
       code.push('what stood beside the order was for somebody in the room: nothing is said to that')
       reply.text = ''
     }
+    // Where not all of it is heard, what is plain comes first.
+    if (isOwners && !turn.spoken && !turn.words && reply.text) {
+      const isPlain = (one: string): boolean => !notPlain(one, heard), all = sentences(reply.text)
+      if (all.some(isPlain) && !sentences(few(reply.text, FEW)).some(isPlain)) reply.text = [...all.filter(isPlain), ...all.filter((one) => !isPlain(one))].join(' ')
+    }
     // What was not begun is asked for again when it cannot be said as it is: it is too long, or there is no plain sentence in it. What was is over, but for what comes after it.
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners && sentences(reply.text).every((one) => notPlain(one, heard)) ? notPlain(reply.text, heard) : undefined
     if (why || (!turn.spoken && !turn.words && few(reply.text, FEW).length > MOST_LETTERS)) {
@@ -849,8 +861,8 @@ export function openByModel(talk: Talking): ByModel {
       if (signal.aborted) return
       const how = isTold ? 'told' : isToldAlready ? 'stands' : 'asks'
       code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${{ told: ', so it was told again', asks: ', and it does not go again by itself: they are asked', stands: ', and it was told again already' }[how]}`)
-      // Only that sentence gives way. Its own question stays last, but where they are asked about the order: a yes is to one thing.
-      const others = sentences(reply.text).filter((one) => !undoneIn(one, talk.ordered()) && !sentences(turn.words).includes(one)).join(' '), own = how === 'asks' ? '' : questionsIn(others)
+      // Only that sentence gives way, with what it asks about it. Another question stays last, but where they are asked about the order: a yes is to one thing.
+      const others = sentences(reply.text).filter((one) => !undoneIn(one, talk.ordered()) && !sentences(turn.words).includes(one)).join(' '), own = how === 'asks' ? '' : sentences(others).filter((one) => one.endsWith('?') && !offersToDo(one) && !shares(one, `${undone.who} ${undone.words}`) && content(one).some((word) => !STILL_WANTED.has(word))).join(' ')
       const all = behind(sentences(others).filter((one) => !one.endsWith('?')).join(' '), [undoneSaid(undone, how, talk.tongue), own].filter(Boolean).join(' '))
       // That tells what became of it, and nothing is said of a sending beside it.
       turn.told = turn.sent.length
@@ -939,7 +951,7 @@ export function openByModel(talk: Talking): ByModel {
     // to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
       const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
-      if (rest && rest.length < reply.text.length && ((talk.put.has(asked.id) && !(isQuestion(heard) && shares(heard, `${asked.question} ${asked.topic ?? ''}`))) || isChat)) {
+      if (rest && rest.length < reply.text.length && ((talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
       } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
@@ -994,12 +1006,13 @@ export function openByModel(talk: Talking): ByModel {
     const again = asked && !turn.spoken && (background || asksMore(heard) || (isFirst && !did())) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
     if (again && tongueOf(again, talk.tongue) === talk.tongue) return await talk.finish(turn, `${reply.text} ${again}`.trim(), { heardBySession: true, isModels: true, mark: reply.mark, asks: asked!.id })
     // Only code brings a question again: what the model promises of a reminder never comes.
-    if (!did() && !turn.words && (promisesReminder(reply.text, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {
+    if (!did() && !turn.words && (promisesReminder(whole, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {
       talk.log('talk: a reminder was asked for, and there is none')
       code.push('it promised a reminder, and there is no clock for that')
-      // Only the promise goes, where there is one. Its question stays last.
-      const kept = sentences(reply.text).filter((one) => !promisesReminder(one, ofReminding)), isPromised = kept.length < sentences(reply.text).length
-      reply.text = [...(isPromised ? kept.filter((one) => !one.endsWith('?')) : []), SAID.noReminders[talk.tongue], ...(isPromised ? kept.filter((one) => one.endsWith('?')) : [])].join(' ')
+      // Only the promise goes, where there is one, with a "will do" before it. Its question stays last.
+      const kept = sentences(whole).filter((one) => !promisesReminder(one, ofReminding)), isPromised = kept.length < sentences(whole).length
+      const rest = isPromised ? few(kept.filter((one) => !one.endsWith('?') && !isBareNoted(one) && !AGREES.test(one)).join(' '), FEW) : ''
+      reply.text = [rest, SAID.noReminders[talk.tongue], isPromised ? questionsIn(kept.join(' ')) : ''].filter(Boolean).join(' ')
     }
     // "Noted." to who asked for something is taken for done, whoever wrote it.
     if (!did() && !turn.sent.length && !turn.words && isBareNoted(reply.text) && (isQuestion(heard) || asksForIt(heard))) {

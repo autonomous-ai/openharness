@@ -191,6 +191,12 @@ it('but where they ask about it the question stays, however often it was put', a
   expect(await say('what is the note about')).toBe('That the gate is stuck. Paste them a note about it?')
 })
 
+it('nor is it put behind every answer where they only share a word with it', async () => {
+  mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
+  await say('when do the painters come')
+  for (const words of ['who has the note paper', 'is the old gate gone', 'how many people come']) expect(await say(words), words).toBe('They come at nine.')
+})
+
 it('says no sentence twice in one clip, whoever wrote it', async () => {
   mind = () => '<say>[calm] They come at nine. They come at nine. The gate is stuck.</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. The gate is stuck.')

@@ -6,7 +6,7 @@
 import type { Book, Line } from '../shared/book.js'
 import { hasOf, wantedOf } from '../listen/search.js'
 import { withoutOrders } from './describe.js'
-import { content, isQuestion, plain, wantsAnswer, type Tongue } from './heard.js'
+import { content, isQuestion, plain, shares, wantsAnswer, type Tongue } from './heard.js'
 import { bare, sectionsOf, type Left } from './page.js'
 import { saysUnseen, sentences } from './speech.js'
 
@@ -48,9 +48,9 @@ export function missingTime(heard: string, tongue: Tongue): string | undefined {
   return `I have no record of ${period}.`
 }
 
-const NONE = /^(?:i|we) (?:have|know|found) (?:no \p{L}+|nothing)|^there (?:s|is|are|was) (?:no|nothing)|^nothing (?:is|was|from|about|on)|^(?:không|chưa) (?:có|thấy) (?:ghi|tin|gì)/u
-/** [text] says itself that nothing is known of it: "I have no notes from last month." */
-export const tellsOfNone = (text: string): boolean => NONE.test(plain(text))
+const NONE = /^(?:(?:i|we) (?:have|know|found) (?:no (?:records?|notes?|news|word|entry|entries)|nothing (?:from|about|of|on))|there (?:s|is|are) no (?:records?|notes?|news|entry|entries)|(?:không|chưa) (?:có|thấy) (?:ghi|tin))(?= |$)/u, GOES_ON = /(?:^| )(?:but|though|although|however|except|nhưng|tuy|còn)(?= )/u
+/** [text] says itself that nothing is known of it, and no more: "I have no notes from last month." That nothing happened then is more than anybody knows. */
+export const tellsOfNone = (text: string): boolean => (NONE.test(plain(text)) || saysUnseen(text)) && !GOES_ON.test(plain(text))
 
 /** "And in November?" has a subject only where the last question had one. */
 export const followsPast = (text: string, before?: string): boolean =>
@@ -148,9 +148,12 @@ function statements(text: string): string[] {
   return all
 }
 
-const WAS = /(?:^| )(?:was|were|did|had|went|came|got|made|sent|took|put|set|built|wrote|said|told|began|broke|chose|found|left|lost|paid|ran|sold|bought|shut|cut|won|\p{L}{2,}ed|đã|rồi|xong)(?= |$)/u, IS = /(?:^| )(?:is|are|am|has|have|does|do|s|re|ve)(?= |$)/u
-/** It is told as something that was, and not as how things are. */
-const tellsOfThen = (said: string): boolean => WAS.test(said) && !IS.test(said) && !IS_NOW.test(said)
+const WAS = /(?:^| )(?:was|were|did|had|went|came|got|made|sent|took|put|set|built|wrote|said|told|began|broke|chose|found|left|lost|paid|ran|sold|bought|shut|cut|won|(?!need)\p{L}{2,}ed|đã)(?= |$)/u
+const IS = /(?:^| )(?:is|are|am|has|have|does|do|s|re|ve|will|ll|would|can|could|should|must|may|might|needs?|chưa|sắp|gần|sẽ|mai|cần|phải)(?= |$)/u
+/** A time that it names, in words that tell no day by themselves. */
+const NAMES_THEN = /(?:^| )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|ago|(?:last|this|next|that) (?:week|month|year|night|time)|(?:in|since|until|by) (?:january|february|march|april|may|june|july|august|september|october|november|december)|hôm qua|(?:tuần|tháng|năm|hôm|thứ|chủ) (?:trước|qua|này|sau|nhật|hai|ba|tư|năm|sáu|bảy)|hồi)(?= |$)/u
+/** It is told as something that was, with no time to it, and not as how things are or will be. */
+const tellsOfThen = (said: string): boolean => WAS.test(said) && !IS.test(said) && !IS_NOW.test(said) && !NAMES_THEN.test(said)
 
 /** A day belongs to a fact, not to the answer as a whole. On a tie the journal needs its date. */
 export function dated(text: string, { found, page, sources = [], now, tongue, said = '', followUp = false }: {
@@ -177,7 +180,8 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
     if (nowScore > (best?.score ?? 0)) { day = undefined; return [one] }
     if (!best) {
       if (one.endsWith('?') && isQuestion(one) && !IS_NOW.test(own.said)) return [one]
-      return !dates.length && (followUp || tellsOfThen(own.said)) ? [one] : []
+      // What speaks of the same as a record, and does not agree with it, is no news of its own.
+      return !dates.length && (followUp || (tellsOfThen(own.said) && !found.some((left) => shares(rest, `${left.project} ${left.text}`)))) ? [one] : []
     }
     const backThen = words('back then', 'at the time', 'lúc đó', 'hồi đó').test(own.said)
     if ((!backThen && IS_NOW.test(own.said)) || words('since', 'kể từ').test(own.said)) return []
