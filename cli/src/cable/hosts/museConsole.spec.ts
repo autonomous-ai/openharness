@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import type { Place } from './adapter.js'
+import type { Pane, Place } from './adapter.js'
+import type { Shown } from './museBox.js'
+import type { BoxTerminal } from './museTerminal.js'
 import { createMuseConsoleAdapter, type MuseConsoleDeps, NOT_RUN, runHelper } from './museConsole.js'
 import { isAdapterRefusal } from './types.js'
 
@@ -18,17 +20,19 @@ function setup(over: Partial<MuseConsoleDeps> = {}, answer = '{"typed":true}') {
   const run = vi.fn(async (_binary: string, _args: readonly string[], _words: string): Promise<string | null> => answer)
   const adapter = createMuseConsoleAdapter({
     platform: 'win32', binary: () => 'C:\\h\\harness-pty.exe', features: async () => ['seed', 'type'],
-    record: async () => ({ pid: 42, at: AT + 500 }), stands: async () => ({ log: 'C:\\u\\session.jsonl', length: 812, written: WRITTEN, still: 5000 }), after: (_ms, then) => { then() }, processes: async () => [muse()], run, log: () => {}, ...over,
+    record: async () => ({ pid: 42, at: AT + 500 }), stands: async () => ({ log: 'C:\\u\\session.jsonl', length: 812, written: WRITTEN, still: 5000 }), after: (_ms, then) => { then() }, processes: async () => [muse()], run, log: () => {},
+    terminals: {}, madeIn: async () => undefined, process: async () => undefined, alive: () => true, now: () => 0, ...over,
   })
   const say = (words = 'fix the typo', atPrompt = () => true) => adapter.type!(adapter.paneOf(place())!, words, 'muse', atPrompt)
   return { adapter, run, say }
 }
 
-it('is a pane of a Muse on Windows alone, which nothing brings forward or shows', () => {
+it('is a pane of a Muse on Windows, which nothing brings forward or shows', async () => {
   const { adapter } = setup()
   const pane = adapter.paneOf(place())!
   expect(pane).toEqual({ adapter: 'muse', id: `${ID} 42` })
   expect(adapter.canFocus(pane)).toBe(false)
+  expect(await adapter.focus(pane)).toBe(false)
   expect(adapter.show).toBeUndefined()
   for (const other of [{ engine: 'claude' }, { pid: undefined }, { sessionId: undefined }, { sessionId: '../x' }]) expect(adapter.paneOf(place(other))).toBeUndefined()
   for (const platform of ['darwin', 'linux'] as const) expect(setup({ platform }).adapter.paneOf(place())).toBeUndefined()
@@ -216,5 +220,159 @@ describe.skipIf(process.platform === 'win32')('running the helper', () => {
     expect(await sh('exit 101')).toBeNull()
     expect(await sh('kill -9 $$')).toBeNull()
     expect(await setup({ run: async () => null }).say()).toEqual(MAYBE)
+  })
+})
+
+/** macOS and Linux: in a terminal that made Muse's own tty, shows us its screen and takes a paste (museTerminal.ts). */
+describe('in kitty and WezTerm', () => {
+  const IDLE = JSON.parse(readFileSync(new URL('../../../../pty/tests/muse-screens/idle-after-turn.json', import.meta.url), 'utf8')) as Shown
+  const holding = (text: string): Shown => ({ ...IDLE, rows: IDLE.rows.map((row, at) => at === IDLE.cursor.row ? `❯ ${text}` : row),
+    cursor: { ...IDLE.cursor, column: 2 + text.length } })
+  const PANE: Pane = { adapter: 'kitty', id: 'pid:40@unix:/tmp/kitty' }
+  const FOUND = { pid: 42, tty: 'pts/1', window: 40, makers: [39] }
+  const FRONT = { tty: '/dev/pts/1', pgid: 42, tpgid: 42, start: 'ps:1' }
+  const LOG = { log: '/u/session.jsonl', length: 812, written: WRITTEN, still: 5000 }
+
+  function terminal(over: Partial<MuseConsoleDeps> = {}, its: Partial<BoxTerminal> = {}) {
+    const keys: string[] = [], lines: string[] = []
+    let shown = IDLE, clock = 0
+    const kitty: BoxTerminal = {
+      dialogPanes: async (found) => new Map(found.map(({ pid }) => [pid, PANE])),
+      boxScreen: async () => shown,
+      async paste(_pane, words, still) { if (!still()) return false; keys.push(words); shown = holding(words); return true },
+      async enter(_pane, still) { if (!still()) return false; keys.push('ENTER'); shown = IDLE; return true },
+      ...its,
+    }
+    const adapter = createMuseConsoleAdapter({
+      platform: 'linux', binary: () => { throw new Error('no helper here') }, features: async () => null, run: async () => null,
+      record: async () => ({ pid: 42, at: AT + 500 }), stands: async () => LOG, after: (ms, then) => { clock += ms; then() }, now: () => clock,
+      processes: async () => [muse({ executable: '/u/muse', args: '/u/muse' })], log: (line) => { lines.push(line) },
+      terminals: { kitty }, madeIn: async () => ({ host: 'kitty', found: FOUND }), process: async () => FRONT, alive: () => true, ...over,
+    })
+    const say = (words = 'fix the typo', message?: string) =>
+      adapter.type!(adapter.paneOf(place({ ptyOwner: 'kitty' }))!, words, 'muse', () => true, undefined, message)
+    return { adapter, keys, lines, say }
+  }
+
+  it('is a pane only where one of them made its terminal', () => {
+    const { adapter } = terminal()
+    expect(adapter.paneOf(place({ ptyOwner: 'kitty' }))).toEqual({ adapter: 'muse', id: `${ID} 42` })
+    for (const ptyOwner of [undefined, null, 'terminal', 'tmux', 'constructor']) expect(adapter.paneOf(place({ ptyOwner }))).toBeUndefined()
+  })
+
+  it('pastes the words and presses Enter, once a message, and one message at a time', async () => {
+    const { say, keys, lines } = terminal()
+    expect(await say('fix the typo', 'm1')).toBe(true)
+    expect(keys).toEqual(['fix the typo', 'ENTER'])
+    expect(await say('fix the typo', 'm1')).toEqual(MAYBE)
+    expect(lines).toEqual(['[device] muse · not typed · again'])
+    const both = await Promise.all([say('one', 'm2'), say('two', 'm3')])
+    expect(both).toEqual([true, 'busy'])
+    expect(keys.slice(2)).toEqual(['one', 'ENTER'])
+  })
+
+  it('pastes words of several lines as one, with nothing unseen in them, and takes empty ones for none', async () => {
+    const { say, keys } = terminal()
+    expect(await say('  look at this:\r\n\tthe\u00ad notes\u200b,\n\nthen go on\n')).toBe(true)
+    expect(keys).toEqual(['look at this: the notes, then go on', 'ENTER'])
+    for (const none of ['', '  \n ', '\u200b']) expect(await say(none)).toBe(false)
+    expect(await say('\u200b/clear')).toEqual({ refused: 'Muse takes that as a command. Type it there.' })
+    expect(keys).toHaveLength(2)
+  })
+
+  it('asks once more for a process that was not read, as a busy computer may not say', async () => {
+    let asked = 0
+    const { say, keys } = terminal({ process: async () => (++asked % 2 === 0 || asked === 1 ? FRONT : undefined) })
+    expect(await say()).toBe(true)
+    expect(keys).toEqual(['fix the typo', 'ENTER'])
+  })
+
+  it('knows a message again among the last two hundred', async () => {
+    const { say } = terminal()
+    for (let n = 0; n < 201; n++) expect(await say('x', `m${n}`)).toBe(true)
+    expect([await say('x', 'm200'), await say('x', 'm0')]).toEqual([MAYBE, true])
+  })
+
+  const UNSEEN = { refused: "Muse's screen can't be read. Type it there." }
+  it.each<[string, Partial<MuseConsoleDeps>, Partial<BoxTerminal>, unknown]>([
+    ['its terminal was not made by either now', { madeIn: async () => undefined }, {}, UNSEEN],
+    ['another host made it', { madeIn: async () => ({ host: 'tmux', found: FOUND }) }, {}, UNSEEN],
+    ['the terminal has no pane for it', {}, { dialogPanes: async () => new Map([[42, 'no socket']]) }, UNSEEN],
+    ['the terminal lists nothing', {}, { dialogPanes: async () => new Map() }, UNSEEN],
+    ['a shell or an editor is in front in its terminal', { process: async () => ({ ...FRONT, tpgid: 77 }) }, {}, NOT_READY],
+    ['its process has no terminal', { process: async () => undefined }, {}, false],
+    ['its pane is found by another terminal than its own', { madeIn: async () => ({ host: 'kitty', found: { ...FOUND, tty: 'pts/9' } }) }, {}, UNSEEN],
+    ['its start is not known', { process: async () => ({ tty: '/dev/pts/1', pgid: 42, tpgid: 42 }) }, {}, false],
+    ['its terminal cannot be asked', { madeIn: async () => { throw new Error('x') } }, {}, false],
+  ])('types nothing where %s', async (_where, over, its, answer) => {
+    const { say, keys } = terminal(over, its)
+    expect(await say()).toEqual(answer)
+    expect(keys).toEqual([])
+  })
+
+  it.each<[string, () => Partial<MuseConsoleDeps>, unknown]>([
+    ['its process ended', () => { let asked = 0; return { process: async () => ++asked === 1 ? FRONT : undefined, alive: () => false } }, { refused: 'Muse has ended. Check its terminal.' }],
+    // A busy computer's `ps` runs out of time: no word that Muse ended.
+    ['its process runs and cannot be read', () => { let asked = 0; return { process: async () => ++asked === 1 ? FRONT : undefined } }, NOT_READY],
+    ['another process has its number', () => { let asked = 0; return { process: async () => ({ ...FRONT, start: `ps:${++asked}` }) } }, { refused: 'Muse has ended. Check its terminal.' }],
+    ['it has another terminal', () => { let asked = 0; return { process: async () => ({ ...FRONT, tty: `/dev/pts/${++asked}` }) } }, { refused: 'Muse has ended. Check its terminal.' }],
+    ['its log grew', () => { let length = 812; return { stands: async () => ({ ...LOG, length: length++ }) } }, NOT_READY],
+    ['its log was written anew', () => { let n = 0; return { stands: async () => ({ ...LOG, written: `w:${n++}` }) } }, NOT_READY],
+    ['its log is another', () => { let n = 0; return { stands: async () => ({ ...LOG, log: `/u/${n++}.jsonl` }) } }, NOT_READY],
+    ['its log does not stand still', () => { let n = 0; return { stands: async () => ({ ...LOG, still: n++ === 0 ? 5000 : 10 }) } }, NOT_READY],
+    ['a turn began', () => { let n = 0; return { stands: async () => n++ === 0 ? LOG : 'working' } }, NOT_READY],
+    ['its log is gone', () => { let n = 0; return { stands: async () => n++ === 0 ? LOG : null } }, NOT_READY],
+  ])('types nothing once %s during the checks', async (_what, over, answer) => {
+    const { say, keys } = terminal(over())
+    expect(await say()).toEqual(answer)
+    expect(keys).toEqual([])
+  })
+
+  // What broke off after the paste may have it in: never told as not typed, which would be said again.
+  it('says it may be in where the terminal broke off once the words were given', async () => {
+    const { say, lines } = terminal({}, { paste: async () => { throw new Error('/private/path') } })
+    expect(await say()).toEqual(MAYBE)
+    expect(lines.join()).not.toContain('private')
+  })
+})
+
+// Before its first prompt a Muse on Windows is listed by its process (museOpen.ts unpromptedId): no record, no log. The
+// helper is told so, and takes Muse's welcome alone above the box for its rest.
+describe('a Muse never prompted', () => {
+  const unprompted = `process:42:${AT}`
+  const sayTo = (over: Partial<MuseConsoleDeps> = {}) => {
+    const record = vi.fn(async () => null), stands = vi.fn(async () => null)
+    const { adapter, run } = setup({ record, stands, ...over })
+    const pane = adapter.paneOf(place({ sessionId: unprompted }))!
+    return { pane, run, record, stands, say: () => adapter.type!(pane, 'fix the typo', 'muse', () => true) }
+  }
+
+  it('is a pane by its process, and the helper reads its welcome in place of a record', async () => {
+    const { pane, run, record, stands, say } = sayTo()
+    expect(pane).toEqual({ adapter: 'muse', id: `${unprompted} 42` })
+    expect(await say()).toBe(true)
+    expect(run.mock.calls).toEqual([['C:\\h\\harness-pty.exe',
+      ['type', '--pid', '42', '--start', 'w:133', '--exe', 'muse-bin-1.5.5.exe', '--id', expect.stringMatching(/^[0-9a-f]{32}$/),
+        '--fresh', '--within', '20000'], 'fix the typo']])
+    expect([record.mock.calls, stands.mock.calls]).toEqual([[], []])
+    // As the helper reads it: --fresh in place of the record's three.
+    const helper = readFileSync(new URL('../../../../pty/src/cli.rs', import.meta.url), 'utf8')
+    expect(helper).toContain('given[8] == "--fresh"')
+  })
+
+  it.each<[string, Row[]]>([
+    ['no process', []],
+    ['another process with its pid', [muse({ started: AT + 1 })]],
+    ['another program there', [muse({ executable: 'pwsh.exe', args: 'pwsh.exe' })]],
+    ['a process with no start', [muse({ startMarker: undefined })]],
+  ])('types nothing where its process is not that one: %s', async (_name, rows) => {
+    const { say, run } = sayTo({ processes: async () => rows })
+    expect(await say()).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('is no pane of another pid than its own', () => {
+    const { adapter } = setup()
+    expect(adapter.paneOf(place({ sessionId: `process:43:${AT}` }))).toBeUndefined()
   })
 })

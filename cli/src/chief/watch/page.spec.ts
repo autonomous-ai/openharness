@@ -262,6 +262,21 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.querySelectorAll('.event').length > 20")
   })
 
+  it('has a note among the marks where they click there straight from writing it', async () => {
+    const id = last('look', (step) => step.title.startsWith('Looked at')).from![0]!
+    await page.click(`${is(id)} .time`)
+    await page.click(`${is(id)} .judge input`)
+    await page.type(', and said so')
+    // As on a slow computer: the note is a while on its way.
+    await page.run("void (window.was = ask, ask = (it) => it.mark ? new Promise((done) => setTimeout(done, 300)).then(() => was(it)) : was(it))")
+    await page.click('#marks')
+    await page.until("document.querySelector('#stream > .about')")
+    expect(await text('#stream')).toContain(', and said so')
+    await page.run('void (ask = was)')
+    await page.click('.about .link', 'Back')
+    await page.until("document.querySelectorAll('.event').length > 20")
+  })
+
   it('says at the top of the marks how often Chief would have chosen as they did, and opens where it would not have', async () => {
     const file = join(made.folder, 'decisions.jsonl'), had = readFileSync(file, 'utf8'), HOUR = 3_600_000
     let n = 0

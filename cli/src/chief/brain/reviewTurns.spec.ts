@@ -130,7 +130,7 @@ it.each(["don't trop the label", 'do not drob the label', 'never drop de lable',
 })
 it.each([["don't ask Site", 'yes'], ['no, do not', 'okay'], ['no need', 'okay']])('T10 an offer to ask that they refuse asks nobody: "%s"', async (words) => {
   await talk.close(); await start(); talk.line({ touch: 'talk' }); mind = () => 'Nobody has said it. Shall I ask Site?'
-  await say('how many people came by today at Site'); await say(words)
+  await say('how many people came by today'); await say(words)
   expect(SENDS()).toEqual([])
 })
 it.each(["don't send it again", 'no, leave it', 'not again', 'đừng gửi lại'])('T11 what did not arrive is not sent again where they do not want it: "%s"', async (words) => {

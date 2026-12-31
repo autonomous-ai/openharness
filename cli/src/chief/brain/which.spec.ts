@@ -64,9 +64,9 @@ describe('in a talk', () => {
 
   it('one that names nobody goes to nobody: they are asked which one, once, and it goes to that', async () => {
     mind = tells(['Cleaner'])
-    expect(await say('Tell them to stop.')).toBe('Which one should I tell?')
+    expect(await say('Tell it to stop.')).toBe('Which one should I tell?')
     expect(went()).toEqual([])
-    expect(picked).toEqual([{ past: [], said: 'Tell them to stop.', to: 'Cleaner', wrote: 'Sort the shelves.', told: 'Half of them are sorted.', others: ['Docs', 'Shop'] }])
+    expect(picked).toEqual([{ past: [], said: 'Tell it to stop.', to: 'Cleaner', wrote: 'Sort the shelves.', told: 'Half of them are sorted.', others: ['Docs', 'Shop'] }])
     mind = tells(['Shop'])
     expect(await say('Shop.')).toMatch(/^Sent to Shop!|Shop/)
     expect(went()).toEqual(['Shop: Stop.'])
@@ -74,8 +74,18 @@ describe('in a talk', () => {
   })
   it('where something shows whom they mean it goes at once', async () => {
     isOpen = false; mind = tells(['Cleaner'])
-    expect(await say('Tell them to stop.')).toContain('Cleaner')
+    expect(await say('Tell it to stop.')).toContain('Cleaner')
     expect(went()).toEqual(['Cleaner: Stop.'])
+  })
+  it('"them", with nobody just spoken of, needs no model to say so; with one just spoken of it is that one', async () => {
+    isOpen = false; mind = tells(['Cleaner'])
+    expect(await say('Tell them to stop.')).toBe('Which one should I tell?')
+    expect([went(), picked]).toEqual([[], []])
+    mind = tells(['Shop'])
+    await say('Shop.')
+    mind = tells(['Shop'], 'Start again.')
+    await say('Tell them to start again.')
+    expect(went()).toEqual(['Shop: Stop.', 'Shop: Start again.'])
   })
   it('and of all of them nobody is asked which', async () => {
     mind = tells(['everyone'])

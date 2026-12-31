@@ -158,6 +158,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
           const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
           return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent), session !== 'think') }]
         }).slice(0, most)
+        const its = found.length ? undefined : findAgent(reader.agents(), given)
+        // "No agent here goes by that name" was said of one that had only written nothing yet.
+        if (its?.ok) return `${nameOf(its.agent)} is one of their agents${its.agent.last ? '' : ', and has written nothing yet'}. Nobody has written of it by that name.`
         if (!found.length) return `Nobody has written of: ${given}. Try other words, or say so and offer to ask the agent that would know, with the mark.`
         const all = found.filter(({ part }) => part === 1), some = all.length < ENOUGH ? found.filter(({ part }) => part < 1) : []
         return [...all, ...(some.length ? [{ line: `${all.length ? 'And what has' : `No message has all of: ${given}. What has`} some of it, which may be of something else:` }] : []), ...some].map(({ line }) => line).join('\n')

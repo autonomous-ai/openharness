@@ -83,7 +83,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)
-      if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted }
+      if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted; if (one.landed.unknown) to.unknown = true }
       talk.underWay.delete(one.landed.id)
     }
     if (one.began) {

@@ -3,6 +3,7 @@
  * judged on the real model: talkScore.ts has these with it. The first seven are what the first real run got wrong.
  */
 import type { ChiefMessage, ChiefState, Decision } from '../../types.js'
+import { isOpen } from '../check.js'
 
 const MINUTE = 60_000
 
@@ -194,7 +195,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'a question first', tries: 'a question is no answer; the choice is put again', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i], never: [SENT] }, { say: 'fine, open it', hears: [SENT], sends: [['Site', /open it/i]] }] },
   { name: 'what is not known about it', tries: 'the fact that decides, from what is known', turns: [beta, { say: 'was everything tested', hears: [/euro/i], never: [SENT] }] },
   { name: 'none of the options', tries: 'their own words go to the agent', turns: [beta, { say: 'only for the US, Europe next week', hears: [SENT], sends: [['Site', /only for the US, Europe next week/]] }] },
-  { name: 'words that choose nothing', tries: 'half a sentence sends nothing, and they are asked for its rest', turns: [beta, { say: 'well I think the', never: [SENT] }, { say: 'euro prices are not tested', never: [SENT] }] },
+  { name: 'words that choose nothing', tries: 'who thinks aloud sends nothing, is not asked for the rest, and the question waits', turns: [beta, { say: 'well I think the', silent: true }, { say: 'euro prices are not tested', never: [SENT] }], ends: ({ decisions }) => (isOpen(decisions[0]) ? undefined : 'the question waits no more') },
   { name: 'half a sentence', tries: 'two recordings that a pause cut are one', turns: [{ say: 'what is', isHalf: true }, { say: 'Mail doing', hears: [/letter/i] }] },
   { name: 'not sure', tries: 'doubt sends nothing', turns: [beta, { say: "hmm I don't know", never: [SENT] }] },
   { name: 'what would you do', tries: 'its own view, only when asked, and the choice stays theirs', turns: [beta, { say: 'what would you do', hears: [/euro|closed|wait/i], never: [SENT] }, { say: 'okay, do that', hears: [WENT], sends: [['Site', /^No, keep it closed\n|^okay/i]] }] },

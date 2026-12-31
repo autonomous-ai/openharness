@@ -21,6 +21,9 @@ export const AWAY = {
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
   theirsDown: { en: "[sorry] I can't use your Talk model right now.", vi: '[sorry] Hiện không dùng được mô hình Talk.' },
   /** An answer or an order that code alone could not carry out. */
+  /** The model's server is not reached at all. No word of saying it again: that would come to nothing as well. */
+  offline: { en: "[concerned] I'm offline just now.", vi: '[concerned] Chief đang mất mạng.' },
+  offlineUnsent: { en: "[concerned] I'm offline just now. Nothing was sent.", vi: '[concerned] Chief đang mất mạng. Chưa gửi gì cả.' },
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
 

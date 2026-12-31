@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { About } from '../chief/types.js'
 import { NOT_CONNECTED, NOT_LINKED } from '../device/deviceLink.js'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { askedDigest } from '../chief/shared/saw.js'
 import { createChiefSend, isAbout, REASONS, SEND_MS, type Became, type ChiefSendDeps, type Sent } from './chiefSend.js'
 import { createChiefWords, type ChiefWordsDeps } from './chiefWords.js'
@@ -28,7 +29,8 @@ describe('the person\'s words as a prompt', () => {
     ['behind a draft', { pane: async () => ({ end: 'refused', reason: 'draft_open' }) }, { ok: false, reason: REASONS.draft }],
     ['typed, its Enter withheld', { pane: async () => ({ end: 'refused', reason: 'enter_withheld' }) }, { ok: false, reason: REASONS.draft }],
     ['behind words left in its box', { pane: async () => ({ end: 'refused', reason: 'left_in_box_unreadable' }) }, { ok: false, reason: REASONS.draft }],
-    ['on a screen nobody could read', { pane: async () => ({ end: 'refused', reason: 'screen_unreadable' }) }, { ok: false, reason: REASONS.refused }],
+    ['on a screen nobody could read', { pane: async () => ({ end: 'refused', reason: 'screen_unreadable' }) }, { ok: false, reason: REASONS.refused, again: true }],
+    ['on a pane another held', { pane: async () => ({ end: 'refused', reason: TERMINAL_LEASE_REFUSED }) }, { ok: false, reason: REASONS.refused, again: true }],
     ['to an agent that is gone', { pane: async () => ({ end: 'refused', reason: 'agent_gone' }) }, { ok: false, reason: REASONS.gone }],
     ['to one whose engine went', { pane: async () => ({ end: 'refused', reason: 'runtime_gone_pre_paste' }) }, { ok: false, reason: REASONS.gone }],
     ['to one that was stopped', { pane: async () => ({ end: 'refused', reason: 'stopped' }) }, { ok: false, reason: REASONS.gone }],

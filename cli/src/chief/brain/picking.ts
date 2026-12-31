@@ -437,7 +437,8 @@ export const isMany = (topic: string): boolean => { const head = topic.split(/ (
 export function inWords(topic: string, tongue: Tongue): string {
   // As it is said: "shorter-answers" is two words, and "UTF-8" is one.
   const said = topic.replace(/(?<=\p{Ll})-(?=\p{Ll})/gu, ' ')
-  if (tongue === 'vi' || /['’]s /.test(said) || /\d$/.test(said)) return said
+  if (tongue === 'vi') return said.replace(/^(.+)['’]s question$/u, 'câu hỏi của $1')
+  if (/['’]s /.test(said) || /\d$/.test(said)) return said
   const inside = said.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
   return NO_THE.test(said) || isMany(said) ? inside : `the ${inside}`
 }

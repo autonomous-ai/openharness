@@ -92,15 +92,16 @@ describe('harness chief watch, on another computer', () => {
     stop()
   }, 150_000)
 
-  it('ends the log where Chief runs too, said from here, and leaves the marks', async () => {
+  it('keeps the log and the marks when the old off command is refused', async () => {
     const steps = join(made.folder, 'steps')
     expect(existsSync(steps)).toBe(true)
     const off = spawn(process.execPath, [...sourcesCli(), 'chief', 'watch', 'off'], { env: fleet.b.daemon.env })
     let told = ''
     for (const stream of [off.stdout, off.stderr]) stream.on('data', (bytes: Buffer) => { told += bytes.toString() })
     await until('the command to end', () => off.exitCode !== null, 60_000)
-    expect([off.exitCode, told]).toEqual([0, expect.stringMatching(/^Chief keeps no log of its steps any more\.[^\n]*\n$/)])
-    await until('the log there to be gone', () => !existsSync(steps), 30_000)
+    expect(off.exitCode).toBe(2)
+    expect(told).not.toContain('watch off')
+    expect(existsSync(steps)).toBe(true)
     expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).toContain('too short')
   }, 120_000)
 })

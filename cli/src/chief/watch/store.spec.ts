@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Step } from '../types.js'
 import { Book } from '../shared/book.js'
-import { dropSteps, keepSteps, openTrace, sayKept, stepsFiles, stepsFolder } from './store.js'
+import { dropSteps, keepSteps, openTrace, stepsFiles, stepsFolder } from './store.js'
 
 const DAY = 86_400_000
 const NOON = Date.parse('2026-12-29T12:00:00Z')
@@ -45,14 +45,32 @@ describe('openTrace', () => {
     expect([existsSync(stepsFolder(folder)), said]).toEqual([false, []])
   })
 
-  it('takes the last word on whether they are kept as the newest, also after one of a computer whose clock is ahead', () => {
-    const folder = unwatched(), ahead = new Date(Date.now() + 3_600_000).toISOString(), none = { decisions: [], talk: [], rules: [], settings: [], quiet: [], journal: [] }
-    new Book(folder).take({ ...none, settings: [JSON.stringify({ on: 'abcdefgh', n: 1, w: ahead, steps: true })] }, { decisions: {}, talk: {}, rules: {}, settings: {}, quiet: {}, journal: {} })
-    sayKept(folder, false)
-    const said = readFileSync(join(folder, 'settings.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { w: string; steps: boolean })
-    expect([said.map(({ steps }) => steps), said[1]!.w > ahead]).toEqual([[true, false], true])
-    sayKept(folder, true)
-    expect(existsSync(join(folder, 'steps'))).toBe(true)
+  it('ends the log after seven days without a look, on a restart or at the next day file', async () => {
+    for (const restart of [true, false]) {
+      const folder = fresh()
+      let now = NOON
+      new Book(folder, () => now).write('settings', { steps: true })
+      let trace = openTrace(folder, () => {}, { now: () => now })
+      trace({ kind: 'page', title: 'last look' })
+      await vi.waitFor(() => expect(lines(folder)).toHaveLength(1))
+      if (restart) await trace.close()
+      now += 7 * DAY
+      if (restart) trace = openTrace(folder, () => {}, { now: () => now })
+      trace({ kind: 'page', title: 'nothing left' })
+      await trace.close()
+      expect(existsSync(stepsFolder(folder))).toBe(false)
+    }
+  })
+
+  it('does not bring back an old off setting or an unclaimed stale directory', async () => {
+    for (const oldOff of [true, false]) {
+      const folder = fresh()
+      if (oldOff) new Book(folder, () => NOON).write('settings', { steps: false })
+      const trace = openTrace(folder, () => {}, { now: () => Date.now() + 8 * DAY })
+      trace({ kind: 'page', title: 'private' })
+      await trace.close()
+      expect(existsSync(stepsFolder(folder))).toBe(false)
+    }
   })
 
   it('adds to a step as a second line with its id, and no second time', async () => {

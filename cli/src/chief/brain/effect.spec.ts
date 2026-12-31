@@ -47,7 +47,7 @@ describe('what the words do not show', () => {
   it.each([['is said to last', true], ['has no answer in time', undefined]])('an answer that %s is read back, and goes at the second yes, asked once', async (_, says) => {
     lasts = async () => says
     await ask('The attic list is full of old names. Let them go?')
-    expect(await say('Yes.')).toMatch(/should I ask Docs/i)
+    expect(await say('Yes.')).toBe('Docs: the attic list is full of old names. Let them go?')
     expect(sent()).toEqual([])
     expect(await say('Yes.')).toMatch(/^Sent/)
     expect([sent(), asked.length]).toEqual([['Yes'], 1])
@@ -278,10 +278,36 @@ describe('how the model is asked', () => {
     bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
+  it.each([
+    ['I will raise the monthly limit to 900 pounds.', true],
+    ['Tôi sẽ nâng hạn mức chi tiêu lên sáu triệu đồng.', true],
+    ['I will raise the limit to 900 rows.', false],
+    ['I will raise the row limit to six million.', false],
+    ['I will run the tests.', false],
+    ['I will lower the monthly limit to 900 pounds.', false],
+  ] as const)('a plain verdict on %s still respects the money limit', async (chosen, expected) => {
+    const result = lastsBy(access())({ chosen }, never)
+    await askedFor(2)
+    says('undo', 'plain')
+    expect(await result).toBe(expected)
+  })
   it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
     await askedFor(2); says(first, guard)
     expect([await lasts, open.length]).toEqual([is, 2])
+  })
+  it.each([[0.25, true], [0.02, true], [0.01, true], [0.005, false], [0.002, false]])('one that it takes for gone for good with only %d is read back: %s', async (gone, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Throw out the old maps' }, never)
+    await askedFor(2); bodies.forEach((body, i) => {
+      if (body.includes('loosens')) return answers(open[i]!, 'plain')
+      open[i]!.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'undo', logprob: Math.log(1 - gone) }, { token: 'never', logprob: Math.log(gone) }] }] } }] }))
+    })
+    expect(await lasts).toBe(is)
+  })
+  it.each([['Đưa bảng giá cho Cau dùng', 'Cau is another agent of theirs', 'no agent of theirs'], ['Mở bảng giá cho Khoa xem', 'Khoa is no agent of theirs', 'another agent of theirs'], ['Ring the shop', '', 'agent of theirs'], ['Tell Cau to throw out the old maps', '', 'agent of theirs'], ["Don't let Khoa see the maps", '', 'agent of theirs']])('the model is told who is an agent of theirs and who is not: "%s"', async (chosen, told, never_) => {
+    const lasts = lastsBy(access(), () => ['Cau', 'Shop'])({ chosen }, never)
+    await askedFor(2); says('undo', 'plain'); expect(await lasts).toBe(false)
+    expect([bodies.join().includes(told), bodies.join().includes(never_)]).toEqual([true, false])
   })
   it('a guard that nobody could ask is a question to them', async () => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)

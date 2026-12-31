@@ -9,13 +9,12 @@ import { doorOf, isServed, serve, urlOf, type Address } from './serve.js'
 import { openWatcher } from './watcher.js'
 
 export const WATCH_USAGE = `Usage: harness chief watch
-       harness chief watch off
 
 Opens a page that shows Chief's brain at work: what went in, what it thought, what it decided, live and back seven days.
 It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.
 
-Chief keeps this log only once you have watched it, from then on, for seven days. off ends that and deletes the log, on each
-of your computers. The steps you marked stay.`
+Looking at the page starts the log on your computers. After seven days without a look, Chief deletes the log.
+The steps you marked stay.`
 
 export interface WatchDeps {
   folder: () => string | null
@@ -62,20 +61,13 @@ const until = (signal: AbortSignal): Promise<void> => new Promise((done) => {
 
 export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder' | 'tell'>): Promise<number> {
   const { out, err, open, found, folder: find, tell } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
-  const isOff = args.length === 1 && args[0] === 'off'
-  if (args.length && !isOff) {
+  if (args.length) {
     out(WATCH_USAGE)
     return 2
   }
   const folder = find()
   if (!folder) { err('Not signed in. Run `harness login`.'); return 1 }
   const others = async (): Promise<void> => { if (!await tell()) err('Harness is not running here: your other computers hear of it once it is.') }
-  if (isOff) {
-    sayKept(folder, false)
-    out('Chief keeps no log of its steps any more. What there was is deleted here, and on your other computers as they hear of it: one that is off, once it is back. The steps you marked stay, with what was said in them; `harness chief forget` deletes those too.')
-    await others()
-    return 0
-  }
   let { signal } = deps
   if (!signal) {
     const over = new AbortController()
@@ -86,17 +78,26 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
     const url = urlOf(at)
     out(open(doorOf(at)) ? `Chief's brain is open in your browser: ${url}\n${more}` : `Open this in a browser on this computer: ${url}\n${more}`)
   }
+  let seen: number | undefined
+  const looked = (): void => {
+    const now = Date.now()
+    if (seen !== undefined && now - seen < 86_400_000) return
+    sayKept(folder)
+    seen = now
+    void others()
+  }
   // One page a computer: the one that runs is opened.
   const kept = keptAddress(folder)
-  if (kept && await isServed(kept)) { said(kept, 'It runs already, in another terminal.'); return 0 }
+  if (kept && await isServed(kept)) { looked(); said(kept, 'It runs already, in another terminal.'); return 0 }
   const here = await whereOf(folder)
-  sayKept(folder, true)
-  void others()
+  looked()
   const there = await findChief(here, found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
     if (there) err(`Chief runs on ${there.name}.`)
-    const server = await openAt(folder, (at) => serve(watched, at), { signal })
+    const server = await openAt(folder, (at) => serve(watched, at, undefined, () => {
+      try { looked() } catch { err('Chief could not renew the step log.') }
+    }), { signal })
     if (signal.aborted) { if ('close' in server) await server.close(); return 0 }
     if (!('close' in server)) { said(server, 'It runs already, in another terminal.'); return 0 }
     try {

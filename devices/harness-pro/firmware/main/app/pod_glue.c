@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
 #include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
@@ -118,7 +119,12 @@ static void reveal(pod_ui_t *u, const char *id)
             else if (row >= top + POD_LIVE_ROWS) *offset = (row - POD_LIVE_ROWS + 1) * POD_LIVE_STEP;
             return;
         }
-        u->nav.app[0] = 0;   // not among these: all of them
+        u->nav.app[0] = 0;   // not among these: all of them, or where Live is of one app, its own
+        if (POD_LIVE_BY_APP) {
+            const pod_agent_t *a = pod_model_find(&u->model, id);
+            if (a) pod_copy_str(u->nav.app, sizeof u->nav.app, a->host[0] ? a->host : POD_APP_HARNESS);
+            u->nav.front[0] = 0;   // they did not go there: from here back to the app in front
+        }
         u->nav.apps_x = 0;
     }
 }
@@ -145,7 +151,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles; where the computer knows voice notes live_settles does.
     struct pod_chief *c = &u->model.chief;
     if (u->nav.screen == POD_LIVE && on_line(c)) reveal(u, c->line);
-    if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u)) {
+    if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u) &&
+        (!POD_LIVE_BY_APP || u->model.linked)) {   // there the keys stay as they were while the cable is out
         for (int i = 0; i < u->model.agent_count; i++) {
             pod_agent_t *a = &u->model.agents[i];
             a->live_question = pod_model_eff(&u->model, a) == POD_ASKING || pod_home_request(&u->model, a);
@@ -172,6 +179,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 
 static void contact_drop(pod_ui_t *u);
 static void closes(pod_ui_t *u, uint32_t now);
+static uint32_t clock_of(const pod_ui_t *u);
 
 static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, among those of the app they chose
 {
@@ -181,13 +189,26 @@ static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live,
     return false;
 }
 
+// A key of Live records, plays, waits for its clip, or its pet sends their words.
+static bool key_does(const pod_ui_t *u, uint32_t now)
+{
+    const struct pod_chief *c = &u->model.chief;
+    const pod_agent_t *sender = c->sends[0] ? pod_model_find(&u->model, c->sends) : NULL;
+    return on_line(c) || (c->recording && c->direct[0]) || (sender && ph_live_pet(&u->model, sender, now) == PH_PET_SENDS);
+}
+
 static void synced(pod_ui_t *u)
 {
+    u->nav.held = POD_LIVE_BY_APP && key_does(u, clock_of(u));
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
     if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_key_over(u, "tap");   // gone, or a plain terminal by now: the note goes, and the computer knows what becomes of it
     // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
-    if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
+    if (!c->recording || !c->direct[0] || c->sending) return;
+    if (shown(u, c->direct)) {
+        if (POD_LIVE_BY_APP) reveal(u, c->direct);   // it may have gone to another page, and no stroke goes there while the note is open
+        return;
+    }
     const pod_agent_t *a = pod_model_find(&u->model, c->direct);
     if (a && pod_model_eff(&u->model, a) != POD_OFFLINE && pod_has_tile(&u->model, a->id)) {   // it is in another app now: the note goes on there
         reveal(u, a->id);
@@ -867,7 +888,8 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         if (a) tile_tap(u, a, now);
         break;
     }
-    case POD_A_APPS:
+    case POD_A_APPS:   // the key that does something goes out of sight, and it ends as on the way to another screen
+        if (on_line(&u->model.chief)) closes(u, now);
         picker(u, true, now);
         break;
     case POD_A_PICK_APP:   // nothing on the computer changes by it: whom each app holds is known here
@@ -1109,16 +1131,14 @@ static bool live_settles(pod_ui_t *u, uint32_t now)
     static const pod_agent_t *before[POD_AGENTS_MAX], *after[POD_AGENTS_MAX];   // under the app's lock, as all of this
     const struct pod_chief *c = &u->model.chief;
     if (!u->unsettled || u->nav.screen != POD_LIVE || !c->lines) return false;
-    if (u->down || on_line(c) || c->recording || u->grid.takes || u->grid.from) return false;
-    const pod_agent_t *sender = c->sends[0] ? pod_model_find(&u->model, c->sends) : NULL;
-    if (sender && ph_live_pet(&u->model, sender, now) == PH_PET_SENDS) return false;
+    if (u->down || key_does(u, now) || c->recording || u->grid.takes || u->grid.from) return false;
     u->unsettled = false;
     const int n = pod_members(&u->nav, &u->model, before);
     for (int i = 0; i < u->model.agent_count; i++) u->model.agents[i].live_was = 0;
     for (int i = 0; i < n; i++) u->model.agents[before[i] - u->model.agents].live_was = (uint8_t)(i + 1);
     pod_live_arrange(&u->model);
     if (pod_members(&u->nav, &u->model, after) == n && !memcmp(before, after, (size_t)n * sizeof before[0])) return false;
-    u->nav.slides_at = now ? now : 1;
+    if (!u->nav.picking) u->nav.slides_at = now ? now : 1;   // out of sight none is on its way, and a finger is for an app
     u->dirty = u->moved = true;
     return true;
 }
@@ -1150,6 +1170,10 @@ uint32_t pod_ui_wake_ms(const pod_ui_t *u, uint32_t now_ms) { return edge_ms(u, 
 
 bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
 {
+    if (u->nav.held && !u->down && !key_does(u, now_ms)) {   // to the app in front, and not under a finger
+        synced(u);
+        u->dirty = true;
+    }
     // clock_stamp is the time of the next edge. Due: redraw and set the next. A screen whose edge comes sooner than the
     // one waited for (a pet after a quiet screen) also redraws now.
     const bool toasted = toast_due(u, now_ms), followed = decisions_follow(u, now_ms), moved = live_settles(u, now_ms) || followed;

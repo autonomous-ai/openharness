@@ -6,7 +6,7 @@ import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } fr
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Theirs } from '../toldChief.js'
 import type { Decisions } from '../decisions.js'
-import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
+import { isRefusedOut, LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
@@ -33,6 +33,7 @@ import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ending } from '../done.js'
+import type { Ends, MaybeGone } from '../gone.js'
 import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
@@ -52,18 +53,23 @@ export interface Limits {
   looks: number
   /** The answer is over. An order that is still on its way then is told of once it is there. */
   answer: number
+  /** What is being judged then is waited for that long, whether it goes or not. */
+  judged: number
   /** A few words of the model's that code has its own for. */
   quick: number
 }
-export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, quick: 2_500 }
+export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500 }
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
 export const heardFirst = (tongue: Tongue, told?: Begins['told'], what = 'call a tool if they decided or gave an order, else answer'): Begins =>
   ({ strays, else: `They hear none of that, and they are waiting. No more thoughts: ${what} ${inSay(tongue)}`, told })
-/** Nor does it look on after its last look: that is refused, and it began the next, for twelve seconds of nothing (2026-12-30). */
-export const looksNoFurther = (turn: Turn, tongue: Tongue): Begins['vain'] => (tool) => (looksNoMore(turn) && LOOKS.some((look) => look === tool)
-  ? `They hear none of that, and they are waiting. Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean, ${inSay(tongue)}` : undefined)
+/** Nor does it go on with what is refused by now. It began one look after the other, for twelve seconds of nothing (2026-12-30), and tried the same order a thousand times (2026-12-31). */
+export const goesNoFurther = (turn: Turn, tongue: Tongue): Begins['vain'] => (tool) => {
+  const what = isRefusedOut(turn) ? 'Nothing was sent, and nothing will be now: ask them one short question,' : looksNoMore(turn) && LOOKS.some((look) => look === tool)
+    ? 'Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean,' : undefined
+  return what && `They hear none of that, and they are waiting. ${what} ${inSay(tongue)}`
+}
 /** An option no longer than this is said back as it is. */
 export const BACK_LETTERS = 60
 /** Whether a decision still waits is asked of a model where something was written since, and for no longer than this. */
@@ -143,6 +149,12 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** It cut Chief short while the order before it was still going: it is to that one. */
+  isToSending?: true
+  /** What was before them has had its answer (Talking.given): these words are to what goes, or went, by that. */
+  isGiven?: true
+  /** It came from much farther away than they mostly are. */
+  isAcross?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
    *  never ends in silence. */
   isMine?: true
@@ -168,6 +180,8 @@ export interface Answering extends Turn {
   /** The model was asked, and took them for the room's (toWhom.ts). */
   isRooms?: true
   /** How sure the model is that they are for Chief (toWhom.ts): asked once. */
+  whom?: Promise<number | undefined>
+  /** The same, where that was in doubt: without it they are taken for Chief's. */
   odds?: Promise<number | undefined>
   /** What the model was asked for it before all else was known. */
   early?: AskedEarly
@@ -199,6 +213,11 @@ export interface Answering extends Turn {
   left?: string
   /** Another reader found an order in these words, which alone do not show it (orders.ts). */
   isFound?: true
+  /** What that reader makes of these words: it is asked once. */
+  orderIn?: { of: string; says: Promise<boolean | undefined> }
+  personIn?: { of: string; says: Promise<boolean | undefined> }
+  /** [maybe] is only what that reader made of them, or could not say: what the model was asked by is the same. */
+  isMaybeRead?: true
   /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
   acting: boolean
   maybe: boolean
@@ -214,9 +233,9 @@ export interface Before extends Stands { text: string; /** With what Chief would
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
-export const putsOwn = ({ offer, crowd, things, again, leaves, mode }: Stands = {}): boolean => [offer, crowd, things, again, leaves, mode].some((one) => one !== undefined)
+export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName, mode }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName, mode }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -237,6 +256,8 @@ export interface TalkOptions {
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
   checkOut?: () => Promise<boolean>
+  /** Our server could not be reached a moment ago (reason.ts). A slow one is there. */
+  isCutOff?: () => boolean
   /** What their words say to a decision, by a second reader (reads.ts). Left out, what code or the model reads goes alone. */
   reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
@@ -249,12 +270,18 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
+  /** Whether they state that what they were asked is done or not needed, or take their answer back (gone.ts). Left out, the reader's word is enough. */
+  ends?: (asked: MaybeGone, signal: AbortSignal) => Promise<Ends | undefined>
+  /** Whether these words of an agent tell only of its work, so that others may hear them (aloud.ts). Left out, nobody could say. */
+  isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>
   /** Whether the quiet they asked for is over with what they say (quietOver.ts). Left out, nobody could say. */
   isQuietOver?: (said: OnQuiet, signal: AbortSignal) => Promise<boolean>
   /** Those of its sentences that have nobody think that something went, where nothing did (claims.ts). Left out, all are. */
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
+  /** Whether they call somebody in the room by name, and say it to that one (toWhom.ts). Left out, nobody could say. */
+  called?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
@@ -340,6 +367,9 @@ export interface State {
   current?: Answering
   /** The last one that was cut off while something of it was on its way. */
   stillSending?: Answering
+  /** The step of the question whose answer that turn was giving, or had given, as it was cut off: Chief had said nothing since, and it stood on.
+   *  It has its answer: one "Yes.", made out a second time, gave an order twice (2026-12-31). */
+  given?: string
   readonly feelings: Feelings
   readonly voice: Voice
   /** When what they did not hear to its end was said: that was not told. */
@@ -365,7 +395,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
+  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
   /** What was finished while they were away, until they were told. */
   finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
@@ -419,6 +449,8 @@ export interface Turns {
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
+  whomOf(turn: Answering): Promise<number | undefined>
+  /** The same, where code is in doubt whom [turn] is for. */
   oddsOf(turn: Answering): Promise<number | undefined>
   /** With all else that tells whose [turn]'s words were: under 0 they are the room's. */
   weighs(turn: Answering, odds: number): number

@@ -18,9 +18,10 @@ cjson="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}/components/json/cJSON"
 flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -fno-sanitize-recover=all -ffunction-sections -fdata-sections
        -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p" -I"$p/app" -I"$p/cable" -I"$p/pod" -I"$p/board" -I"$p/sys" -I"$host" -I"$cjson")
 for src in "$p"/pod/{pod_model,pod_nav,pod_wake,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pod_key,pod_inflate,engine_logos}.c \
-           "$p"/pod/home/{ph_chief,ph_decisions,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p"/app/{pod_glue,pro_app}.c "$p"/audio/{pro_recorder,pro_voice,voice_buffer}.c \
+           "$p"/pod/home/{ph_chief,ph_decisions,ph_overview,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p"/app/{pod_glue,pro_app}.c "$p"/audio/{pro_recorder,pro_voice,voice_buffer}.c \
            "$p"/cable/{cable_features,cable_json_guard,pro_cable}.c "$out/pro_fonts.c" "$chief"/*.c "$chief"/pod/*.c "$@"; do
-    cc "${flags[@]}" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
+    [[ $src == "$chief"/* ]] && strict=-fsanitize=float-divide-by-zero || strict=-g   # the dial's own: what comes of it is another place on the board's chip
+    cc "${flags[@]}" "$strict" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
 done
 # His speaker and microphone, for the names alone: the simulator has chief_host.c's in their place, and test_chief_sound.c runs them.
 for src in "$p"/audio/{audio_capture,beep_tone,speech_power}.c; do cc "${flags[@]}" -c -o "$out/chief_sound/$(basename "$src" .c).o" "$src"; done

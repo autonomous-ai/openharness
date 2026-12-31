@@ -13,7 +13,7 @@ import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined, order: boolean | undefined
 let mind: (text: string) => string | Promise<string>
 beforeEach(async () => {
   const book = new Book(folder())
@@ -25,7 +25,8 @@ beforeEach(async () => {
   const session: Session = { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
   // The judge lets all of it through.
   odds = 6
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
+  order = undefined
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds, orders: async () => order })
   talk.line({ touch: 'talk' })
   await say('what is going on with Bakery?')
   mind = () => '<say></say>'
@@ -48,6 +49,13 @@ it.each([
   expect(sends()).toEqual([])
   await say('yes')
   expect(sends().map((one) => one.toLowerCase().replace(/\.$/, ''))).toEqual([`${back.includes('Garden') ? 'garden' : 'bakery'}: ${goes.toLowerCase()}`])
+})
+it('and with an order that is plainly one nobody is asked: it goes to the model, that sends it', async () => {
+  order = true
+  const words = 'Bakery can update the prices, except the bread.'
+  mind = async () => { await delivery.tell(talk.turn(), { agents: ['Bakery'], message: 'Update the prices, except the bread.', words }); return '<say></say>' }
+  expect(await say(words)).not.toMatch(/\?/)
+  expect(sends()).toEqual(['Bakery: Update the prices, except the bread.'])
 })
 it('and is answered where the model would have nothing said', async () => {
   mind = (text) => (/^They speak to you/.test(text) ? '<say>[calm] Then the prices wait until she is back.</say>' : '<say></say>')
