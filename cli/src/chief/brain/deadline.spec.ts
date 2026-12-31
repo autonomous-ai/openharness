@@ -120,7 +120,7 @@ describe('when Chief asks again is no time of the agent\'s', () => {
     await put(asks(at(20))); await say('Remind me at 5.')
     expect(await say('What time does Florist need my answer?')).toBe('Florist needs your answer by 8 pm.')
     expect(await say('Who changed that deadline?')).toBe("Only the reminder changed. I'll ask again at 5 pm. Florist's deadline is still 8 pm.")
-    expect(await say('So who moved it?')).toBe("Only the reminder changed. I'll ask again at 5 pm. Florist's deadline is still 8 pm.")
+    expect(await say('So who moved it?')).toBe('Still 8 pm. Only the reminder changed.')
   })
   it.each<[string, true | undefined]>([['Remind me at 5.', true], ['Ask me again in two hours.', true], ['This evening.', true], ['Can we do this tomorrow morning?', true], ['Nhắc lại lúc 5 giờ chiều.', true], ['Ask me again later.', undefined], ['Not now.', undefined], ['Let me think about it.', undefined],
     ['Some other time.', undefined], ['Hold on a second.', undefined], ['Để lát nữa đi.', undefined], ['Ask me again in a bit.', undefined]])('whose time it is stays with it: "%s"', async (heard, isSet) => {
@@ -137,7 +137,7 @@ describe('when Chief asks again is no time of the agent\'s', () => {
   })
   it('nobody is told that they changed what nobody changed', async () => {
     await put(asks(at(14, 30)))
-    expect(await say('Who moved the deadline?')).toBe("I don't see a change. Florist still needs your answer by 2:30 pm.")
+    expect(await say('Who moved the deadline?')).toBe("Nobody changed it. It's still 2:30 pm.")
   })
   it('the model hears both, each by whose it is', async () => {
     await put(asks(at(20))); await say('Remind me at 5.'); way = 'else'; seen = []
@@ -157,7 +157,7 @@ describe('nobody is told that there is no time, where Chief only does not know o
     ['Twelve tables, 14 vases', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
     ['5:40 p.m. today', false, 'How long do I have to decide?', "Florist mentioned 5:40 pm. I'm not sure that's the deadline."],
     ['The flower shop closes at 4 pm', false, 'How long do I have to decide?', "Florist mentioned 4 pm. I'm not sure that's the deadline."],
-    ['Đến 5 giờ chiều chưa trả lời thì lấy hoa hồng', true, 'Còn bao lâu để quyết định?', 'Florist có nhắc 5 giờ chiều. Chưa chắc đó là hạn trả lời.'],
+    ['Đến 5 giờ chiều chưa trả lời thì lấy hoa hồng', true, 'Còn bao lâu để quyết định?', 'Còn khoảng 3 tiếng. Florist sẽ lấy hoa hồng lúc 5 giờ chiều nếu chưa nghe trả lời.'],
     ['Cần 3 giờ để cắm hoa', true, 'Còn bao lâu để quyết định?', 'Chưa thấy Florist nói hạn trả lời.'],
     ['The vases came at 9:10 am', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
     ['The order failed at 13:05', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
@@ -165,6 +165,71 @@ describe('nobody is told that there is no time, where Chief only does not know o
     ['Cần 2 giờ để cắm hoa', true, 'Còn bao lâu để quyết định?', 'Chưa thấy Florist nói hạn trả lời.'],
     ['Mười hai bàn, 14 bình hoa', true, 'Hạn chót là mấy giờ?', 'Chưa thấy Florist nói hạn trả lời.'],
   ])('"%s"', async (fact, vi, heard, says) => { await put(knows(fact, vi)); expect(await say(heard)).toBe(says) })
+})
+
+describe('what an agent does by itself at a time is the time to answer it by', () => {
+  const knows = (fact: string, vi = false): Decision => { const { id } = asks(undefined, vi), d = decisions.get(id)!; d.facts.push(fact); return d }
+  it.each<[string, string]>([
+    ['I will take the roses at 2:30 pm unless you say otherwise.', 'Florist will take the roses at 2:30 pm unless you say otherwise.'], ["I'll take the roses at 2:30 p.m. unless I hear from you.", 'Florist will take the roses at 2:30 pm unless you say otherwise.'], ['At 2:30 pm it will take the roses, unless you object.', 'Florist will take the roses at 2:30 pm unless you say otherwise.'],
+    ['If you do not answer by 2:30 pm, Florist takes the roses.', 'Florist will take the roses at 2:30 pm unless you say otherwise.'], ["Florist is going to take the roses at 2:30 pm if it hears nothing.", 'Florist will take the roses at 2:30 pm unless you say otherwise.'],
+    // Not in words that can be said again: that it needs an answer by then is so all the same.
+    ["I'll use my own list at 2:30 pm unless you say otherwise.", 'Florist needs your answer by 2:30 pm.'],
+  ])('"%s"', async (fact, does) => {
+    await put(knows(fact))
+    expect([await say('How long do I have to decide?'), await say('What time does Florist need my answer?'), await say('Who changed that deadline?')]).toEqual([`About 24 minutes. ${does}`, 'By 2:30 pm.', "Nobody changed it. It's still 2:30 pm."])
+  })
+  it.each<[string, string]>([
+    ['Em sẽ lấy hoa hồng lúc 2 giờ 30 chiều trừ khi anh nói khác.', 'Florist sẽ lấy hoa hồng lúc 2 giờ 30 chiều nếu chưa nghe trả lời.'], ['Đến 2 giờ 30 chiều không ai trả lời thì lấy hoa hồng', 'Florist sẽ lấy hoa hồng lúc 2 giờ 30 chiều nếu chưa nghe trả lời.'], ['Em sẽ dùng danh sách của em lúc 2 giờ 30 chiều trừ khi anh nói khác.', 'Hạn trả lời Florist là 2 giờ 30 chiều.'],
+  ])('"%s"', async (fact, does) => {
+    await put(knows(fact, true))
+    expect([await say('Còn bao lâu để quyết định?'), await say('Mấy giờ phải trả lời?'), await say('Ai đổi hạn đó vậy?')]).toEqual([`Còn khoảng 24 phút. ${does}`, 'Trước 2 giờ 30 chiều.', 'Chưa ai đổi. Vẫn là 2 giờ 30 chiều.'])
+  })
+  it.each<[string, string]>([
+    ['Roses are the default at 2:30 pm', 'Florist will take roses at 2:30 pm unless you say otherwise.'], ['The default at 2:30 pm is roses.', 'Florist will take roses at 2:30 pm unless you say otherwise.'], ['The default is to wait until 2:30 pm', 'Florist needs your answer by 2:30 pm.'], ['The default is dark after 2:30 pm', 'Florist needs your answer by 2:30 pm.'], ['The default is that the shop picks at 2:30 pm', 'Florist needs your answer by 2:30 pm.'],
+    ['Hoa hồng là mặc định lúc 2 giờ 30 chiều', 'Florist sẽ lấy hoa hồng lúc 2 giờ 30 chiều nếu chưa nghe trả lời.'], ['Mặc định lúc 2 giờ 30 chiều là không gửi', 'Hạn trả lời Florist là 2 giờ 30 chiều.'],
+  ])('a default is one where the record has its time: "%s"', async (fact, does) => {
+    const vi = /[ăâđêôơưàảãáạ]/iu.test(fact), { id } = asks(at(14, 30), vi); decisions.get(id)!.facts.push(fact)
+    await put(decisions.get(id)!)
+    expect(await say(vi ? 'Mấy giờ phải trả lời?' : 'What time does Florist need my answer?')).toBe(does)
+  })
+  it.each<[string, string]>([
+    ["I'll take 12 roses at 2:30 pm unless you say otherwise.", 'Florist will take 12 roses at 2:30 pm unless you say otherwise.'], ["I'll raise the price to 20 dollars at 2:30 pm unless you say otherwise.", 'Florist will raise the price to 20 dollars at 2:30 pm unless you say otherwise.'],
+    ['I will not send the card at 2:30 pm unless you say otherwise.', 'Florist will not send the card at 2:30 pm unless you say otherwise.'], ['I will wait until 2:30 pm unless you say otherwise.', 'Florist needs your answer by 2:30 pm.'], ['I will take the roses right after 2:30 pm unless you say otherwise.', 'Florist needs your answer by 2:30 pm.'], ['I will never take the roses before 2:30 pm unless you say otherwise.', 'Florist needs your answer by 2:30 pm.'],
+  ])('its words stay as they are, or are left out: "%s"', async (fact, does) => {
+    await put(knows(fact)); expect(await say('What time does Florist need my answer?')).toBe(does)
+  })
+  it.each<[string, string]>([['How long do I have to decide?', 'Who changed it?'], ['What time does Florist need my answer?', 'Did I change that?'], ['Who changed that deadline?', 'So who moved it?'], ['Còn bao lâu để quyết định?', 'Ai đổi vậy?']])('and "%s", then "%s", is of that time', async (first, second) => {
+    const vi = /[ăâđêôơưàảãáạ]/iu.test(first)
+    await put(knows(vi ? 'Em sẽ lấy hoa hồng lúc 2 giờ 30 chiều trừ khi anh nói khác.' : 'I will take the roses at 2:30 pm unless you say otherwise.', vi)); await say(first)
+    expect(await say(second)).toMatch(/^(?:Nobody changed it\. It's still|Still|Chưa ai đổi\. Vẫn là) 2/u)
+  })
+  it('of two such times nobody knows which', async () => {
+    const d = knows('I will take the roses at 2:30 pm unless you say otherwise.'); d.facts.push('I will take the tulips at 4 pm unless you say otherwise.'); await put(d)
+    expect(await say('What time does Florist need my answer?')).toBe("I haven't seen a deadline from Florist.")
+  })
+  it('of another day too', async () => {
+    await put(knows('I will take the roses tomorrow at 9:15 am unless you say otherwise.'))
+    expect(await say("What's the deadline?")).toBe('Florist will take the roses at 9:15 am tomorrow unless you say otherwise.')
+  })
+  it.each(["I won't send the card at 2:30 pm unless you say so.", 'The list goes out at 2:30 pm by default', 'By default the lights turn off at 2:30 pm', 'Tower will take the roses at 2:30 pm if nobody answers', 'The shop will close at 2:30 pm if nobody answers', 'The default colour changes at 2:30 pm', 'The oven turns off at 2:30 pm unless it rains', 'I looked at the roses at 2:30 pm', 'The shop will open at 2:30 pm'])('"%s" says nothing of an answer', async (fact) => {
+    await put(knows(fact))
+    expect(await say('How long do I have to decide?')).toBe("Florist mentioned 2:30 pm. I'm not sure that's the deadline.")
+  })
+})
+
+describe('no answer about the time is heard twice running', () => {
+  it.each<[string, number | undefined, string | undefined]>([['How long do I have to decide?', undefined, 'The flower shop closes at 4 pm'], ['How long do I have to decide?', undefined, undefined], ['What time does Florist need my answer?', at(14, 30), undefined], ['Who changed that deadline?', at(14, 30), undefined], ['When do I have to answer?', at(14), undefined], ['Còn bao lâu để quyết định?', undefined, 'Tiệm hoa đóng cửa lúc 4 giờ chiều'], ['Mấy giờ phải trả lời?', at(14, 30), undefined], ['Còn bao lâu để quyết định?', undefined, undefined]])('"%s" (%s, %s)', async (heard, due, fact) => {
+    const d = asks(due, /[ăâđêôơưàảãáạ]/iu.test(heard)); if (fact) decisions.get(d.id)!.facts.push(fact)
+    await put(d)
+    const said: string[] = []
+    for (let n = 0; n < 4; n++) said.push(await say(heard))
+    for (const [n, one] of said.entries()) expect([one !== '', one === said[n - 1]], said.join(' | ')).toEqual([true, false])
+  })
+  it('nor where they ask the same in other words', async () => {
+    await put(asks(at(14, 30)))
+    const said = [await say("What's the deadline?"), await say('What time does Florist need my answer?'), await say('Who moved the deadline?'), await say('Did I change the deadline?')]
+    for (const [n, one] of said.entries()) expect(one, said.join(' | ')).not.toBe(said[n - 1])
+  })
 })
 
 describe('a reminder with the name of what waits is set, whatever else is before them', () => {
