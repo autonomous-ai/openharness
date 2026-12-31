@@ -26,7 +26,7 @@ export function usedUpSaid(tongue: Tongue, { until, isUnsent = false }: { until?
 /** That Chief cannot hear them for the rest of the day: their day of listening is used up, and the microphone opens for nothing until then. */
 export function listenedOutSaid(tongue: Tongue, until?: number): string {
   const at = midnightSaid(until, tongue)
-  return tongue === 'vi' ? `[sorry] Hôm nay hết giờ nghe rồi.${at ? ` Tới ${at} mới nghe lại được.` : ''}` : `[sorry] I've run out of listening time for today.${at ? ` It's back at ${at}.` : ''}`
+  return tongue === 'vi' ? `[sorry] Hôm nay Chief dùng hết giờ nghe rồi.${at ? ` Tới ${at} mới nghe tiếp được.` : ''}` : `[sorry] I've used up my listening time for today.${at ? ` I can hear you again at ${at}.` : ''}`
 }
 
 /** All that it may say of that on this computer, as `usedUpTexts`. */

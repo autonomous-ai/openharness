@@ -21,7 +21,7 @@ describe('the day\'s allowance is used up', () => {
       expect(usedUpSaid('en', { until: MIDNIGHT + off })).toBe(`[sorry] I've used up my limit for today. I can answer again at ${en}.`)
       expect(usedUpSaid('vi', { until: MIDNIGHT + off, isUnsent: true })).toBe(`[sorry] Chưa gửi được. [concerned] Hôm nay Chief dùng hết hạn mức rồi. Tới ${vi} mới trả lời tiếp được.`)
     }
-    expect([listenedOutSaid('en', MIDNIGHT), listenedOutSaid('vi', MIDNIGHT)]).toEqual([`[sorry] I've run out of listening time for today. It's back at ${en}.`, `[sorry] Hôm nay hết giờ nghe rồi. Tới ${vi} mới nghe lại được.`])
+    expect([listenedOutSaid('en', MIDNIGHT), listenedOutSaid('vi', MIDNIGHT)]).toEqual([`[sorry] I've used up my listening time for today. I can hear you again at ${en}.`, `[sorry] Hôm nay Chief dùng hết giờ nghe rồi. Tới ${vi} mới nghe tiếp được.`])
     expect(usedUpTexts('en', NOW)).toContain(usedUpSaid('en', { until: MIDNIGHT }))
   })
 
