@@ -179,6 +179,30 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE on a Pro with its re
     await rests()
   }, 180_000)
 
+  it('a finger that rests for three seconds is a press and nothing else: it picks up, and hangs up, on the light as on a key', async () => {
+    failure()
+    const quiet = (): string[] => world.files().filter(({ path }) => /quiet\.jsonl$/.test(path)).map(({ text }) => text), before = quiet(), heard = pro.heard.length, sent = world.allGiven(mill).length
+    for (const [on, puts, open] of [
+      ['live', (ms: number) => pro.tapOn('follow', mill, ms), () => isOn(mill)], ['chief', (ms: number) => pro.tap(360, 354, ms), () => pro.screen.mic && !pro.screen.line],
+    ] as const) {
+      pro.swipe(on === 'live' ? 'left' : 'right')
+      await until(on, () => (on === 'live' ? pro.screen.page === 'live' : pro.screen.page === 'chief') || null, 6_000, 20)
+      await sleep(800)
+      for (const isUp of [true, false]) {
+        const from = pro.log.length, at = Date.now()
+        puts(3_000)
+        await until(isUp ? 'it to be open' : 'it to be over', () => (isUp ? open() : !pro.screen.talk && !pro.screen.mic) || null, 6_000, 5)
+        console.log(`${on}, ${isUp ? 'picked up' : 'hung up'} ${Date.now() - at} ms after the finger came`)
+        await sleep(Math.max(0, at + 4_500 - Date.now()))
+        // It stays as it is once the finger has left, on the same screen.
+        expect([pro.screen.page === 'listen' ? 'chief' : pro.screen.page, isUp ? open() : !pro.screen.talk && !pro.screen.mic], pro.log.slice(from).join('\n')).toEqual([on, true])
+      }
+    }
+    expect([quiet(), pro.heard.length, world.allGiven(mill).length], 'quiet, a voice, or something sent').toEqual([before, heard, sent])
+    pro.swipe('left')
+    await until('LIVE', () => pro.screen.page === 'live' || null, 6_000, 20)
+  }, 90_000)
+
   it('a press on the tile of the open line sends what they have said at once, and that was it: its answer is green, and a press says it', async () => {
     failure()
     const had = world.allGiven(docs).length, n = pro.heard.length

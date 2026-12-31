@@ -147,9 +147,8 @@ export class ChiefPro {
   private tappedMode = 0
   private standing?: NodeJS.Timeout
   lit: string | null = null
-  /** The agents whose tiles are green, those whose tile chimed as it turned green, and who had their words: "Sent" on its tile. */
+  /** The agents whose tiles are green, and who had their words: "Sent" on its tile. */
   news: string[] = []
-  readonly chimes: string[] = []
   readonly sentTo: Array<{ to: string; at: number }> = []
   private isNews?: NodeJS.Timeout
   /** The computer has it listen on until then. */
@@ -874,12 +873,11 @@ export class ChiefPro {
     this.next = this.isTouched ? rows : null
     if (!this.isTouched) this.held = [...rows]
   }
-  /** The green keys, whole each time. A new one chimes where they look at LIVE and nobody talks there, they or an agent: also while the words of theirs are made out that it answers. */
+  /** The green keys, whole each time. They make no sound. */
   private turnsGreen(ids: unknown): void {
     if (!Array.isArray(ids) || ids.length > MOST_NEWS || new Set(ids).size < ids.length || !ids.every((id) => typeof id === 'string' && id !== '')) { this.broken.push(`chief.news ${JSON.stringify(ids)}`); return }
     const { talk } = this
     if (talk?.to && ids.includes(talk.to) && Date.now() - talk.at > LINE_LATE_MS) this.broken.push(`chief.news has ${talk.to}, whose line is open`)
-    if (this.screen === 'live' && !this.mic && !this.clip?.began) this.chimes.push(...ids.filter((id) => !this.news.includes(id)))
     this.news = ids
   }
   /** Chief has said it, or has nothing to say: the microphone opens, for [ms] with nobody speaking. */
