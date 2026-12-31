@@ -37,14 +37,14 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
-import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, toldTo, whomTold, answeredLately } from '../other.js'
+import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { placeChosen, placeFor, wantsRead } from '../readOut.js'
 import { hasNameOf, isAnothers, isPlaceOnly, namedOf, optionAt, saidTo, toldOf } from '../whichOpen.js'
 import { besideYes } from '../room.js'
-import { hoursSaid, isThereSaid, partOf, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
+import { hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -57,7 +57,6 @@ import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { toConfirm } from '../confirmFirst.js'
 import { wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, atSaid, clockSaid, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { isOfAnswer } from './byList.js'
@@ -1014,13 +1013,6 @@ export function openByCode(talk: Talking): ByCode {
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
     if (!turn.isCall && !turn.isRooms) {
-      const toAsk = turn.forRoom || turn.isWhose || isShaky(heard, turn.unsure) ? undefined : toConfirm(turn.whole ?? heard)
-      if (toAsk !== undefined) {
-        const all = mentioned(talk.reader.agents(), toAsk).filter(({ score }) => score >= NAMED), told = toldTo(toAsk, talk.reader.agents()), agents = told.length || all.length !== 1 ? told : [all[0]!.agent.id]
-        const words = agents.length === 1 ? partOf(toAsk, talk.nameOf(agents[0]!)) : toAsk
-        // Whom nobody knows is asked for as with any order.
-        if (agents.length) return did('they want to be asked before it goes: it is read back, and nothing is sent', () => talk.askSecond(turn, { key: keyOf(agents, words), agents, words }))
-      }
       // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
       if (turn.only && turn.second && isYesOrNo(heard)) {
         const { put, offer, crowd } = turn.stands, { only: agents, second, others } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
