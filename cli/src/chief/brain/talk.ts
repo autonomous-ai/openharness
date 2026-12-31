@@ -582,6 +582,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.log(`talk: spoke among others · ${turn.isOthers} · ${talk.before.byName ? 'cue' : isQuestion(turn.heard) ? 'answer' : 'other'}`)
   }
   const isForUs = async (turn: Answering): Promise<boolean> => {
+    // What ends the quiet they asked for is for Chief, and no judge is asked: "She has gone, we can go on." reads as said to somebody else.
+    if (turn.isOnQuiet) await speaksUp(turn)
+    if (turn.speaksUp) { turn.forRoom = turn.isDoubt = undefined; return true }
     if (turn.isByName || turn.isNamedLate) return true
     if (turn.isEcho) return false
     if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
@@ -870,7 +873,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // Its clock speaks from then on: "Let me look." had been said to the room, while the model was still asked whose words those were.
       if (!turn.isRooms && !turn.signal.aborted) talk.watch(turn)
       if (turn.asked && talk.isAt(turn, turn.asked) === undefined) turn.isFar = true
-      await speaksUp(turn)
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.isHalf && !turn.forRoom && !(turn.asked && breaksOff(turn.heard) !== undefined)) await asksRest(turn)
       else if (!await readPrivate(turn) && !await talk.byCode(turn)) {
@@ -930,11 +932,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** While it is quiet their words are asked first whether that is over with them: from then on this turn is one like any. */
   const speaksUp = async (turn: Answering): Promise<void> => {
     const heard = turn.whole ?? turn.heard
-    if (!turn.isOnQuiet || turn.isHalf || turn.forRoom || turn.signal.aborted || quietWish(heard, talk.now()) !== undefined) return
+    if (!turn.isOnQuiet || turn.isHalf || turn.isCall || turn.signal.aborted || quietWish(heard, talk.now()) !== undefined) return
     const wish = talk.past.findLast((one) => one.hush)?.heard
     if (!await talk.isQuietOver?.({ ...(wish && { wish }), heard }, turn.signal).catch(() => false) || turn.signal.aborted) return
     turn.code.push('they take the quiet back: it is over')
-    turn.speaksUp = true
+    turn.speaksUp = turn.isMine = true
     delete turn.isOnQuiet
     // What the model had begun to write it wrote as one that is quiet.
     turn.early?.drop()
@@ -1513,7 +1515,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
-        const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !talk.talking?.isSent && !isPickAlone(heard)
+        const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)
         // What was thought about since they paused is what they said, and all of it. Else nothing of that is left.
         const isStill = heard !== '' && !stops && !isAnother && talk.isGuessed(line.heard.id, whole)
         if (!isStill) talk.drop()
@@ -1601,6 +1603,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('touch' in line && line.touch === 'shut') {
         // What they had said is being thought about, or comes in a moment.
         if (talk.talking) talk.talking.isSent = true
+        pause.sent()
         const from = Math.max(touchedAt, endedAt), to = talk.now(), { current } = talk
         unmeant = to - from <= UNMEANT_MS ? { from, to, isWord: from === touchedAt } : undefined
         talk.trace({ kind: 'touch', title: 'Tapped to send', code: [unmeant?.isWord ? 'they had only just opened it: nothing is said to what it heard, and nothing goes' : 'what they have said is answered, and they are listened to again; where it gets no answer the talk is over'] })
