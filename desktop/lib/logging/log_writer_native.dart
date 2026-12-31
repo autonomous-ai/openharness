@@ -28,7 +28,8 @@ class LogWriter {
   /// after all: neither memory nor the lines lost with it grow without end.
   final int mostBehind;
 
-  /// How long a line written at once may hold the app: a part of a frame.
+  /// How long a line written at once may hold the app: a part of a frame. On
+  /// Windows a wait ends on a clock tick, up to 16 ms.
   final Duration patience;
 
   /// How long quitting waits for what is not written yet, at most.
@@ -40,7 +41,6 @@ class LogWriter {
 
   /// [settle] gave up on a write, and the thread has not caught up since: no
   /// line waits, so a slow spell of the disk costs one wait and not one a line.
-  /// (Windows wakes a waiting thread by its clock tick: 16 ms, not 4.)
   bool _behind = false;
 
   /// Starts the thread, and completes once it writes: false if it cannot be
@@ -72,7 +72,10 @@ class LogWriter {
 
   void add(LogWrite write) {
     final thread = _thread;
-    if (thread == null) return write.run();
+    if (thread == null) {
+      write.run();
+      return;
+    }
     if (_done.count == _given) _behind = false;
     thread.send(write);
     _given++;
@@ -109,12 +112,12 @@ class LogWriter {
     final done = _Done.of(handles);
     final waiting = <LogWrite>[];
     void writeAll() {
-      final joined = LogWrite.joined(waiting);
+      final groups = LogWrite.grouped(waiting);
       waiting.clear();
-      for (final (write, given) in joined) {
-        write.run();
+      for (final group in groups) {
+        LogWrite.runTogether(group);
         // One by one: the app may wait for the next, not for all of them.
-        done.add(given);
+        done.add(group.length);
       }
     }
 

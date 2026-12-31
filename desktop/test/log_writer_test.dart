@@ -38,6 +38,25 @@ void _slowDurableAppend(File file, String contents) {
   appendDurableLog(file, contents);
 }
 
+/// The first write is slow, so the rest wait for it together; the next fails
+/// once, as while another program holds the file.
+void _failsOnceAppend(File file, String contents) {
+  if (contents == '0\n') sleep(const Duration(milliseconds: 300));
+  final fail = File('${file.parent.path}/fail');
+  if (contents != '0\n' && fail.existsSync()) {
+    fail.deleteSync();
+    throw FileSystemException('held', file.path);
+  }
+  appendLog(file, contents);
+}
+
+/// As when the bytes went out and the fsync after them failed.
+void _failsAfterAppend(File file, String contents) {
+  if (contents == '0\n') sleep(const Duration(milliseconds: 300));
+  appendLog(file, contents);
+  throw FileSystemException('not synced', file.path);
+}
+
 void main() {
   late Directory dir;
   late LogWriter writer;
@@ -237,6 +256,30 @@ void main() {
     expect(time(() => file.flush(durable: true)), lessThan(_held * 1.6));
     await writer.written();
   });
+
+  for (final (failing, append) in [
+    ('that fails once', _failsOnceAppend),
+    ('that fails with its bytes out', _failsAfterAppend),
+  ]) {
+    test('a write of many lines $failing keeps each once', () {
+      File('${dir.path}/fail').createSync();
+      final file = DailyLogFile(
+        dir,
+        'app',
+        clock: () => DateTime(2026, 10, 1, 12),
+        writer: writer,
+        appendFileUnsynced: append,
+      );
+      for (var i = 0; i < 60; i++) {
+        file.append('$i');
+      }
+      writer.finish();
+      expect(
+        file.currentFile.readAsLinesSync(),
+        List.generate(60, (i) => '$i'),
+      );
+    });
+  }
 
   test('a write that fails leaves the next one to work', () async {
     writer = LogWriter(patience: const Duration(seconds: 10));

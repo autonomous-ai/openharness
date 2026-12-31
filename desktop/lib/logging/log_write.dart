@@ -19,10 +19,10 @@ class LogWrite {
   /// deleted.
   final ({String base, String before})? prune;
 
-  /// [writes] in as few as leave each file the same: those to one file that
-  /// follow each other there become one. With each, how many it stands for.
-  static List<(LogWrite, int)> joined(List<LogWrite> writes) {
-    final joined = <List<LogWrite>>[];
+  /// [writes] in as few groups as leave each file the same: those to one file
+  /// that follow each other there go together ([runTogether]).
+  static List<List<LogWrite>> grouped(List<LogWrite> writes) {
+    final groups = <List<LogWrite>>[];
     final last = <String, List<LogWrite>>{};
     for (final write in writes) {
       final before = last[write.file.path];
@@ -31,31 +31,42 @@ class LogWrite {
           write.append == before.first.append) {
         before.add(write);
       } else {
-        joined.add(last[write.file.path] = [write]);
+        groups.add(last[write.file.path] = [write]);
       }
     }
-    return [
-      for (final each in joined)
-        (
-          LogWrite(
-            each.first.file,
-            each.map((write) => write.text).join(),
-            each.first.append,
-            prune: each.first.prune,
-          ),
-          each.length,
-        ),
-    ];
+    return groups;
   }
 
-  /// Best-effort: a log must never break what it only observes.
-  void run() {
+  /// Runs a group of [grouped] as one write. If it fails with nothing in the
+  /// file, each is written by itself: one failure loses one line, not all.
+  static void runTogether(List<LogWrite> group) {
+    final first = group.first;
+    if (group.length == 1) {
+      first.run();
+      return;
+    }
+    final before = first._length;
+    final text = group.map((write) => write.text).join();
+    final one = LogWrite(first.file, text, first.append, prune: first.prune);
+    if (one.run() || first._length != before) return;
+    for (final write in group) {
+      write.run();
+    }
+  }
+
+  int get _length => file.existsSync() ? file.lengthSync() : 0;
+
+  /// Best-effort: a log must never break what it only observes. False if it
+  /// failed.
+  bool run() {
     try {
       file.parent.createSync(recursive: true);
       if (prune case final old?) _prune(old.base, old.before);
       append(file, text);
+      return true;
     } catch (e) {
       debugLogFailure('DailyLogFile.append failed: $e');
+      return false;
     }
   }
 
