@@ -12,8 +12,8 @@ import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { callsChief } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
-import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
+import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, needless, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
+import { asBehind, behindOf, forOther, goesOn, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
@@ -629,8 +629,10 @@ export function openByCode(talk: Talking): ByCode {
       if (others.length && !others.some((id) => agents.includes(id))) turn.unsent = (await stops(turn, agents, ids, true)).said
       return false
     }
+    // Nobody read it in time: it may take that order back, and nothing is added to what went. What goes on from it does not ("but not in Europe").
+    const isUnread = !reading && !goesOn(rest)
     const words = meantSaid(`${its}, ${rest.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())}`, talk.tongue)
-    if (!turn.unsure?.length && await talk.delivery.whole(turn, { agents, words }) === undefined) {
+    if (!isUnread && !turn.unsure?.length && await talk.delivery.whole(turn, { agents, words }) === undefined) {
       await talk.delivery.takeBack(turn, agents, words)
       return await did('the same recording has more behind what went: that agent is told in full, once', () => talk.finish(turn, ''))
     }
@@ -1125,7 +1127,7 @@ export function openByCode(talk: Talking): ByCode {
       await talk.finish(turn, talk.talking ? '' : said, { asks: turn.asked?.id, ...its })
     })
     // A no with nothing before them, right after a sending: what became of that one is looked up first, and only then said.
-    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && (turn.isStop || wantsNone(whole)) ? sentBefore(turn, whole) ?? lastBut() : undefined
+    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && (turn.isStop || wantsNone(whole) || needless(whole)) ? sentBefore(turn, whole) ?? lastBut() : undefined
     if (after?.heard && after.sent?.some(({ went }) => !isChange(went ?? '')) && turn.since - Date.parse(after.t) < CHANGE_MS) {
       const of = (is: (one: NonNullable<Exchange['sent']>[number]) => boolean | undefined): string[] => [...new Set(after.sent!.filter(is).map(({ agent }) => agent))]
       if (saysWait(whole)) return did('they say wait, right after something went: nothing goes, and Chief listens for what comes', () => talk.leave(turn, { as: 'heard' }))

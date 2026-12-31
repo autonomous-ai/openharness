@@ -5927,12 +5927,43 @@ describe('a recording that was answered is not answered again', () => {
     expect(said()).toMatch(/Site/)
     expect(said()).not.toContain('?')
   })
-  it.each([['nhưng đừng sửa gì.', [0, 0.82], {}], ['à không, theo tên.', [0, 0.1], { own: 0.9 }], ['à không, theo tên.', [0, 0.6], {}], ['à không, theo tên.', undefined, {}], ['như Mail làm.', [0.4, 0.6], {}]] as const)('what is not surely a stop or for somebody else goes on to who has it, in full: "%s"', async (then, options, ways) => {
+  it.each([['nhưng đừng sửa gì.', [0, 0.82], {}], ['à không, theo tên.', [0, 0.1], { own: 0.9 }], ['à không, theo tên.', [0, 0.6], {}], ['nhưng đừng sửa gì.', undefined, {}], ['như Mail làm.', [0.4, 0.6], {}]] as const)('what is not surely a stop or for somebody else goes on to who has it, in full: "%s"', async (then, options, ways) => {
     await finds(options && [...options], ways)
     await twice('Bảo Site chạy test.', `Bảo Site chạy test, ${then}`)
     expect(went()).toEqual([['Site', 'Chạy test.'], ['Site', `Ý mình là: Chạy test, ${then}`]])
   })
   const said = (): string => devices.clips.map(({ text }) => text).join(' ')
+
+  const NO_NEED = ['Actually, no need.', 'No need.', 'Actually no.', 'Oh, no need for that.', "That's not needed.", "It's not needed any more.", 'No, leave it.', "Don't bother.", "Actually, don't.", 'Not anymore.'], NO_NEED_VI = ['À thôi, khỏi.', 'Khỏi cần.', 'Thôi, không cần nữa.', 'Thôi không.', 'À mà thôi.', 'Không cần làm nữa đâu.']
+  const TAKEN = [...NO_NEED.map((then) => ['Tell Site to run the tests.', then, 'Please stop that: I changed my mind.'] as const), ...NO_NEED_VI.map((then) => ['Bảo Site chạy test.', then, 'Dừng việc vừa rồi nhé, đổi ý rồi.'] as const)]
+  it.each(TAKEN)('taken back in plain words it is stopped by code, whatever the reader finds or does not: "%s" "%s"', async (first, then, stop) => {
+    await finds(undefined)
+    await twice(first, `${first} ${then}`)
+    expect(went().slice(1)).toEqual([['Site', stop]])
+    expect(said()).not.toMatch(/\?|it is with/i)
+    expect(putTo).toEqual([])
+  })
+  it.each(TAKEN.filter(([, then]) => !/^Actually(?: no|, don't)\./.test(then)))('and in a recording of its own: "%s" "%s"', async (first, then, stop) => {
+    await sure(6)
+    expect([await apart(first, then), went().slice(1)]).toEqual([expect.stringMatching(/told Site to stop\.$|nhắn Site dừng lại\.$/), [['Site', stop]]])
+  })
+  it.each([['Tell Site to run the tests.', 'No, by name.'], ['Tell Site to run the tests.', "On second thoughts, I'd sooner not."], ['Tell Site to run the tests.', 'It is not that important.'], ['Bảo Site chạy test.', 'à không, theo tên.']])('where the reader gives no answer in time nothing is added to it, and they are asked: "%s" "%s"', async (first, then) => {
+    await finds(undefined)
+    await twice(first, `${first} ${then}`)
+    expect(went()).toHaveLength(1)
+    expect(devices.clips.at(-1)!.text).toMatch(/\?$/)
+  })
+  it('and their yes to that has it told', async () => {
+    await finds(undefined)
+    await twice('Tell Site to run the tests.', 'Tell Site to run the tests. No, by name.')
+    await pass(3_000); await say('Yes.')
+    expect(went().slice(1)).toEqual([['Site', 'I meant: Run the tests, no, by name.']])
+  })
+  it.each(['No need to hurry.', 'No need for the old ones.', "It's not needed in Europe.", 'No tax lines.', "Don't change anything.", 'Không cần vội.', 'Không cần phần thuế.'])('and "%s" is no taking back', async (then) => {
+    await finds([0.9, 0])
+    await twice('Tell Site to run the tests.', `Tell Site to run the tests. ${then}`)
+    expect(went().slice(1).map(([, text]) => text)).toEqual([expect.stringMatching(/^(?:I meant|Ý mình là): /)])
+  })
 
   it.each([1, 300, 1_200, 4_000].flatMap((after) => [
     ['Tell Site to run the tests.', 'Tell Site to run the tests.'], ['Tell Site to run the tests.', 'Tell Site to run the tests. Tell Site to run the tests.'], ['Tell Site to run the tests.', 'Tell Site to to run the tests'],
