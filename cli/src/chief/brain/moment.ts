@@ -4,7 +4,7 @@
  *
  * One small model for each person, made on their own computers: seven numbers of the moment, each with a weight, give the chance that they take it up. It begins with the weights of FIRST, and what
  * became of each time that Chief spoke up moves them, so somebody who never answers is spoken to less and less, and who does is spoken to sooner. How high that chance has to be falls while something
- * waits, to nothing after two hours, so who works without a pause misses nothing for good. Each time it was brought for nothing that takes twice as long, so nobody is asked of one thing all day.
+ * waits, to nothing after two hours, so who works without a pause misses nothing for good. Nor does who sits where it is never silent: voices that go on while they work count for less and less. Each time it was brought for nothing that takes twice as long, so nobody is asked of one thing all day.
  */
 
 /** What the keyboard and the mouse told (listen/desk.ts). `touched`: when either was last touched, the mouse moved too. `worked`: the last key, click, scroll or drag. `keys`, `mouse`: in how many seconds
@@ -19,7 +19,7 @@ export const SIGNS = [
   'mouse',
   /** How long the last thing they did is ago: 1 from half a minute on. */
   'pause',
-  /** People talk near the Pro, or did a moment ago. */
+  /** People talk near the Pro, or did a moment ago: less so where that goes on while they work, as in an office that is never silent. */
   'voices',
   /** They sent an agent a prompt within a minute, and have begun nothing since. */
   'sent',
@@ -33,10 +33,10 @@ export type Signs = Record<Sign, number>
 export type Weights = Signs & { base: number }
 
 /** What each weighs before anything is known of a person. */
-export const FIRST: Weights = { base: -0.4, keys: -3.4, mouse: -1.6, pause: 3, voices: -4, sent: 1.7, back: 2.2, refused: -2.5 }
+export const FIRST: Weights = { base: -0.4, keys: -3.4, mouse: -1.6, pause: 3, voices: -5, sent: 1.7, back: 2.2, refused: -2.5 }
 
 const MINUTE = 60_000
-const BUSY_HALF_MS = 2 * MINUTE, PAUSE_MS = 30_000, VOICES_HALF_MS = 20_000, REFUSED_HALF_MS = 20 * MINUTE, JUST_MS = MINUTE, AWAY_MS = 3 * MINUTE
+const BUSY_HALF_MS = 2 * MINUTE, PAUSE_MS = 30_000, VOICES_HALF_MS = 20_000, USUAL_HALF_MS = 20 * MINUTE, REFUSED_HALF_MS = 20 * MINUTE, JUST_MS = MINUTE, AWAY_MS = 3 * MINUTE
 /** A prompt is known a moment after the key that sent it. */
 const SENT_LATE_MS = 3_000
 /** The chance that something new needs, and after how long it needs none any more: twice as long for each time that it was brought and not taken up, so that nobody is asked of one thing all day. */
@@ -101,13 +101,15 @@ const WHY: Partial<Record<Sign, string>> = {
 
 export function openMoment(now: () => number = Date.now): Moment {
   let busy = { at: 0, keys: 0, mouse: 0 }, touched = 0, worked = 0, sentAt = 0, backAt = 0, isVoices = false, voicesTo = 0
+  /** In how much of their work people talked near it, the latest twenty minutes of it counting the most: those are none that they talk with. */
+  let usual = 0
   let times: Time[] = [], refusals: Array<{ at: number; share: number }> = [], open: { at: number; signs?: Signs } | undefined, learnt: Weights | undefined
   const signsAt = (at: number, didAt: number): Signs => {
     const fades = half(at - busy.at, BUSY_HALF_MS)
     return {
       keys: busy.keys * fades, mouse: busy.mouse * fades,
       pause: Math.min(1, Math.max(0, at - Math.max(worked, didAt)) / PAUSE_MS),
-      voices: isVoices ? 1 : voicesTo ? half(at - voicesTo, VOICES_HALF_MS) : 0,
+      voices: (isVoices ? 1 : voicesTo ? half(at - voicesTo, VOICES_HALF_MS) : 0) * (1 - usual),
       sent: Number(at - sentAt < JUST_MS && worked <= sentAt + SENT_LATE_MS),
       back: Number(at - backAt < JUST_MS),
       refused: refusals.reduce((sum, one) => sum + one.share * half(at - one.at, REFUSED_HALF_MS), 0),
@@ -120,6 +122,7 @@ export function openMoment(now: () => number = Date.now): Moment {
       if (touched && one.touched - touched >= AWAY_MS) backAt = one.touched
       touched = Math.max(touched, one.touched)
       worked = Math.max(worked, one.worked)
+      usual += (Number(isVoices) - usual) * (1 - half((one.keys + one.mouse) * 1_000, USUAL_HALF_MS))
       busy = { at, keys: Math.min(1, busy.keys * fades + one.keys * second), mouse: Math.min(1, busy.mouse * fades + one.mouse * second) }
     },
     voices(talk) {
@@ -144,7 +147,7 @@ export function openMoment(now: () => number = Date.now): Moment {
     numbers: (didAt) => { const its = signsAt(now(), didAt); return SIGNS.map((sign) => Math.round(its[sign] * 100) / 100) },
     next(things, didAt) {
       const from = now(), last = Math.max(worked, didAt), its = weights()
-      const isOne = (at: number): boolean => !isVoices && at - last >= STILL_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
+      const isOne = (at: number): boolean => at - last >= STILL_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
       let at = from
       while (at < from + AHEAD_MS && !isOne(at)) at += 1_000
       const signs = signsAt(from, didAt), worst = (Object.keys(WHY) as Sign[]).reduce((a, b) => (its[b] * signs[b] < its[a] * signs[a] ? b : a))

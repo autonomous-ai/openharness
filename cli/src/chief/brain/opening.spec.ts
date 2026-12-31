@@ -510,7 +510,7 @@ describe('Chief begins a talk', () => {
     it('not while people talk near the Pro, and once they are through', async () => {
       moment.voices(true)
       opens('a')
-      await pass(3 * HOUR)
+      await pass(HOUR)
       expect(said).toEqual([])
       expect(held).toContain('a: people talk near the Pro: it waits until they are through')
       moment.voices(false)

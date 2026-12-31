@@ -55,14 +55,34 @@ describe('whether now is a moment for a word of Chief', () => {
     expect(moment.next([{ since: at, tries: 0 }], 0).at - at).toBeLessThanOrEqual(5 * SECOND)
   })
 
-  it('is none while people talk near it, however long it waits, and one half a minute after', () => {
+  it('is none while people talk near it, as they come back too, but after an hour and more, and one half a minute after', () => {
     moment.voices(true)
-    for (const waited of [0, MINUTE, 2 * 60 * MINUTE]) expect(moment.next([{ since: at - waited, tries: 0 }], 0).at).toBeGreaterThan(at)
+    for (const waited of [0, MINUTE, 60 * MINUTE]) expect(isOne(at - waited)).toBe(false)
+    moment.back()
+    expect(isOne()).toBe(false)
+    expect(isOne(at - 90 * MINUTE)).toBe(true)
     expect(moment.next([{ since: at, tries: 0 }], 0).why).toBe('people talk near the Pro: it waits until they are through')
     later(MINUTE)
     moment.voices(false)
     later(30 * SECOND)
     expect(isOne()).toBe(true)
+  })
+
+  it('is one at any pause where it is never silent, once they have worked there for a while, and not for a talk of their own', () => {
+    const still = (): boolean => { later(30 * SECOND); return isOne() }
+    moment.voices(true)
+    // They talk, and click now and then.
+    for (let i = 0; i < 30; i++) { later(MINUTE); moment.hands({ touched: at, worked: at, keys: 0, mouse: 1 }) }
+    expect(still()).toBe(false)
+    works(60 * MINUTE, { keys: 3, mouse: 1 })
+    later(2 * MINUTE)
+    expect(still()).toBe(true)
+    // Silent for as long, a voice says something again.
+    moment.voices(false)
+    works(90 * MINUTE, { keys: 3, mouse: 1 })
+    later(2 * MINUTE)
+    moment.voices(true)
+    expect(still()).toBe(false)
   })
 
   it('has to be a better one after they wanted none, until they take one up', () => {
