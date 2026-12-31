@@ -210,7 +210,7 @@ export type ChiefLine =
   | { aside: { id: string; n: number; text: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
-   *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
+   *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech, or none.
    *  The words are discarded. Only the request to repeat may follow. [speechless]: words were made out, and nobody speaks in it by its sound
    *  alone: far off, or in a very low voice. */
   | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true; speechless?: true } }

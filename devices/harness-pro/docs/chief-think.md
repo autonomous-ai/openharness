@@ -32,7 +32,7 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
 | A look's prompt, quickly | `lookScore.ts`, then `lookScore.ts --all` | 12 calls; three looks at each of 51 moments |
 | Whether a question still waits | `lookScore.ts --still` | 17 moments |
 | Think with its session and tools | `score.ts`, `score.ts --edges`, `score.ts --work` | 30 cases; 16 in pairs, one on each side of a rule; 6 in the middle of work |
-| Whether they can choose from all that the agent names, and nothing else | `waysScore.ts` | 22 made-up questions |
+| Whether they can choose from all that the agent names, and nothing else, in one language and without the agent's "I" | `waysScore.ts` | 26 made-up questions |
 | How a project is told aloud | `passingScore.ts` | made-up projects |
 | A day of your own, at speed | `replay.ts ~/.harness/cli/data/chief/<you>/ --since 6h` | it takes long, and prints your agents' words: keep it to yourself |
 

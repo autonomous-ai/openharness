@@ -3,7 +3,7 @@
 
     python3 scripts/gen_live_art.py [--round] [--check]
 
-The keys and their plate are assets/live/*.png, ivory keycaps, and green light round their foot for news, traced on 2026-12-31: 5, 6 and
+The keys and their plate are assets/live/*.png, crystal keycaps, and whole green ones for news, traced on 2026-12-31: 5, 6 and
 5 bits a colour with the grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
 pets by scripts/live_figures.c: a change of a pet changes them too. An engine without a pet has its logo
 (.github/assets/engines), all of them on one and the same rounded square. All of it is one DEFLATE stream (pod_inflate).
@@ -29,7 +29,7 @@ OUT = root.parents[1] / 'harness-device/firmware/main/chief/pod/live_art' if ROU
 SIZE = 116 / 144 if ROUND_DIAL else 1   # of a figure, beside the Pro's
 TILES = ('half', 'down', 'ring-down', 'green-half', 'green-down', 'green-low', 'green')
 OUTLINE = ((0, 50), (3, 42), (6, 38), (12, 32), (18, 26), (24, 24), (30, 21), (36, 18), (42, 16), (48, 13), (54, 11), (60, 9), (80, 8), (120, 7), (195, 7), (198, 9), (201, 11), (204, 14), (207, 19), (210, 26))   # from the side of its place to a key, by its rows
-SHADOW = (5, 3, .5)           # of a figure on its cap: how far down, how soft, and how much of the light it takes
+SHADOW = (5, 3, .6)           # of a figure on its cap: how far down, how soft, and how much of the light it takes
 SHINES = .9                   # of a figure's light, in live_figures.c, which is for glass: a cap has none before it
 GRAIN = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)   # pod_key.c's
 NIGHT = (.02, .03, .05)       # what the ring's own picture has where no light is
@@ -177,8 +177,8 @@ def table(kind, name, values, wide=16):
 STRUCT = '''enum { LIVE_TILE_W = 232, LIVE_TILE_H = 210 };
 typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key and the plate around it: its whole place
 typedef struct {
-    uint16_t plate[720 * 720];      // with nine ivory keys, at rest
-    live_tile_t half, down, ring;   // ivory. ring: down, and light around its foot
+    uint16_t plate[720 * 720];      // with nine crystal keys, at rest
+    live_tile_t half, down, ring;   // crystal. ring: down, and blue light around its foot
     live_tile_t lit_half, lit_down; // green, its lamp full
     live_tile_t out, lit;           // green, at rest: its lamp low, and full
 '''

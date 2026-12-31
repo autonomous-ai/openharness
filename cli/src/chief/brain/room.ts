@@ -10,7 +10,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
-import { OF_ITSELF_SAID } from './opening.js'
+import { isWait, OF_ITSELF_SAID } from './opening.js'
 import { whomTold } from './other.js'
 import { ORDERS, sentences } from './speech.js'
 
@@ -115,9 +115,20 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
   }
   return undefined
 }
+/** An order behind a word to somebody who wants them just now: "Greta, one second. Tell Pixel to make the button round." The order alone. All of it was dropped with that word (2026-12-31). */
+export function orderBehind(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim()
+  for (const { index, 0: mark } of said.matchAll(/[,.!?;…]+\s+/gu)) {
+    const word = said.slice(0, index), rest = said.slice(index + mark.length), name = [...word.matchAll(/\p{Lu}\p{Ll}+/gu)].map(([one]) => one).find((one) => personNamed(one, agents) && isWait(word.replace(one, ' ').replace(/^[\s,]*(?:sorry|xin lỗi)(?= |,)/iu, ' ').replace(/[\s,]+/g, ' ').trim()))
+    if (name) return whomTold(rest, agents).length ? rest : undefined
+  }
+  return undefined
+}
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
-const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'
+  // What only begins a sentence is nobody's name: "Tell Docs to wait. Well, tell Shop to wait too."
+  .concat(' well oh ah hey hi so and but then now next also plus besides meanwhile finally lastly first second third right alright okay ok yes yeah no good great fine perfect cool nice sure please thanks instead rather otherwise maybe perhaps à ờ ừ ơ dạ vâng rồi xong thôi còn với nữa mà được đúng tiện sẵn ngoài thêm').split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {

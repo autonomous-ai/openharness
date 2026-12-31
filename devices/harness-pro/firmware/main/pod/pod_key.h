@@ -21,13 +21,13 @@ bool pod_key_ready(void);
 
 // Each of these adds a fixed number of runs, empty ones where it shows nothing: so a picture in which one thing changes is drawn anew there and nowhere else (ht_damage).
 
-// The plate that the keys stand in, with nine ivory ones at rest: its rows from .. from + h, at y. One run.
+// The plate that the keys stand in, with nine crystal ones at rest: its rows from .. from + h, at y. One run.
 void pod_key_plate(ht_scene_t *s, int y, int h, int from);
 // The plate's edge at y, under which keys go: its shadow on what lies below it, or above where it is the lower edge. much: 0 .. 255 of it. One run.
 void pod_key_shade(ht_scene_t *s, int y, bool below, unsigned much);
 // The light of a green key that is out of sight under that edge. x: the left of its place. One run.
 void pod_key_glow(ht_scene_t *s, int x, int y, bool below, unsigned much);
-// What the place at (x, y) shows that the plate does not: a key that is pressed, or `green` round its foot, 0 .. 255 of it, or one that `moves` over the plate to another place. Two runs. Returns how many px its face is down.
+// What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it, or one that `moves` over the plate to another place. Two runs. Returns how many px its face is down.
 // POD_KEY_ROUND: the key itself, those at rest too, with its shadow, which falls on keys below it that were drawn before: the upper ones first.
 int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves);
 // The figure of an engine around the middle of a face. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its mark, which nods

@@ -7,7 +7,7 @@ const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes
 
 describe('how a decision sounds', () => {
   it.each([
-    'The build machine\'s nearly full. I can free two gigs safely. Clear the old recordings too?',
+    'The build machine\'s nearly full. Two gigs can go safely. Clear the old recordings too?',
     'The lens test needs two samples, about seventy dollars. Buy both?',
     'The logo is drawn. Blue, or white?',
     'The photo import has failed all morning. Stop it?',
@@ -43,6 +43,7 @@ describe('how a decision sounds', () => {
     expect(theirTongue(['How is the shop?', 'Hạ'])).toBe('en')
     expect(stiff('The price page is ready. Put it up tonight?', { tongue: 'vi' })).toContain('not in Vietnamese')
     expect(stiff('Trang giá mới xong rồi. Đưa lên tối nay nhé?', { tongue: 'en' })).toContain('not in English')
+    expect(stiff('The sign is hard to read. Sơn lại bảng hiệu nhé?')).toBe('it is in two languages')
     // A name in another language makes it no other.
     expect(stiff('The Đà Lạt page is ready. Put it up tonight?', { tongue: 'en' })).toBeUndefined()
     expect(stiff('Buy both, or just the wide one?', { topic: 'Sample lenses' })).toBe('it does not say what it is about')
@@ -52,6 +53,10 @@ describe('how a decision sounds', () => {
     expect(stiff('Two samples are left. Buy both?', { topic: 'Phone prices' })).toBeUndefined()
   })
 
+  it('says no "I" for the agent: that is Chief, who says it', () => {
+    for (const said of ['Oak or steel? I need it before three.', 'The disk is full. I can free two gigs. Go?', 'Need my key back?', 'Now I can free two gigs. Go?', 'If I order today, it comes Friday. Order?', 'Trước 14:45 em cần báo thợ. Sơn nhé?', 'Đọc nhãn cho em nhé?', 'Tôi cần mã. Gửi mã nhé?']) expect(stiff(said), said).toContain('for the agent')
+    for (const said of ['The page is ready. Shall I put it up?', 'The fence is dry. Paint it?', 'Áo trẻ em về rồi. Bày ra nhé?', 'Em Lan xin nghỉ mai. Duyệt nhé?', 'Chị em công nhân về rồi. Mở cửa nhé?', 'Hai em vắng. Báo nhà nhé?', 'Ba em học sinh vắng. Báo nhà nhé?', 'The World War I room is ready. Open it?', 'The gold mine is closed. Tell the guests?', 'It costs ten euros. Do I buy it?', 'Phần của chị em bên bếp xong rồi. Mở nhé?']) expect(stiff(said), said).toBeUndefined()
+  })
   it('is contracted as people speak, and never where they would not', () => {
     expect(asSaid('It is ready.  That is all we are missing. Do not you want it? It cannot wait, and they will not ask.')).toBe('It\'s ready. That\'s all we\'re missing. Don\'t you want it? It can\'t wait, and they won\'t ask.')
     expect(asSaid('Cannot wait? Will not do. I know what it is. The price is nine.')).toBe('Can\'t wait? Won\'t do. I know what it is. The price is nine.')

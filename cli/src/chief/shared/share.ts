@@ -516,15 +516,16 @@ export class Share {
     return peer
   }
 
-  private exchangeAll(which: (peer: Peer) => boolean = () => true): Promise<void>[] {
-    return (this.deps.computers() ?? []).filter(({ isOn }) => isOn).map(({ id }) => this.peer(id)).filter((peer) => !peer.isOld && which(peer)).map((peer) => this.exchange(peer))
+  private exchangeAll(which: (peer: Peer) => boolean = () => true, withOld = false): Promise<void>[] {
+    return (this.deps.computers() ?? []).filter(({ isOn }) => isOn).map(({ id }) => this.peer(id)).filter((peer) => (withOld || !peer.isOld) && which(peer)).map((peer) => this.exchange(peer))
   }
 
   private askAgain(peer: Peer): void {
     clearTimeout(peer.retry)
     if (this.isStopped || !(this.proAt || this.isWaiting)) return
-    // One that is off is heard of when it is back.
-    peer.retry = setTimeout(() => { this.exchangeAll((one) => one === peer) }, Math.min(RETRY_MS * 2 ** (peer.failures - 1), RETRY_MOST_MS))
+    // One that is off is heard of when it is back. One taken for old may only have been starting: its answer is the same then.
+    const most = peer.isOld ? AGAIN_MS : RETRY_MOST_MS
+    peer.retry = setTimeout(() => { this.exchangeAll((one) => one === peer, true) }, Math.min(RETRY_MS * 2 ** (peer.failures - 1), most))
   }
 
   /** Until neither has more for the other. One at a time with each: what comes up meanwhile goes in one more. */
@@ -556,13 +557,16 @@ export class Share {
         if (attempt !== peer.attempt) return
         // The lane's own error says what it was in its message, as a code.
         const code = /^[A-Z][A-Z0-9_]{1,39}$/.exec((error as Error).message)?.[0], failed = code ? Object.assign(new Error(code), { code }) : error
+        const wasOld = peer.isOld
         if (code === 'UNSUPPORTED' || code === 'BAD_REQUEST') {
           peer.isOld = true
           // Nothing was ever kept there.
           if (this.open) this.isTold(this.open, peer.id)
         }
-        if (!peer.failures++) this.deps.log(peer.isOld ? '[chief] share: a computer has no Chief to share with' : `[chief] share: a computer did not answer (${errorKind(failed)})`)
-        if (!peer.isOld) this.askAgain(peer)
+        if (peer.isOld && !wasOld) this.deps.log('[chief] share: a computer has no Chief to share with')
+        else if (!peer.failures) this.deps.log(`[chief] share: a computer did not answer (${errorKind(failed)})`)
+        peer.failures++
+        this.askAgain(peer)
       } finally {
         if (attempt === peer.attempt) peer.exchanging = null
         if (lines) this.deps.log(`[chief] share: ${lines} lines from another computer`)

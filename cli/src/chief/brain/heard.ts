@@ -91,6 +91,15 @@ const wordsOf = (text: string): string[] => text.split(/\s+/u).filter((word) => 
 /** A name says nothing of it: one that begins large, but for the first word of all. */
 const saysVietnamese = (word: string, at: number): boolean => VIETNAMESE.test(word.normalize('NFC')) && !LOANS.test(plain(word)) && !/['’]s$/u.test(word) && (at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word))
 
+/** What an answer in English is made of beside `ENGLISH`, and no Vietnamese word. */
+const TO_DO = set('which now tonight today tomorrow until keep leave wait open use delete remove send only both yes first later new old all')
+/** Whether an answer they can choose, or one sentence, is in the other language than [tongue]: "Yes, send it" among Vietnamese ones is too short for `wrongTongue`, and "Keep Hương" is English. */
+export function isOtherPart(part: string, tongue: Tongue): boolean {
+  const words = wordsOf(part), isEnglish = words.map(plain).some((word) => ENGLISH.has(word) || TO_DO.has(word))
+  if (tongue === 'vi') return wrongTongue(part, 'vi') || (words.length > 1 && isEnglish && !VIETNAMESE.test(part.normalize('NFC')))
+  return wrongTongue(part, 'en') && words.some((word) => saysVietnamese(word, 1)) && !(words.length < 12 && isEnglish)
+}
+
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
 const FILLER = set('chief hey hi ok okay oke um uh uhm er hmm hm ah oh so well please thanks yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì')
 /** The words of [text] that say something, in order. */

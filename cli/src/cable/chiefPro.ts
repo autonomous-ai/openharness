@@ -1226,7 +1226,7 @@ export class ChiefPro {
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
    *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
    *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in.
-   *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. [hasSpeech]: as the port's, of all of it. */
+   *  [tooMany]: the recording was rejected by the speech rate check, or no word was made out of its speech, so Chief may ask again without seeing the words. [hasSpeech]: as the port's, of all of it. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false, hasSpeech = true): void {
     // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
     // knows by that what it did already (talk.ts).

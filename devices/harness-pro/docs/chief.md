@@ -114,6 +114,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
+   An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
+   One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
+   made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
+   heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.
    One door stands at the end of every turn (`brain/silence.ts`): in an open talk they have heard something, or one of its reasons allows
    silence, and that reason is written in the step. The reasons: they went on; the talk is over, or quiet as they asked; what comes of it is told;
    a call, or another Chief; they want no word ("hold on"); it was for somebody else in the room. What answers them only says that it has nothing for them.
@@ -131,7 +135,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
    not sure" is asked back. What they put right as they speak goes at once as they put it: "cut the last part, uh no, the first part",
    "đoạn cuối à không đoạn đầu" (`brain/slip.ts`). So does a change of mind ("use tabs. Actually, spaces.", "keep the old one, on second thought, use the new one"): once, with what counts in
-   the end. "Shop starts at eight, I mean nine." is their order for it. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
+   the end. "Shop starts at eight, I mean nine." is their order for it. What goes never holds both ("for ten, sorry, eleven"): it is written once more, with the last one only (`holdsBoth`, `brain/withChange.ts`). An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
    each has its own. One order goes to an agent once, also where it stood in their answer and the model words it again
    (`brain/sameOrder.ts`); two orders for one agent go both. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
    answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
@@ -159,7 +163,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    own draft. A start without a check, a backup or a review is none of these: that is something that protects. So does what has something protect less than before,
    a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: no list of words tells it, the talk's model is asked just that beside
    the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") it is read back,
-   and no model takes that back; a line or a sentence that its agent "just wrote" is a part, and none of these. An agent that writes that it cannot see
+   and no model takes that back; a line or a sentence that its agent "just wrote" is a part, and none of these. Nor is a part of the work with such a word in its
+   name ("the login page", "run only the payment tests", "change the button text to buy now"), nor what stays on a draft page. "Everyone", as whom Chief is to tell, are the agents; whom an agent is to tell are people outside. An agent that writes that it cannot see
    what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). It is one sentence that can be followed by ear: an option that says all of it is said alone, what
    they only said again is left out, and what they told beside their yes comes as theirs ("…, and say: they only take up space?"). Where a "Go on?"
@@ -940,7 +945,7 @@ Chief to devices:
   before I decide." get "Noted.", and a question of an agent waits on. So does "No." to Chief's own "Which one did you mean?": code ends it there,
   no model reads it, and nobody is asked to say their "No." again. A no to what was read back hears "Nothing sent.". "Cancel it" in an offer of Chief's own goes at their yes only to the agent
   that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
-  "Shall I ask Numbers?".
+  "Shall I ask Numbers?". What is asked with "that" or "it" ("Who changed that deadline?") is asked of nobody but the agents just spoken of, and no other is offered (`isBesideIt`, `brain/talk/asksBack.ts`).
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
@@ -1023,7 +1028,7 @@ Chief to devices:
 - **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
   (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
   now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`), and so are "Can this wait until Friday?" and a bare "Tonight?", which had put off all that waited; "Can we do this later?" and "How long have I got? Ask me later." do put it off, and a time is the answer where Chief had asked when. Code says how long they have and until
-  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody. The model is told both times, each by whose it is.
+  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody; where the time to ask again was Chief's own choice it says so: "I moved my reminder to 5 pm. Florist's deadline is still 8 pm." The model is told both times, each by whose it is.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
@@ -1033,15 +1038,15 @@ Chief to devices:
   ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
   word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
   by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
-  whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Not of one that has just this order, by the same recording made out shorter or within two minutes: "Tell Shop to wait.", and then "Tell Shop and Docs to wait." Orders for two in one breath are never told of as if all went.
+  whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Not of one that has just this order, by the same recording made out shorter or within two minutes: "Tell Shop to wait.", and then "Tell Shop and Docs to wait." Orders for two in one breath are never told of as if all went. What only begins a sentence is nobody's name: "Well,", "Also," or "Oh," before the second order had been taken for somebody in the room, and that order was lost (`NO_PERSON`, `brain/room.ts`).
 - **Of those a talk is about, one is told by its place** (`inOrderOf`, `justOf` in `brain/saidWhom.ts`). Agents that came up one after the other stand in the order they came: "Ask the first one if it can go on." is for the one that came up first,
   never for whoever was spoken of last, and where nobody can tell nothing goes. "Ask it" and "ask them" are for the one agent in the last that was said. "Which of the two is further along?" is answered of these, by name: the model hears who they are, in order.
   Such an order is heard with the name in its place (`byItsName`), as "Ask the first one if it can go on." told an agent nothing; "The first one, ask it if it can go on." is the same. "Tell them the second one." is an answer to the one just spoken of: where that one's question was not put to them, it is put, and nothing goes to whoever had asked before.
   "Yes, send it, and ask them how long it takes.", to what was read back (`yesWithMore` in `brain/second.ts`), is a plain yes where that is in there already.
   Where it is not, it is one thing more, and only that is put to the order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
-- **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order by ear alone is still asked for,
-  and so is a name that the talk itself has brought up as another's. An agent's name that is written right is no doubted word, whatever the recognizer thinks of it: "Tell Shop to draft a sign." goes without a question for that.
+- **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order goes there at once
+  where the talk's model takes the word for that name, and what they hear says whom it went to. A name that the talk itself has brought up as another's is no agent's (`isOwnWord`). An agent's name that is written right is no doubted word, whatever the recognizer thinks of it: "Tell Shop to draft a sign." goes without a question for that.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above: of two just spoken of nobody asks which, also where they are told one by one, and where one alone was told the model hears who the other is. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
@@ -1778,14 +1783,16 @@ has it until a release.
 - **A name that comes out as something else all the same** (`cli/src/chief/brain/nearName.ts`). In a sentence of Vietnamese the terms do not help: of 42 English names a computer's voice said there, 3 came
   out right with them and 3 without; listening in English 18 of 18 did, and 13 without (2026-12-31). So "Docs" is "George" or "do", "Garden" "ga đơn". Where an agent's name stands ("tell … to", "have …" and "let …" as a sentence begins, "nhờ …", "what did … say", "… nhận được")
   code holds what is there, one word to three, against each name: how each part begins, its vowel, and how it ends. Where one is near, the talk's model sees the sentence as written and with the name in it, and says which was said
-  (`near-name`, one word): "Đọc xong chưa?" is no question about Docs. English has a question of its own (`near-name-english`): there a first name that many have is somebody they know ("Ask Nina if she got it", with an agent called Linen), and in Vietnamese it is mostly an agent's. It has to be surer of one syllable than of two or three, and in Vietnamese surer than in English, where fewer words of its own sound like a name where one stands ("sharp" of Shop, "ducks" of Docs). Then that one is asked for in a word, "Docs?", or two, "Docs hay Shop?", and what they had said is kept: a
-  yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. A no ("No.", "No, Mia.", "Not Menu.") has what they had said go on as they said it, to what stood before
-  them then, and a word is asked about once in a talk. Nothing goes and nothing is answered by the sound alone; with no word from the model in time, none of them is asked for.
+  (`near-name`, one word): "Đọc xong chưa?" is no question about Docs. English has a question of its own (`near-name-english`): there a first name that many have is somebody they know ("Ask Nina if she got it", with an agent called Linen), and in Vietnamese it is mostly an agent's. It has to be surer of one syllable than of two or three, and in Vietnamese surer than in English, where fewer words of its own sound like a name where one stands ("sharp" of Shop, "ducks" of Docs). In a talk about that one a question is answered for it, and nothing is asked back.
+  An order goes there at once, and what they hear says the name: "Sent to Docs!". Else that one is asked for in a word, "Docs?", or two, "Docs hay Shop?", and what they had said is kept: a
+  yes, or the name they mean, sends the order, and no reader is asked anew whether it is one (2026-12-31: "Docs?", "Shall I tell Docs: …?" were half a minute). From then on that word is that one. They are asked once for one order, never twice.
+  A name that they spoke of as somebody ("Gordon called about the roof"), or that Chief brought up, is that one's own: nothing goes to an agent by it, and nobody is asked for one. A no ("No.", "No, Mia.", "Not Menu.") has what they had said go on as they said it, to what stood before
+  them then, and a word is asked about once in a talk. Nothing goes by the sound alone; with no word from the model in time, none of them is asked for.
   Where the whole of it is one order to a written name that nobody has ("Tell George to water the pots."), and none of theirs is surely meant, code asks "Who should I tell?", and no model guesses: "Garden." alone sends their own words
   there, and a no ends it. It is not asked where an agent waits for an answer, as "Ask Mia about it." is one, nor for "Tell Mia that the soup is hot", nor twice for one name in a talk.
-  Where somebody is told something by a name that sounds so much like one of theirs that code would take it for that ("Tell Gordon to", with a Garden), no model is asked: "Garden?" comes at once. An order had gone there unasked
+  Where somebody is told something by a name that sounds so much like one of theirs that code would take it for that ("Tell Gordon to", with a Garden), no model is asked: it is Garden, and out of a talk about it "Garden?" comes at once. An order had gone there unasked
   (2026-12-31). A name is right as it is written, by a word of it, and with its words run together or an "s" behind it. And whoever picks the agent, `tell` sends nothing to one that they named by ear alone, nor to one they said no to.
-  Where what it is to do cannot be taken back, both are one question, "Should I ask Shop to take down the old banner?", and a yes to that is the read-back. A sentence that holds more than that one order has the name asked for first. Six times each on made-up sentences (`testing/nearScore.ts`): in English 58 of 67 names were asked for, none of nine first names that sound like an agent's, and no word of its own; in Vietnamese 59 of 70 names, and of the ordinary words one in six hundred times. 0.6 s in the
+  Where what it is to do cannot be taken back, both are one question, "Should I ask Shop to take down the old banner?", in a talk about Shop too, and a yes to that is the read-back. So it is where nobody could tell in time. A sentence that asks or orders something else beside it has the name asked for first. Six times each on made-up sentences (`testing/nearScore.ts`): in English 58 of 67 names were asked for, none of nine first names that sound like an agent's, and no word of its own; in Vietnamese 59 of 70 names, and of the ordinary words one in six hundred times. 0.6 s in the
   middle, and only for a sentence with such a word. A rarer name of a person that sounds like an agent's is asked for too, and so is mostly a thing they mean to have ("Have cartons by the door"), which few say to Chief.
   Where the model asks by itself whether that one is meant ("Nobody here is called Gordon, do you mean Garden?"), in whatever words, what they had said is kept with that question as well, and their yes takes it along: they had a second
   question to the same order (2026-12-31). A yes to "Garden or Shop?" says neither: what would go is said back first.
@@ -1829,8 +1836,9 @@ has it until a release.
   (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when nothing sounded. In one
   trial 32 letters in 320 ms exceeded the limit of 26, and 48 in 220 ms exceeded 21. Chief checks both the words
   known at a pause and the final transcript, including a second recognizer's answer. The rejected words never reach
-  the talk. Chief asks “Could you say the whole message again?” unless someone else was heard lately. A yes to that cannot answer the old
-  question. An ordinary silence stays silent.
+  the talk. Chief asks “Could you say the whole message again?”, as it does where 0.6 s of speech or more gave no word at all. Right behind its own
+  last word, and at the first after a touch, it asks with others about too; else not where someone else was heard lately. It asks once: a second
+  one behind that is only listened to. A yes to that cannot answer the old question. An ordinary silence stays silent.
   Sound here is the most that may have been speech (`mayHaveSpoken`): all that stands over the room, be it ever so low, and
   all that is loud beside the loudest, however loud the room is. Counted as loud speech over the room, a true sentence was
   rejected in 9, 60 and 99 of 100 at 10, 6 and 3 dB over a fan, in 2 where it began at the tap with no quiet around it, and

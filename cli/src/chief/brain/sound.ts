@@ -4,7 +4,7 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, content, languageOf, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, isOtherPart, languageOf, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
@@ -156,10 +156,16 @@ const waysOf = (question: string, options: string[]): number => {
   const asks = lead && !isWay && !plain(lead[1]!).split(' ').some((word) => !/^(?:the|this|that|our|your|my|a|an)$/u.test(word) && its.includes(word)) ? bare.slice(lead[0].length) : bare
   return namesTwoWays(question) && or.test(` ${asks}`) ? asks.split(/,(?: (?:or|hay|hoặc|and|và)(?= ))?| (?:or|hay|hoặc|and|và)(?= )/iu).filter((way) => /[\p{L}\p{N}]/u.test(way)).length : 1
 }
+/** What the agent says of itself, and not Chief: "I can free two gigs", "Đọc nhãn cho em nhé?". "Shall I put it up?" is Chief's as well, "World War I" is none, and "ba em học sinh", "em Lan" and "trẻ em" are somebody. */
+export const saysI = (spoken: string): boolean => /(?<!\b(?:[Ss]hall|[Ss]hould|[Cc]an|[Mm]ay|[Cc]ould|[Dd]o|[Ww]ill) )(?<!\b(?:War|Phase|Part|Act|Chapter|Level|Stage|Type|Class|Volume|Book) )\bI(?:['’](?:m|ve|ll|d))?\b(?! ?[.\d])|\b(?:[Mm]y|[Mm]yself)\b/u.test(spoken)
+  || /(?<!\p{L})(?<!(?:[Tt]rẻ|[Cc]hị|[Aa]nh|[Cc]ác|[Đđ]àn|[Mm]ấy|[Nn]hững|[Nn]hóm|[Mm]ột|[Hh]ai|[Bb]a|[Bb]ốn|[Nn]ăm|[Ss]áu|[Bb]ảy|[Tt]ám|[Cc]hín|[Mm]ười) )(?:[Ee]m|[Tt]ôi)(?!\p{L})(?! (?:bé|nhỏ|trai|gái|dash|học sinh)(?!\p{L}))(?! \p{Lu})/u.test(spoken.normalize('NFC'))
+export const SAYS_I = 'it says "I" for the agent: Chief says it'
 /** Why nobody would say it so, or undefined when a person would. */
 export function stiff(spoken: string, { options = [], theirs = '', tongue, topic }: Heard = {}): string | undefined {
   const most = MOST[tongue ?? tongueOf(spoken)]
   if (tongue && wrongTongue(spoken, tongue)) return `it is not in ${IN[tongue]}, which they write to this agent in`
+  const asked = tongueOf(questionOf(spoken) || spoken)
+  if (sentences(spoken).some((one) => isOtherPart(one, asked))) return 'it is in two languages'
   if (topic && !saysWhat(spoken, topic)) return 'it does not say what it is about'
   const count = wordsOf(spoken).length, asks = wordsOf(questionOf(spoken)).length
   const figures = (text: string) => (text.match(DIGITS) ?? []).length + amounts(text).length
@@ -172,7 +178,8 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   if (ways > 1 && ways < options.length && !options.some((o) => /^(?:yes|no|có|không)(?=\s*[,.:;–-]|$)/iu.test(o))) return `it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`
   if (asksToLeave(spoken)) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
-  return built && `"${built}" is a word for those who build it`
+  // The last of all: who hears this has no other fault in it.
+  return built ? `"${built}" is a word for those who build it` : saysI(spoken) ? SAYS_I : undefined
 }
 
 const same = (from: string, to: string) => (from[0] === from[0]!.toUpperCase() ? to[0]!.toUpperCase() + to.slice(1) : to)

@@ -748,7 +748,14 @@ export class DeviceLink {
    * would keep its dial's place and every machine's recap stream.
    */
   private async connect(): Promise<void> {
-    while (this.dialing) await this.dialing
+    while (this.dialing) {
+      try { await this.dialing } catch (error) {
+        // Let go before it opened, as the hold it was for ended: nothing tries that one again, so this one dials for itself.
+        // One that failed otherwise has its next try set (onClose), or its code tells the caller to try.
+        const isLetGo = !this.ws && !this.reconnectTimer && this.state !== 'error' && (error as { code?: unknown }).code === undefined
+        if (!isLetGo || !this.wantsLane()) throw error
+      }
+    }
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (this.sendOnly === this.sendOnlyWanted()) return
       this.opts.log(this.sendOnly ? 'device: the lane is wanted full — dialling again' : 'device: the lane is wanted for sending only — dialling again')

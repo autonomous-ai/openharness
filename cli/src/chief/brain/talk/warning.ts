@@ -2,7 +2,7 @@ import type { Decision } from '../../types.js'
 import { plain, saysNot, shares, type Tongue } from '../heard.js'
 import { stamp } from '../page.js'
 import type { Lasts } from '../effect.js'
-import { lastingOf } from '../lasting.js'
+import { lastingOfAct } from '../lasting.js'
 import type { Stands } from '../brief.js'
 import { holdsLimit } from '../second.js'
 import { sentences } from '../speech.js'
@@ -73,7 +73,7 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
  * what they had forbidden, or a word invented by the look, cannot make a different act weighty. */
 export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal): Promise<{ text: string; stands: Stands }> {
   const { did, plan } = d.warning!
-  const named = plan !== undefined && lastingOf(plan) !== undefined
+  const named = plan !== undefined && lastingOfAct(plan) !== undefined
   const ask = !did && !!plan && (lasts ? await lasts({ chosen: plan, isNamed: named }, signal) !== false : named)
   const stands: Stands = did ? { tells: true, replyTo: d.id } : ask
     ? { offer: { agent: d.agent, words: tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
