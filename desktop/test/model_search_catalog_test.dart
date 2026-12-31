@@ -15,6 +15,17 @@ class _NoSubscriptions extends ModelsMenuController {
   List<Map<String, Object?>> get rows => const [];
 }
 
+/// Counts how often the list is built: each build reads these rows once.
+class _CountedSubscriptions extends ModelsMenuController {
+  int builds = 0;
+
+  @override
+  List<Map<String, Object?>> get rows {
+    builds++;
+    return const [];
+  }
+}
+
 class _WithSubscriptions extends ModelsMenuController {
   @override
   List<Map<String, Object?>> get rows => const [
@@ -132,6 +143,68 @@ void main() {
       expect(catalog.installedCount, 0);
     },
   );
+
+  group('one change of the app, with two computers', () {
+    late _CountedSubscriptions counted;
+    late ModelSearchCatalog list;
+    var told = 0;
+    setUp(() async {
+      app.machineStates['other']!.connectionStatus = ConnectionStatus.connected;
+      app.machineInventories['other'] = modelInventory();
+      app.modelManager.start();
+      counted = _CountedSubscriptions();
+      list = ModelSearchCatalog(app.modelManager, counted, pollHosts: false)
+        ..watchInstalled();
+      await list.refresh();
+      list.addListener(() => told++);
+    });
+    tearDown(() {
+      list.dispose();
+      counted.dispose();
+    });
+
+    test('builds nothing while the list is closed, and tells once', () async {
+      counted.builds = told = 0;
+      app.notifyListeners();
+      await pumpEventQueue();
+      expect(counted.builds, 0);
+      expect(told, 1);
+      expect(list.installedDetail, contains('2 machines'));
+    });
+
+    test('builds the open list once', () async {
+      list.setVisible(true);
+      await list.refresh();
+      final shown = <int>[];
+      list.addListener(() => shown.add(list.rows.length + list.entries.length));
+      await pumpEventQueue();
+      counted.builds = told = 0;
+      shown.clear();
+      app.notifyListeners();
+      await pumpEventQueue();
+      expect(counted.builds, 1);
+      expect(told, 1);
+      expect(shown.single, isPositive);
+    });
+
+    test('opened, the list has what changed while it was closed', () async {
+      app.machineStates['other']!.needsLink = true;
+      app.notifyListeners();
+      list.setVisible(true);
+      expect(list.entries.values.where((entry) => entry.elsewhere), isEmpty);
+    });
+
+    test('a change just before it is disposed tells nobody', () async {
+      final gone = ModelSearchCatalog(
+        app.modelManager,
+        counted,
+        pollHosts: false,
+      );
+      app.notifyListeners();
+      gone.dispose();
+      await pumpEventQueue();
+    });
+  });
 
   test('an NVIDIA machine is told its VRAM, not its RAM', () async {
     final grouped = ModelSearchCatalog(
