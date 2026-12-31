@@ -2,7 +2,10 @@
  * A place in a list, "the other one" or a yes, said to an agent that asks two things: Chief asks once which of them is meant, and nothing goes until they say (whichOpen.ts).
  * Only what Chief has just read out alone is meant by itself. Made-up words only.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChiefAnswers } from '../../cable/chiefAnswer.js'
+import { digest, sawOf } from '../shared/saw.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -129,6 +132,47 @@ describe('one of them is meant', () => {
   it.each(PLACES.filter(([heard]) => heard.includes('Mill') && !heard.includes('other')))('"%s", where it is all that Mill asks: at once, also with one of Docs open', async (heard, is) => {
     await read(add(GATE)); add(SHELF, reader.agents().find(({ name }) => name === 'Docs')!); takes = is; await say(heard)
     expect(sent()).toEqual([GATE.options[is]])
+  })
+})
+describe('one of the two is answered, and its agent says that this is done', () => {
+  /** Both stand on the agent's own computer, which holds each answer to its question. */
+  const gated = (): ReturnType<typeof vi.fn> => {
+    const typed = vi.fn(async () => ({ ok: true as const, held: false })), gate = new ChiefAnswers({
+      file: join(folder(), 'answers.json'), refresh: async () => {}, now: () => clock, log: () => {}, question: () => undefined, asked: async () => undefined, asksOutside: () => undefined, answer: typed, words: typed,
+      place: async () => ({ conversation: 's1', said: reader.said.get(mill.id)!.map(({ from, text }) => ({ from: from === 'agent' ? 'agent' as const : 'to' as const, words: digest(text) })), turn: String(reader.agent(mill.id)!.answered), rests: true }),
+    })
+    devices.send = async (to) => { const became = await gate.take({ ...to, id: `w${++voices}` }); if (became.ok) { devices.sends.push({ agentId: to.agentId, text: to.text }); clock += 100; reader.write(mill, 'person', to.text) } return became }
+    return typed
+  }
+  const asks = (of: Asked): Decision => { const { n } = reader.write(mill, 'agent', of.spoken); return decisions.add({ kind: 'ship', agent: mill.id, message: n, saw: sawOf(reader.said.get(mill.id)!.at(-1)!, 's1'), question: of.spoken, facts: [], pick: 0, why: '', yes: 0, no: 1, ...of } as Parameters<Decisions['add']>[0]) }
+  it.each([['Done: the clay jug stands on the window shelf now, with its handle left.', 240_000], ['Done: the clay jug stands on the window shelf now, with its handle left.', 5_000], ['Got it. The jug is there, and I wait for your pick on the gate.', 20_000]])('"%s", and %d ms later their answer to the other goes, the first time they give it', async (done, after) => {
+    reader.change(mill, { conversation: 's1' })
+    const typed = gated(), shelf = asks(SHELF); clock += 1_000
+    const gate = asks(GATE); clock += 2_000; reader.write(mill, 'agent', `I'll wait here: yellow ribbons or paper stars?`); clock += 60_000
+    await read(shelf); takes = 0; expect(await say('Mill, the clay jug.')).toContain('sent to Mill'); takes = undefined
+    await read(gate); clock += 2_300; reader.write(mill, 'agent', done); clock += after; takes = 1
+    expect(await say('Mill, paper stars.')).toBe('Paper stars, sent to Mill.')
+    expect(typed).toHaveBeenCalledTimes(2)
+    expect(sent()).toEqual(['A clay jug', 'Paper stars'])
+  })
+  it('the same where the talk\'s model decides it', async () => {
+    reader.change(mill, { conversation: 's1' })
+    const typed = gated(), shelf = asks(SHELF); clock += 1_000
+    const gate = asks(GATE); clock += 60_000
+    await read(shelf); takes = 0; await say('Mill, the clay jug.'); takes = undefined
+    await read(gate); clock += 2_300; reader.write(mill, 'agent', 'Done: the clay jug stands on the window shelf now.'); clock += 240_000
+    model = async () => { const turn = talk.turn()!; await delivery.decide(turn, { decision: gate.id, option: 'Paper stars', words: turn.heard }) }
+    await say('Mill, paper stars.')
+    expect([typed.mock.calls.length, sent()]).toEqual([2, ['A clay jug', 'Paper stars']])
+  })
+  it('but where it asks for something new instead, nothing goes to that', async () => {
+    reader.change(mill, { conversation: 's1' })
+    const typed = gated(), shelf = asks(SHELF); clock += 1_000
+    const gate = asks(GATE); clock += 60_000
+    await read(shelf); takes = 0; await say('Mill, the clay jug.'); takes = undefined
+    await read(gate); clock += 2_300; reader.write(mill, 'agent', 'Done. Which side should the jug face?'); clock += 20_000; takes = 1
+    expect(await say('Mill, paper stars.')).toContain("I didn't send your answer")
+    expect(typed).toHaveBeenCalledTimes(1)
   })
 })
 describe('the model takes it upon itself', () => {
