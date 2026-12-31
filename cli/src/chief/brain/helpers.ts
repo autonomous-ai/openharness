@@ -8,7 +8,7 @@ export const PLACES = {
   ours: 'Harness\'s own model, on Harness\'s servers',
   talk: 'the talk\'s model: DeepSeek through Harness\'s relay where Harness chose it, else Harness\'s own',
   ideas: 'the ideas\' model: DeepSeek through Harness\'s relay where Harness chose it, else Harness\'s own',
-  own: 'the model that learned from the person\'s own calls, at the address its key file names',
+  own: 'the model that learned from the person\'s own calls, on our GPU servers, through the Harness server on the person\'s sign-in',
   hearing: 'Deepgram, through the Harness server on the person\'s sign-in',
   speaking: 'ElevenLabs, through the Harness server, or a tester\'s relay',
 } as const
@@ -39,6 +39,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'past-which', given: 'the last day of messages, which of them need the person', where: 'ours' },
   { name: 'past-who', given: 'one message an agent was given before Chief was there, whether the person wrote it (one word)', where: 'ours' },
   { name: 'past-settles', given: 'an agent\'s message and what the person wrote to it, whether that decides something (one word)', where: 'ours' },
+  { name: 'past-own', given: 'the same two where no option was taken, what the person wants in its place and whether what the agent proposed would do', where: 'ours' },
   { name: 'past-so', given: 'the same two and the decision that was read in them, whether it is so (one word)', where: 'ours' },
   { name: 'whom', given: 'what was just said, whether it was to Chief (one word)', where: 'talk' },
   { name: 'lasting', given: 'an answer or an order about to go to an agent, whether it can be taken back (one word)', where: 'talk' },
