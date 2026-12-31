@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { OUTSIDE_FILE, type OutsideRow } from '../../chief/shared/outsideFile.js'
+import { givenDigest, OUTSIDE_FILE, type OutsideRow } from '../../chief/shared/outsideFile.js'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { OutsideAgent, Verdict } from './conversation.js'
 import { observedAgentId, ObservedSource, type ObservedDeps } from './observed.js'
@@ -210,6 +210,19 @@ describe('how each one stands', () => {
     list.clarified('nobody')
     await soon()
     expect([row(1)!.clarifiedAt, row(2)!.clarifiedAt]).toEqual([at, at])
+  })
+
+  it('what Harness put into its queue, by a digest and not in words, and not what it would not take', async () => {
+    const list = await begun()
+    hook('session-start', 1, { engine: 'codex' })
+    list.given('codex', 'talk-1', 'Paint the shed')
+    const refused = list.given('codex', 'talk-1', 'Look at the door')
+    list.given('codex', 'talk-9', 'Nobody knows that one')
+    refused()
+    await soon()
+    const mine = rows().find(({ engine }) => engine === 'codex')!
+    expect(mine.given).toEqual([{ at: expect.any(String), words: givenDigest('Paint the shed') }])
+    expect(JSON.stringify(mine)).not.toContain('Paint')
   })
 
   it('a process that no terminal holds says so', async () => {

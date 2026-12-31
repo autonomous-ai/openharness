@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OutsideRow } from '../../shared/outsideFile.js'
+import { givenDigest, type OutsideRow } from '../../shared/outsideFile.js'
 import { LEAVE, type AgentRow } from '../../shared/words.js'
 import { parseLine, type KeptLine } from '../kept.js'
 import { outsideId, outsideRow, putOutside } from '../testing/outsideRows.js'
@@ -720,6 +720,39 @@ describe('one conversation, outside and in Harness', () => {
     await until(() => expect(said()).toEqual(['person: How many pages?', 'agent: Forty.']))
     write(typed('the script\'s', NOW - 1_000), through('And the letters?', NOW))
     await until(() => expect(said().slice(2)).toEqual(['program: the script\'s', 'person: And the letters?']))
+  })
+
+  // Codex marks what is put into its queue, and not by whom: a script can do that too (2026-12-31).
+  describe('in Codex\'s queue', () => {
+    const event = (at: number, payload: object): string => `${JSON.stringify({ timestamp: iso(at), type: 'event_msg', payload })}\n`
+    const turn = (text: string, at: number, turn_trigger = 'queue'): string => event(at, { type: 'task_started', turn_id: `t${at}`, turn_attribution: { turn_id: `t${at}`, turn_trigger } })
+      + event(at, { type: 'item_completed', turn_id: `t${at}`, item: { type: 'UserMessage', id: `u${at}`, content: [{ type: 'text', text }] } }) + event(at, { type: 'task_complete', turn_id: `t${at}` })
+    const gave = (text: string, at: number): NonNullable<OutsideRow['given']>[number] => ({ at: iso(at), words: givenDigest(text) })
+    const codex = (more: Partial<OutsideRow> = {}): OutsideRow => inTerminal({ engine: 'codex', ...more })
+
+    it('what Harness put there is theirs, wherever they were by then; what anybody else did is not', async () => {
+      writeFileSync(path(), turn('How many pages?', NOW - 5_000) + turn('And the letters?', NOW - 4_000) + turn('Paint the shed', NOW - 3_000, 'exec'))
+      put(codex({ until: iso(UNTIL), given: [gave('How many  pages?\n', NOW - 6_000), gave('Paint the shed', NOW - 6_000)] }))
+      start()
+      await own.settled()
+      come(1_000)
+      await until(() => expect(said()).toEqual(['person: How many pages?', 'program: And the letters?', 'program: Paint the shed']))
+    })
+
+    it('it is known a moment later, and waited for; each of its words counts once, and not before it was sent, nor days after', async () => {
+      put(codex())
+      writeFileSync(path(), '')
+      start()
+      await own.settled()
+      write(turn('Go on', NOW))
+      await until(() => expect(waits.some(({ ms, isOver }) => ms === 1_000 && !isOver)).toBe(true))
+      expect(said()).toEqual([])
+      put(codex({ given: [gave('Go on', NOW - 1_000), gave('Stop', NOW + MINUTE), gave('Look', NOW - 2 * DAY)] }))
+      await until(() => expect(said()).toEqual(['person: Go on']))
+      now += 5_000
+      write(turn('Go on', NOW + 1_000), turn('Stop', NOW + 2_000), turn('Look', NOW + 3_000))
+      await until(() => expect(said()).toEqual(['person: Go on', 'program: Go on', 'program: Stop', 'program: Look']))
+    })
   })
 
   it.each([['', false], [', with Listen off meanwhile', true]])('Harness gives it back: what was typed before the person was at that terminal is not theirs%s', async (_, isAgain) => {
