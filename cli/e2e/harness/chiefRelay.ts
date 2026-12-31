@@ -118,7 +118,7 @@ export class ChiefRelay {
   /** Whether they would think that something went by a sentence that Chief wants to say, where nothing did (brain/claims.ts), and whether a message is what they
    *  want that agent to get now (brain/fits.ts). It asks the one of every sentence and the other of every message, and without an answer neither goes: so every story
    *  has both. */
-  claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})/iu.test(sentence)
+  claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})|^\p{Lu}\p{L}* (?:opens|takes|does|starts|has) (?:it|that)(?: now)?[.!]?$/iu.test(sentence)
   /** Left as it is, only a yes that they did not give is none of theirs: many a story has a model that makes one up. */
   fits: (message: string, said: string, /** The names of whom it goes to. */ to: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = (message, said) =>
     (/^(?:yes|okay|go ahead)(?![a-z])/i.test(message) && !/(?<!\p{L})(?:yes|yeah|ok|okay|sure|go ahead|let|may|agree|ừ|được)(?!\p{L})/iu.test(said) ? 'against' : 'so')

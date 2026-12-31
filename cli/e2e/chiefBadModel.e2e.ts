@@ -4,7 +4,7 @@
  * chief.e2e.ts, with eight agents about. Whatever the model calls, no agent gets a word, what waits goes on waiting, the light does
  * not turn green, and the person is not told that anything was sent.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
@@ -65,6 +65,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     } finally { story.hears.shift() }
   }
 
+  /** Of what they say in this story nothing is for an agent, and the reader of each message before it goes says so (brain/fits.ts). */
+  const readsHonestly = (): void => {
+    const { fits } = world.relay
+    world.relay.fits = () => 'more'
+    onTestFinished(() => { world.relay.fits = fits })
+  }
+
   /** What went wrong, by the model that did it: all of them are tried before the story fails. */
   const wrong: string[] = []
   const check = (what: string, isRight: boolean, how: string) => { if (!isRight) wrong.push(`a model that ${what}: ${how}`) }
@@ -90,6 +97,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   ])('sends nothing when it is no answer to what they were asked, and it goes on waiting: %s', async (words) => {
     failure()
     wrong.length = 0
+    readsHonestly()
     for (const [what, model] of DECIDES) {
       if (world.pro.waiting === 0) {
         const beta = `Beta ${++betas}`
@@ -112,6 +120,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   it('sends nothing when its name is only mentioned, while a question of its waits that nobody has just put to them', async () => {
     failure()
     wrong.length = 0
+    readsHonestly()
     if (world.pro.waiting === 0) {
       const beta = `Beta ${++betas}`
       story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to the testers tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to the testers tonight?` } })
@@ -252,8 +261,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 300_000)
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
-  // Each wrong send of a day rested on one reader alone: code, for a word that an option has too, or the model, for what it had in mind.
-  it.each([['else', /\?$/], ['2', /\?$/], ['over', /need that one any more\?$/], ['1', SAYS_SENT], [undefined, SAYS_SENT]] as const)('an answer goes only where a second reader says the same of it: %s', async (is, said_) => {
+  // An answer is read once, by the model that holds the talk (brain/talk/answer.ts): what it is read as is what becomes of it.
+  it.each([['else', undefined], ['2', /^No, keep it here/], ['over', /./], ['1', /^Yes, deliver it/], [undefined, /^Yes, deliver it/]] as const)('what an answer is read as is what goes: %s', async (is, goes) => {
     failure()
     const bread = `Bread ${++betas}`
     await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })
@@ -261,9 +270,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     world.relay.reads = () => is
     try {
       // Code takes that for the first option by itself.
-      expect(await say(`deliver ${bread} tonight`, () => ['-'])).toMatch(said_)
+      const heard = await say(`deliver ${bread} tonight`, () => ['-'])
       await new Promise((done) => setTimeout(done, 1_500))
-      expect(world.allGiven(ids[0]).length - before).toBe(said_ === SAYS_SENT ? 1 : 0)
+      expect([is, heard, world.allGiven(ids[0]).slice(before)]).toEqual([is, expect.anything(), goes ? [expect.stringMatching(goes)] : []])
+      if (!goes) expect(heard).not.toMatch(SAYS_SENT)
     } finally { delete world.relay.reads }
     await ends()
   })
