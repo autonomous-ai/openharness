@@ -131,12 +131,11 @@ describe('an offer of Chief\'s with people about', () => {
     await named(yes)
     expect(sent()).toHaveLength(1)
   })
-  it('what cannot be taken back is asked once more, and goes with the second yes', async () => {
-    reply = '<offer to="Docs">Delete the old releases.</offer>'
+  it.each([['Delete the old releases.', 1], ['Delete them all.', 2]])('what cannot be taken back goes at a yes of theirs where all of it was read, and else at the second: "%s"', async (words, times) => {
+    reply = `<offer to="Docs">${words}</offer>`
     await say('nobody needs the old releases')
     reply = 'I see.'
-    expect(await named('Yes.')).toMatch(/\?$/)
-    expect(sent()).toEqual([])
+    if (times === 2) { expect(await named('Yes.')).toMatch(/\?$/); expect(sent()).toEqual([]) }
     await named('Yes.')
     expect(sent()).toHaveLength(1)
   })

@@ -658,6 +658,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       hasOthers: isOfOthers || isFarOff(turn) || voice <= QUIETER || (room.hasChief() && !isNear) || wereOthers(isNear ? before.at : talking.at),
     })
   }
+  talk.isOwnVoice = (turn) => {
+    const known = louds()
+    return !turn.isWhose && !turn.unsure?.length && !turn.isAcross && !isFarOff(turn) && !(known.length && nearer(turn.loud, known) <= FAR) && !room.saidSince(talk.before?.at ?? 0)
+  }
   talk.leave = async (turn, { as, why, ends }) => {
     turn.spoken = true
     if (why) turn.code.push(why)

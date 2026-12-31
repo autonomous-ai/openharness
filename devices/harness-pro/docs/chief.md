@@ -191,7 +191,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
    (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
-   most, while the microphone is still open: the first word came 0.6 s later while they stood in a row behind it (2026-12-31). Nothing goes by that answer before they were through. It
+   most, while the microphone is still open: the first word came 0.6 s later while they stood in a row behind it (2026-12-31). Nothing goes by that answer before they were through. So are the readers of an answer (`aheadOf` in `brain/deliver.ts`), and an option said word for word is read by no model. It
    counts once, for the same agents, message and words, and one of the first two that failed or was late is asked again (`Delivery.ahead`). What is too long to follow by ear does not go: they are asked to say it shorter.
    Access is asked for since it makes something public, and less protection since it loses what was protected. No other kind is asked twice: everything else just goes.
 20. **A plain yes counts wherever they are**, whoever else is about. It needs no agent's name: a rule that asked for it left 45 of 319 sentences of theirs in silence in
@@ -965,7 +965,9 @@ Chief to devices:
   Marks in what an agent, a page or a file has are taken out before the model reads it, and what it writes of one is never said or shown, cut off or in pieces.
 - **Code asks it**, always with the name and with all that goes: "Should I tell Shop to delete the old branch?", "Should I ask Docs, ‘when is it ready’?", "Bảo Shop xoá
   nhánh cũ nhé?". What was asked is kept as it is asked, the agent by its id, one at a time. A yes or a "do that" sends just that; with nothing kept a yes sends
-  nothing. What cannot be taken back is read back and asked once more, whoever thought of it. It is over once something else is asked, or the talk is; where that
+  nothing. What cannot be taken back is read back, and one plain yes to that is enough, whoever thought of it: where the question was the
+  last thing that Chief said, named the agent, the act and the very thing (`saysAllOfIt`), a payment with its sum, where just that goes, word for word, and where the yes is in their own voice
+  (`isOwnVoice`: not from far, not in doubt, nobody else spoke in between). Without any one of these it is asked once more. It is over once something else is asked, or the talk is; where that
   agent has got other words since, it is asked anew. An agent that is gone gets nothing, and neither does another of its name.
 - **A mark that is not whole**, comes twice, or names no agent or two is no offer: "Who should I tell, and what should I say?" What the model asks in words alone
   ("Shall I tell Shop to ...?") is not said, and nothing is kept of it: "What should I tell Shop?" Only "Shall I pass that on to Docs?" (`passesOn` in
