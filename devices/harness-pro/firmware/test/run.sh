@@ -252,11 +252,14 @@ cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/
 # audio_capture.c's speaker path (#4851): the amplifier pin low before it is an output, the codec given none, and the pin
 # high only between the codec's open and close on every path, each step's crumb before the step. And Chief's words: their
 # volume, the fade in, and the lines that say what they drew.
-cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" "$fw/main/audio/speech_power.c" -lm
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" "$fw/main/audio/speech_power.c" "$fw/main/audio/port_usual.c" -lm
 "$out/test_audio_beep"
 # speech_power.c: how loud a port lets Chief be, and what the flash is told so that a clip that took the power does not again.
 cc "${cc_flags[@]}" -o "$out/test_speech_power" "$here/test_speech_power.c" "$fw/main/audio/speech_power.c"
 "$out/test_speech_power"
+# port_usual.c: under what this port mostly gives, and for an hour after a fall, he is softer.
+cc "${cc_flags[@]}" -o "$out/test_port_usual" "$here/test_port_usual.c" "$fw/main/audio/port_usual.c"
+"$out/test_port_usual"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 "$out/test_pro_button"
