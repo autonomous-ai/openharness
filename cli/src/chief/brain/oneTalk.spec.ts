@@ -1155,7 +1155,7 @@ it.each([
   // Their two hours end 2 h after they said it, and the "not now" to the warning one hour after that: past both.
   await pass(65 * 60_000)
   expect(devices.clips.length).toBeGreaterThan(warned)
-  expect(devices.clips.slice(warned).some(({ text }) => /hear the question again\?$|Nghe lại câu hỏi nhé\?$/.test(text))).toBe(true)
+  expect(devices.clips.slice(warned).some(({ text }) => /Want to hear the question\?$|Nghe câu hỏi nhé\?$/.test(text))).toBe(true)
 })
 it('and "Docs, be quiet for an hour" is to Docs', async () => {
   talk.line({ touch: 'talk' }); mind = () => '<say>[curious] What should Docs do?</say>'
@@ -1290,7 +1290,7 @@ describe('Chief begins', () => {
     await pass(minutes * 60_000 - 5_000)
     expect(devices.clips).toHaveLength(2)
     await pass(10_000)
-    expect(last()).toMatch(/hear the question again\?$|Nghe lại câu hỏi nhé\?$/)
+    expect(last()).toMatch(/Want to hear the question\?$|Nghe câu hỏi nhé\?$/)
     expect(await say('yes')).toBe(phone.spoken)
   })
 
@@ -1921,7 +1921,7 @@ describe('Chief begins', () => {
     const now = new Date().toISOString()
     reader.goes({ there: true, since: now, lastWord: now })
     await pass(2_100)
-    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question again?")
+    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question?")
     expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ code: ['a decision still waited'] })
     expect(await say('yes')).toBe(phone.spoken)
     expect(await say('yes')).toMatch(WENT)
@@ -4232,7 +4232,7 @@ describe('later, and when', () => {
     await pass(minutes * 60_000 - 5_000)
     expect(devices.clips).toHaveLength(2)
     await pass(10_000)
-    expect(last()).toMatch(/hear the question again\?$|Nghe lại câu hỏi nhé\?$/)
+    expect(last()).toMatch(/Want to hear the question\?$|Nghe câu hỏi nhé\?$/)
   })
 
   it.each(['Come back to me in five minutes.', 'Not now. Ask me again in in five minutes.', 'Make it five minutes.', 'No, five minutes.', 'In five minutes.', 'Get back to meat. Five minutes.', 'Năm phút nữa.'])('"%s", of what was just put off: it is the same one, then', async (words) => {
@@ -5029,9 +5029,17 @@ describe('Chief comes back with what waits, and is no nag', () => {
   it.each([['Yes.', true], ['Yes, please.', true], ['No.', false], ['Later.', false]] as const)('one that they put off comes back with who waits, and "%s" to that tells it: %s', async (words, isTold) => {
     const phone = waits('Phone prices')
     await pass(20_100); await say('not now'); talk.line({ over: 'end' }); await pass(61 * 60_000)
-    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question again?")
+    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question?")
     const said = await say(words)
     expect([said === phone.spoken, devices.sends]).toEqual([isTold, []])
+  })
+  it('and one that they did hear comes back with "again"', async () => {
+    const phone = waits('Phone prices')
+    await pass(20_100); expect(await say('yes')).toBe(phone.spoken)
+    await say('later'); talk.line({ over: 'end' }); await pass(121 * 60_000); expect(last()).toBe(phone.spoken)
+    talk.line({ over: 'silence' }); await pass(125 * 60_000)
+    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question again?")
+    expect(await say('yes')).toBe(phone.spoken)
   })
   it('a "later" of before this holds: a Chief that is updated begins no talk within its hour', async () => {
     waits('Phone prices')

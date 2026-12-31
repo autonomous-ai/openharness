@@ -882,10 +882,13 @@ describe('the words it begins with', () => {
   it('names an untitled question in Vietnamese on the first and the next opening', () => {
     const rows = [{ id: 'a', topic: "Nhãn's question", agent: 'Nhãn' }]
     expect(openingSaid(rows, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về câu hỏi của Nhãn.')
-    expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Nhãn vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?')
+    expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Nhãn vẫn đang chờ trả lời. Nghe câu hỏi nhé?')
   })
-  it.each([['Site', 'en', "Site's still waiting for an answer. Want to hear the question again?"], ['Docs', 'en', 'Docs is still waiting for an answer. Want to hear the question again?'], ['Site', 'vi', 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?']] as const)('one question that comes back says who waits (%s, %s)', (agent, tongue, words) => {
-    for (const times of [0, 1]) expect(openingSaid([{ id: 'a', topic: 'the beta', agent }], { times, tongue, isAgain: true })).toBe(words)
+  it.each([
+    ['Site', 'en', true, "Site's still waiting for an answer. Want to hear the question again?"], ['Docs', 'en', true, 'Docs is still waiting for an answer. Want to hear the question again?'], ['Site', 'vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?'],
+    ['Site', 'en', false, "Site's still waiting for an answer. Want to hear the question?"], ['Site', 'vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?'],
+  ] as const)('one question that comes back says who waits, and "again" where they have heard it (%s, %s, %s)', (agent, tongue, isHeard, words) => {
+    for (const times of [0, 1]) expect(openingSaid([{ id: 'a', topic: 'the beta', agent }], { times, tongue, isAgain: true, isHeard })).toBe(words)
   })
   it('one that only told something waits for no answer', () => {
     expect(openingSaid([{ id: 'a', topic: 'the beta', agent: 'Site', isTold: true }], { times: 0, tongue: 'en', isAgain: true })).toBe('Back to the beta. Got a minute now?')
