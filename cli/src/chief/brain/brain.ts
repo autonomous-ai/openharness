@@ -267,6 +267,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   auto = openAuto({
     reader, decisions, devices, modes, log, trace,
     isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
+    isWith: (agent) => talk!.talkingWith() === agent,
     picking: (id) => think?.think.isPicking(id),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
     small: async (d) => {

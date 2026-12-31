@@ -2183,7 +2183,7 @@ Chief learns how the person decides, from the first day and by itself: [the pers
 
 - Each decision has `pick`, what Chief would take, written down before they answer: by a model of their own, or while there is none by the
   12 past calls most like it and the last ones of the same hours, which stand before the question for both. The looks, which say whether to bring something, never see a past call or a pick.
-- The mode on DECISIONS says what becomes of it: in Advice they hear it, in Auto Chief takes the small things that their agents propose, in Ask they decide alone.
+- The mode on DECISIONS says what becomes of it: in Advice they hear it, in Auto Chief takes the small things that their agents propose, but not what the agent asks that they are talking with themselves, in Ask they decide alone.
 - Every decision they take teaches it, through Chief or at a keyboard, on every computer of theirs. `later`, `moved_on`, an idea of Chief's
   own and what Auto took do not.
 - What they had decided before Chief was there is in the same file, with `"imported": true` and an id `p…`, for the pick alone

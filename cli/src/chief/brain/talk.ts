@@ -99,6 +99,8 @@ export interface Talk {
   turn(): Turn | undefined
   /** The step of the talk that is on. */
   talking(): string | undefined
+  /** The agent that they are talking with themselves, where there is one. */
+  talkingWith(): string | undefined
   /** What waits for them has changed: Chief may begin a talk with it. */
   changed(): void
   /** The one that the talk is in. */
@@ -2133,6 +2135,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     },
     turn: () => talk.current,
     talking: () => talk.talking?.step,
+    talkingWith,
     // What waits in the other language than they talk in gets a name in theirs before it is needed.
     changed() { talk.waits(); void readAsks(); talk.opening.changed() },
     model: talk.model,

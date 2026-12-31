@@ -36,10 +36,10 @@ class AutoWorld {
   static async start(options: Parameters<typeof ChiefWorld.start>[0] = {}): Promise<AutoWorld> { return new AutoWorld(await ChiefWorld.start({ mode: 'auto', ...options })) }
   async close(): Promise<void> { this.trainer.close(); await this.world.close() }
 
-  /** [agent] asks, and stands still on it: after a word of the person's to it, or [goesOn] by itself. */
-  async asks(agent: string, thing: Asked, { desk, goesOn }: { desk?: Desk; goesOn?: true } = {}): Promise<void> {
+  /** [agent] asks, and stands still on it: at work by itself, or [toThem]: they have just written to it, and are talking with it. */
+  async asks(agent: string, thing: Asked, { desk, toThem }: { desk?: Desk; toThem?: true } = {}): Promise<void> {
     this.knows(thing)
-    await (goesOn ? this.world.goesOn(agent, spokenOf(thing), desk) : this.world.says(agent, spokenOf(thing), desk))
+    await (toThem ? this.world.says(agent, spokenOf(thing), desk) : this.world.goesOn(agent, spokenOf(thing), desk))
   }
   knows(thing: Asked): void {
     const spoken = spokenOf(thing), question = spoken, topic = thing.what.replace(/^The (\w+) .*/, '$1')
@@ -103,7 +103,7 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     const took: number[] = []
     for (const thing of [door, board]) {
       const lists = pro.dial.messages.length, had = auto.given(shop).length
-      await auto.asks(shop, thing, thing === door ? {} : { goesOn: true })
+      await auto.asks(shop, thing)
       const at = Date.now()
       await until('its answer to be there', () => auto.given(shop).length > had || null, 45_000, 10)
       took.push(Date.now() - at)
@@ -204,20 +204,36 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     failure(mill)
     const things = ['wheel', 'shaft', 'stone', 'roof', 'gate'].map((one): Asked => ({ what: `The ${one} can wait or not.`, asks: 'First, or last?', options: [`Do the ${one} first`, `Do the ${one} last`] }))
     for (const [i, thing] of things.slice(0, 3).entries()) {
-      await auto.asks(mill, thing, i ? { goesOn: true } : {})
+      await auto.asks(mill, thing)
       await until(`answer ${i + 1}`, () => auto.given(mill).length === i + 1 || null, 45_000, 20)
     }
-    await auto.asks(mill, things[3]!, { goesOn: true })
+    await auto.asks(mill, things[3]!)
     await auto.weighed(things[3]!)
     expect(auto.given(mill), 'a fourth in a row').toHaveLength(3)
     await auto.hears(things[3]!)
     await auto.answers(mill, things[3]!, `${things[3]!.options[0]}.`)
     expect(auto.given(mill)[3]).toMatch(/That is my answer to/)
-    await auto.asks(mill, things[4]!, { goesOn: true })
+    await auto.asks(mill, things[4]!)
     await until('the next to be answered for them', () => auto.given(mill).length === 5 || null, 45_000, 20)
     // Behind one that they settled Chief says so, also here.
     expect(auto.given(mill)[4]).toMatch(/^Do the gate first\n\nMy answer to "(?:This came after the one you settled\. )?The gate can wait or not\. First, or last\?", given for me by Chief\.$/)
   }, 200_000)
+
+  it('leaves to them what the agent asks that they are talking with themselves, and answers it once they write to another', async () => {
+    const forge = await world.agent('forge')
+    failure(forge)
+    const anvil: Asked = { what: 'The anvil needs a place.', asks: 'By the door, or by the window?', options: ['Put it by the door', 'Put it by the window'] }
+    await auto.asks(forge, anvil, { toThem: true })
+    await auto.weighed(anvil)
+    // Chief looks at what waits every half a minute.
+    await sleep(32_000)
+    expect(auto.given(forge), 'answered in their place').toEqual([])
+    expect(auto.row(anvil), 'its row on the Pro').toBeDefined()
+    await world.elsewhere()
+    await until('its answer to be there', () => auto.given(forge)[0] ?? null, 45_000, 20)
+    await until('the row to be gone', () => auto.row(anvil) === undefined || null, 15_000, 20)
+    expect(auto.given(forge)).toEqual([forThem('Put it by the door', spokenOf(anvil))])
+  }, 150_000)
 
   it('waits while they talk with Chief, and answers once that is over', async () => {
     const yard = await world.agent('yard'), { pro } = world

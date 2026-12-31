@@ -480,6 +480,20 @@ describe('in Auto', () => {
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'Topics\n\nMy answer to "Topics, or dates?", given for me by Chief.' }])
     expect([devices.lights.at(-1), devices.clips]).toEqual([0, []])
   })
+  it('what the agent asks that they are talking with themselves is theirs, until they write to another', async () => {
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    const docs = reader.add('Docs'), t = new Date(START).toISOString()
+    reader.is = { there: true, since: new Date(START - 60_000).toISOString(), lastWord: t }
+    reader.write(site, 'person', 'Go on with the page.')
+    await there((book) => { book.write('decisions', page()) })
+    await pass(60_000)
+    expect([devices.sends, devices.lights.at(-1)]).toEqual([[], 1])
+    reader.write(docs, 'person', 'And you with the text.')
+    await pass(31_000)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Topics\n\nMy answer to "Topics, or dates?", given for me by Chief.' }])
+  })
   it('one that rests leaves it to the other, and in Advice nobody does', async () => {
     brain.line({ mode: 'auto' })
     await there((book) => { book.write('decisions', page()) })

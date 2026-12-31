@@ -61,7 +61,9 @@ How sure the pick is counts for nothing. Of 1,607 calls of one person that their
 A bar does not find the ones they mind, it only makes everything fewer: with one of nine in ten nobody would notice that Auto is on. So it goes on with what is small,
 which can be made the other way tomorrow, and stops at what is not.
 
-Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
+Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). And what the agent asks that they are talking with themselves (the one they
+wrote to last, while they have been here since) is theirs for ten minutes: half of their own answers there come within 22 s, 99 in 100 by then. Once they turn to another
+agent or go away, Chief takes it. In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
 It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves. Their own words on the way to it count as said, though its screen still reads at rest.
