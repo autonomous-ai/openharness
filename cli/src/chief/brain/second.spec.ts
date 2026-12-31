@@ -784,3 +784,10 @@ describe('a yes with one thing more, to what was read back', () => {
     expect(yesWithMore(words, was)).toBeUndefined()
   })
 })
+
+it.each([['Should I give the old ones away, or keep them?', ['Give them away', 'Keep them'], 'Give the old ones away.', 'give the old ones away'], ['Should I throw the old boxes out, or keep them?', ['Throw them out', 'Keep them'], 'Throw the old boxes out.', 'throw the old boxes out'], ['Should I give the old bags away or keep them?', ['Give them away', 'Keep them'], 'Give them away.', 'give the old bags away']])('"%s": the answer is read back once, not twice in other words', async (question, options, heard, what) => {
+  const d = await ask(question, { options, kind: 'delete' })
+  eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: options[0], words: turn.heard, clear: true }) }
+  expect(await say(heard)).toBe(`Should I ask Docs to ${what}?`)
+  expect(devices.sends).toEqual([])
+})
