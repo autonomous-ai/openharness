@@ -96,7 +96,7 @@ const LEAD_THEMSELVES_MS = 10 * 60_000
 /** A whole sentence, as the recognizer writes it. */
 const WHOLE = /[.?!…。？！]$/u
 /** How long the next piece of a clip may take to come, as on the Pro. Chief makes a sentence in a second or two; when its
- *  model is slow it says "I'm seeing to it." first, and the answer goes on in the same clip. */
+ *  model is slow it says "One moment, please." first, and the answer goes on in the same clip. */
 const NEXT_MS = 25_000
 /** A Pro whose cable went in the middle of a talk goes on with it when it is back within this. It is after four seconds, as its USB
  *  block resets it (#4851). */

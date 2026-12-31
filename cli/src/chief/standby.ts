@@ -61,10 +61,11 @@ export const SHORT = {
 /** Said at once when their word goes to an agent, which takes three seconds to take it: what came of it follows in the same clip. */
 export const GOT: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm passing that on.", "[cheerful] They'll have it in a second.", "[cheerful] I'll get that to them."], vi: ['[cheerful] Để chuyển lời ngay.', '[cheerful] Đang chuyển lời đây.', '[cheerful] Để báo ngay cho.'] }
 
-/** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. */
+/** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. [told]: to an order, which may still be asked back: nothing of it
+ *  says that it is being done. As it goes they hear one of GOT. */
 export const MOMENTS: Record<'en' | 'vi', { asked: string[]; told: string[] }> = {
-  en: { asked: ['[calm] Let me look that up.', "[calm] I'm checking that for you.", "[calm] I'll find that out."], told: ["[calm] I'm seeing to it.", '[calm] I nearly have it for you.'] },
-  vi: { asked: ['[calm] Để xem giúp cho.', '[calm] Đang tìm giúp đây.', '[calm] Đang kiểm tra giúp đây.'], told: ['[calm] Đang lo giúp đây.', '[calm] Sắp xong giúp rồi đây.'] },
+  en: { asked: ['[calm] Let me look that up.', "[calm] I'm checking that for you.", "[calm] I'll find that out."], told: ['[calm] One moment, please.', '[calm] Just a second.'] },
+  vi: { asked: ['[calm] Để xem giúp cho.', '[calm] Đang tìm giúp đây.', '[calm] Đang kiểm tra giúp đây.'], told: ['[calm] Chờ chút nhé.', '[calm] Đợi một chút nhé.'] },
 }
 /** The ways to say goodbye: another each time. */
 export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here if you need me.", '[happy] Talk to you later.', "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Khi nào cần, Chief vẫn ở đây.', '[happy] Hẹn gặp lại nhé.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
@@ -86,8 +87,8 @@ export function inPlaceOf(text: string): string | undefined {
 /** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
 export const ANYBODYS: readonly string[] = [
-  "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", "I'm seeing to it.", 'That was the last one.', 'That one has its answer.',
+  "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", 'One moment, please.', 'Just a second.', 'That was the last one.', 'That one has its answer.',
   "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.',
-  'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
+  'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Chờ chút nhé.', 'Đợi một chút nhé.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
   'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Cứ từ từ nghĩ nhé, không vội.', 'Cứ thong thả nhé.', 'Hẹn gặp lại nhé.',
 ]
