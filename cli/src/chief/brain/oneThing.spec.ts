@@ -245,11 +245,37 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     // It waits on, and they hear it as they ask.
     expect(await say(words.startsWith('Bảo') ? 'Đọc lại câu hỏi của Bakery đi.' : 'What does Bakery want?')).toMatch(/fish.*crab/)
   })
+  // "What's the downside of circles?" was answered, and the question that they had just heard was read once more, with what Chief would take (2026-12-31).
+  it.each(["What's the downside of a fish?", 'Who asked for that sign?', 'Tell me more about it.', 'Is the fish harder to paint?'].flatMap((words) => ['', ' Fish or crab?', ' Should it show a fish or a crab?', ' So, a fish or a crab? I would take the fish.'].map((more) => [words, more] as const)))('they ask more of a question they have heard: the answer is the end, and their next words are still its answer: "%s" (the model adds "%s")', async (words, more) => {
+    await comes()
+    expect(await say('Yes.')).toContain('a fish or a crab?')
+    const heard = await say(words, `[calm] The paint has to dry for a day.${more}`)
+    expect(heard).toMatch(/dry for a day\.$/)
+    expect(heard).not.toContain('?')
+    expect(decisions.open()).toHaveLength(1)
+    await say('A crab.')
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/crab/i) }])
+  })
+  it('they do not know what it is about: it is told, and they are asked', async () => {
+    await comes()
+    await say('Yes.')
+    expect(await say('What is this about?', '[calm] Bakery paints the sign for the market. Should it show a fish or a crab?')).toMatch(/fish or a crab\?/)
+  })
   it('called off by the name of another agent it is not that order: that one stays before them', async () => {
     tells = 'Delete the old picnic draft.'
     await say('Tell Site to delete the old picnic draft.')
     expect(await say("Don't send that to Garden.")).not.toMatch(/^Nothing sent\.$/)
     expect(devices.sends).toHaveLength(0)
+  })
+  // "What time did Docs put on the invitation?" "Noon, as you asked. garden asks: The rose page background is pale. ... Tide chart or bird list? I'd say bird list." (2026-12-31)
+  it.each([
+    ['What time did Site put on the invitation?', 'Noon, as you asked.'], ['What did those two suggest?', 'Site would take the blue one, and Garden the green one.'],
+  ].flatMap(([words, answer]) => ['Bakery asks: The market sign is ready. Should it show a fish or a crab? I would say the fish.', 'Bakery asks: a fish or a crab?', 'And the market sign: a fish or a crab?'].map((more) => [words!, answer!, more] as const)).flatMap((one) => [[...one, false], [...one, true]] as const))('what they ask of the work of one is answered with that alone: "%s" "%s" (the model adds "%s", as it is written: %s)', async (words, answer, more, written) => {
+    await comes(); tells = MESSAGE; await say(ORDER)
+    isWritten = written
+    const heard = await say(words, `[calm] ${answer} ${more}`)
+    expect(heard.replace(/^\[\w+\] /, '')).toBe(answer)
+    expect(decisions.open()).toHaveLength(1)
   })
   const OF_OTHERS = ['Bakery still needs your pick for the market sign.', 'Bakery asks: a fish or a crab?', 'And the market sign is waiting: a fish or a crab?']
   it.each(OF_OTHERS.flatMap((more) => [[more, false], [more, true]] as const))('nor what the model adds of it: "%s" (as it is written: %s)', async (more, written) => {

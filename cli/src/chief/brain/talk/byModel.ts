@@ -367,6 +367,8 @@ export function openByModel(talk: Talking): ByModel {
     const itsView = (said: string): PutOf | undefined => (isWhy ? would : told.view && asked ? { of: asked.id, option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
+    /** They have heard the question that is before them, know what it is about, and do not ask to hear it. */
+    const isKnown = asked !== undefined && !background && !asksToHear(heard) && talk.hasHeard(asked.id)
     /** It puts the question again that is before them, or brings up in small talk what waits. */
     const isIts = (one: string): boolean => asked !== undefined
       && ((one.endsWith('?') && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
@@ -952,11 +954,13 @@ export function openByModel(talk: Talking): ByModel {
         reply.text = all.slice(0, at).join(' ')
       }
     }
-    // The question before them is put again once in a talk, beside an answer to something else. Where they ask about it, it stays. Where it is all that the model says, that is its answer
-    // to them: a "yes" to "this, or that?" had met silence.
+    // The question before them that they have heard is not read again behind an answer, with what Chief would take: the answer is the end, and their next words are still to that question
+    // ("Circle or square? I'd say circle.", behind what they had asked of circles, 2026-12-31). It is where they do not know what it is about, or ask for it. Where it is all that the model
+    // says, that is its answer to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
-      const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
-      if (rest && rest.length < reply.text.length && ((talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
+      const all = sentences(reply.text), at = isKnown ? all.findIndex((one) => isIts(one) && one.endsWith('?')) : -1
+      const rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !(isIts(one) || (at > 0 && i > at && nearTo([asked], one, 1).length))).join(' ')
+      if (rest && rest.length < reply.text.length && (isKnown || (talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
       } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
@@ -1007,8 +1011,8 @@ export function openByModel(talk: Talking): ByModel {
       }
       turn.asksWhat = true
     }
-    // They know now what it is about, have more of it, or what they asked before their "yes": the question comes again, so that their next one is to that.
-    const again = asked && !turn.spoken && (background || asksMore(heard) || (isFirst && !did())) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
+    // They know now what it is about, or have what they asked before their "yes", or more of what they have not heard yet: the question comes, so that their next one is to that.
+    const again = asked && !turn.spoken && (background || (!isKnown && (asksMore(heard) || (isFirst && !did())))) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
     if (again && tongueOf(again, talk.tongue) === talk.tongue) return await talk.finish(turn, `${reply.text} ${again}`.trim(), { heardBySession: true, isModels: true, mark: reply.mark, asks: asked!.id })
     // Only code brings a question again: what the model promises of a reminder never comes.
     if (!did() && !turn.words && (promisesReminder(whole, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {

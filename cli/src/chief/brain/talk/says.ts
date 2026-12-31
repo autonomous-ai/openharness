@@ -57,6 +57,8 @@ const HEARD_MS = 3_000
 const WISHES = 'needs?|wants?|waits?|waiting|asks?|asked|asking|questions?|cần|muốn|chờ|đợi|hỏi|câu hỏi', ASKED_FOR = new RegExp(`(?:^| )(?:${WISHES}|open|pending|your|pick|choose|choice|decide|decision|answer|chọn|quyết)(?= |$)`, 'u')
 /** What stands right behind the name of who wants it. In "Garden asked Bakery for the size" that is not Bakery. */
 const ITS_WISH = new RegExp(`^(?:(?:is|s|has|a|one|still|also|now|just|really|vẫn|còn|đang|cũng|có|một) )*(?:${WISHES})(?= |$)`, 'u'), OF_YOU = /(?:^| )(?:you|your|anh|chị|bạn)(?= |$)/u
+/** What it would take of a question that it has just said: "Bakery asks: a fish or a crab? I'd say the fish." */
+const ADVISES = /^(?:so |and |but )?(?:i d|i would|i ll|i)(?: (?:just|rather|still))? (?:say|go|take|pick|choose|lean)(?: |$)|^(?:theo (?:tôi|mình|em) )?(?:thì )?(?:tôi|mình|em)(?: (?:sẽ|thì|xin))? (?:chọn|lấy|nghiêng|nói là)(?: |$)/u
 /** It is of what was said right before it. */
 const GOES_ON = /^(?:(?:and|but|so|và|nhưng) )?(?:it|its|that|this|they|nó|họ|cái (?:đó|này))(?= |$)/u
 /** Asked before a matter of its own, and never of what they had asked about. */
@@ -571,7 +573,7 @@ export function openSays(talk: Talking): Says {
     const kept = all.flatMap((one, i) => {
       if (isOffer && one.endsWith('?')) return [one]
       // What stands right behind that is of it as well: "Bakery has a question. Want to hear it?"
-      const isIts = isOf(one) || (isOff && !namedIn(agents, one).length && !offersToAsk(one) && (one.endsWith('?') || GOES_ON.test(plain(one)))), [head] = one.split(JOINED)
+      const isIts = isOf(one) || (isOff && !namedIn(agents, one).length && !offersToAsk(one) && (one.endsWith('?') || GOES_ON.test(plain(one)) || ADVISES.test(plain(one)))), [head] = one.split(JOINED)
       isOff = isIts && (i > 0 || begun !== '' || isAll === true)
       // "The fourth comes at noon, and Bakery needs your pick."
       if (isIts && head !== one && isOf(one) && !isOf(head!)) return [`${head}.`]

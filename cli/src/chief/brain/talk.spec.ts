@@ -2074,8 +2074,12 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.pieces.at(-1)?.text === 'Docs has finished the first page.')
     expect(talk.turn()?.isPlain).toBe(true)
     goOn()
-    expect((await devices.says()).text).toBe('Docs has finished the first page. Open it to the testers tonight?')
+    // The question they have heard is not read again behind it. A "yes" is to what they have just heard, and sends nothing until they ask for that question.
+    expect((await devices.says()).text).toBe('Docs has finished the first page.')
     await answered()
+    hear('yes'); await settle(); await answered()
+    expect([devices.sends.length, decisions.get(beta.id)!.how]).toEqual([0, undefined])
+    expect((await say('What waits?')).text).toMatch(/Open it to the testers tonight\?$/)
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
@@ -2271,10 +2275,10 @@ describe('it begins to speak with its first sentence', () => {
     })
   })
 
-  it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
+  it('what they ask before their yes is answered, and the question they have heard is not read again: their next yes is to it', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     // After a tap that said the question alone, "more" is first the words it left out.
-    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass. Open it to the testers tonight?'], ['tell me more', beta.spoken]]) {
+    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass.'], ['tell me more', beta.spoken]]) {
       await tap()
       mind = () => 'All 31 checks pass.'
       expect((await say(words)).text, words).toBe(said)
@@ -2472,7 +2476,7 @@ describe('it begins to speak with its first sentence', () => {
     const from = devices.pieces.length
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
-    expect(devices.pieces.slice(from).map(({ text, more }) => [text, more === true])).toEqual([['All 31 passed.', true], ['Open it tonight?', false]])
+    expect(devices.pieces.slice(from).map(({ text, more }) => [text, more === true])).toEqual([['All 31 passed.', true], ['', false]])
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(d.id)).toMatchObject({ call: 0 })
   })
