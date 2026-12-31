@@ -369,7 +369,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       return
     }
     // They came, or left and came back, one of those between two looks too.
-    if (!one.isPersons || one.until !== undefined || before.from > (one.thereAt ?? writtenAt)) one.after = Math.max(one.after, before.from, one.awayAt ?? 0)
+    if (!one.isPersons || one.until !== undefined || before.came > (one.thereAt ?? writtenAt)) one.after = Math.max(one.after, before.from, one.awayAt ?? 0)
     Object.assign(one, { isPersons: true, canLeave: before.canLeave, thereAt: now, until: undefined })
   }
 

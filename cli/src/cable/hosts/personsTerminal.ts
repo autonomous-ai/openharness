@@ -32,6 +32,8 @@ export interface PersonsTerminalDeps {
 export interface Before {
   /** From when a person has it before them, epoch ms: 0 from the process's start. */
   from: number
+  /** From when the first of their clients there runs: `from` is later as another comes, though nobody left. */
+  came: number
   /** They may leave it as it runs, and a script take it over: it is in a multiplexer. */
   canLeave: boolean
   /** In the window that is on their screen, of those they have there. */
@@ -43,7 +45,7 @@ const LINUX_TERMINALS = new Set([
   'gnome-terminal-', 'ptyxis-agent', 'kgx', 'konsole', 'yakuake', 'xterm', 'urxvt', 'st', 'foot', 'tilix', 'terminator', 'guake',
   'xfce4-terminal', 'mate-terminal', 'lxterminal', 'qterminal', 'terminology', 'deepin-terminal', 'io.elementary.t', 'rio',
   'zed-editor', 'windsurf', 'codium', 'code-insiders', 'cosmic-term', 'hyper', 'tabby', 'waveterm', 'tilda', 'sakura', 'antigravity',
-  'kiro', 'trae', 'positron', 'emacs', 'emacs-gtk',
+  'kiro', 'trae', 'positron',
 ])
 /** Those of macOS that no table of the dial names, most by their Homebrew casks. */
 const MAC_TERMINALS = new Set([
@@ -58,7 +60,9 @@ const APPS_HOSTS = new Set(['herdr-core'])
 const REMOTE_EDITOR = /\/\.[\w-]+-server\/.*\s--type=ptyHost\b/
 /** What a person runs in a terminal and makes one of its own in it: what completes their commands there, by a title such as `zsh (figterm)`,
  *  and an editor. That one is before them as the outer is. */
-const INNER = /^(n?vim|(.* \()?(figterm|qterm|kiro-cli-term)\)?)$/
+const INNER = /^(n?vim|emacs(-\w+)?|(.* \()?(figterm|qterm|kiro-cli-term)\)?)$/
+/** An editor with nobody at it. */
+const UNSEEN = /\s(--headless|--(fg-|bg-)?daemon|--batch|-batch|-[eE]s)\b/
 const MULTIPLEXERS = new Set(['tmux', 'zellij', 'herdr', 'screen'])
 /** A client in a pane of another multiplexer, and that in one more. */
 const NESTED_MOST = 3
@@ -120,24 +124,25 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
     if (found.state === 'absent') return []
     const said = await exec(found.state === 'adopted' ? found.path : 'tmux', [
       ...serverFlags(server.args), 'list-panes', '-a', '-F', 'pane|#{session_id}|#{pane_tty}|#{session_last_attached}|#{window_active}',
-      ';', 'list-clients', '-F', 'client|#{session_id}|#{client_tty}|#{client_pid}',
+      ';', 'list-clients', '-F', 'client|#{session_id}|#{client_tty}|#{client_pid}|#{client_created}',
     ])
     return said.split('\n').map((line) => line.split('|'))
   })
 
   /** The one of [clients], by when each came, that a person had before them first. */
-  async function shown(clients: ReadonlyArray<{ pid: number; at: number; isInFront: boolean }>, depth: number): Promise<Before | null | undefined> {
+  async function shown(clients: ReadonlyArray<{ pid: number; at: number; came: number; isInFront: boolean }>, depth: number): Promise<Before | null | undefined> {
     // One that came after the list was read.
     if (clients.some(({ pid }) => !table.has(pid))) table = await once('now', async () => await deps.now?.()) ?? table
-    const all = await Promise.all(clients.map(async ({ pid, at, isInFront }) => {
-      if (!table.has(pid) || !(at > 0)) return undefined
+    const all = await Promise.all(clients.map(async ({ pid, at, came, isInFront }) => {
+      if (!table.has(pid) || !(at > 0) || !(came > 0)) return undefined
       // Another agent may look at it, or keep it there.
       if (parentChain(pid, table).some(isAgent)) return null
       const before = await beforeOf(pid, depth + 1)
-      return before && { from: Math.max(at, before.from), canLeave: true, isInFront: isInFront && before.isInFront }
+      return before && { from: Math.max(at, before.from), came: Math.max(came, before.came), canLeave: true, isInFront: isInFront && before.isInFront }
     }))
     const theirs = all.filter((one) => !!one).sort((a, b) => Number(b.isInFront) - Number(a.isInFront) || a.from - b.from)
-    return theirs[0] ?? (all.includes(undefined) ? undefined : null)
+    const came = Math.min(...theirs.map((one) => one.came))
+    return theirs[0] ? { ...theirs[0], came } : (all.includes(undefined) ? undefined : null)
   }
 
   /** The others name no client's process: it is known only where the computer has one such server. */
@@ -145,7 +150,7 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
     const rows = [...table.values()].filter((row) => hostOf(row) === host), on = await ttysOf(rows)
     if (rows.some(({ pid }) => pid !== server.pid && !on.get(pid))) return undefined
     const clients = rows.filter(({ pid }) => pid !== server.pid && !parentChain(pid, table).some((row) => row.pid === server.pid))
-    return shown(clients.map(({ pid, started = NaN }) => ({ pid, at: started + SECOND_MS, isInFront: true })), depth)
+    return shown(clients.map(({ pid, started = NaN }) => ({ pid, at: started + SECOND_MS, came: started + SECOND_MS, isInFront: true })), depth)
   }
 
   async function beforeOf(pid: number, depth = 0): Promise<Before | null | undefined> {
@@ -153,13 +158,13 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
     const chain = parentChain(pid, table), on = await ttysOf(chain), own = on.get(pid)
     if (!own || chain.some((row) => !on.has(row.pid))) return undefined
     const maker = ptyMaker(pid, chain.map(({ pid: at, ppid, executable }) => ({ pid: at, ppid, executable, tty: on.get(at) ?? undefined })))
-    const from0 = { from: 0, canLeave: false, isInFront: true }
+    const from0 = { from: 0, came: 0, canLeave: false, isInFront: true }
     // The computer's own console, which nobody makes.
     if (!maker) return /^\/dev\/tty\d+$/.test(own) ? from0 : null
     const row = table.get(maker.pid)!, host = hostOf(row)
     if (!host || !MULTIPLEXERS.has(host)) {
       // The editor's own server has no terminal: the one that started it does.
-      const outer = INNER.test(basename(commandOf(row))) ? parentChain(row.pid, table).find((parent) => on.get(parent.pid)) : undefined
+      const outer = INNER.test(basename(commandOf(row))) && !UNSEEN.test(row.args) ? parentChain(row.pid, table).find((parent) => on.get(parent.pid)) : undefined
       if (outer) return beforeOf(outer.pid, depth + 1)
       if (await isTerminals(row)) return from0
       deps.unknown?.(row.pid)
@@ -171,7 +176,7 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
     if (!panes.length) return undefined
     // A client with no terminal of its own, as a script's by a pipe, shows nobody anything.
     return shown(panes.flatMap(([, session, , last, isActive]) => lines.filter(([kind, of, tty]) => kind === 'client' && of === session && tty)
-      .map(([, , , client]) => ({ pid: Number(client), at: Number(last) * 1_000 + SECOND_MS, isInFront: isActive === '1' }))), depth)
+      .map(([, , , client, created]) => ({ pid: Number(client), at: Number(last) * 1_000 + SECOND_MS, came: Number(created) * 1_000 + SECOND_MS, isInFront: isActive === '1' }))), depth)
   }
 
   // In one ask for all of them: each is a run of `ps` where the list doesn't say it.
