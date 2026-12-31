@@ -153,3 +153,42 @@ describe('"And the other one?" to a question that has not said what there is to 
   it.each(['What else?', 'And the others?'])('and "%s" still asks what else waits', async (words) => { await put(tea()); expect(await say(words)).toMatch(/^Nothing else\./) })
 })
 
+describe('what is asked of one option is told of that one', () => {
+  const put = async (d: Decision): Promise<void> => { talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500) }
+  const menu = (is: 'en' | 'vi' = 'en'): Decision => (is === 'en' ? asked(shop, 'Folded or flat?', ['Folded', 'Flat'], 'Menu card: folded or flat?', 'menu card', { yes: undefined }) : asked(shop, 'Gấp đôi hay để phẳng?', ['Gấp đôi', 'Để phẳng'], 'Thực đơn: gấp đôi hay để phẳng?', 'thực đơn', { yes: undefined }))
+  // "The flat one is the other option, so is that your pick?": they had asked what there is to it (2026-12-31).
+  it.each(['And the flat one?', 'What about the flat one?', 'And flat?', 'How about the flat one?', 'So the flat one?'])('"%s" is no choice, and the model is told which one', async (words) => {
+    const d = menu(); await put(d)
+    expect(await say(words, '[calm] It needs no crease.')).toBe('It needs no crease.')
+    expect(asks.at(-1)).toContain(`With this they mean "Flat", of ${d.id}`)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each([['The flat one is the other option, so is that your pick for the menu card?', 'Nobody has said anything of it.'], ['So, flat?', 'Nobody has said anything of it.'], ['It needs no crease. Is that your pick?', 'It needs no crease.']])('and is not asked back whether they choose it: "%s"', async (answer, is) => {
+    const d = menu(); await put(d)
+    expect(await say('And the flat one?', `[calm] ${answer}`)).toBe(is)
+    expect(devices.sends).toEqual([])
+    // It still waits, and is chosen as before.
+    await say('The flat one.'); expect(devices.sends).toHaveLength(1)
+  })
+  it('in Vietnamese', async () => {
+    const d = menu('vi'); await put(d)
+    expect(await say('Còn để phẳng thì sao?', '[calm] Vậy chọn để phẳng hả?')).toBe('Chưa ai nói gì về cái đó.')
+    expect(asks.at(-1)).toContain(`With this they mean "Để phẳng", of ${d.id}`)
+  })
+})
+describe('"And the other one?" is of what was just told, and never of what is settled', () => {
+  const seeds = (): Decision => {
+    const old = asked(garden, 'Bee or butterfly for the sign?', ['Bee', 'Butterfly'], 'Garden sign: bee or butterfly?', 'garden sign'); decisions.close(old.id, 'typed', { call: 1 })
+    asked(shop, 'Oak or steel?', ['Oak', 'Steel'], 'Shop sign: oak or steel?', 'shop sign')
+    const d = asked(garden, 'Sweet peas or marigolds?', ['Sweet peas', 'Marigolds'], 'School greenhouse seeds: sweet peas or marigolds?', 'greenhouse seeds', { yes: undefined }); talk.changed()
+    return d
+  }
+  it.each([['And the other one?', /^Do you mean the sweet peas, or the marigolds\?$/], ['the other one?', /^Do you mean the sweet peas, or the marigolds\?$/]])('"%s" behind the two that wait', async (words, back) => {
+    const d = seeds()
+    await say('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the school greenhouse seed packet, and garden needs your pick before 12:32.')
+    expect(await say(words, '[calm] The other one is bee or butterfly.')).toMatch(back)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
+    expect(asks.at(-1)).toContain(`With this they mean "Marigolds", of ${d.id}`)
+  })
+})

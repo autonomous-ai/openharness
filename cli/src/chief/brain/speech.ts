@@ -894,6 +894,7 @@ export const SAID = {
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   /** Of their own mind, where nothing in the talk tells it. */
   notToldMe: { en: '[calm] You have not told me that yet.', vi: '[calm] Chuyện đó chưa nghe nói tới.' },
+  nothingOfIt: { en: '[calm] Nobody has said anything of it.', vi: '[calm] Chưa ai nói gì về cái đó.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
   /** Twice nothing could be made of what was heard, where others speak: they lead from here. */
   loud: { en: "[calm] It's too noisy for me to hear clearly. I'll pause here.", vi: '[calm] Ở đây ồn quá, nghe không rõ. Tạm dừng nhé.' },

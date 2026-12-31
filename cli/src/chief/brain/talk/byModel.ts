@@ -871,6 +871,14 @@ export function openByModel(talk: Talking): ByModel {
       reply = await askMore(`They mean no agent: they speak of ${matter ? `${matter.join(' and ')}'s matter, that you two are talking of` : 'what you said last'}. Answer "${heard}" of that, in one short sentence, and where nobody has said it say so. Answer ${inSay(talk.tongue)}`)
       reply.text = sentences(reply.text).filter((one) => !asksOnlyWhom(one, names_())).join(' ')
     }
+    // They asked what there is to one of them, and are not asked back whether they choose it. An offer to ask its agent stays.
+    if (typeof turn.points === 'object' && reply.text && !did()) {
+      const all = sentences(reply.text), kept = all.filter((one) => !one.endsWith('?') || offersToAsk(one))
+      if (kept.length < all.length) {
+        code.push('it asked back whether they choose what they only asked of: that is left out')
+        reply.text = kept.join(' ') || (turn.spoken || turn.words ? '' : SAID.nothingOfIt[talk.tongue])
+      }
+    }
     if (reply.text && !turn.spoken && !turn.words && hasPair(reply.text)) {
       code.push('it had a word for "I" or "you" in it, and is asked for the same without')
       // They wait, and have an answer: where nothing better comes in time, code leaves those words out.

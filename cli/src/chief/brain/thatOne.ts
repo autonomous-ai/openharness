@@ -55,6 +55,11 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
   const told = toldIn(d.options, heard, name)
   return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái`) ? told[0] : undefined
 }
+/** "And the flat one?", "What about flat?", to "Folded or flat?": they ask of that option, and choose nothing. "Flat?" alone may choose. */
+export function asksOfOne(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
+  const of = /^(?:(?:and|so|but|then|well|ok|okay) )*(?:(?:what|how) about |what of |and |so |but |then )(.+)$/u.exec(plain(heard))?.[1] ?? /^(?:(?:và|thế|vậy|mà) )*còn (.+?)(?: (?:thì sao|sao|thì thế nào|thế nào))?$/u.exec(plain(heard))?.[1]
+  return of === undefined || !/\?\s*$/u.test(heard) ? undefined : meantOf(d, of.replace(/^the /u, '').replace(/ then$/u, ''), name)
+}
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))

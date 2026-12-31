@@ -3,7 +3,7 @@
  * takes.
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
-import { askedForSaid, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid } from '../thatOne.js'
+import { asksOfOne, askedForSaid, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { isGrave } from '../../decide/final.js'
@@ -949,6 +949,9 @@ export function openByCode(talk: Talking): ByCode {
     // "So steel.", to "Do you mean the oak, or the steel?": that chooses, where "steel" alone says which they mean.
     const isThat = stands.means && asked && !(/^(?:so|then|vậy|thế)(?= )/u.test(plain(heard)) && !/\?\s*$/u.test(heard)) ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
+    // The reader took "And the flat one?" for a choice, and the model asked back "so is that your pick?" (2026-12-31).
+    const of = turn.asked && !isIdea(turn.asked) && !isUntold(turn.asked) && turn.asked.options.length > 1 && !turn.second && !stands.picks && !stands.took ? asksOfOne(turn.asked, turn.whole ?? heard, talk.nameOf(turn.asked.agent)) : undefined
+    if (of !== undefined) return [of]
     // Of what Chief took for them it knows itself why (tooks.ts).
     if (!isOfLast(heard) || !before || stands.picks || stands.took) return undefined
     const points = pointsAt(heard), went = last?.sent?.filter((one) => one.ok) ?? []
