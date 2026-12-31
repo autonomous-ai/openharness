@@ -158,9 +158,9 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
   // Asked on, turn by turn: nothing they say names what it is of. Each "Why?" was two calls to the model more (2026-12-31).
   ...([
-    ['the pump', [['Which pump restarts at night?', /7\s?b\s?2\s?d|only one|one pump/i], ['Why?', /firmware|power board/i], ['Since when?', /week/i]]],
+    ['the pump', [['Which pump restarts at night?', /7\s?b\s?2\s?d|seven.b.two.d|only one|one pump/i], ['Why?', /firmware|power board/i], ['Since when?', /week/i]]],
     ['the key', [['What is the shop waiting for?', /key/i], ['Why?', /provider|check|company|computer|payment/i], ['When does it come?', /thursday/i]]],
-    ['the price page', [['Is the price page live?', /live|yes/i], ['Since when?', /morning/i], ['Did anyone check it?', /phone|screen/i]]],
+    ['the price page', [['Is the price page live?', /live|yes|^it is/i], ['Since when?', /morning/i], ['Did anyone check it?', /phone|screen/i]]],
     ['the disk', [['How full is the disk?', /88|eighty-eight/i], ['How much was freed?', /21|twenty-one/i], ['And how?', /build|files/i]]],
     ['the pictures', [['How many pictures did Cleaner remove?', /1,?200|twelve hundred/i], ['Why those?', /unused|nobody uses|2023|before/i], ['Can I get them back?', /cop(?:y|ies)|30|thirty/i]]],
     ['the letters', [['How far are the letters?', /four/i], ['What does the bigger plan cost?', /49|forty-nine/i], ['Why not that one?', /free|2,?000|two thousand|enough/i]]],

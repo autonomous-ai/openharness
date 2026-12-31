@@ -46,7 +46,7 @@ function yoursOf(heard: string): RegExp | undefined {
 }
 
 /** "Why?", "how come?", "when was that?": they ask on, of what they have just heard. "What do you think?" and "what time is it?" are of something else. */
-const ASKS_ON = /(?:^| )(?:why|how come|how so|since when|what for|vì sao|tại sao|sao vậy|sao thế|từ khi nào)(?= |$)/u, TIME_IS_IT = /(?:^| )what (?:time|day|date|month|year) is it(?= |$)/u
+const ASKS_ON = /^(?:(?:and|but|so) )?how$|(?:^| )(?:why|how come|how so|since when|what for|vì sao|tại sao|sao vậy|sao thế|từ khi nào)(?= |$)/u, TIME_IS_IT = /(?:^| )what (?:time|day|date|month|year) is it(?= |$)/u
 const asksOn = (heard: string): boolean => { const said = plain(heard); return (ASKS_ON.test(said) || OF_IT.test(said)) && !TIME_IS_IT.test(said) }
 /** With more of it the model takes longer to its first word than it did for its own look. */
 const MOST_LETTERS = 4_000

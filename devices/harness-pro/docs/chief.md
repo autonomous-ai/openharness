@@ -182,7 +182,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`), and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
    (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
@@ -962,7 +962,7 @@ Chief to devices:
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
   one. What cannot be taken back is read back whole after it, as ever.
-- **Who thinks aloud is left to think.** "The attic. Who even goes up there.", to "Keep the plan for the attic?", is no answer yet: where the second reader takes it for none,
+- **Who thinks aloud is left to think.** A whole question with nothing behind it ("And how?") is no thinking aloud, whatever the reader of pauses makes of it: it is answered. "The attic. Who even goes up there.", to "Keep the plan for the attic?", is no answer yet: where the second reader takes it for none,
   what the model would make of it is a guess, and is not asked. Chief listens on, and the question stands (`brain/talk/byModel.ts`).
 - **A no in front of their words is never taken for a yes**: "Không dùng dữ liệu mẫu." to "Cho dùng nhé?" is not to use it.
 - **Words for somebody in the room are no limit** (`besideYes` in `brain/room.ts`). "Yes, the coffee is in the kitchen.", to an order read back: the
@@ -1013,7 +1013,7 @@ Chief to devices:
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
   in passing, however much of that has come since. Before all of them, of "my printer", come three where an agent writes "your printer".
   Of a long one stand its beginning, which says what it came to, and the place where their words are. None to small talk, and to how a project stands that the page has. Where they only ask on
-  ("Why?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
+  ("Why?", "And how?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
   Where the model says that none of it tells what they ask, code looks once more while they hear that it takes a moment: at any day, and in the twelve newest messages of the
   agents that they or Chief just spoke of, two at most. The model answers from what is new in that, 4,000 letters of it at most, and may look itself with other words. Not where they only asked on in
   English, as the words are known there: with nothing new its first answer is said at once. A look of its own is a call to it more, and all of it took 1.6 to 5.4 s in four of four, of which the
