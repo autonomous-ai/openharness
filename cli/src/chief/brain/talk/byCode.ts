@@ -695,7 +695,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     // A no to what would be added needs no reader: one of ten took it for no answer (2026-12-31).
     const added: Said | undefined = !it.own && asked && !isIdea(asked) && asked.no !== undefined && isNotAdded(asked, asked.no, turn.heard) ? { is: asked.no } : undefined
-    const read = added ?? await talk.said(turn, it), said = added ?? (read && await stated(turn, it.q, read))
+    // Nor does a bare yes or no to the one thing Chief offers: taken for no answer, the same offer was all they got for it, again (2026-12-31).
+    const offers = it.own && turn.stands.offer && !turn.second ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
+    const plainly: Said | undefined = added ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
+    const read = plainly ?? await talk.said(turn, it), said = plainly ?? (read && await stated(turn, it.q, read))
     // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
     const { asks: of } = turn.stands
     if (it.own && !asked && of !== undefined && turn.second?.key.startsWith(`${of}|`)) { turn.asked = asked = talk.openOf([of])[0]; turn.table = asked?.id; turn.put ??= turn.stands.put }
@@ -710,7 +713,7 @@ export function openByCode(talk: Talking): ByCode {
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
-    const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, (await talk.readingOf(turn, q))?.options[0]))
+    const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))
     turn.read = { of: heard, is, ...(isSure && { isSure }) }
     if (own) {
       const says = is === 0 ? 'yes' : is === 1 || is === 'over' ? 'no' : undefined

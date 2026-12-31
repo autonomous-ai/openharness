@@ -86,7 +86,7 @@ export interface Exchange {
   warned?: true
   /** Chief broke in by itself with it: where their own last words to agents were before it (whereWas.ts). */
   was?: Was
-  /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
+  /** What came of these orders was in it, as they had asked about the agent, or what was finished while they were away: it is not told by itself any more. */
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string

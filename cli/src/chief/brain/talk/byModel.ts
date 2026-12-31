@@ -105,6 +105,8 @@ export interface ByModel {
 
 /** Of each agent with news since the page, its newest messages: they ask how it stands, not for its whole day. */
 const SINCE_MESSAGES = 3
+/** "How many are red? Also, tell Site …": what joins the two is none of the question. "How many are red? Since when?" is. */
+const JOINS = /\?[\s\p{P}]+(?:(?:oh|ok|okay|and|also|then|but|plus|so|well|one more thing|another thing|với lại|và|rồi|còn|à|ờ|mà|thêm nữa|ngoài ra|tiện thể|sẵn)[\s\p{P}]*)+$/iu
 
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
@@ -149,7 +151,8 @@ export function openByModel(talk: Talking): ByModel {
         const report = turn.stands.replyTo ? talk.decisions.get(turn.stands.replyTo) : undefined
         if (report && isBreach(report) && turn.sent.some((one) => one.ok && one.agent === report.agent)) talk.decisions.close(report.id, 'typed', { words: heard })
         // "…, and is the price page live": what they said beside it, when that is a question, or an order for another.
-        const other = besideIt(words)
+        // "How many are red? Also, tell Site …": the word that joins the two is none of the question.
+        const other = besideIt(words).replace(JOINS, '?')
         besideWho = other ? talk.forPerson(turn, other) : undefined
         if (isQuestion(other) || isForChief(other)) turn.left = other
         else turn.left ??= asksWith()

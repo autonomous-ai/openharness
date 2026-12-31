@@ -102,6 +102,9 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
 const NEWEST = 10
 
 /** What is new since [since], ISO: of [decisions], and of what the agents of [reader] finished that the person had asked for. */
+/** What an agent has finished, by an id that is the same on every computer and after a restart: a line of the talk that tells of it keeps this. */
+export const finishOf = (agent: string, at: string): string => `done ${at} ${agent}`
+
 export async function newSince(reader: Pick<Reader, 'agents' | 'read'>, decisions: readonly Decision[], since: string): Promise<NewSince> {
   const finished: NewSince['finished'] = [], broken: NewSince['broken'] = []
   for (const agent of [...reader.agents()]) {

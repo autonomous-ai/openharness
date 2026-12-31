@@ -11,7 +11,9 @@ export type Lasting = 'delete' | 'pay' | 'publish' | 'write' | 'access'
 const THINGS = '(?:photos?|pictures?|images?|videos|files?|folders?|data|database|tables|records?|recordings?|history|backups?|accounts?|users?|customers?|messages?|mails?|emails?|drafts?|notes|documents?|posts?|pages?|sites?|website|branch(?:es)?|logs?|repo|repository|orders|everything|all of (?:it|them)|signs?|disk|drive|trash|bin|inbox)'
 /** A part of a page, or of the code: that is an ordinary change. */
 const OF_THINGS = `(?: (?!(?:from|in|on|for|off) )\\S+){0,4}? ${THINGS}(?! (?:numbers?|titles?|names?|headers?|footers?|buttons?|links?|icons?|colou?rs?|from the (?:page|menu|list|screen|header|footer|home page)|in the (?:page|menu|header|footer)))`
-const SMALL = '(?! (?:(?:the|a|an|this|that|all|any|extra|unused|empty|last|first|old|double|blank) )*(?:spaces?|whitespace|imports?|commas?|typos?|code|build (?:folder|files|output)|comments?|lines?|words?|sentences?|paragraphs?|cache|caches|semicolons?|variables?|functions?|class|classes|buttons?|rows?|columns?|icons?|tests?)(?:$| (?:from|in|on|at|of|and|here|there)(?: |$)))'
+/** "Delete the code and the database", "the rows in the customers table": not only a part. */
+const NO_MORE = `(?!(?: \\S+)*? and (?:also )?(?:(?:(?:the|all|our|my|your|his|her|their|its|old|every|any|this|that|these|those) )+(?:\\S+ ){0,2}?)?${THINGS}(?= |$)| (?:in|of|from|on) (?:\\S+ ){0,3}?(?:database|(?:customers?|clients?|users?|orders?|payments?) table)(?= |$))`
+const SMALL = '(?! (?:(?:the|a|an|this|that|all|any|extra|unused|empty|last|first|old|double|blank) )*(?:spaces?|whitespace|imports?|commas?|typos?|code|build (?:folder|files|output)|comments?|lines?|words?|sentences?|paragraphs?|cache|caches|semicolons?|variables?|functions?|class|classes|buttons?|rows?|columns?|icons?|tests?)' + NO_MORE + '(?:$| (?:from|in|on|at|of|and|here|there)(?: |$)))'
 const PEOPLE = '(?:customers?|clients?|users?|subscribers?|guests?|visitors?|members?|drivers?|neighbou?rs?|parents?|everyone|everybody|people|(?:the )?(?:press|public|plumber|landlord|bank|supplier|suppliers|list))(?! (?:guide|page|list|table|names?|icons?|count))'
 const LETTER = '(?:letters?|e ?mails?|mails?|newsletters?|invitations?|invites?|sms|offers?|invoices?|quotes?|contracts?|surveys?|reply|replies|reminders? to)'
 const THING = '(?: \\S+){1,5}?', WEB = '(?:youtube|linkedin|twitter|facebook|instagram|tiktok|reddit|x|the (?:web ?site|web|internet|blog|shop))', LATER = '(?: (?:today|tonight|now|tomorrow|soon|then|at|on|this|next|as)(?= )| (?:today|tonight|now|tomorrow|soon|then)$|$)'
@@ -62,9 +64,11 @@ const TO_NAMED: Array<[Lasting, RegExp]> = [
   ['write', new RegExp(`\\b(?:[Ss]end|[Ff]orward|[Ww]rite)(?: (?!me\\b)\\p{L}+){0,4}? to ${NAME}|\\b(?:[Ss]end|[Cc]all|[Pp]hone|[Rr]ing|[Mm]essage|[Tt]ext|[Ee]-?mail|[Ii]nvite|[Cc]ontact) ${NAME}\\b(?! (?:from|in|with|on) (?:the|a|our|your)\\b)|\\b[Ww]rite ${NAME} (?:a|the|an|that)\\b|\\b[Ll]et ${NAME} know\\b`, 'gu')],
 ]
 const LEAD = new RegExp(`^ ?(?:${BEFORE} )*`, 'u')
+/** Things in a row: "delete the lines, the photos and the backup" is one clause. */
+const inRow = (text: string): string => text.replace(/,(?= (?:and |also )*(?:the|all|our|my|your|his|her|their|its|this|that|these|those) \S+(?:,| and |[.!?]|$))/giu, '')
 const partsOf = (text: string): string[] => text.split(/[.,;:!?…]+(?:\s+|$)|\s[-–—]\s/u).map(plain).filter(Boolean)
 /** A clause, and each half of it: "don't wait and publish it" does ask for that. */
-const clausesOf = (text: string): string[] => partsOf(text).flatMap((part) => { const halves = part.split(/ (?:and then|and|but|then|nhưng|rồi|và) /u); return halves.length > 1 ? [...halves, part] : [part] })
+const clausesOf = (text: string): string[] => [...new Set([...partsOf(text), ...partsOf(inRow(text))])].flatMap((part) => { const halves = part.split(/ (?:and then|and|but|then|nhưng|rồi|và) /u); return halves.length > 1 ? [...halves, part] : [part] })
 const IS_NOT = (before: string): boolean => { const said = before.trim(); return NOT.test(`${said} `) || WHEN.test(said) || (THEIRS.test(said) && !ASKS_IT.test(said)) }
 
 /** "OK if I delete them?" asks for it, as "shall I" does. */
@@ -81,8 +85,12 @@ export function whoIn(words: string, agents: string[]): { ours: string[]; others
   return { ours: all.filter(isOurs), others: all.filter((one) => !isOurs(one)) }
 }
 
+/** A line or a sentence that an agent has only just written, and nothing beside it: "delete the sentence you just put in your own draft". What the person wrote themselves is theirs: "I"
+ *  is the agent only where it asks. */
+const JUST_WRITTEN = /^(?:(?=(?:shall|should|can) i )|(?!.* i (?:have )?just ))(?:(?:please|shall i|should i|can i|(?:tell|have|ask|let) \S+(?: to)?) )*(?:delete|erase|remove) (?:the|that|this) (?:last )?(?:lines?|sentences?|paragraphs?|words?) (?:that )?(?:you|it|i) (?:have )?just (?:put|wrote|written|added)(?: (?:in|into|to) (?:your|its|my|the) (?:own )?draft)?(?: (?:please|now|again))*$|^(?:(?:bảo|nhờ|kêu) \S+ |tell \S+ to )?(?:xoá|xóa) (?:câu|dòng|chữ)(?: nháp)?(?: (?:nó|em|bạn|mày))? (?:mới|vừa) (?:viết|ghi|thêm)(?: (?:đi|nhé|nha|giúp|ạ))*$/u
 /** What [words] would have done, clause by clause. [agents]: ours, by name; what goes to them stays inside. */
 export function lastingOf(words: string, agents: string[] = []): Lasting | undefined {
+  if (JUST_WRITTEN.test(plain(words))) return undefined
   const names = agents.map(plain), all = names.join('|').replace(/[^\p{L}\p{N} |]/gu, ''), OURS = new RegExp(`^ ?(?:.* )?(?:share|send|post|announce|write|give|message|chia sẻ)(?= ).* (?:to|with|với|cho) (?:${all})(?:(?: and| và)? (?:${all}))*(?: (?:now|too|as well|today|tonight|please|then|luôn|đi|nha|nhé))*$`, 'u'), isOurs = (clause: string): boolean => names.length > 0 && OURS.test(clause)
   const isTrial = TRIAL.test(plain(words))
   for (const part of clausesOf(words)) {
