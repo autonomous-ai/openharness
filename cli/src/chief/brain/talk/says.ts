@@ -44,6 +44,8 @@ export interface Says {
   speak(words: Words, on?: Clip): Promise<number | undefined>
   /** What of [turn] never got there while it is quiet is asked about as the quiet ends. */
   keepsMissed(turn: Answering): void
+  /** What no agent took of it, to be offered once more. */
+  missed(turn: Answering): Again[]
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   finish(turn: Answering, said_: string, more?: { heardBySession?: boolean; /** The model wrote it, and may hand over an offer with it (offerMark.ts). Code says itself what it offers. */ isModels?: boolean; /** What it offers to ask an agent is surely of that one's own work: they had asked it for that. */ isItsWork?: boolean; mark?: Marked; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
@@ -619,5 +621,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, openClip, keepsMissed, finish, bring, next, outcome, begin, exchange, hold, watch, cutOff }
+  return { speak, openClip, keepsMissed, finish, bring, next, outcome, missed, begin, exchange, hold, watch, cutOff }
 }

@@ -14,7 +14,7 @@ import { goesAhead } from './choice.js'
 import { forYou } from './forYou.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
-import { isChange, startles } from './change.js'
+import { bringsNothing, isChange, meantSaid, startles } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
@@ -141,6 +141,9 @@ export interface Turn {
   done: Map<string, Promise<Delivered>>
   /** How many of those are still on their way. */
   underway?: number
+  /** The same recording was answered already, when it was made out otherwise. What that sent has gone, and these words put it right. [rest]: what they
+   *  have behind the first, where they begin with that. */
+  corrects?: { first: Turn; rest?: string; /** That takes it back. */ isOff?: true }
   /** From here on nothing calls it off: something of it goes to an agent, or went. Before that it is only weighed, and who goes on speaking stops it. */
   goes?: true
   /** Told as words go out to an agent. */
@@ -1135,8 +1138,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const beside = (): Array<Promise<Delivered>> => [...said.turn.done].flatMap(([key, its]) => (!key.startsWith('tell ') || ids.some((id) => key.startsWith(`tell ${id} `)) ? [its] : []))
       for (let seen = 0; seen !== beside().length;) { seen = beside().length; await Promise.allSettled(beside()) }
       if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
-      const wentAs = (agent: ChiefAgent): Sent | undefined => said.turn.sent.find((one) => one.agent === agent.id && (one.ok || one.unknown) && one.text && isSameOrder(message, { went: one.text.split('\n\n')[0]!, words, heard: aloud, names: [agent.name, nameOf(agent)] }))
-      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, forYou(text, message, agent, reader.agents()))] }))))
+      const first = said.turn.corrects?.first.sent.filter((one) => (one.ok || one.unknown) && one.text) ?? []
+      const wentAs = (agent: ChiefAgent): Sent | undefined => first.find((one) => one.agent === agent.id && bringsNothing(message, one.text!.split('\n\n')[0]!)) ?? said.turn.sent.find((one) => one.agent === agent.id && (one.ok || one.unknown) && one.text && isSameOrder(message, { went: one.text.split('\n\n')[0]!, words, heard: aloud, names: [agent.name, nameOf(agent)] }))
+      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, first.some((one) => one.agent === agent.id) ? meantSaid(forYou(text, message, agent, reader.agents()), tongueOf(message)) : forYou(text, message, agent, reader.agents()))] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
     },
