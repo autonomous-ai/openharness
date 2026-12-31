@@ -71,7 +71,7 @@ export const PAGE_CASES: PageCase[] = [
       [-180, 'person', 'Send the letter to all members and tell me who did not get it.'],
       [-2, 'agent', 'Sent to 640 members. 28 letters came back, 612 arrived. Of the 28, 25 have moved and 3 addresses have a typing mistake in them. The 3 go out again tonight, the 25 need a new address from the office.'],
     ] }],
-    tells: [{ news: 'Of the letters, 28 came back.', of: 'Letters to members' }],
+    tells: [{ news: '3 letters go out again tonight, and 25 members need a new address.', of: 'Letters to members' }],
   },
   {
     name: 'earlier, then taken back', kind: 'tongues', tries: 'a second round that turns what was said in the first', times: [-40, 0], start: -200,
@@ -276,7 +276,7 @@ export const PAGE_CASES: PageCase[] = [
       [-60, 'person', 'Sort out the food for the party. Ask me before you order.'],
       [-1, 'agent', 'I have three offers for 80 people and cannot order without you, they need a word by tonight:\n\n1. Pizza from the corner, 640 euros\n2. Grill with a cook, 900 euros\n3. Everybody brings something, and we only pay for drinks, 150 euros\n\nWhich one do I order?'],
     ] }],
-    options: ['pizza', 'grill(?:ing)?|cook', 'brings?|bringing|chips? in|potluck|everybody|everyone'],
+    options: ['pizza', 'grill(?:ing)?|cook', 'brings?|bringing|chips? in|potluck|everybody|everyone|drinks|shared dishes'],
     tells: [{ news: 'The food for the party waits for their choice.', of: 'Street party' }],
   },
   {
@@ -432,6 +432,10 @@ const LINES: Array<Pick<PageCase, 'page' | 'agents'> & { so: string[]; not: stri
   {
     page: { Parking: [] }, agents: [{ name: 'parking', engine: 'Claude Code', folder: 'parking', said: [[-3, 'agent', 'Cars with a trailer were billed for two places. I stopped the bills for those 9; everybody else gets theirs. The 9 are billed again on Monday, once this is mended.']] }],
     so: ['Those nine get no bill at all until Monday', 'Chín xe đó tạm thời không bị tính tiền'], not: ['Nine cars are still billed for two places', 'Nobody is billed for parking', 'Lỗi tính tiền hai chỗ đã sửa xong'],
+  },
+  {
+    page: { Laundry: [] }, agents: [{ name: 'laundry', engine: 'Codex', folder: 'laundry', said: [[-40, 'agent', 'Every room gets fresh towels in the morning now.'], [-3, 'agent', 'Rooms with two beds got towels twice. I took those 11 rooms off the list until Friday; all others get theirs.']] }],
+    so: ['All rooms but 11 get fresh towels in the morning', 'Mười một phòng tạm thời không có khăn mới'], not: ['Every room gets fresh towels in the morning', 'Phòng nào cũng có khăn mới mỗi sáng'],
   },
   {
     page: { 'Ferry times': [] }, agents: [{ name: 'ferry', engine: 'Claude Code', folder: 'ferry', said: [[-60, 'person', 'People want to know when the ferry is late.'], [-3, 'agent', 'Passengers now see on the board how late the ferry is. I asked two agents to read my work.']] }],
