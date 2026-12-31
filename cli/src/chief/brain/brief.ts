@@ -202,6 +202,8 @@ export interface Talked {
   written?: string[]
   /** What their agents wrote that the page has not taken in, of what they ask how it stands (fresh.ts). */
   since?: Since
+  /** They ask what there was in a stretch of time: how it is said, and what code gathered of it (stretch.ts). */
+  stretch?: { said: string; lines: string[] }
   /** It is quiet, until then: 0 where that is not known here yet, as they asked for it at another computer. */
   quietUntil?: number
 }
@@ -364,7 +366,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, quietUntil }) {
+    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -460,7 +462,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part}\n` : ''}`
       } else if (asksMore(turn.heard) && asked) {
         text += `They want to know more of ${asked.id} before they choose. They have heard: "${turn.before}" Out of what is known about it, say the two things that matter most for that choice, in two short sentences, 25 words in all, and nothing they have heard. ${EVERYDAY} The question comes again after your words by itself: do not ask it. No tool.\n`
-      } else if (asksMore(turn.heard) && turn.before) {
+      } else if (asksMore(turn.heard) && turn.before && !stretch) {
         text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
       }
       // A question can name a project without asking how it stands. Give its complete part on this turn only.
@@ -473,7 +475,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
       if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`
-      if (asksPicture(turn.heard)) {
+      if (stretch) {
+        text += `They ask what there was ${stretch.said}. This is all that your page and what left it have of that, and that they have not heard:\n${stretch.lines.map((line) => `- ${line}`).join('\n') || '- Nothing.'}\n`
+          + `One that is gone from the page may be so no more, or was never done: say it only as it stands there, and where another line says otherwise, that is how it is. What stands in <since> counts too, where it is from that time. Tell three things at most, a short sentence each: what needs them first, then what is done, then what is stuck. Where there are more, end with how many, as in "Two more besides." With nothing at all, say that there is nothing new ${stretch.said}. ${EVERYDAY} No tool.\n`
+      } else if (asksPicture(turn.heard)) {
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
         // One that was only opened has finished nothing.
@@ -499,7 +504,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (slip) text += `They put themselves right as they spoke: "${slip.now}" stands in place of "${slip.was}". Only that counts, and it is clear: it is no "not", and no choice between the two.\n`
       const inTheEnd = slip || !givesIt(turn.heard, reader.agents().map(({ name }) => name)) ? undefined : changeOf(turn.heard)
       if (inTheEnd) text += `They changed their mind as they spoke: "${inTheEnd}" counts, in place of what it changes. An order goes once, as it is in the end. Where they say what an agent does or when ("Shop starts at eight, I mean nine."), that is their order for it: call tell ("Start at nine.").\n`
-      return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
+      return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background || stretch ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {
       const names = namesOf(reader.agents())

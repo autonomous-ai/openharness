@@ -1518,8 +1518,8 @@ here alone is kept too.
 It joins with the other computers' as decisions do, after all else. During a talk Chief keeps the entries it looked up until
 the session starts anew, so the next answer still gives their dates.
 
-`look_back` finds it by its words and days, the newest first, and is the only way to it: nothing of it is ever given ahead. Two things about
-it are held by code (`brain/back.ts`), as a model forgets them:
+`look_back` finds it by its words and days, the newest first, and is a model's only way to it: nothing of it is ever given ahead. Some things
+about it are held by code (`brain/back.ts`), as a model forgets them:
 
 - It is opened only where the person's words name a time that is over: "last month", "two weeks ago", "when did", "tháng trước". Asked how
   something is now, the tool refuses.
@@ -1527,6 +1527,19 @@ it are held by code (`brain/back.ts`), as a model forgets them:
   the gap. “I have no record of last week.” An empty search cannot tell Chief the work is done.
 - Whatever Talk says out of it has its day: "On 12 November: …" goes before a sentence that names none, or another. A sentence that tells it as
   if it were so now is not said. What the page has as much of is of now, and stays as it is.
+
+Asked about a stretch of time that goes on until now, or was part of today ("anything in the last hour?", "what happened this morning?",
+"anything since I went to lunch?"), code gathers what falls in it, from the page and the journal together (`brain/stretch.ts`): a thing that
+was done within the hour may have left the page already. No model works for it ahead, and the journal is read no further back than that time.
+
+- Three things at most are told: what needs the person, then what is done, then what is stuck; and how many more there are, which come when
+  they ask what else.
+- What they have heard is not told again, and with nothing new Chief says so.
+- Out of the journal comes only what was done, and only where no later line of that project says how the very same thing is since. What was
+  stuck, waited or was under way there is not told: how that is now stands on the page.
+- Where an agent wrote something in that time that the page has not taken in, where code is not sure that something was done or is so still, or
+  has no words for the ear, the model tells it, from the same lines. Code never says "nothing new" of a line it could not
+  read. In Vietnamese the model still answers from the page alone.
 
 ## Forgetting
 
