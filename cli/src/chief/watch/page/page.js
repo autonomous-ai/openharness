@@ -682,6 +682,8 @@ async function marks() {
   isMarks = true
   more = false
   meanwhile = undefined
+  // A click here ends a note they write: it is kept first, or the marks came without it.
+  await marksGoing
   // A Chief on another computer may be too old to count.
   const [all, known] = await Promise.all([ask({ get: 'marks' }).catch(() => null), ask({ get: 'known' }).catch(() => ({}))])
   // They went elsewhere meanwhile.

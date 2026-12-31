@@ -1501,8 +1501,8 @@ Chiefs ready again within two seconds.
 
 ## Behind the sign-in
 
-Someone with no key file has the model and the voice through their Harness sign-in. Built and tested on this branch; no
-server has it until a release.
+Someone with no key file has the model and the voice through their Harness sign-in. The server has it since 2026-12-31
+(backend 1.5.49).
 
 | Route | Takes | Gives |
 |---|---|---|

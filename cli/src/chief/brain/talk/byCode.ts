@@ -112,6 +112,7 @@ const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:d
 export interface ByCode {
   /** Of two recordings: whether what they said in the [first] of them counts by itself, whatever the other asks. */
   apart(first: string, then: string, d: Decision | undefined): boolean
+  answersBehind(heard: string, d: Decision | undefined): boolean
   /** What code can say of what they asked, when the model is late, fails, or wrote nothing to be heard: what the agent they ask
    *  about does, or did last. */
   known(turn: Answering): Promise<string | undefined>
@@ -250,6 +251,8 @@ export function openByCode(talk: Talking): ByCode {
   /** After a yes they say [then], and that is about the same thing: a no, a doubt, later, a limit. Something to tell another may be: the model has all of that. */
   const turnsYes = (heard: string, then: string, asked: Decision | undefined, before = ''): boolean => takenBack(heard, asked, before) || (otherAct(heard, before) && !isOneAsked(heard, asked?.options ?? [], before)) || beforeDoubt(heard) !== undefined || isNo(then) || asksLater(then) || asksAgain(then)
     || (asked !== undefined && (wantsTime(then, asked) || letsGo(then, asked) !== undefined)) || (readsAsWish(then) && !isYes(then))
+  /** A yes and nothing else, or one of the options in its own words. */
+  const isPlainly = (d: Decision, heard: string): boolean => PLAIN_YES.test(plain(heard)) || (optionOf(d.options, heard) ?? optionOf(d.options.map(bareOption), heard)) !== undefined
   // A no may be to what Chief has misheard: "No, what waits?"
   const thenElse = (heard: string, d: Decision): { first: string; then: string } | undefined => {
     for (const parts of [/^\s*([^.;!?…]+)[.;!…]+\s+(\S[^]*)$/u, /^\s*([^.,;!?…]+),\s+(\S[^]*)$/u]) {
@@ -262,7 +265,7 @@ export function openByCode(talk: Talking): ByCode {
       if (its || !(looks.isNamed || (asksWhatWaits(then) && !/(?:^| )you(?= |$)/u.test(plain(then))) || asksElse(then)) || looks.forRoom || HOLDS_IT.test(plain(then)) || maybeOfIt(then, d) || proposes(plain(then)) || asksView(then) || endingIn(then, talk.namesIn(then))) continue
       // Chief's own idea can wait for what they ask first, whomever that names.
       if (isIdea(d) && isQuestion(then) && !asksElse(then) && !isNo(first)) continue
-      if (PLAIN_YES.test(plain(first)) || (optionOf(d.options, first) ?? optionOf(d.options.map(bareOption), first)) !== undefined) return { first, then }
+      if (isPlainly(d, first)) return { first, then }
     }
     return undefined
   }
@@ -272,6 +275,8 @@ export function openByCode(talk: Talking): ByCode {
     const choice = understood(d, first)
     return (typeof choice === 'object' && choice.sure) || isBusyNow(first) || shortOf(first) === 'later' || laterAt(first, talk.now(), LATER_MS) !== undefined
   }
+  /** They answer [d] behind a question of their own that has no answer yet: "yes", and no "okay", which may be to "Let me look that up." */
+  const answersBehind = (heard: string, d: Decision | undefined): boolean => d !== undefined && isPlainly(d, heard) && apart(heard, '', d)
   /** What they said beside their answer, by itself: nothing is before them by then. */
   const restThen = async (turn: Answering): Promise<boolean> => {
     const rest = turn.rest ?? ''
@@ -1889,5 +1894,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { isTheirAnswer, apart, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, wantsMode, whoseWish, byCode }
+  return { isTheirAnswer, apart, answersBehind, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, wantsMode, whoseWish, byCode }
 }
