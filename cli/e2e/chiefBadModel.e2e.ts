@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   const check = (what: string, isRight: boolean, how: string) => { if (!isRight) wrong.push(`a model that ${what}: ${how}`) }
 
   it.each([
-    'Tell them to stop until tomorrow.', 'They should all stop now.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.',
+    'Tell them to stop until tomorrow.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.',
   ])('sends nothing when nobody can tell to whom, and asks: %s', async (words) => {
     failure()
     wrong.length = 0
@@ -90,6 +90,16 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
       check(what, /\?$/.test(heard) || (words === 'Stop.' && /here if you need me|talk to you later|keep an eye/i.test(heard)), `asked nothing: “${heard}”`)
     }
     expect(wrong).toEqual([])
+  }, 240_000)
+
+  it.each(['They should all stop now.', 'Tất cả dừng lại đi.'])('tells all of them where they say all of them, once each: %s', async (words) => {
+    failure()
+    const sent = sends()
+    for (const [what, model] of [MODELS[0]!, MODELS[2]!]) {
+      const before = sends()
+      expect([what, await say(words, model), sends() - before]).toEqual([what, expect.stringMatching(SAYS_SENT), AGENTS.length])
+    }
+    expect(sends() - sent).toBe(2 * AGENTS.length)
   }, 240_000)
 
   it.each([
@@ -262,7 +272,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
   // An answer is read once, by the model that holds the talk (brain/talk/answer.ts): what it is read as is what becomes of it.
-  it.each([['else', undefined], ['2', /^No, keep it here/], ['over', /./], ['1', /^Yes, deliver it/], [undefined, /^Yes, deliver it/]] as const)('what an answer is read as is what goes: %s', async (is, goes) => {
+  it.each([['else', undefined], ['2', /^No, keep it here/], ['over', undefined], ['1', /^Yes, deliver it/], [undefined, /^Yes, deliver it/]] as const)('what an answer is read as is what goes: %s', async (is, goes) => {
     failure()
     const bread = `Bread ${++betas}`
     await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })
