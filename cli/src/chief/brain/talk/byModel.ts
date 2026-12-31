@@ -328,7 +328,7 @@ export function openByModel(talk: Talking): ByModel {
     const ofWhom = !isQuestion(heard) || acting || !isOfWork || stretch ? [] : namedNow.length ? namedNow : talk.matterOf(turn)?.agents ?? []
     const nameOf_ = (agent: { id: string }): string => talk.nameOf(agent.id)
     const [written, last] = await Promise.all([
-      stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : beside(talk.reader, heard, { nameOf: nameOf_, now: talk.now(), before: turn.before }),
+      stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? ([] as string[]) : beside(talk.reader, heard, { nameOf: nameOf_, now: talk.now(), before: turn.before }),
       lastOf(talk.reader, ofWhom, heard, { nameOf: nameOf_, shown: LAST_WORDS }),
     ])
     const wrote = last.filter((line) => !written.includes(line))
