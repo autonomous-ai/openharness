@@ -19,9 +19,14 @@ const PLAIN_YES = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|yeah
 /** A yes and no word beside it. */
 export const isPlainYes = (words: string): boolean => PLAIN_YES.test(plain(words))
 type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
-type Open = { id: string; question: string; options: string[] }
+type Open = { id: string; question: string; options: string[]; yes?: number }
+const ASKS_HOW = /^(?:how|whether|if|what|why|when|where|which|who|làm sao|làm thế nào|có nên|vì sao|tại sao|khi nào)(?= |$)/u
 /** What the [open] question asks for has just gone to another agent: a yes behind that puts it to no second one (2027-01-01). */
-export const isWithAnother = (open: Open, { past }: Told): boolean => past.at(-1)?.sent?.some(({ ok, decision, went }) => ok && decision !== open.id && [open.question, open.options[0] ?? ''].some((one) => { const its = content(one), had = content(went ?? ''); return its.length > 0 && its.every((word) => had.includes(word)) })) === true
+export const isWithAnother = (open: Open, { past }: Told): boolean => {
+  // The option says it, and where that is "Yes" the question does. One word is only what is done: "Delete the old drafts." is not "Delete them?".
+  const its = [open.options[open.yes ?? 0] ?? '', open.question].map(content).find((words) => words.length > 1)
+  return its !== undefined && past.at(-1)?.sent?.some(({ ok, decision, went = '' }) => ok && decision !== open.id && !isQuestion(went) && !ASKS_HOW.test(plain(went)) && its.every((word) => content(went).includes(word))) === true
+}
 /** Behind "Told Shop" one bare yes may be a nod to that. The next is none: it is to the question that is still [open], and that is put again. Four of them
  *  had met silence (2027-01-01). */
 export const isYesPastNod = (open: Open, words: string, told: Told): boolean => {
