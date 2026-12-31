@@ -323,8 +323,15 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect((await world.pro.says(since)).text).toBe(spoken)
     const words = 'Ừ mở đi, nhưng đừng mở vào thứ Sáu.'
     story.hears.push({ when: /thứ Sáu/, answer: (look): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Mở', words: said(look) } }] })
+    // Read back whole, and it goes at their yes to that, as in English.
     since = world.pro.heard.length
+    const given = world.allGiven(site).length
     world.tell(words)
+    expect((await world.pro.says(since)).text).toMatch(/đừng mở vào thứ Sáu, đúng không\?$/)
+    expect(world.allGiven(site), 'sent before they had heard it').toHaveLength(given)
+    await until('it to listen', () => world.pro.isListening || null, 10_000, 20)
+    since = world.pro.heard.length
+    world.tell('Đúng rồi.')
     expect(await world.given(site, 'thứ Sáu')).toContain(words.slice(0, -1))
     expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
     await world.pro.light(0)
