@@ -81,6 +81,10 @@ export const TABLE_MS = 10 * 60_000
 export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
+  /** The voice went under the first words to it: what it comes to is kept (self.ts `owes`). */
+  isUnheard?: true
+  /** It is said that their words are on their way, and what came of them is to follow. */
+  outlasts?: true
   id: string
   /** It was read back for [all] of these, and their yes named some of them: [ids], the others, wait. */
   others?: { ids: string[]; all: string[] }
@@ -387,7 +391,7 @@ export interface State {
   way: number
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
-  pro?: { pro: boolean; quiet: boolean }
+  pro?: { pro: boolean; quiet: boolean; isMute?: true }
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
   hushed?: { until: number; isTold?: true; isOver?: true }

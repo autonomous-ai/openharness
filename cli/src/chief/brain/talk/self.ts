@@ -17,6 +17,8 @@ import { heardFirst, type Answering, type Talking } from './talking.js'
 
 /** What they asked is old after an hour. */
 const OLD_MS = 60 * 60_000
+/** What nobody heard is said so often again, where the voice goes under it each time. */
+const MOST_AGAIN = 2
 /** Out for longer than this, they may have seen it. */
 const SEEN_MS = 60_000
 /** That it is back is news for this long, where they had asked it nothing. */
@@ -67,6 +69,8 @@ export interface Self {
   findTongue(): Promise<void>
   /** A version of its own runs for the first time, and can think. */
   isNew(version: string, done: () => void): void
+  /** Nobody heard [text], as the Pro had no voice: it is said once there is one. Without it: they went on, and what was owed is not said any more. */
+  owes(text?: string, stands?: Stands): void
   own(): Own | undefined
   /** It was said. */
   ownTold(id: string): void
@@ -93,7 +97,9 @@ export function openSelf(talk: Talking): Self {
   const firstWords = (n: number, isReading: boolean): string =>
     introSaid(n, { agents: running(), isReading, tongue: talk.tongue, readsOutside: talk.reader.readsOutside })
   const intro = (begins?: boolean): string | undefined => isFirst() && (begins || talk.now() - toldAt(FIRST) > REST_MS) ? firstWords(talk.waits().length, isBehind(talk.behind())) : undefined
-  let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
+  /** What was said once more for that, and how often. */
+  let again: { text: string; times: number } | undefined
+  let owed: { id: string; at: number; text: string; stands: Stands } | undefined, back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
   const heardIt = (): void => { if (isSaying) { isSaying = false; tellPro() } }
@@ -166,7 +172,21 @@ export function openSelf(talk: Talking): Self {
       if (wrote.filter((one) => tongueOf(one) === 'vi').length * 2 > wrote.length) talk.tongue = 'vi'
     },
     isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
+    // The newest alone: what came before it is answered by now, or waits by itself.
+    owes(text, stands = {}) {
+      if (text === undefined) return void (owed = undefined)
+      // It fails each time, and the Pro does not say why: they are not begun with for ever.
+      again = again?.text.endsWith(text) ? { text, times: again.times + 1 } : undefined
+      if (again && again.times >= MOST_AGAIN) return
+      owed = { id: `unheard:${talk.now()}`, at: talk.now(), text, stands }
+      talk.opening.changed()
+    },
     own() {
+      const { asks, opens } = owed?.stands ?? {}, isOpen = (id: string): boolean => talk.decisions.open().some((d) => d.id === id)
+      // What it asks was answered elsewhere meanwhile.
+      const isCovered = (id: string): boolean => { const d = talk.decisions.get(id); return d !== undefined && talk.covered(d) }
+      if (owed && (talk.now() - owed.at > OLD_MS || [asks, ...opens ?? []].some((id) => id !== undefined && isCovered(id)) || (asks !== undefined && !isOpen(asks)) || (opens?.length && !opens.some(isOpen)))) owed = undefined
+      if (owed) return { id: owed.id, text: owed.text, stands: owed.stands, ids: asks === undefined ? opens ?? [] : [asks] }
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
       const rows = back || version || isFirst() || owesRest() ? talk.waits() : [], ids = rows.map(({ id }) => id)
       // At the deadline the plan drops out of the clock before the agent's report arrives. A count must not fill that gap.
@@ -191,7 +211,8 @@ export function openSelf(talk: Talking): Self {
       return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {
-      if (id === back) back = late = undefined
+      if (id === owed?.id) { again ??= { text: owed.text, times: 0 }; owed = undefined }
+      else if (id === back) back = late = undefined
       else if (id === version?.id) { version.done(); version = undefined }
     },
     letBe() { asking?.abort() },

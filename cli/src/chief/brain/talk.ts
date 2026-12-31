@@ -1395,6 +1395,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (!await taken) return undefined
         talkBegins('chief', 'it has something to say of itself')
         talk.write({ id: clip.step, talk: talk.talking!.step })
+        const its = own.stands.asks === undefined ? undefined : talk.decisions.get(own.stands.asks)
+        if (its) talk.lay(its)
         talk.before = { ...own.stands, text: clip.text, at: talk.now(), step: clip.step }
         // A count is no warning. Keep the clock of every timed or conflicting plan even after the introduction.
         const began = [own.id, ...own.ids.filter((id) => !talk.decisions.get(id)?.warning && deadline(id) === undefined)]
@@ -1562,8 +1564,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const cut = talk.voice.line(line)
         if (cut) talk.cutOff(cut.clip, cut.heard)
       }
+      else if ('failed' in line) talk.failed(line.failed)
       else if ('pro' in line) {
-        if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
+        if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : line.isMute ? 'The Pro has no voice: its port gives too little' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
         // Opened again, here or at another computer: the time their wish for quiet set is over with it, also for what Chief had asked
@@ -1576,7 +1579,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
         // Its end was said, and nobody is there to take it: it is as the devices have it.
         if (!line.pro && talk.hushed?.isOver) talk.hushed = undefined
-        talk.pro = { pro: line.pro, quiet: line.quiet }
+        talk.pro = { pro: line.pro, quiet: line.quiet, ...(line.isMute && { isMute: true }) }
         if (!line.pro || line.quiet) {
           showing = undefined
           // A yes after quiet cannot confirm what was read back before it.
@@ -1595,8 +1598,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.isLocked = line.locked
         talk.opening.poke()
       } else if ('over' in line) {
-        // What is on its way to an agent goes on.
-        cut()
+        // What is on its way to an agent goes on. So does what they said last, where the voice went under the first words to it: nobody told them more.
+        if (line.over !== 'lost' || !talk.current?.isUnheard || (talk.current.spoken && !talk.current.outlasts)) cut()
         // They may have hung up in the middle of a word: Chief thinks, and Auto answers, from here on.
         spoke()?.()
         isOver = line.over !== 'lost' && line.over !== 'elsewhere'
@@ -1630,6 +1633,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
+        // What they say now may be that again, or its opposite.
+        if (heard) talk.owes()
         const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)
         // What was thought about since they paused is what they said, and all of it. Else nothing of that is left.
         const isStill = heard !== '' && !stops && !isAnother && talk.isGuessed(line.heard.id, whole)
@@ -1733,6 +1738,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         touchedAt = talk.now()
         unmeant = undefined
         cut()
+        // They hear that one now.
+        if (line.touch === 'next') talk.owes()
         if ('decision' in line) go(touched(line.decision))
         else if (line.touch === 'talk') {
           talkBegins('person', 'they tapped the light', [], true)
