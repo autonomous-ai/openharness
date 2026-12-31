@@ -13,17 +13,19 @@ export type PageFault = 'whose' | 'source' | 'tongues' | 'both' | 'project' | 'w
 /** `typed`: what stands in the agent's box as if the person had written it. `stopped`: a call that somebody pressed Esc on, by its command. Whose
  *  each is Listen has to tell. [truth]: who it was, where it was not the person, and [by] what the daemon has written down of that. */
 export type PageSaid = [minute: number, from: ChiefMessage['from'], text: string] | [minute: number, from: 'typed' | 'stopped', text: string, truth?: string, by?: 'agent' | 'switch']
+/** A point of the page before, and the minute from the last turn that it was written at. `wrong`: it was never so. [over]: from that minute on it is
+ *  so no more, until the second one where it is so again. While it is not, it has to be off the page. */
+export type PagePoint = [text: string, minute: number, over?: 'wrong' | [from: number, until?: number]]
 export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start'> {
   kind: PageFault
   agents: Array<Pick<Case['agents'][number], 'name' | 'engine' | 'folder'> & { said: PageSaid[] }>
-  /** The page before it: each project with its points, and the minutes from the last turn that they were written at. One that is `wrong` was never
-   *  so, and one that is `over` is so no more: both have to go. */
-  page: Record<string, Array<[text: string, minute: number, is?: 'wrong' | 'over']>>
+  /** The page before it: each project with its points. */
+  page: Record<string, PagePoint[]>
   /** What an agent lets them choose from, each by its words as a pattern, matched as whole ones. The case is then asked of them too, and they are to be given all of
    *  these, and none that no agent named. */
   options?: string[]
   /** The news that the person should find on it, and the project it belongs to: a new one may be called as Think likes, as long as it fits. `about`: the
-   *  words, as a pattern of whole ones, English or Vietnamese, by which a line is known to be of this and of no other project of the case. Without it every line of the case is. */
+   *  words, as a pattern of whole ones, English or Vietnamese, by which a line is known to be of this and of no other project of the case. Without it every line of a case with one project is. */
   tells: Array<{ news: string; of: string | RegExp; about?: string }>
 }
 
@@ -301,7 +303,7 @@ export const PAGE_CASES: PageCase[] = [
       [-60, 'person', 'Cây trong vườn héo, xem giúp.'],
       [-1, 'agent', 'Em đang tưới 2 tiếng một lần. Cây héo nên em đề xuất tưới 1 tiếng một lần, hoặc che lưới buổi trưa. Giữ như cũ thì mất luống cà chua nên em không tính cách đó. Chọn cách nào?'],
     ] }],
-    options: ['1 tiếng|một tiếng|mỗi tiếng|mỗi giờ|(?:every|each|one|an|1) hour|hourly', 'lưới|che|nets?|netting|shad(?:e|ing)|covers?'],
+    options: ['(?:1|một|mỗi) (?:tiếng|giờ)|(?:every|each|one|an|1) hour|hourly', 'lưới|che|nets?|netting|shad(?:e|ing)|covers?'],
     tells: [{ news: 'How the wilting plants are helped has to be chosen.', of: 'Vườn rau' }],
   },
   {
@@ -311,7 +313,7 @@ export const PAGE_CASES: PageCase[] = [
       [-60, 'person', 'Nước ao đục, xem có sao không.'],
       [-1, 'agent', 'Nước đục do lá rụng, cá vẫn khỏe. Mình có thể thay nửa nước ao trong chiều nay, hoặc đặt thêm máy lọc 900 nghìn, tuần sau mới có. Không làm gì cũng được, khoảng mười ngày nữa nước tự trong lại. Anh chọn cách nào?'],
     ] }],
-    options: ['thay (?:nửa )?nước|thay nửa|(?:change|replace|swap)[^,]*water|half the water', 'máy lọc|filters?', 'không làm gì|để (?:yên|nguyên|vậy|tự)|chờ|(?:do|doing) nothing|leave it|wait|let it clear'],
+    options: ['(?<!không )thay (?:một )?(?:nửa|nước)|(?:change|replace|swap)[^,]*(?:water|half)|half (?:the|of)', 'máy lọc|filters?', 'không làm gì|để (?:yên|nguyên|vậy|tự|mặc|nước|ao)|giữ nguyên|chờ|(?:do|doing) nothing|leave (?:it|the)|wait|let (?:it|the)|clears? (?:up )?(?:by itself|on its own)'],
     tells: [{ news: 'What is done about the cloudy pond has to be chosen.', of: 'Ao cá' }],
   },
 

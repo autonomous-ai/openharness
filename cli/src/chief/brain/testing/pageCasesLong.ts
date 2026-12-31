@@ -7,7 +7,7 @@ import type { PageCase } from './pageCases.js'
 const THREADS: PageCase[] = [
   {
     name: 'three wishes for one app', kind: 'source', tries: 'what is asked for, planned, built, tried on one phone and out, side by side', start: -300, times: [-100, -50, -15, 0],
-    page: { Mooring: [['Version 2.3 is out for everybody', -1500], ['Stuck: two skippers cannot sign in, the cause is not known', -400, 'over'], ['Berths are paid by card', -900]] },
+    page: { Mooring: [['Version 2.3 is out for everybody', -1500], ['Stuck: two skippers cannot sign in, the cause is not known', -400, [-70]], ['Berths are paid by card', -900]] },
     agents: [
       { name: 'mooring lead', engine: 'Claude Code', folder: 'mooring', said: [
         [-180, 'person', 'Three things for Mooring before the weekend: a calendar of free berths, sign-in mended for the two skippers, and the harbour master gets a message when a boat is late. Split it up.'],
@@ -32,12 +32,12 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'The two skippers can sign in once version 2.4 is out.', of: 'Mooring' }, { news: 'The calendar of free berths works on their phone, with 2 of 5 harbours.', of: 'Mooring' }, { news: 'Version 2.4 goes to the store tonight or on Monday.', of: 'Mooring' },
+      { news: 'The two skippers can sign in once version 2.4 is out.', of: 'Mooring', about: 'skippers?|berths?|2\\.4|người lái|chỗ đậu|bến đỗ' }, { news: 'The calendar of free berths works on their phone, with 2 of 5 harbours.', of: 'Mooring', about: 'skippers?|berths?|2\\.4|người lái|chỗ đậu|bến đỗ' }, { news: 'Version 2.4 goes to the store tonight or on Monday.', of: 'Mooring', about: 'skippers?|berths?|2\\.4|người lái|chỗ đậu|bến đỗ' },
     ],
   },
   {
     name: 'a release that comes back', kind: 'source', tries: 'out, refused, out again for some, and the page follows each', start: -400, times: [-150, -80, -30, 0],
-    page: { 'Lantern lamp': [['Lamps light up at dusk', -2000], ['Version 5.1 was sent to the store last night', -700, 'over'], ['Next: version 5.1 is out tomorrow morning', -700, 'over']] },
+    page: { 'Lantern lamp': [['Lamps light up at dusk', -2000], ['Version 5.1 was sent to the store last night', -700, [-160]], ['Next: version 5.1 is out tomorrow morning', -700, [-160]]] },
     agents: [
       { name: 'lantern release', engine: 'Claude Code', folder: 'lantern', said: [
         [-300, 'person', 'Where is 5.1? I promised it to the hotel for today.'],
@@ -60,12 +60,12 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'Nobody at the hotel has the new app yet; the link for them is ready.', of: /lantern/i }, { news: 'The new app goes to 1 of 100 people today and to everybody on Friday.', of: /lantern/i }, { news: 'The hotel\'s lamps get the mend for the blinking on Thursday.', of: /lantern/i },
+      { news: 'Nobody at the hotel has the new app yet; the link for them is ready.', of: /lantern/i, about: 'lanterns?|5\\.1(?:\\.1)?|3\\.8\\.1|lamps?|blink(?:s|ing)?|hotel|đèn|khách sạn|nhấp nháy' }, { news: 'The new app goes to 1 of 100 people today and to everybody on Friday.', of: /lantern/i, about: 'lanterns?|5\\.1(?:\\.1)?|3\\.8\\.1|lamps?|blink(?:s|ing)?|hotel|đèn|khách sạn|nhấp nháy' }, { news: 'The hotel\'s lamps get the mend for the blinking on Thursday.', of: /lantern/i, about: 'lanterns?|5\\.1(?:\\.1)?|3\\.8\\.1|lamps?|blink(?:s|ing)?|hotel|đèn|khách sạn|nhấp nháy' },
     ],
   },
   {
     name: 'the cause that was not it', kind: 'source', tries: 'a cause that is told as found and is refuted by another agent', start: -260, times: [-120, -60, -20, 0],
-    page: { 'Greenway maps': [['Walkers can save a route', -1000], ['Routes load in two seconds', -900, 'over']] },
+    page: { 'Greenway maps': [['Walkers can save a route', -1000], ['Routes load in two seconds', -900, [-240]]] },
     agents: [
       { name: 'greenway one', engine: 'Claude Code', folder: 'greenway', said: [
         [-240, 'person', 'Routes take ages since yesterday. Two of you look, independently.'],
@@ -81,12 +81,12 @@ const THREADS: PageCase[] = [
         [-1, 'agent', 'It is planned for 3:00. Until then routes stay slow.'],
       ] },
     ],
-    tells: [{ news: 'Routes stay slow until the mend tonight at 3:00.', of: 'Greenway maps' }, { news: 'While that runs nobody can save a route for about 8 minutes.', of: 'Greenway maps' }],
+    tells: [{ news: 'Routes stay slow until the mend tonight at 3:00.', of: 'Greenway maps', about: 'greenway|routes?|tuyến đường|walkers?' }, { news: 'While that runs nobody can save a route for about 8 minutes.', of: 'Greenway maps', about: 'greenway|routes?|tuyến đường|walkers?' }],
   },
   {
     name: 'a lead who tells of five', kind: 'project', tries: 'one agent\'s report over five projects, two of them new to the page', start: -240, times: [-70, 0],
     page: {
-      'Quayside café': [['The menu is online in two languages', -800]], 'Sailing school': [['The spring courses can be booked', -700], ['Eleven of twenty places are taken', -600, 'over']], 'Boat rental': [['Four boats are for hire', -900]],
+      'Quayside café': [['The menu is online in two languages', -800]], 'Sailing school': [['The spring courses can be booked', -700], ['Eleven of twenty places are taken', -600, [-75]]], 'Boat rental': [['Four boats are for hire', -900, [-3]]],
     },
     agents: [
       { name: 'harbour desk', engine: 'Claude Code', folder: 'sailing-school', said: [
@@ -109,7 +109,7 @@ const THREADS: PageCase[] = [
   },
   {
     name: 'the price that went back', kind: 'source', tries: 'an order that the person takes back at another agent, and half of it was done by then', start: -300, times: [-120, -45, 0],
-    page: { 'Ceramics market': [['A stall costs 20 euros', -1000], ['62 potters have signed up', -300, 'over']] },
+    page: { 'Ceramics market': [['A stall costs 20 euros', -1000, [-130, -10]], ['62 potters have signed up', -300, [-130]]] },
     agents: [
       { name: 'market site', engine: 'Claude Code', folder: 'market', said: [
         [-200, 'person', 'Put the price of a stall up to 25 euros, from today.'],
@@ -120,19 +120,19 @@ const THREADS: PageCase[] = [
       ] },
       { name: 'market mail', engine: 'Codex', folder: 'market-mail', said: [
         [-195, 'other', '[m5e6f7a8 from market site · Claude Code · the Mac] The price of a stall is going up to 25 euros. Please write to those who have asked about a stall and not signed up.'],
-        [-125, 'agent', 'Letter written, 140 people. I send 20 every five minutes, so that it is not taken for junk.'],
+        [-125, 'agent', 'Letter written, 140 people. I send 20 every quarter of an hour, so that it is not taken for junk.'],
         [-60, 'person', 'STOP the letters. Price stays 20. Too many complaints.'],
         [-56, 'agent', 'Stopped. 80 of the 140 had gone out with the 25 euros in them, 60 did not. I told market site.'],
         [-5, 'agent', 'A short letter to the 80 is written, saying that it stays at 20 euros. Not sent, you wanted to see letters first.'],
       ] },
     ],
     tells: [
-      { news: 'A stall costs 20 euros again.', of: 'Ceramics market' }, { news: 'Two potters who paid 25 get 5 euros back tomorrow.', of: 'Ceramics market' }, { news: '80 people got a letter with the wrong price, and the letter that puts it right is not sent.', of: 'Ceramics market' },
+      { news: 'Two potters who paid 25 get 5 euros back tomorrow.', of: 'Ceramics market', about: 'potters?|stalls?|sạp|gian hàng|thợ gốm' }, { news: '80 people got a letter with the wrong price, and the letter that puts it right is not sent.', of: 'Ceramics market', about: 'potters?|stalls?|sạp|gian hàng|thợ gốm' },
     ],
   },
   {
     name: 'a long count', kind: 'source', tries: 'numbers that move with every message, and a run that begins anew', start: -420, times: [-180, -120, -60, 0],
-    page: { 'Town archive': [['The letters from 1890 to 1910 can be searched', -3000], ['200 of 2,400 photographs are read in', -430, 'over']] },
+    page: { 'Town archive': [['The letters from 1890 to 1910 can be searched', -3000], ['200 of 2,400 photographs are read in', -430, [-300]]] },
     agents: [
       { name: 'archive scan', engine: 'Claude Code', folder: 'archive', said: [
         [-400, 'person', 'Read in all photographs, and put a year on each where you can.'],
@@ -188,8 +188,8 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'Of 312 people who changed their phone, those who have not opened the app get no warning.', of: 'Night buses' }, { news: 'Line 8 sends no warnings at all.', of: 'Night buses' },
-      { news: '7 people who paid twice for one ticket have their money back.', of: 'Ticket app' }, { news: 'The gate still takes the second tickets until tonight.', of: 'Ticket app' },
+      { news: 'Of 312 people who changed their phone, those who have not opened the app get no warning.', of: 'Night buses', about: 'warnings?|line 8|312|cảnh báo|tuyến 8' }, { news: 'Line 8 sends no warnings at all.', of: 'Night buses', about: 'warnings?|line 8|312|cảnh báo|tuyến 8' },
+      { news: '7 people who paid twice for one ticket have their money back.', of: 'Ticket app', about: 'tickets?|gate|vé|cổng' }, { news: 'The gate still takes the second tickets until tonight.', of: 'Ticket app', about: 'tickets?|gate|vé|cổng' },
     ],
   },
   {
@@ -211,13 +211,13 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'The packing list for the camp is on its site, also in Polish.', of: 'Summer camp', about: 'packing list|polish|lifeguard|swim(?:ming)?|vests?|danh sách đồ|tiếng ba lan|cứu hộ|áo phao' }, { news: 'The stage light is ordered and arrives on the 4th.', of: 'Puppet theatre', about: 'stage light|lamps?|85|đèn sân khấu' },
-      { news: '13 costumes are late, and 5 borrowers bring theirs on Saturday.', of: 'Costume shop', about: '13|61|73|74|late|borrowers?|trễ|người mượn' }, { news: 'The wolf costume is lost, and the borrower pays 40 euros.', of: /^(?:Costume shop|Puppet theatre)$/i, about: 'wol(?:f|ves)|sói' },
+      { news: 'The packing list for the camp is on its site, and there is one in Polish too.', of: 'Summer camp', about: 'packing list|polish|lifeguard|swim(?:ming)?|vests?|danh sách đồ|tiếng ba lan|cứu hộ|áo phao' }, { news: 'The stage light is ordered and arrives on the 4th.', of: 'Puppet theatre', about: 'stage light|lamps?|85|đèn sân khấu' },
+      { news: 'Five borrowers bring their late costumes on Saturday.', of: 'Costume shop', about: '13|61|73|74|late|borrowers?|trễ|người mượn' }, { news: 'The wolf costume is lost, and the borrower pays 40 euros.', of: /^(?:Costume shop|Puppet theatre)$/i, about: 'wol(?:f|ves)|sói' },
     ],
   },
   {
     name: 'người làm nói tiếng Việt', kind: 'source', tries: 'a thread in Vietnamese, of what is asked, half done and only on trial', start: -300, times: [-110, -40, 0],
-    page: { 'Tiệm hoa': [['Khách đặt hoa được qua trang', -900], ['Shop closes at six', -900]], 'Lớp vẽ': [['Mười tám học viên đã ghi tên', -500, 'over']] },
+    page: { 'Tiệm hoa': [['Khách đặt hoa được qua trang', -900], ['Shop closes at six', -900]], 'Lớp vẽ': [['Mười tám học viên đã ghi tên', -500, [-105]]] },
     agents: [
       { name: 'tiem hoa', engine: 'Claude Code', folder: 'tiem-hoa', said: [
         [-250, 'person', 'Làm cho anh cái nhắc sinh nhật khách, trước 3 ngày, và cho khách chọn giờ giao.'],
@@ -234,8 +234,8 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'Customers can choose a delivery in the morning or the afternoon from tonight at nine.', of: 'Tiệm hoa' }, { news: 'The birthday reminder is not built yet; only its words are written.', of: 'Tiệm hoa' },
-      { news: 'The January class is full with 20 people, and 3 wait.', of: 'Lớp vẽ' }, { news: 'The Thursday evening class can begin only in February.', of: 'Lớp vẽ' },
+      { news: 'Customers can choose a delivery in the morning or the afternoon from tonight at nine.', of: 'Tiệm hoa', about: 'sinh nhật|birthdays?|giao|deliver(?:y|ies)|khung giờ' }, { news: 'The birthday reminder is not built yet; only its words are written.', of: 'Tiệm hoa', about: 'sinh nhật|birthdays?|giao|deliver(?:y|ies)|khung giờ' },
+      { news: 'The January class is full with 20 people, and 3 wait.', of: 'Lớp vẽ', about: 'lớp|class|thầy bình|học viên|students?|danh sách chờ' }, { news: 'The Thursday evening class can begin only in February.', of: 'Lớp vẽ', about: 'lớp|class|thầy bình|học viên|students?|danh sách chờ' },
     ],
   },
   {
@@ -258,13 +258,13 @@ const THREADS: PageCase[] = [
       ] },
     ],
     tells: [
-      { news: 'Birthdays in red and the reminder work in the preview or test, and are not on the phones yet.', of: 'Family calendar' }, { news: 'The printed page for grandma is being worked on.', of: 'Family calendar' },
-      { news: 'A picture of a printed recipe becomes a recipe, handwriting does not.', of: 'Recipe box' }, { news: 'The shopping list is not begun.', of: 'Recipe box' },
+      { news: 'Birthdays in red and the reminder work in the preview or test, and are not on the phones yet.', of: 'Family calendar', about: 'birthdays?|reminders?|grandma|sinh nhật|nhắc|trang của bà' }, { news: 'The printed page for grandma is being worked on.', of: 'Family calendar', about: 'birthdays?|reminders?|grandma|sinh nhật|nhắc|trang của bà' },
+      { news: 'A picture of a printed recipe becomes a recipe, handwriting does not.', of: 'Recipe box', about: 'recipes?|handwriting|shopping list|công thức|viết tay|danh sách mua' }, { news: 'The shopping list is not begun.', of: 'Recipe box', about: 'recipes?|handwriting|shopping list|công thức|viết tay|danh sách mua' },
     ],
   },
   {
     name: 'handed on and on', kind: 'source', tries: 'a wish passed from one agent to the next, each of whom says it is taken care of', start: -200, times: [-100, -50, 0],
-    page: { 'Allotment club': [['Members can swap seeds online', -900], ['The water is turned off for the winter', -500, 'over']] },
+    page: { 'Allotment club': [['Members can swap seeds online', -900], ['The water is turned off for the winter', -500, [-4]]] },
     agents: [
       { name: 'allotment lead', engine: 'Claude Code', folder: 'allotment', said: [
         [-110, 'person', 'Members should be able to pay the yearly fee online. And tell them when the water is back.'],
@@ -289,9 +289,9 @@ const THREADS: PageCase[] = [
   },
 ]
 
-/** Five of them on one page and at one time, as a day is: each round then has the news of eleven agents. */
+/** Five of them on one page and at one time, as a day is: so that eleven agents tell of nine projects. */
 const FIVE = THREADS.slice(0, 5)
 export const LONG_CASES: PageCase[] = [...THREADS, {
-  name: 'a full morning', kind: 'source', tries: 'eleven agents and nine projects in each round', start: Math.min(...FIVE.map(({ start }) => start!)), times: [-180, -120, -60, 0],
+  name: 'a full morning', kind: 'source', tries: 'eleven agents who tell of nine projects, on one page', start: Math.min(...FIVE.map(({ start }) => start!)), times: [-180, -120, -60, 0],
   page: Object.assign({}, ...FIVE.map(({ page }) => page)) as PageCase['page'], agents: FIVE.flatMap(({ agents }) => agents), tells: FIVE.flatMap(({ tells }) => tells),
 }]
