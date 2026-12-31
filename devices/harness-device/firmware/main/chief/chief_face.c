@@ -128,6 +128,9 @@ bool chief_face_touch(bool down, int x, int y, uint32_t now_ms)
 }
 
 void chief_face_touch_cancel(void) { pro_app_touch_cancel(); }
+void chief_face_button(uint32_t now_ms) { (void)now_ms; pro_app_dial_button(); }
+void chief_face_button_held(void) { pro_app_dial_button_held(); }
+bool chief_face_talking(void) { return pro_app_talking(); }
 
 bool chief_face_take(uint32_t now_ms, bool whole)
 {
@@ -150,6 +153,17 @@ uint32_t chief_face_wake_ms(uint32_t now_ms)
     if (made() != s_face->seen) return 1;
     return making && wake > 100 ? 100 : wake;
 }
+
+const char *chief_face_screen(void)
+{
+    pro_app_lock();
+    // A talk is on his light and has no screen of its own, but its memory and its times are others.
+    const pod_ui_t *ui = pro_app_test_pod();
+    const char *name = ui->model.chief.talk ? "talk" : pod_ui_screen_name(ui);
+    pro_app_unlock();
+    return name;
+}
+bool chief_face_making(void) { return atomic_load(&s_making); }
 
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX])
 {
