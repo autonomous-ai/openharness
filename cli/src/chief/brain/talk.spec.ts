@@ -8,6 +8,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { codeLine } from './offerMark.js'
+import { redact } from '../listen/redact.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
 import { prompt } from './prompts.js'
@@ -106,6 +107,8 @@ afterEach(async () => {
   vi.useRealTimers()
   await talk.close()
   decisions.stop()
+  // Whatever Chief writes into a request of its own, a code, a number, a name, the model reads as it stands: the door masks secrets in all of it.
+  expect(asked.filter((one) => redact(one) !== one)).toEqual([])
 })
 
 describe('a fact told to Chief alone', () => {
