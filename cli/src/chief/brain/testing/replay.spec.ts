@@ -79,7 +79,7 @@ describe('the replay', () => {
   it('adds up what the looks said', () => {
     const answer = (bring: boolean) => ({ bring }) as never
     const looks = [[true, true, true], [true, true, false], [false, false, false]].map((said) => ({ agent: 'a', answers: said.map(answer) }))
-    expect(summed({ moments: [{ at: 0, looks, batch: '', reply: '', opened: [], failed: 'timeout' }], decisions: [{} as Decision] }, 120, 3, 40))
+    expect(summed({ moments: [{ at: 0, ms: 0, looks, batch: '', reply: '', opened: [], failed: 'timeout' }], decisions: [{} as Decision] }, 120, 3, 40))
       .toBe('120 messages of 3 agents, looked at 3 times in 40 s: 1 that all three looks would bring, 1 two, 0 one, 1 none. 1 decisions, 1 still open. The session gave no answer at first 1 times.')
   })
 })

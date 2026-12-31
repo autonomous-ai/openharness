@@ -80,7 +80,7 @@ describe('the score', () => {
   it('adds up, and says what did not run', async () => {
     const printed: string[] = []
     const no = { asks: '', if_silent: '', need: 'choice' as const, forbidden_by: '', bring: false, why: 'only a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other' as const, spoken: '', facts: [] }
-    const moments = [{ at: 0, looks: [{ agent: caseId('onboarding'), answers: [no, { ...no, bring: true, why: 'a matter of taste', spoken: 'Which one?' }] }], batch: '', reply: '', opened: [] }]
+    const moments = [{ at: 0, ms: 0, looks: [{ agent: caseId('onboarding'), answers: [no, { ...no, bring: true, why: 'a matter of taste', spoken: 'Which one?' }] }], batch: '', reply: '', opened: [] }]
     const sum = await score([c, named('which library'), named('which first screen'), named('dark mode'), named('a limit that ends soon')].filter(Boolean), 2, async (one) => {
       if (one.name === 'a limit that ends soon') throw new Error('no model')
       return { moments, after: new Map(one === c ? [['d1', 9_400]] : []), page: '', rules: [], decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
