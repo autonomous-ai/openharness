@@ -1593,6 +1593,32 @@ describe('ObservedSource codex and open sessions', () => {
     expect(terminal).not.toHaveBeenCalled()
   })
 
+  it('servedIn of a Codex its daemon runs is the TUIs it may be in, and of any other is not known', async () => {
+    let served: Served | undefined = {}
+    const { src, ev } = setup({ served: async () => [served] })
+    const turn = async (): Promise<string> => {
+      src.ingest(ev('turn-start', { engine: 'codex', hostHints: {} }))
+      const { id } = src.list()[0]
+      await src.placing(id)
+      return id
+    }
+    expect(src.servedIn(await turn())).toEqual([])
+    for (const [answer, pids] of [
+      [{ clients: [{ pid: 300 }, { pid: 301 }] }, [300, 301]], [{ unread: true }, []],
+      [{ client: { app: 'ghostty' }, clients: [{ pid: 300 }, { pid: 301 }] }, [300, 301]], [{ client: { app: 'ghostty', pid: 300 } }, [300]],
+    ] as const) {
+      served = answer as Served
+      expect(src.servedIn(await turn())!.map(({ pid }) => pid)).toEqual(pids)
+    }
+    const { src: other, ev: its } = setup({ served: async () => [undefined] })
+    other.ingest(its('turn-start', { engine: 'codex', hostHints: {} }))
+    // Until it is known not to be the daemon's, it may be.
+    expect(other.servedIn(other.list()[0].id)).toEqual([])
+    await other.placing(other.list()[0].id)
+    expect(other.servedIn(other.list()[0].id)).toBeUndefined()
+    expect(other.servedIn('none')).toBeUndefined()
+  })
+
   it('placing waits for the lookups of its place, one after another, and is none when none runs', async () => {
     const steps: Array<() => void> = []
     const step = (): Promise<void> => new Promise((resolve) => { steps.push(resolve) })

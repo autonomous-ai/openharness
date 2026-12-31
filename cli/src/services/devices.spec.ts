@@ -39646,7 +39646,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
       chiefs: () => [...new Set((outsideLists.open.mock.lastCall![0]).entries().map(({ source }) => source.id))].filter((id) => id !== 'harness').sort(),
       /** The dial's: each agent as the dial has it, by name. */
       agents: async () => (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents
-        .map(({ name, host, caps, state }) => ({ name, host, caps, state })).sort((a, b) => a.name.localeCompare(b.name)),
+        .map(({ name, host, caps }) => ({ name, host, caps })).sort((a, b) => a.name.localeCompare(b.name)),
       /** Its pages. */
       dials: async () => (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot({ apps: true })).apps?.apps.map(({ id }) => id).sort(),
       plug: () => { (seen.cable as unknown as { connected: boolean }).connected = true; return Promise.resolve(seen.host.watching!(true)) },

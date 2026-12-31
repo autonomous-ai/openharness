@@ -62,6 +62,7 @@ const codexFile = (over: object = {}) => put(join(codexHome(), 'sessions', '2026
 const agent = (engine: string, over: Partial<OutsideAgent> = {}): OutsideAgent => ({ engine, session: ID, folder: work, hasTerminal: true, ...over })
 const claude = (over: Partial<OutsideAgent> = {}) => agent('claude', { path: over.path ?? claudeFile(), ...over })
 
+const inApp = (path: string): Verdict => ({ ...words(path), isInApp: true })
 const OUT: Verdict = { told: null }
 const state = (): Verdict => ({ told: { folder: work } })
 const later = (): Verdict => ({ ...state(), again: true })
@@ -243,11 +244,11 @@ describe('a head not written yet', () => {
 
 describe('nobody is at a run of a script\'s or another agent\'s', () => {
   it.each([
-    ['cli', 'words'], ['claude-desktop', 'words'], ['claude-vscode', 'words'],
+    ['cli', 'words'], ['claude-desktop', 'words of an app'], ['claude-vscode', 'words of an app'],
     ['sdk-cli', 'out'], ['sdk-ts', 'out'], ['sdk-py', 'out'], ['mcp', 'out'], ['made-up', 'state'],
   ])('Claude Code, by its entrypoint: %s: %s', async (entrypoint, is) => {
     const path = claudeFile({ entrypoint })
-    expect(await ask(claude({ path }))).toEqual(is === 'words' ? words(path) : is === 'out' ? OUT : state())
+    expect(await ask(claude({ path }))).toEqual(is === 'words' ? words(path) : is === 'words of an app' ? inApp(path) : is === 'out' ? OUT : state())
   })
 
   it('Claude Code\'s sub-agent, whose head has its parent\'s id', async () => {
@@ -263,10 +264,10 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
   })
 
   it.each([
-    ['Codex Desktop', 'words'], ['codex-tui', 'words'], ['codex_vscode', 'words'], ['made-up-bot', 'state'], ['Claude Code', 'state'], ['constructor', 'state'], [undefined, 'state'],
+    ['Codex Desktop', 'words of an app'], ['codex-tui', 'words'], ['codex_vscode', 'words of an app'], ['made-up-bot', 'state'], ['Claude Code', 'state'], ['constructor', 'state'], [undefined, 'state'],
   ])('Codex\'s own server, by the client that began it: %s: %s', async (originator, is) => {
     const path = codexFile({ source: 'vscode', originator })
-    expect(await ask(agent('codex', { path, hasTerminal: false }))).toEqual(is === 'words' ? words(path) : state())
+    expect(await ask(agent('codex', { path, hasTerminal: false }))).toEqual(is === 'words' ? words(path) : is === 'words of an app' ? inApp(path) : state())
   })
 
   it('Codex, whose file lies in its home, but where it keeps no conversations', async () => {
@@ -298,7 +299,7 @@ describe('nobody is at a run of a script\'s or another agent\'s', () => {
     expect(await ask(agent('copilot', { path, folder: undefined }))).toEqual(words(path))
     expect(await ask(agent('copilot', { path, hasTerminal: false }))).toEqual(state())
     yaml('client_name: vscode-agent-host')
-    expect(await ask(agent('copilot', { path, folder: undefined, hasTerminal: false }))).toEqual(words(path))
+    expect(await ask(agent('copilot', { path, folder: undefined, hasTerminal: false }))).toEqual(inApp(path))
     yaml('client_name: sdk')
     expect(await ask(agent('copilot', { path }))).toEqual(OUT)
     yaml('mc_task_id: made-up')
