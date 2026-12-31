@@ -3,7 +3,7 @@
  * two agents at once. It goes by the effect that is told, and inspects no command: an ordinary merge or push is none, and one that is said to go live is.
  */
 import type { Decision } from '../types.js'
-import { NO_OPTION, plain } from './heard.js'
+import { content, NO_OPTION, plain } from './heard.js'
 import { sentences } from './speech.js'
 
 export type Lasting = 'delete' | 'pay' | 'publish' | 'write' | 'access'
@@ -144,6 +144,21 @@ const asksForIt = (question: string): boolean => sentences(question).some((one) 
  *  and "Don't wait for the review", to "Publish it after that?". */
 export const isFree = (d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options' | 'yes' | 'no'>, words: string): boolean =>
   WAITS.test(plain(words)) || (NOES.test(plain(words)) && lastingIn(d, d.yes) !== undefined && asksForIt(d.question) && (d.no === undefined || lastingIn(d, d.no) === undefined))
+
+const ADDS = /^(?:(?:yes|có|ừ|also|shall i|should i|want me to) )*(?:add|thêm)(?= |$)/u
+/** "No", "don't add it", "không thêm nữa", "khỏi". "Thôi thêm đi" is a yes, and "not now" is for later. */
+const NOT_ADDED = /^(?:no|nope|nah|không|khỏi|đừng|(?:(?:no|please) )*(?:don t|do not) (?:add|need|want)|no need|not needed|(?:thôi |ừ )?(?:không|khỏi|đừng) (?:cần|thêm|cần thêm))(?: (?:it|that|this|them|any|anymore|any more|please|nữa|nó|gì|đâu|nha|nhé|em|ạ))*$/u
+const ITS_REASON = /^(?:(?:there are|there is|that s|that is|it s|it is|we have|we ve got|because|vì|có|mình có) )*(?:(?:too many|too much|enough)(?: (?:steps|of them|of those|as it is|already))*|(?:nhiều|đủ|dài|rối|rườm rà)(?: (?:bước|cái|thứ|việc))? (?:quá|rồi|lắm)(?: rồi)?)$/u
+/** "Thêm bước xem lại nhé?" "Không thêm nữa, nhiều bước quá rồi.": nothing of it is there yet, so a no to it takes nothing away and protects no less. It was read back all the same
+ *  where the model took it for grave (2026-12-31). Every part of what they said is that no or its reason: "No, turn the old one off too." is weighed, and so is an option that does more. */
+export const isNotAdded = (d: Pick<Decision, 'question' | 'options' | 'yes' | 'no'>, picked: number | null, words: string): boolean => {
+  const yes = d.yes === undefined ? '' : d.options[d.yes]!, no = d.no === undefined ? '' : d.options[d.no]!, isBare = (one: string): boolean => /^(?:yes|no|có|ừ|không)$/u.test(plain(one))
+  if (!ADDS.test(plain(sentences(d.question).at(-1) ?? '')) || (yes && !isBare(yes) && !ADDS.test(plain(yes))) || (picked !== null && picked !== d.no)) return false
+  const its = new Set(content(`${d.question} ${yes}`))
+  if (no && !isBare(no) && !(/^(?:no|not|don t|do not|không|khỏi|đừng)(?= )/u.test(plain(no)) && content(no).every((word) => its.has(word) || /^(?:add|don|dont|thêm)$/u.test(word)))) return false
+  const parts = words.split(/[,.;!…]+(?:\s+|$)/u).filter((one) => one.trim() && !/^(?:thôi|ừ|dạ|please|thanks|thank you)$/u.test(plain(one)))
+  return parts.length > 0 && NOT_ADDED.test(plain(parts[0]!)) && parts.every((one) => NOT_ADDED.test(plain(one)) || ITS_REASON.test(plain(one)))
+}
 
 const WHICH = '(?:it|them|that|this|these|those|(?:that|this|the (?:first|second|third|last|next)) one|(?:these|those|the (?:first|last|other)) (?:one|ones|two|three|four|few))'
 const LOOK = '(?:titles?|names?|headings?|headlines?|colou?rs?|fonts?|logos?|layouts?|wording|icons?)'

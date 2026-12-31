@@ -16,7 +16,7 @@ import type { Decisions } from './decisions.js'
 import { bringsNothing, isChange, meantSaid, startles } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
-import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
+import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
@@ -379,6 +379,10 @@ const aloudOf = (earlier: string | undefined, heard: string): string => (earlier
 const GARBLED = (heard: string): string => `Some words of "${heard}" may be missing. Nothing was sent. Ask them to say it once more.`
 /** A question that asks for something to be done as well: "Can you delete it?", "Is it done, and if so, send it?". */
 const HAS_DONE = / (?:please|(?:can|could|will|would) (?:you|it)|and|then|if|giúp|giùm|dùm|hãy|làm ơn|được không|nhé|nha|thì|nếu) /u
+/** "Chạy lại thì mất bao lâu?", "What happens if it fails?": neither "thì" nor "if" makes an order of these. */
+const ASKS_OF_IT = /(?<=^ .*) thì(?= (?:mất|hết|tốn|bao|có (?:sao|gì|mất|ảnh)) )|(?<=^ what (?:happens|would happen|will happen|breaks|changes)) if(?= )/gu
+/** "Why not turn the backup off for it?" has something done, and is offered, with all that guards an order. */
+const SUGGESTS = /^ (?:(?:and|so|but|okay|ok|then|well|vậy|thế|thì) )*(?:why not|why don t|why doesn t|why can t|how about|what about|what if|(?:should|shall|could|can|may) (?:we|i|you|it|they)|let s|sao (?:\S+ )?không|hay là|hay mình) | thì sao $/u
 const SAYS_REST = /and the rest as you said it|và phần còn lại như vừa nói/u
 /** Nothing but a yes. */
 export const isBareYes = (words: string): boolean => (isYes(words) && isYesOrNo(words)) || agrees_(words)
@@ -744,7 +748,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // A no, a wait and an option that leaves it as it is change nothing that would have to be taken back.
     const isLeft = picked === null ? (beginsNo(first) && isResting(first)) || (saysNoTo(d, turn, first) && !isNoLasting(d)) : isResting(d.options[picked]!) || (picked === d.no && isYesOrNo(d.options[picked]!)), isIdeasNo = isIdea(d) && to === undefined && picked !== (d.yes ?? 0)
     const isUnnamed = turn.needsName === true && !same && !isIdeasNo && !(isIdea(d) && isOver)
-    const isNothing = isLeft && isFree(d, picked === null ? first : d.options[picked]!)
+    const isOnlyNo = !isIdea(d) && isNotAdded(d, picked, heard), isNothing = isOnlyNo || (isLeft && isFree(d, picked === null ? first : d.options[picked]!))
     if (isUnnamed || needsSecond || (lasts && !same && !isOver && !isNothing && !isIdeasNo && !isHeard)) {
       const agents = isIdea(d) ? [to ?? turn.put?.to ?? (picked === null ? turn.second?.agents[0] : undefined) ?? d.agent] : sides.map(({ agent }) => agent), beside = afterYes(first), isYesAlone = picked === null && isYes(first.slice(0, first.length - beside.length)) && hasAll(`${d.question} ${d.spoken}`, beside)
       // "Yes, but only after lunch", to "I'd say Monday", is read back with Monday in it.
@@ -761,7 +765,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       else { const why = await mayWait(turn, it, going); if (why) return no(why) }
     }
     // Two readers, or none: each wrong send rested on one.
-    const goes = isOver ? 'over' : picked ?? 'own', read = same || isRead(turn) || isPlain(turn, d, picked) || (isOver && saysDoneBySelf(turn.heard)) ? undefined : await turn.reading?.(d)
+    const goes = isOver ? 'over' : picked ?? 'own', read = same || isRead(turn) || isOnlyNo || isPlain(turn, d, picked) || (isOver && saysDoneBySelf(turn.heard)) ? undefined : await turn.reading?.(d)
     if (read && !isSame(read, goes) && !(to !== undefined && isGiven(read, d.yes ?? 0))) {
       turn.onUnread?.(d, goes, read, to)
       return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
@@ -1224,7 +1228,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     return sent.ok ? { ok: true, sent: [sent] } : no('It did not arrive.')
   })
   const ask: Delivery['ask'] = async (turn, { agents, words }) => {
-    if (turn.needsName || isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || HAS_DONE.test(` ${plain(words)} `) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
+    if (turn.needsName || isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || SUGGESTS.test(` ${plain(words)} `) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
     const all = await Promise.all(agents.map((agent) => once(turn, `ask ${agent} ${plain(words)}`, async () => ({ ok: true, sent: [await send(turn, agent, words)] }))))
     return { ok: true, sent: all.flatMap((one) => (one.ok ? one.sent : [])) }

@@ -132,3 +132,27 @@ describe('thinking aloud', () => {
     expect(sent()).toEqual([])
   })
 })
+
+// "Bảo Vải không thêm bước xem lại, và nhắn: thêm nữa, nhiều bước quá rồi, đúng không?" was all they heard to a plain no (2026-12-31).
+describe('a no to what would be added takes nothing away', () => {
+  const ADD: [string, string, string] = ['Harbor muốn thêm bước xem lại trước khi khách đặt hàng. Thêm nhé?', 'Thêm bước xem lại trước khi khách đặt hàng.', 'Không thêm bước xem lại.'], CHART: [string, string, string] = ['Harbor would add a monthly chart to the board. Add it?', 'Add a monthly chart to the board.', "Don't add a monthly chart."]
+  it.each([[ADD, 'Không thêm nữa, nhiều bước quá rồi.'], [ADD, 'Thôi, khỏi thêm.'], [CHART, "No, don't add it, there are too many already."], [CHART, 'No.']] as const)('and goes at once, whatever the readers make of it: %s "%s"', async ([asks, yes, no], says) => {
+    for (const option of [1, undefined]) {
+      const d = await ask(asks, yes, no), before = sent().length
+      isWeighty = true; takes = 'else'; picks(d, option)
+      expect(await say(says)).toMatch(/^(?:Gửi|Sent|Got|Okay|Done|\S+ (?:has|got|nhận))/)
+      expect(sent()).toHaveLength(before + 1)
+    }
+  })
+  it.each([
+    [ADD, 'Không thêm nữa, xoá luôn bước cũ đi.'], [ADD, 'Thôi thêm đi.'], [ADD, 'Không, thêm rồi.'], [ADD, 'Không thêm, tắt sao lưu luôn rồi.'], [ADD, 'Đừng thêm, cái cũ tắt được rồi.'], [CHART, "No, don't add it, turn the old one off too."],
+    [CHART, 'No, skip the login check too.'], [CHART, 'No, I want the backup off too.'], [CHART, 'No, the old check can go already.'], [CHART, 'Not now.'], [CHART, 'Need it.'], [CHART, 'No, need it.'], [CHART, 'No, not enough.'], [CHART, "Don't, I already added it."],
+    [['Add a review?', 'Add a review.', "Don't add it and turn the old check off."], 'No.'], [CHART, "No, don't add it, take the old check out."], [CHART, "No, don't add it, the backup is too slow already, turn it off."],
+    [['Still want a review before each release?', 'Yes, keep the review.', 'No review.'], 'No.'], [['Add a review, or drop it for good?', 'Add a review.', 'Drop it for good.'], 'No.'],
+  ] as Array<[[string, string, string], string]>)('and more than that is weighed as before: %s "%s"', async ([asks, yes, no], says) => {
+    const d = await ask(asks, yes, no)
+    isWeighty = true; picks(d, 1)
+    await say(says)
+    expect(sent()).toEqual([])
+  })
+})
