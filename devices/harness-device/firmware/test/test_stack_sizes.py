@@ -10,6 +10,8 @@ Evidence (dial logs ~/.harness/logs/usb-28-84-85-*/dial-*.log, fw 0.0.99/0.1.0):
                   Chief's goes deeper. 4672 B is the deepest path by the board compiler's own frame sizes (the `entry a1`
                   of each function in the ELF of ESP-IDF 5.5.4): pro_app_touch, its leave(), pro_app_wake, leave() again
                   and the JSON it sends. 508 B is what the port takes of every stack: XT_CP_SIZE 316 and XT_STK_FRMSZ 192.
+  ptt:            worked out as habitat_touch is. The side button goes into pro_app too: 4320 B is pro_app_dial_button, its leave(), the
+                  recording that begins there, leave() again and the JSON it sends.
                   This test has no board compiler: whoever makes that path deeper works it out anew and puts it here. A
                   path is a bound, with no use beyond it as a peak has, so its margin is smaller.
 """
@@ -28,6 +30,7 @@ EXPECTED = {
 
 WORKED_OUT = {
     'habitat_touch': (6144, 4672 + 508),
+    'ptt': (6144, 4320 + 508),
 }
 
 sizes = {}
