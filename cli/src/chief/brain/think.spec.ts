@@ -736,10 +736,10 @@ describe('what two of three looks would bring', () => {
       // The words of the first cannot be said, so it opens with the second's, whose options stand the other way round.
       const turned: Answer = { ...second, options: ['No, later', 'Yes, here it is'], yes: 1, no: 0 }
       const it = await settled(() => JSON.stringify(NEW), { looks: [{ ...second, spoken: 'See src/key.ts for it' }, turned, turned] })
-      expect(it.made[1]).toMatchObject({ options: ['No, later', 'Yes, here it is'], spoken: 'This came after the one you settled. The key was refused all afternoon. Get another one?', yes: 1, no: 0 })
+      expect(it.made[1]).toMatchObject({ options: ['No, later', 'Yes, here it is'], spoken: 'The key was refused all afternoon. Get another one?', yes: 1, no: 0 })
     })
     for (const [what, said] of [['cannot be read', () => 'I am not sure.'], ['does not come', () => Promise.reject(new Error('gone'))]] as const) it(`and code says what it knows where the model's answer ${what}`, async () => {
-      expect((await settled(said)).made[1]).toMatchObject({ spoken: 'This came after the one you settled. The key was refused all afternoon. Get another one?', topic: 'Shop key again', yes: 0, no: 1 })
+      expect((await settled(said)).made[1]).toMatchObject({ spoken: 'The key was refused all afternoon. Get another one?', topic: 'Shop key again', yes: 0, no: 1 })
     })
     it('says nothing of the settled one where they only hear that something waits', async () => {
       // No look has words for it that hold: the number is in no message.
