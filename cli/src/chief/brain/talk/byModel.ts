@@ -670,7 +670,8 @@ export function openByModel(talk: Talking): ByModel {
       ? missingTime(heard, talk.tongue) : undefined
     if (missing) {
       code.push('there is no record of the time they asked about')
-      return talk.finish(turn, missing, { heardBySession: true, asks: asked?.id })
+      // Behind a yes to an agent, "did we not pay that last week?" is that one's to tell.
+      return talk.finish(turn, missing, { heardBySession: true, asks: asked?.id, ...(turn.also?.stands && { isModels: true as const }) })
     }
     if (turn.isPlain) {
       turn.isPlain = false

@@ -47,6 +47,7 @@ import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
 import { saysInstead } from './instead.js'
+import { asksOfPast } from './anew.js'
 import type { Picks } from './picks.js'
 import { untraced } from './steps.js'
 import { asks, asksSame, isAskedAnew, onItsScreen, writtenSince } from './still.js'
@@ -1630,7 +1631,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const notForIt = (turn: Turn, agents: readonly string[], words: string): Delivered | undefined => asksOwnMind(words) ? no('That is about what they think, want or said themselves, and no agent knows it. Nothing was sent: say what you know of it from the talk, or that they have not told you.')
     : agents.some((agent) => turn.isKept?.(agent)) ? no('They said not to tell that agent yet, and that stands. Nothing was sent: say what you know, or that nobody has said it.') : undefined
   const ask: Delivery['ask'] = async (turn, { agents, words, isWanted }) => {
-    if (isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || (!isWanted && SUGGESTS.test(` ${plain(words)} `)) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
+    if (isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || (!isWanted && SUGGESTS.test(` ${plain(words)} `)) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || (!asksOfPast(words) && lastingOf(words, ours()) !== undefined)) return no('That is no mere question. Nothing was sent.')
     const kept = notForIt(turn, agents, words)
     if (kept) return kept
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')

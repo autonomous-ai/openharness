@@ -106,7 +106,7 @@ const OWN_SENTENCE = /^(?:coming|next|right now|right away|now|at once|for sure|
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhắc|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** How a question begins that the recognizer gave no mark. "When Shop is done" and "should be fine" ask nothing. */
-const BEGINS_ASKING = /^(?:(?:how|what|who|why|which ones?)(?: \S+){0,2} )?(?:(?:how|what|who|why|when|where) )?(?:is|are|was|were|does|did|has|will|would|can|could|should|many|much|long|old) (?!(?:be|do|work|have|not|fine|good|great|ok|okay)(?= |$))/u
+const BEGINS_ASKING = /^(?:(?:how|what|who|why|which ones?)(?: \S+){0,2} )?(?:(?:how|what|who|why|when|where) )?(?:(?:is|are|was|were|does|did|has|had)(?:n t)?|haven t|have(?= (?:we|you|they|i) )|do(?=n t (?:we|you|they|i) )n t|will|would|can|could|should|many|much|long|old) (?!(?:be|do|work|have|not|fine|good|great|ok|okay)(?= |$))/u
 /** A yes, and nothing of what or whom it is for. */
 const BARE_YES = /^(?:(?:oh|ah|well|ok|okay|yes|yeah|yep|yup|sure|right|fine|good|great|exactly|do it|go ahead|please do|có|ừ|vâng|dạ|được|rồi|đồng ý)(?: |$))+$/u
 /** Asked, and no question: they mean yes, or want it done. */

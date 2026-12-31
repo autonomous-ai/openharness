@@ -19,7 +19,8 @@ import { asksOwnMind } from '../ownMind.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent, ToGo } from '../deliver.js'
-import { isOfIt, isOfNone } from '../anew.js'
+import { foundNothing, isOfIt, isOfNone, isTheirDoubt } from '../anew.js'
+import { missingTime } from '../back.js'
 import { within, asksOfAll, asksWhatFirst, asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { toldTo, whomTold } from '../other.js'
@@ -517,9 +518,10 @@ export function openSays(talk: Talking): Says {
     const { heard } = turn, d = turn.asked && !isIdea(turn.asked) && !turn.asked.also?.length ? turn.asked : undefined
     if (turn.sent.length || !ordersNothing(turn) || !(isQuestion(heard) || asksHowMuch(heard)) || asksTaste(heard) || asksStatus(heard) || asksOwnMind(heard)) return undefined
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), all = sentences(said)
-    const unsaid = all.find((one) => !one.endsWith('?') && (asksFact(heard) ? leavesUntold : saysUntold)(one, agents.map(({ id }) => talk.nameOf(id)))), offers = all.find((one) => one.endsWith('?') && !hasThemDo(one) && (offersToAsk(one) || agents.some(({ id }) => passesOn(one, talk.nameOf(id)))))
+    const isOfThis = isIts && isOfIt(heard, `${turn.also?.text ?? ''} ${d ? `${d.question} ${d.spoken}` : ''}`)
+    const unsaid = all.find((one) => !one.endsWith('?') && ((asksFact(heard) ? leavesUntold : saysUntold)(one, agents.map(({ id }) => talk.nameOf(id))) || (isOfThis && foundNothing(one)))), offers = all.find((one) => one.endsWith('?') && !hasThemDo(one) && (offersToAsk(one) || agents.some(({ id }) => passesOn(one, talk.nameOf(id)))))
     // What the model claimed was taken out as nobody wrote it: what is left tells nothing, and that is no answer either. Not where they have heard the answer, as it was said before the rest was written.
-    const isNothing = isIts && !saidIn(turn) && isOfIt(heard, `${turn.also?.text ?? ''} ${d ? `${d.question} ${d.spoken}` : ''}`) && (all.every((one) => one.endsWith('?')) || plain(untagged(said)) === plain(untagged(SAID.noAnswer[talk.tongue]))) && namedIn(agents, said).every(({ id }) => id === whose)
+    const isNothing = isOfThis && !saidIn(turn) && (all.every((one) => one.endsWith('?') || isTheirDoubt(heard, one)) || said === missingTime(heard, talk.tongue) || plain(untagged(said)) === plain(untagged(SAID.noAnswer[talk.tongue]))) && namedIn(agents, said).every(({ id }) => id === whose)
     const one = unsaid ?? offers ?? (isNothing ? '' : undefined)
     if (one === undefined || (isIts && isOfNone(heard)) || (isIts && namedIn(agents, heard).some(({ id }) => id !== whose))) return undefined
     const its = namedIn(agents, one), named = its.length || !asksFact(heard) ? its : namedIn(agents, heard)
