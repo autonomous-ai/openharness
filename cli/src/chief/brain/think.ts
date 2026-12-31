@@ -32,7 +32,7 @@ import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { languageOf, plain, tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
-import { asks, asksNoMore, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
+import { asks, closesAll, asksNoMore, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
 import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
@@ -893,7 +893,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (!read || !choice) return undefined
     const since = (await writtenSince(reader, l.agent.id, read.n, true)).filter((m) => m.from !== 'harness').slice(0, PART)
     if (!since.length) return undefined
-    const plain = settledItself(choice.options, since)
+    const plain = settledItself(choice.options, since), end = since.find((m) => m.from === 'person' && !m.program && closesAll(m.text))
+    if (end) return { over: `They closed all that ${it.name} had asked before, in #${end.n}.` }
     const isTheirs = since.some(isWord)
     if (plain) return { over: `${it.name} settled it itself meanwhile, in #${plain.by.n}: ${plain.why}.` }
     const text = stillText({ name: it.name, decision: { id: '', ...choice }, asked: l.about, since }), began = Date.now()

@@ -774,7 +774,8 @@ Chief to devices:
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
-  options or needs no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
+  options or needs no answer, the person telling an agent that all from before is closed (`closesAll`), which ends whatever that agent had asked
+  until then and nothing that it asks later. Where they drop one matter in their own words the model tells, and "never mind" is for what was asked last. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
   An answer that Chief gave names its question, and is none to another of that agent's, whatever the model says; only where they
   said that it is for both, or speak of what the other asks, does the model tell. "What else?" with that one closed as it is looked at: that is said.
   An order that Chief sent settles none. The checks know such a message by its number, so the same words typed later can still answer a question.
