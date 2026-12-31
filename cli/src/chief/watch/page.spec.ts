@@ -141,7 +141,7 @@ describe.skipIf(!path)('the page', () => {
     // Beside what waits for them, and no alarm.
     expect(await text('#waits')).toMatch(/^2 decisions wait for you/)
     expect(await page.run("getComputedStyle(document.querySelector('#now .back')).color === getComputedStyle(document.querySelector('#now p')).color")).toBe(true)
-    past({ looked: 6_600, isOver: true })
+    past({ looked: 6_600, isAll: true })
     await page.until("!document.querySelector('#now .back')")
   })
 

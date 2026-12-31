@@ -135,7 +135,7 @@ describe('how it stands', () => {
     expect(stands(await watcher())).not.toHaveProperty('back')
     tellRunning(folder, { since: now(), doing: 'ready' })
     expect(stands(await watcher()).back).toEqual({ looked: 40 })
-    for (const is of [{ looked: 40, isOver: true }, {}, { looked: '<b>4</b>' }, { looked: 1.5 }, { looked: -1 }]) {
+    for (const is of [{ looked: 40, isAll: true }, {}, { looked: '<b>4</b>' }, { looked: 1.5 }, { looked: -1 }]) {
       past(is)
       expect(stands(await watcher())).not.toHaveProperty('back')
     }

@@ -267,8 +267,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     'running.json': async () => {},
     'pace.json': async () => { pace = parse<{ pace: Pace | null }>(await readFile(paceFile(folder), 'utf8').catch(() => ''))?.pace ?? null },
     'past.json': async () => {
-      const { looked, isOver } = parse<{ looked?: number; isOver?: true }>(await readFile(join(folder, 'past.json'), 'utf8').catch(() => '')) ?? {}
-      back = !isOver && Number.isSafeInteger(looked) && looked! >= 0 ? { looked: looked! } : null
+      const { looked, isAll } = parse<{ looked?: number; isAll?: true }>(await readFile(join(folder, 'past.json'), 'utf8').catch(() => '')) ?? {}
+      back = !isAll && Number.isSafeInteger(looked) && looked! >= 0 ? { looked: looked! } : null
     },
     // Its letters are new each time Chief forgets (shared/book.ts): also when it wrote again before anyone looked.
     'book.json': async () => {
