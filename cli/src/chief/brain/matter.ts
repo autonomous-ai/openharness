@@ -12,6 +12,30 @@ import { sentences } from './speech.js'
 export interface Matter { agents: string[]; /** The question of theirs that it is about, while that is open. */ decision?: string }
 
 const BACK_TO = /(?:^| )(?:back to|return to|quay lại|về lại|trở lại)(?: (?:chuyện|vụ|việc|cái))? (.+)$/u
+/** Behind its name an agent does something: "Prices wants to know if the plans can go up." */
+const DOES = /^(?: (?:also|now|still|just|already|only))* (?:is|isn t|was|wasn t|has|hasn t|had|does|doesn t|did|didn t|will|won t|would|can|can t|could|may|might|should|must|and i|\S+ed|\S{2,}s|said|told|went|got|made|wrote|found|sent|built|began)(?= |$)/u
+/** Whom [said], an answer of Chief's with [d] before them, names beside the one that asks it. A word that [d] itself uses is none, where its sentence is of [d] and it does
+ *  nothing there: "Prices in euros were not tested." was taken for word of the agent Prices, and the yes behind it met silence, or the question once more (2027-01-01). */
+export const namedBeside = (d: Decision, agents: ChiefAgent[], said: string): string[] => {
+  const own = [d.question, d.spoken, d.about, ...d.options, ...d.facts].filter(Boolean).join('. ')
+  const isIn = (text: string, id: string): string | undefined => mentioned(agents, text).find(({ agent, score }) => score >= NAMED && agent.id === id)?.heard
+  /** A word like any other in [sentence], and no agent. */
+  const isWord = (sentence: string, id: string, name: string): boolean => {
+    const whole = ` ${plain(sentence)} `, word = plain(name), parts = whole.split(` ${word} `)
+    if (parts.length < 2 || isIn(own, id) === undefined) return false
+    // Chief writes an agent as it is called: "the invite mail is written" is of no agent Mail, and "Mail is done" is.
+    const called = agents.find((one) => one.id === id)?.name ?? ''
+    if (/^\p{Lu}/u.test(called)) {
+      const at = new RegExp(`(?<![\\p{L}\\p{N}])${called[0]}${name.slice(1).replace(/[^\p{L}\p{N} ]/gu, '.')}(?![\\p{L}\\p{N}])`, 'u').exec(sentence)
+      if (!at) return true
+      // "A question from Prices about the euro checks.", "Prices: the euro plans are ready.": any word has a capital where a sentence begins, and only a name has it within.
+      if (/[\p{L}\p{N}]/u.test(sentence.slice(0, at.index)) || /^\s*[:,–—]/u.test(sentence.slice(at.index + at[0].length))) return false
+    } else if (new RegExp(` (?:from|of|for|by|to|with|is) ${word} `, 'u').test(whole)) return false
+    const without = (text: string): string => ` ${plain(text)} `.replaceAll(` ${word} `, ' ')
+    return shares(without(sentence), without(own)) && parts.slice(1).every((after, at) => /(?:^| )(?:the|a|an|my|your|our)$/u.test(parts[at]!) || !DOES.test(` ${after}`.trimEnd()))
+  }
+  return [...new Set(sentences(said).flatMap((sentence) => mentioned(agents, sentence).filter(({ agent, score, heard }) => score >= NAMED && agent.id !== d.agent && !isWord(sentence, agent.id, heard)).map(({ agent }) => agent.id)))]
+}
 /** [heard]: what they say now. [past]: this talk, the oldest first. [open]: what waits for them. */
 export function matterOf({ heard, past, agents, open }: { heard: string; past: readonly Exchange[]; agents: ChiefAgent[]; open: Decision[] }): Matter | undefined {
   const all = [...past.filter(({ to }) => !to), { heard, said: '' } as Exchange]
@@ -48,7 +72,8 @@ export function matterOf({ heard, past, agents, open }: { heard: string; past: r
       const at = all.slice(0, i).findLastIndex((before) => shares(back, `${before.heard} ${answered(before)}`))
       if (at >= 0) { i = at + 1; continue }
     }
-    const told = one.said ? namedIn(answered(one)) : []
+    const of_ = open.find(({ id }) => id === one.stands?.asks), beside = of_ && namedBeside(of_, agents, one.said)
+    const told = one.said ? namedIn(answered(one)).filter((id) => !beside || id === of_!.agent || beside.includes(id)) : []
     if (told.length > 1) return undefined
     if (told.length === 1) return matter(told, i)
   }

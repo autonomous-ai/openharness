@@ -69,6 +69,7 @@ const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?questi
 /** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
  *  what they were asked, and so does whatever says "it" with a question before them. */
 const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
+const ASKS_FUN = /^(?:(?:hey|ok|okay|so|and|chief|please|now|can|could|will|would|do|you|i|want|need|let s|just|quick|come on) )*(?:(?:sing|dance|play)(?: (?:me|us|something|a|the|little|short|song|for|another|one))*|(?:tell|give|know|hear|have|got) (?:me |us |to hear )?(?:an?|any|another|one more|some|your best)? ?(?:(?:good|short|funny|quick|little|bad|silly) )*(?:jokes?|songs?))(?: (?:please|now|then|chief|for me|for us|again))*$/u
 const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
 /** "Did you update the page?" is said to Chief, and may be of their work all the same. */
 /** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
@@ -348,6 +349,8 @@ export function openByModel(talk: Talking): ByModel {
       && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
       && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     const isOfWork = !isChat || DID_YOU.test(plain(heard))
+    /** Something to laugh at, and not a word beside it: "I'm tired, you decide." and "A joke on the page would be nice." are of what they were asked. */
+    const isAside = isChat && ASKS_FUN.test(plain(heard))
     const its = talk.stretchOf(heard), stretch = its && await talk.stretchGiven(its)
     if (stretch) (turn.found ??= []).push(...stretch.lines)
     const namedNow = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
@@ -372,7 +375,7 @@ export function openByModel(talk: Talking): ByModel {
     const today = talk.brief.isFresh() ? talk.theirs : []
     // What is being talked of, where they name nobody: only an order leaves open which agent it is for.
     const matter = isQuestion(heard) && !acting && turn.points === undefined && !namedNow.length ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, wrote, asks, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
+    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isAside, isBare: talk.now() < talk.bareUntil, written, wrote, asks, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // One that is thought about ahead of the end of their words; any other has done so by now.
     const typed = early && talk.typedFirst(turn)
     if (typed) await typed

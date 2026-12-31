@@ -384,3 +384,69 @@ it.each([['What is Otter still waiting for?', true], ['What does Otter need from
   await say(heard)
   expect(put.includes('names each of them')).toBe(isTold)
 })
+// It sang of what waits, 5 songs of 9 with the real model.
+it.each([['Can you sing me something?', false], ['Tell me a joke.', false], ['Sing me a song, please.', false], ['I\'m tired, you decide.', true], ['Would the weekend be better?', true], ['A joke on the page would be nice.', true], ['Are you sure?', true], ['How big is the pin?', true]] as const)('"%s" behind a question: the model has that question right before it: %s', async (heard, isPut) => {
+  const id = waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
+  talk.line({ touch: 'next', decision: typeof id === 'string' ? id : decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = ['La, la, la.']
+  put = ''
+  await say(heard)
+  expect([put !== '', put.includes('They were just asked')]).toEqual([true, isPut])
+})
+const BETA = { options: ['Yes, open it', 'No, keep it closed'], topic: 'Beta', yes: 0, no: 1, facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'] }
+// The agent Prices was heard in "prices": the yes met silence, or the question once more.
+it.each([
+  'All 31 checks pass. That\'s everything I have on it.',
+  'That\'s all that\'s been said so far. The one thing not yet covered is the euro prices, and nobody has said how much that matters.',
+])('a yes is to the question, also where a word of its own is the name of another agent: "%s"', async (last) => {
+  reader.add('Prices')
+  waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
+  talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = ['The invite mail is written but not scheduled yet. Prices in euros are untested, and it can be closed again within a minute.']
+  await say('Tell me more.')
+  says = [last]
+  await say('More details please.')
+  const { length } = devices.clips
+  talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
+  await new Promise((done) => setTimeout(done, 80))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect([devices.clips.slice(length).map(({ text }) => text).join(' '), wentNow()]).toEqual(['Open it, sent to Otter.', [expect.stringContaining('Yes, open it')]])
+})
+it.each([
+  ['Is the beta tested?', 'It is. And Prices wants to know if the plans can go up.'],
+  ['Are the testers ready?', 'They are, and Prices asks if the plans may go up too.'],
+  ['Is it tested in euros?', 'Not yet, Prices wants to do that first.'],
+  ['Is it tested in euros?', 'Not yet, Prices would need an hour for the euros.'],
+  ['Is the beta tested?', 'It is. There\'s a question from Prices about the euro checks.'],
+  ['Is the beta tested?', 'It is. Prices: euro plans ready, up to you.'],
+  ['Is the beta tested?', 'It is. The euro plans of Prices are ready to go up.'],
+])('and behind what that agent wants, a yes is not to the question: "%s"', async (heard, answer) => {
+  reader.add('Prices')
+  waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
+  talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = [answer]
+  await say(heard)
+  talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
+  await new Promise((done) => setTimeout(done, 80))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect(wentNow()).toEqual([])
+})
+it('but behind word of an agent that they asked for by name, a bare yes is not to the question', async () => {
+  reader.add('Prices')
+  waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
+  talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = ['Prices has the three new plans on the page.']
+  await say('How far is Prices?')
+  talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
+  await new Promise((done) => setTimeout(done, 80))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect(wentNow()).toEqual([])
+})

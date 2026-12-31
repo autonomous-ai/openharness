@@ -39,6 +39,18 @@ describe('what is being talked of', () => {
     expect(of(talk(['What is waiting for me?', 'Two: the price list and the lunch menu. Which one first?'], ['The lunch menu.', 'Folded, or flat?', menu]), 'Which is cheaper?')).toEqual([['Docs'], menu.id])
     expect(of(talk(['What is new?', 'Garden finished the letter.']), 'When was that?')).toEqual([['Garden'], undefined])
   })
+  it('is not another agent whose name is a word of what they are asked', () => {
+    const gate = card(garden, 'gate', 'Put up the gate tonight?', ['Yes, put it up', 'No, leave it'])
+    gate.facts = ['The shop on the corner has the hinges.', 'The paint is dry.']
+    const began = ['', 'Put up the gate tonight?', gate] as [string, string, Decision]
+    expect(of(talk(began, ['Tell me more.', 'The shop has the hinges, and the paint is dry.', gate]), 'Yes.')).toEqual([['Garden'], gate.id])
+    // Chief writes an agent as it is called, and a thing as a thing.
+    expect(of(talk(began, ['Tell me more.', 'The corner shop is open late, and has the hinges.', gate]), 'Yes.')).toEqual([['Garden'], gate.id])
+    expect(of(talk(began, ['Tell me more.', 'And Shop is asking for the hinges.', gate]), 'Yes.')).toEqual([['Shop'], undefined])
+    // Word of one that it says nothing of, or that they named, is theirs.
+    expect(of(talk(began, ['What else?', 'Docs is done with the letter.', gate]), 'Yes.')).toEqual([['Docs'], undefined])
+    expect(of(talk(began, ['How far is Shop?', 'The shop has the hinges.', gate]), 'Yes.')).toEqual([['Shop'], undefined])
+  })
   it('is nothing where nothing, or several, were spoken of', () => {
     expect(of([], 'Which one?')).toBeUndefined()
     expect(of(talk(['How are you?', 'All well here.']), 'Which one?')).toBeUndefined()

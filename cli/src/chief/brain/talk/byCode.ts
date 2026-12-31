@@ -29,6 +29,7 @@ import { isNotAdded, lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { asksWhereWas, whereWasSaid } from '../whereWas.js'
+import { namedBeside } from '../matter.js'
 import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
@@ -398,7 +399,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // Chief itself had asked something else since, and has answered what they said to that.
     const isAskedElse = since.slice(0, -1).some((last) => /\?\s*$/.test(asHeard(last.said, last.stands?.advice).text) && last.stands?.asks !== d.id)
-    return isAskedElse || since.some(isElse) || mentioned(talk.reader.agents(), before).some((one) => one.score >= NAMED && one.agent.id !== d.agent) ? undefined : before.endsWith('?') ? 'said' : 'near'
+    return isAskedElse || since.some(isElse) || namedBeside(d, talk.reader.agents(), before).length ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
   /** Chief ended in a question that code knows nothing of: none of a decision, no offer, nothing read back, and not "Once more?". What an agent wrote that is like it
    *  (`quote`) takes a yes, and nothing else they say to it. */
