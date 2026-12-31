@@ -375,17 +375,18 @@ static void clip_drop(void)
 }
 
 // Under the lock: the clip is over. The cable's reader tells the computer at its next tick. The microphone opens, unless he
-// said goodbye, or a touch has already decided what comes next.
+// said goodbye, or a touch has already decided what comes next, or nothing of it left the speaker: nobody answers what they have not heard.
 static void clip_end(bool played)
 {
     struct pod_chief *c = &s_pod.model.chief;
+    const bool unheard = !played && atomic_load(&s_clip_at) == CLIP_PLAYING && audio_unheard();
     s_clip.ok = played && !s_clip.cut;
     pod_ui_spoke(&s_pod);
     atomic_store(&s_clip_at, CLIP_ENDED);
     if (!s_clip.cut && s_clip.to[0]) {   // a key of Live has played its clip, and rests
         if (on_line() && !strcmp(c->line, s_clip.to)) pod_ui_talk_over(&s_pod, NULL);
     } else if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
-        if (s_clip.ends) {
+        if (s_clip.ends || unheard) {
             pod_ui_talk_over(&s_pod, NULL);
             s_over = "end";
         } else {
