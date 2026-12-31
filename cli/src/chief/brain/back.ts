@@ -148,6 +148,10 @@ function statements(text: string): string[] {
   return all
 }
 
+const WAS = /(?:^| )(?:was|were|did|had|went|came|got|made|sent|took|put|set|built|wrote|said|told|began|broke|chose|found|left|lost|paid|ran|sold|bought|shut|cut|won|\p{L}{2,}ed|đã|rồi|xong)(?= |$)/u, IS = /(?:^| )(?:is|are|am|has|have|does|do|s|re|ve)(?= |$)/u
+/** It is told as something that was, and not as how things are. */
+const tellsOfThen = (said: string): boolean => WAS.test(said) && !IS.test(said) && !IS_NOW.test(said)
+
 /** A day belongs to a fact, not to the answer as a whole. On a tie the journal needs its date. */
 export function dated(text: string, { found, page, sources = [], now, tongue, said = '', followUp = false }: {
   found: Left[]; page: string; sources?: string[]; now: number; tongue: Tongue; said?: string; followUp?: boolean
@@ -173,7 +177,7 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
     if (nowScore > (best?.score ?? 0)) { day = undefined; return [one] }
     if (!best) {
       if (one.endsWith('?') && isQuestion(one) && !IS_NOW.test(own.said)) return [one]
-      return followUp && !dates.length ? [one] : []
+      return !dates.length && (followUp || tellsOfThen(own.said)) ? [one] : []
     }
     const backThen = words('back then', 'at the time', 'lúc đó', 'hồi đó').test(own.said)
     if ((!backThen && IS_NOW.test(own.said)) || words('since', 'kể từ').test(own.said)) return []

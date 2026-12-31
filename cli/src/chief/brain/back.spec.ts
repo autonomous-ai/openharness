@@ -118,6 +118,11 @@ describe('what is said of it', () => {
     expect(said('On 12 November cards went live. The cart is broken now.')).toBe('On 12 November cards went live.')
   })
   it('but what the page has is of now, and needs none', () => { expect(said('The cart keeps its items now.')).toBe('The cart keeps its items now.') })
+  it('is said without a day where nothing tells its day, and it speaks of the past', () => {
+    for (const one of ['The poster was printed in blue.', 'Mia sent the parcel twice.']) expect(said(one)).toBe(one)
+    // As it is told of now, or with a day that nothing bears out, it is not.
+    for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.']) expect(said(one)).toBeUndefined()
+  })
   it('is nothing where nobody can tell of when it is', () => {
     expect(said('All is well there.')).toBeUndefined()
     expect(said('Nobody has said that yet.')).toBe('Nobody has said that yet.')
