@@ -63,7 +63,7 @@ which can be made the other way tomorrow, and stops at what is not.
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
-It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves.
+It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves. Their own words on the way to it count as said, though its screen still reads at rest.
 Where it does not go, the decision is brought to them.
 
 The agent gets the option in full, whose answer it is and who gave it: "Topics. My answer to "Topics, or dates?", given for me by Chief." So no reader of
@@ -192,8 +192,8 @@ ours: they have the pick by past calls, made by their own model.
 ## On the cable, and between the processes
 
 - `chief.list` also has `"mode":"advice"|"auto"|"ask"`, in each of its frames. A Pro that is told none, or one it does not know, shows no word there.
-- Each row may have `pick`: the option's own words, 40 letters at most, cut at a word. The Pro shows it behind the agent's name in the light's blue,
-  cut between two words where the row has no room for it. None in Ask, and none where there is no pick yet: one that comes later sends the list again.
+- Each row may have `pick`: the option's own words, 40 letters at most, cut at a word. The Pro shows it under the topic, in a soft light blue,
+  cut between two words where the card has no room for it. None in Ask, and none where there is no pick yet: one that comes later sends the list again.
 - `chief.control {op:"mode", mode:"auto"}` as they tap: the mode they went to, not "the next", so that two that cross do no harm. The Pro shows it at
   once, and the picks go with a tap to Ask. What the next `chief.list` says stands, but for 3 s after a tap only the mode they tapped is taken from one: a
   list that was on its way still has the old one. Two taps within 0.35 s are one, so that nobody who taps twice by habit comes past a mode unseen.

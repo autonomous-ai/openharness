@@ -1,18 +1,17 @@
-// The decisions that wait, to read at arm's length and hit with a thumb: a topic large, small under it whose it is and what they would
-// choose, and at the right how long ago it opened. At the top right one word: what Chief does with them. Amber is urgent; the one that is
-// talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone they are grey: they wait, and
-// nobody can talk about them.
+// The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each, from the top: the logo of its agent's engine,
+// whose it is and how long ago it opened, small; its topic, large, on two lines where one does not hold it; what they would choose. Nothing ends in dots. At the top right one word: what Chief does with them. Amber is the time
+// of an urgent one; the one that is talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone
+// they are grey: they wait, and nobody can talk about them.
 #include <stdio.h>
 #include <string.h>
 
 #include "pod/home/ph.h"
 #include "pod/pod_draw.h"
+#include "pod/pod_pet.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
-enum { TWO_UP = 27, TWO_LOW = 57, TWO_UNDER = 87 };   // a topic of two lines, and the line under it: 30 from one to the next
-#define TWO (&ph_sb_26)
+enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, LOGO = 34, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
 
 static bool sign(char c) { return c && strchr(" -./_", c); }
 static bool breaks(const char *t, size_t i) { return !t[i] || t[i] == ' ' || (sign(t[i - 1]) && !sign(t[i])); }   // a line may end before i
@@ -66,44 +65,45 @@ static void plain(char *t) { for (; *t; t++) if (*t == '\n' || *t == '\r' || *t 
 
 static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
 {
+    static const char DOT[] = " \xc2\xb7 ";
     ht_scene_t *s = f->scene;
     decision_t own = *told;
     const decision_t *const d = &own;
     plain(own.topic);
     plain(own.agent);
     plain(own.pick);
-    const bool urgent = d->urgent && there;
-    const unsigned rim = green ? 0x7DE6B0 : lit ? 0x88E7FF : urgent ? PH_NOTICE1 : 0x141E2C;
-    const unsigned fill = green ? 0x12332A : lit ? 0x19313F : urgent ? 0x312010 : there ? 0x101926 : 0x10141C;
-    const int border = green || lit || urgent ? 3 : 1;
-    ht_pro_rect_aa(s, x, y, WIDTH, HEIGHT, 28, ht_rgb(rim));
+    const unsigned rim = green ? 0x7DE6B0 : 0x88E7FF, fill = green ? 0x12332A : lit ? 0x19313F : there ? 0x101926 : 0x10121C;
+    const int border = green || lit ? 3 : 0, left = x + PAD, w = WIDTH - 2 * PAD, logo = pod_logo_find(d->engine, LOGO) ? LOGO + 12 : 0;
+    if (border) ht_pro_rect_aa(s, x, y, WIDTH, HEIGHT, 28, ht_rgb(rim));
     ht_pro_rect_aa(s, x + border, y + border, WIDTH - 2 * border, HEIGHT - 2 * border, 28 - border, ht_rgb(fill));
-    char line[DEC_TEXT_MAX + 4];
-    const int at = x + WIDTH - PAD - ht_pro_width(&ph_sb_26, ago), w = at - (ago[0] ? 24 : 0) - (x + PAD);
-    const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
-    const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
-    int under = y + 81;
-    if (ht_pro_width(face, d->topic) <= w) ph_text(s, x + PAD, y + 38, w + 2, face, ink, d->topic);
-    else {
-        char low[DEC_TEXT_MAX];
-        two_lines(line, low, d->topic, TWO, w);
-        ph_text(s, x + PAD, y + TWO_UP, w + 2, TWO, ink, line);
-        ph_text(s, x + PAD, y + TWO_LOW, w + 2, TWO, ink, low);
-        under = y + TWO_UNDER;
-    }
-    // Whose it is, and behind that what they would choose.
     const bool pick = d->pick[0] && there && advice && !green;
-    // The name has what their choice leaves it, and half where both are long.
-    const int left = pick ? w - 26 - ht_pro_width(&ph_sb_26, d->pick) : w;
-    fit_words(line, d->agent, &ph_sb_26, left > w / 2 ? left : w / 2);
-    ph_text(s, x + PAD, under, w + 2, &ph_sb_26, green || urgent || (lit && !pick) ? rim : there ? PH_MUTED : 0x55606C, line);
-    if (pick) {
-        char theirs[DEC_PICK_MAX + 4];
-        const int from = ht_pro_width(&ph_sb_26, line) + 26;
-        fit_words(theirs, d->pick, &ph_sb_26, w - from);
-        ph_text(s, x + PAD + from, under, w - from + 2, &ph_sb_26, 0x88E7FF, theirs);
-    }
-    if (ago[0]) ph_text(s, at, y + HEIGHT / 2, x + WIDTH - PAD - at + 2, &ph_sb_26, there ? PH_MUTED : 0x55606C, ago);
+    const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
+    const bool two = ht_pro_width(face, d->topic) > w;
+    // Whose it is and how long ago. An urgent one has its time before the name (chief.list): that stands for how long ago, in amber.
+    const unsigned grey = green ? rim : there ? 0x8794A4 : 0x55606C;
+    const char *dot = d->urgent ? strstr(d->agent, DOT) : NULL, *whose = dot ? dot + strlen(DOT) : d->agent;
+    char when[DEC_TEXT_MAX], line[DEC_TEXT_MAX + 32];
+    if (dot) snprintf(when, sizeof when, "%.*s", (int)(dot - d->agent), d->agent);
+    else snprintf(when, sizeof when, "%s", ago);
+    const char *between = whose[0] && when[0] ? DOT : "";
+    const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (two ? pick ? 32 : 47 : pick ? 43 : 64);
+    if (logo) pod_logo_draw_faded(s, left, cy - LOGO / 2, LOGO, d->engine, there ? 255 : 110);
+    (void)fit_words(line, whose, &ph_rg_24, w - logo - behind);
+    strcat(line, between);
+    if (dot) ph_text(s, left + logo + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
+    else strcat(line, when);
+    if (line[0]) ph_text(s, left + logo, cy, w + 2, &ph_rg_24, grey, line);
+    const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
+    if (two) {
+        char low[DEC_TEXT_MAX];
+        two_lines(line, low, d->topic, &ph_sb_32, w);
+        ph_text(s, left, cy + 40, w + 2, &ph_sb_32, ink, line);
+        ph_text(s, left, cy + 76, w + 2, &ph_sb_32, ink, low);
+    } else ph_text(s, left, cy + 46, w + 2, face, ink, d->topic);
+    if (!pick) return;
+    char theirs[DEC_PICK_MAX];
+    (void)fit_words(theirs, d->pick, &ph_rg_30, w);
+    ph_text(s, left, cy + (two ? 118 : 93), w + 2, &ph_rg_30, 0x8FD9EE, theirs);
 }
 
 // "9m", "1h", "2d"; nothing while the Pro knows no time.
@@ -124,32 +124,30 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     ht_scene_t *s = f->scene;
     const decisions_t *l = &m->decisions;
-    // Four rows and how many are below them. At the end of the list that line makes way for the last row.
-    const int left = decisions_max(l) - l->offset;
     const struct pod_chief *c = &m->chief;
     const int no = c->refused_at ? ph_no(now - c->refused_at) * 3 / 4 : 0;   // within the glass
     const bool advice = l->mode == DEC_MODE_ADVICE || l->mode == DEC_MODE_AUTO;   // in Ask nobody is told what they would choose
-    const int end = left <= 0 ? POD_W : left >= DEC_PITCH ? END - DEC_PITCH : END - left;
-    int over = 0, under = 0;   // how much of a row is behind the title, and behind the line below
+    int over = 0, under = 0;   // how much of a card is behind the title, and behind the line below
     for (int i = 0; i < l->rows; i++) {
         const decision_row_t *r = &l->row[i];
         const int y = TOP + decisions_y(l, i, now), seen = TOP + decisions_y(l, i, now - DEC_SEEN_MS);
         if (y < TOP && y + HEIGHT > TOP) over = TOP - y;
-        if (y < end && y + HEIGHT > end) under = y + HEIGHT - end;
+        if (y < END && y + HEIGHT > END) under = y + HEIGHT - END;
         char since[8];
         ago(since, &m->wall, &r->d, now);
-        if (y > TOP - DEC_PITCH && y < end) row(f, &r->d, since, r->green_ms, !strcmp(r->d.id, l->lit), c->ready, advice, LEFT + (no && !strcmp(r->d.id, c->refused) ? no : 0), y);
-        const int from = seen < TOP ? TOP : seen, to = seen + HEIGHT < end ? seen + HEIGHT : end;   // what of it is in sight
+        if (y > TOP - DEC_PITCH && y < END) row(f, &r->d, since, r->green_ms, !strcmp(r->d.id, l->lit), c->ready, advice, LEFT + (no && !strcmp(r->d.id, c->refused) ? no : 0), y);
+        const int from = seen < TOP ? TOP : seen, to = seen + HEIGHT < END ? seen + HEIGHT : END;   // what of it is in sight
         if (!r->green_ms && to - from > HEIGHT / 3) pod_hit_add_id(f, LEFT, from, WIDTH, to - from, POD_A_DECISION, i, r->d.id);
     }
-    // A row goes into the dark there, and is not cut. As it stands whole there is nothing over it.
+    // A card goes into the dark there, and is not cut. As it stands whole there is nothing over it.
     pod_fade(s, 0, TOP, POD_W, over < SOFT ? over : SOFT, true, s->background);
-    if (left > 0) pod_fade(s, 0, end - (under < SOFT ? under : SOFT), POD_W, under < SOFT ? under : SOFT, false, s->background);
-    if (left > 0) {
+    pod_fade(s, 0, END - (under < SOFT ? under : SOFT), POD_W, under < SOFT ? under : SOFT, false, s->background);
+    ht_pro_rect(s, 0, END, POD_W, POD_W - END, 0, s->background);
+    const int below = (decisions_max(l) - l->offset + DEC_PITCH / 2) / DEC_PITCH;
+    if (below) {
         char more[24];
-        snprintf(more, sizeof more, "%d more", (left + DEC_PITCH / 2) / DEC_PITCH + 1);
-        ht_pro_rect(s, 0, end, POD_W, POD_W - end, 0, s->background);
-        middle(s, end + 58, &ph_sb_26, c->ready ? PH_MUTED : 0x55606C, more);
+        snprintf(more, sizeof more, "%d more", below);
+        middle(s, END + 24, &ph_sb_26, c->ready ? 0xA3B0C2 : 0x55606C, more);
     }
     if (!l->rows && l->known && c->ready) {   // a dark glass does not say that all is done
         middle(s, 332, &ph_sb_40, PH_ROOM_INK, "Well done");

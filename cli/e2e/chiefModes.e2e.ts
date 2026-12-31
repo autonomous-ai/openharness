@@ -184,11 +184,14 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
   it('a tap goes to the next, at once and round again; nothing is said to it, two taps by habit are one, and what Chief is saying goes on', async () => {
     failure()
     const { pro } = world, { topic } = await opens(HANG, 1), lists = () => pro.dial.messages.filter((m) => m.t === 'chief.list')
+    onTestFinished(() => { pro.hold = false })
     for (const from of ['advice', 'auto', 'ask'] as const) {
       expect(pro.mode).toBe(from)
       const before = lists().length, heard = pro.heard.length
+      // It speaks until it is let go: a sentence that has landed is over in no time on this Pro, between two looks at it.
+      pro.hold = true
       pro.pick(row(topic)!.id)
-      await until('it to speak', () => pro.speaking || null, 10_000, 5)
+      await until('it to speak', () => pro.isSpeaking || null, 10_000, 5)
       pro.tapMode()
       expect(pro.mode, 'shown at once').toBe(NEXT[from])
       expect(pro.speaking, 'cut off by a tap on the mode').toBe(true)
@@ -196,7 +199,9 @@ describe.skipIf(!REAL_CLAUDE)('The three modes', () => {
       await sleep(120)
       pro.tapMode()
       await until('a list that says so', () => (lists().length > before && lists().at(-1)!.mode === NEXT[from]) || null, 5_000, 10)
-      await until('it to have said that', () => !pro.speaking || null, 15_000, 20)
+      expect(pro.speaking, 'cut off by the list of the new mode').toBe(true)
+      pro.hold = false
+      pro.finish()
       await sleep(600)
       expect(pro.mode).toBe(NEXT[from])
       expect(pro.heard.slice(heard).map(({ text }) => text), 'said to a tap').toHaveLength(1)

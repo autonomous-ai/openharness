@@ -43,6 +43,8 @@ export interface ChiefAgent {
   name: string
   /** As people know it: Claude Code, Codex. */
   engine: string
+  /** As a Pro knows its logo by: claude, codex. */
+  engineId?: string
   folder: string
   state: ChiefState
   /** The question open on its screen, while `asking`. [isLeave]: it asks leave to run a command, which is answered on that computer and never through Chief. */
@@ -269,7 +271,7 @@ export interface ChiefClip {
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
  *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
  *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
+export interface ChiefRow { id: string; topic: string; agent: string; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */

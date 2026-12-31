@@ -162,7 +162,7 @@ bool decisions_step(decisions_t *l, decisions_eye_t eye, uint32_t now_ms)
     if (l->offset > most) { decisions_scroll(l, most, now_ms); changed = true; }
     const int lit = l->show ? find(l, l->lit) : -1;
     if (lit >= 0) {   // the row that is talked about comes into sight
-        const int top = lit * DEC_PITCH, room = (l->rows - lit > 1 ? DEC_ROWS - 2 : DEC_ROWS - 1) * DEC_PITCH;
+        const int top = lit * DEC_PITCH, room = (DEC_ROWS - 1) * DEC_PITCH;
         const int to = top < l->offset ? top : top - room > l->offset ? top - room : l->offset;
         l->show = false;
         if (to != l->offset) { decisions_scroll(l, to > most ? most : to, now_ms); changed = true; }

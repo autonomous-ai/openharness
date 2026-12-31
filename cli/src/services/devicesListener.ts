@@ -1254,6 +1254,8 @@ const isAgentId = (id: unknown, maxBytes: number): id is string =>
 const CHIEF_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 /** As a Pro takes one (cable/chiefPro.ts). */
 const isDecisionId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
+/** It only picks a picture: a row whose engine is no such word goes without. */
+const isEngineId = (engine: unknown): engine is string => typeof engine === 'string' && /^[\w-]{1,24}$/.test(engine)
 /** Cut to what a row holds where it is shown. */
 const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= max
 /** Seconds since 1970, as a Pro holds them. */
@@ -1285,7 +1287,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       perSecond,
       handle: ({ rows, mode }) => {
         if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow) || (mode !== undefined && !MODES.includes(mode as Mode))) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, since, urgent, options, pick, cover }) => ({ id, topic, agent, ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }), ...(cover && { cover }) })), mode as Mode | undefined)
+        chief.list(rows.map(({ id, topic, agent, engine, since, urgent, options, pick, cover }) => ({ id, topic, agent, ...(isEngineId(engine) && { engine }), ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }), ...(cover && { cover }) })), mode as Mode | undefined)
       },
     },
     chiefSay: {

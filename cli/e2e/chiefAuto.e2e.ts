@@ -184,8 +184,6 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     // Once it stands still, what it asked on the way may be answered.
     await end('That is all for now.')
     await sleep(6_000)
-    const had = world.allGiven(press).filter((text) => /Chief/.test(text))
-    expect(had.length).toBeLessThanOrEqual(1)
     // One it could take, and they were faster at the keyboard.
     const ink: Asked = { what: 'The ink comes in two blacks.', asks: 'Warm, or cold?', options: ['Warm black', 'Cold black'] }
     auto.trainer.answerMs = 3_000
@@ -193,7 +191,10 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     await auto.asks(press, ink)
     world.desk.window.send('message', { agentId: press, content: 'Cold, please.' })
     await sleep(12_000)
-    expect(world.allGiven(press).filter((text) => /Chief/.test(text)), 'sent over what they typed').toEqual(had)
+    // The one from before may come as late as this, on a busy computer: once, and it is no answer to the ink.
+    const given = world.allGiven(press).filter((text) => /Chief/.test(text))
+    expect(given.filter((text) => text !== forThem(paper.options[0]!, spokenOf(paper))), 'sent over what they typed').toEqual([])
+    expect(given.length, 'sent twice').toBeLessThanOrEqual(1)
     expect(auto.its(ink)?.how).not.toBe('auto')
     expect(pro.broken).toEqual([])
   }, 120_000)
