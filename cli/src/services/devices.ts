@@ -2072,7 +2072,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
       chief.talked(agentId)
-      chief.sent(decision, agentId)
+      chief.sent(decision)
     }),
     log,
   })

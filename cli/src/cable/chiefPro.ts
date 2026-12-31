@@ -343,7 +343,7 @@ export class ChiefDesk {
   }
 
   /** An agent took the person's words, for [decision] where they answered one. */
-  sent(decision?: string, agentId?: string): void {
+  sent(decision?: string): void {
     for (const pro of this.pros) pro.sent(decision)
   }
 

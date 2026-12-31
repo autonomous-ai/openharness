@@ -58,7 +58,7 @@ export const EVERYDAY = 'Everyday words: nothing of tests, branches, commits, pa
 
 /** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
 export interface Exchange {
-  /** On a line of LIVE, with this agent (line/line.ts): no word of Chief's. [upTo]: what of its they have heard with it. */
+  /** On LIVE, to this agent or by it (line/line.ts): no word of Chief's. [upTo]: what of its they have heard with it. */
   to?: string
   upTo?: string
   t: string

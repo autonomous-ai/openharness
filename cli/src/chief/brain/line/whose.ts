@@ -13,7 +13,7 @@ export interface HeardThere {
   behind?: string
   /** They said that right behind [heard], which was softer: a colleague's end, or their own beginning. */
   ahead?: string
-  /** What the agent said last on its line. */
+  /** What they heard last of that agent. */
   last?: string
   /** What they said to it before, the newest last. */
   before: readonly string[]

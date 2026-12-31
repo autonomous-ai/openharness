@@ -257,7 +257,7 @@ export interface ChiefClip {
   answers?: string
   /** The decision it is about: its row is lit until a clip about another or about none, or the talk's end. */
   about?: string
-  /** The agent that says it, on its line of LIVE, and the voice it has (voices.ts). Chief's own have neither. */
+  /** The agent whose green key on LIVE it is for, and the voice it has (voices.ts). Chief's own have neither. */
   to?: string
   voice?: string
   /** The talk is over with it: a goodbye. After every other clip the microphone opens. Of a clip that comes in pieces, the last
