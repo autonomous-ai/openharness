@@ -770,6 +770,65 @@ static void a_key_says_what_is_so(void)
     }
 }
 
+// An agent with a pet of its own: that listens in place of the ring while they talk, sends their words once as they hang up, and only then figure and name are back. The ring is
+// there while the agent speaks. No name is on that key, and nothing says "Sent". Whatever it shows, the picture has as many runs, and nothing outside of the key changes.
+static void its_pet_listens_and_sends(void)
+{
+    static const char *const PETS[] = {"claude", "codex", "muse", "fo"}, *const MARKS[] = {"cursor", "pi", "nobody-knows-it"};
+    static uint16_t px[POD_W * POD_W], bare[POD_W * POD_W];
+    for (int e = 0; e < 7; e++) {
+        const bool own = e < 4;
+        fresh();
+        N.screen = POD_LIVE;
+        people(9);
+        snprintf(M.agents[4].engine, sizeof M.agents[4].engine, "%s", own ? PETS[e] : MARKS[e - 4]);
+        C->ready = C->lines = true;
+        for (int i = 0; i < 9; i++) pod_model_turn(&M, IDS[i], "done", "", 0, NOW);
+        settle(NOW);
+        const int runs = S.count, words = words_on("a4");
+        const pod_hit_t at = *hit_of("a4");
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
+        C->talk = C->recording = true;
+        snprintf(C->line, sizeof C->line, "a4");
+        for (uint32_t t = 1000; t < 4000; t += 50) {
+            render(NOW + t);
+            CHECK(S.count == runs && F.moves);
+            if (t < 1300) continue;
+            CHECK(!words_on("a4") && !key_of("a4").figure && !key_of("a4").light == own);
+            CHECK(ph_live_pet(&M, &M.agents[4], NOW + t) == (own ? PH_PET_LISTENS : PH_PET_NONE));
+            ph_light_paint();
+            ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+            int in = 0, out = 0;
+            for (int i = 0; i < POD_W * POD_W; i++) {
+                const int x = i % POD_W, y = i / POD_W;
+                if (px[i] == bare[i]) continue;
+                if (x >= at.x && x < at.x + at.w && y >= at.y && y < at.y + at.h) in++; else out++;
+            }
+            CHECK(in > 1000 && !out);
+        }
+        C->recording = false;
+        C->speaking = true;   // the agent's turn
+        render(NOW + 4000);
+        CHECK(key_of("a4").light && S.count == runs && ph_live_pet(&M, &M.agents[4], NOW + 4000) == PH_PET_NONE);
+        C->speaking = false;
+        C->recording = true;
+        settle(NOW + 4100);
+        C->talk = C->recording = false;   // they hang up
+        C->line[0] = 0;
+        snprintf(C->sends, sizeof C->sends, "a4");
+        C->sends_at = NOW + 5000;
+        uint32_t step = 0;
+        const uint32_t whole = pod_pet_steps(M.agents[4].engine, POD_SCENE_SEND, &step) * step;
+        CHECK(!own || (whole > 1500 && whole < 3500));
+        for (uint32_t t = 0; t < 6000; t += 20) {
+            render(NOW + 5000 + t);
+            CHECK(S.count == runs && !drawn("Sent"));
+            if (own && t < whole) CHECK(!words_on("a4") && !key_of("a4").figure && !key_of("a4").light && F.moves);
+            if (t > (own ? whole : 0) + 300) CHECK(words_on("a4") == words && key_of("a4").figure && !key_of("a4").light && !F.moves);
+        }
+    }
+}
+
 // All green keys blink together: twice in two seconds, never quite dark, and ph_blink_ms tells when the next picture of it is due.
 static void they_blink_together(void)
 {
@@ -824,7 +883,7 @@ static void a_key_goes_down_and_comes_up(void)
     C->talk = C->recording = true;   // a press to talk: the light comes on the key while that is still down
     snprintf(C->line, sizeof C->line, "a1");
     render(NOW + 90100);
-    CHECK(key_of("a1").depth == POD_KEY_DOWN && key_of("a1").light);
+    CHECK(key_of("a1").depth == POD_KEY_DOWN && (key_of("a1").light || ph_live_pet(&M, pod_model_find(&M, "a1"), NOW + 90100) == PH_PET_LISTENS));
     snprintf(F.finger, sizeof F.finger, "a2");   // and they go on to the next one before the first is up
     render(NOW + 90200);
     CHECK(key_of("a2").depth == POD_KEY_DOWN && key_of("a1").depth == POD_KEY_HALF && F.moves);
@@ -884,7 +943,7 @@ static void what_changed_is_drawn_anew(void)
         const int who = rand() % 23;
         const char *const id = IDS[who];
         now += (uint32_t)(1 + rand() % 90);
-        switch (rand() % 12) {
+        switch (rand() % 13) {
         case 0: snprintf(M.agents[who].name, sizeof M.agents[who].name, "%s %d", NAMES[rand() % 4], step); break;
         case 1: snprintf(M.agents[who].engine, sizeof M.agents[who].engine, "%s", KINDS[rand() % 6]); break;
         case 2: case 3: pod_model_turn(&M, id, rand() % 2 ? "started" : "done", "", 0, now); break;
@@ -902,6 +961,7 @@ static void what_changed_is_drawn_anew(void)
             N.apps_away = rand() % 60 - 30;
             break;
         }
+        case 12: snprintf(C->sends, sizeof C->sends, "%s", IDS[rand() % 9]); C->sends_at = now; break;
         default: break;   // only time goes on
         }
         if (N.away) {   // whoever else moved it
@@ -930,6 +990,7 @@ static void a_note_is_its_keys(void)
     fresh();
     N.screen = POD_LIVE;
     people(9);
+    snprintf(M.agents[6].engine, sizeof M.agents[6].engine, "pi");   // one that has no pet: the ring
     snprintf(C->direct, sizeof C->direct, "a6");
     render(NOW);
     const pod_hit_t was = *hit_of("a6");
@@ -1010,6 +1071,7 @@ int main(void)
     green_is_what_is_new();
     the_light_has_its_key_to_itself();
     a_key_says_what_is_so();
+    its_pet_listens_and_sends();
     they_blink_together();
     a_key_goes_down_and_comes_up();
     what_changed_is_drawn_anew();

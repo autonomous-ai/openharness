@@ -408,7 +408,7 @@ terminal to see.
   nothing changes. The Pro's own microphone never shows there.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
   glass goes back to the screen it came from, as that was.
-- Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that key is the light's alone. Who swipes
+- Chief's microphone is open on the light and nowhere else, so DECISIONS needs no sign of it. On LIVE it is open for the agent they pressed, and that key is its pet's and the light's alone. Who swipes
   away while it listens sends what they said until then, as with a tap. They hear the answer to that, and who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with it, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a large card for each, three on the glass and under them how many more there are, the most pressing

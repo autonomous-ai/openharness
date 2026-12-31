@@ -112,12 +112,16 @@ static void note(const char *screen, const char *id)
 }
 
 // A line of Live: they talk with the agent itself.
-static void line(const char *screen, const char *id)
+static void line(const char *screen, const char *id, uint32_t since)
 {
     struct pod_chief *c = &M.chief;
     if (has(screen, ":line")) {
         c->talk = true;
         snprintf(c->line, sizeof c->line, "%s", id);
+    }
+    if (has(screen, ":sends")) {   // they have hung up, and its pet sends their words
+        snprintf(c->sends, sizeof c->sends, "%s", id);
+        c->sends_at = since;
     }
     if (has(screen, ":waits")) c->fresh = c->thinking = true;
     c->lines = !has(screen, ":needs") && !c->direct[0];   // a computer that knows lines tells which are green; with one that does not, who asks is
@@ -234,7 +238,7 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":alone")) pod_model_apps(&M, NULL, 0, "");
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_apps(&M, NULL, 0, ""); }
         note(screen, "fw");
-        line(screen, "ota");
+        line(screen, "ota", relative ? 1 : *now);
         c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }

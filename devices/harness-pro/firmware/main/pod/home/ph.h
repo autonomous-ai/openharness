@@ -27,5 +27,8 @@ void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned
 unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 void ph_decisions(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 void ph_live(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+// What an agent's own pet does on its key: it listens while they talk, and sends their words as they hang up. An engine without a pet has the ring, and sends nothing.
+typedef enum { PH_PET_NONE, PH_PET_LISTENS, PH_PET_SENDS } ph_pet_t;
+ph_pet_t ph_live_pet(const pod_model_t *, const pod_agent_t *, uint32_t now_ms);
 uint32_t ph_blink_ms(uint32_t now_ms);   // until the lamp behind the green keys next changes
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
