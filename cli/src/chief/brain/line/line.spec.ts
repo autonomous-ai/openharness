@@ -106,6 +106,16 @@ describe('what they say', () => {
       expect(await hear(site)).toBe("I'm not running any more.")
       expect(green()).toEqual([])
     })
+    it('and does get there: with a press they hear its answer, also before the devices tell that it has them', async () => {
+      await press(site)
+      await says(site, 'Ship it tonight.')
+      has(site, 'Ship it tonight.')
+      await pass()
+      expect(green()).toEqual([])
+      await writesTo(site, 'It is shipped.')
+      expect(await hear(site)).toBe('It is shipped.')
+      expect(green()).toEqual([])
+    })
     it('and does get there: its key is black again by itself; and what Chief itself had sent is Chief\'s', async () => {
       await press(site)
       await says(site, 'Ship it tonight.')
@@ -944,7 +954,19 @@ describe('what a message sounds like', () => {
   it.each([
     ['The head is named, `81fe2c0a`. How far did the run get?', 'How far did the run get?'], ['The oven is fixed in `src/oven.ts`. It heats again. Shall I ship it?', 'It heats again. Shall I ship it?'],
     ['Only small mends from here on. My three days:', 'Only small mends from here on.'], ['Pushed `81fe2c0a`.', 'Pushed.'], ['It is done. All three are there.', 'It is done. All three are there.'],
+    // All of it, in its order, where a clip has room: what the question is about stood in the middle.
+    ['The garden plan is settled. Two new benches go under the oak. Build them?', 'The garden plan is settled. Two new benches go under the oak. Build them?'],
+    [`The hall is painted. ${'The long wall took a day more than the others did. '.repeat(6)}Shall I do the stairs?`, `The hall is painted. ${'The long wall took a day more than the others did. '.repeat(3)}Shall I do the stairs?`],
   ])('by code: %s', (text, said) => expect(byCode(text)).toBe(said))
+  // Past the sixteen seconds that a clip has room for its end is not said, and that is the question.
+  it('is never longer than a clip has room for, by the model too', async () => {
+    writes = () => `${'The long wall took a day more than the others did. '.repeat(4)}Nobody minds it at all. Shall I do the stairs?`
+    calls(site, 'Is the hall done?')
+    await writesTo(site, `The hall is painted. ${'The long wall took a day more. '.repeat(20)}`)
+    const text = await hear(site)
+    expect(text).toMatch(/Shall I do the stairs\?$/)
+    expect(text.length).toBeLessThan(16 * 15)
+  })
   // The talk's model is one of others (brain/outward.ts).
   it('is made by the model from its words: none of its code goes there', async () => {
     calls(site, 'Does the counter work?')

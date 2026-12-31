@@ -1574,6 +1574,35 @@ describe('Chief at the devices', () => {
     await port.stop()
   })
 
+  it('words that the core refuses behind a draft are typed once that is gone, and are not called lost meanwhile, here or by another computer', async () => {
+    vi.useFakeTimers()
+    const screen = { activity: 'draft' }
+    const { became, core, lines, open, requests, tell } = begin({ line: daemon([], { agent_close: screen }) }), sents = () => lines.filter((line) => 'sent' in (line as object))
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['machine-1', 'm2'].map((machineId) => ({ machineId, computerId: machineId, name: machineId, status: 'running' })) } } })
+    await seen.fleet!.deps.machines.refresh()
+    const from: Asker = { local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId: 'm2', label: null } }
+    const waits = () => requests.notice_post({ chief: { waits: 'a1' } }, from, never)
+    open()
+    const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.' })
+    await vi.advanceTimersByTimeAsync(0)
+    became('queued')
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(await sent).toMatchObject({ ok: true, held: true })
+    expect(await waits()).toEqual({ waits: false })
+    await vi.advanceTimersByTimeAsync(174_000)
+    became('rejected', 'draft_open')
+    expect(await waits()).toEqual({ waits: true })
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(core.turns.deliver).toHaveBeenCalledOnce()
+    screen.activity = 'idle'
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(vi.mocked(core.turns.deliver).mock.calls.map(([, text]) => text)).toEqual(['Open it.', 'Open it.'])
+    became('delivered')
+    became('started')
+    await vi.advanceTimersByTimeAsync(0)
+    expect([await waits(), sents()]).toEqual([{ waits: false }, []])
+  })
+
   // Only where its conversation was read back to before they were sent is it known that they never came, and may the brain send them again (talk/lost.ts).
   it.each([
     ['are followed on, and lost with the agent\'s next prompt', ['Before.'], { reason: 'Harness started again before it took them.', again: true }],
