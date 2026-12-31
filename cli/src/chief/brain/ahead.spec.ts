@@ -7,20 +7,22 @@ import type { Going } from './effect.js'
 import type { Fit, Written } from './fits.js'
 import type { LeftOver } from './needed.js'
 import { openNotes } from './notes.js'
+import type { Settled } from './settled.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { openTools, type ToolServer } from './tools.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, tools: ToolServer, turn: Turn
 let weighed: Written[], open: string[], fits: (written: Written) => Promise<Fit | undefined>, isOpen: () => Promise<boolean>
+let wants: string[], settles: () => Promise<Settled>
 let asked: string[], left: string[], lasts: (going: Going) => Promise<boolean | undefined>, needs: (over: LeftOver) => Promise<number>, readBack: string[]
 
 beforeEach(async () => {
   const book = new Book(folder()), log = (): void => {}
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; left = []; readBack = []
-  lasts = async () => false; needs = async () => -9; weighed = []; open = []; fits = async () => 'so'; isOpen = async () => false
+  lasts = async () => false; needs = async () => -9; weighed = []; open = []; fits = async () => 'so'; isOpen = async () => false; wants = []; settles = async () => 'send'
   for (const name of ['Site', 'Docs']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log })
-  delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going.chosen); return lasts(going) }, needs: (over) => { left.push(over.left); return needs(over) }, fits: (written) => { weighed.push(written); return fits(written) }, isOpen: ({ to }) => { open.push(to); return isOpen() } })
+  delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going.chosen); return lasts(going) }, needs: (over) => { left.push(over.left); return needs(over) }, fits: (written) => { weighed.push(written); return fits(written) }, settles: ({ message }) => { wants.push(message!); return settles() }, isOpen: ({ to }) => { open.push(to); return isOpen() } })
   tools = await openTools({ reader, decisions, notes: await openNotes({ book, log }), talk: { delivery, turn: () => turn }, log, now: () => Date.now() })
 })
 afterEach(async () => { decisions.stop(); await tools.close() })
@@ -62,6 +64,18 @@ it('asks as early whether it is what they want, and whether it is open whom they
     expect([weighed, open, went()]).toEqual([[{ past: [], said: heard, to: 'Site', message: its.message }], ['Site'], []])
     over(true)
     expect([await going, went().length, weighed.length, open.length]).toEqual([goes, goes ? 1 : 0, 1, 1])
+  }
+})
+
+// It was asked only once their microphone was shut, and was half of what an order took from there (2026-12-31).
+it('asks as early whether they want it sent now: once, and it goes or not by that', async () => {
+  for (const [says, goes] of [['send', true], ['hold', false], ['later', false], ['unsure', false]] as const) {
+    settles = async () => says; wants = []; devices.sends.length = 0
+    const heard = `Tell Site to use ${says} euros.`, its = order('Site', `Use ${says} euros.`, heard), over = paused(heard, [its]), going = call(its)
+    await until(() => wants.length === 1)
+    expect(went()).toEqual([])
+    over(true)
+    expect([await going, went().length, wants]).toEqual([goes, goes ? 1 : 0, [its.message]])
   }
 })
 

@@ -354,7 +354,7 @@ const heedingOf = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknow
 const isAskedOf = (turn: Turn, agents: string[]): boolean => agents.some((id) => turn.putTo?.has(id))
 const WAITS_FOR_THEM = 'They are being asked about that agent just now, and nothing more goes to it before they answer. Nothing was sent: call no tool for it again.'
 
-/** So many orders of one breath are asked about ahead: each is up to four small questions to the model at once. */
+/** So many orders of one breath are asked about ahead: each is up to five small questions to the model at once. */
 const MOST_AHEAD = 4
 /** What the model hears of a message that is not what they want now (fits.ts). */
 const NOT_SO: Record<Exclude<Fit, 'so'>, { is: string; then: string }> = {
@@ -1095,6 +1095,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
         weighed: weigh(turn, to, message, isPointed(turn, to.map(({ id }) => id))),
       })
+      // Kept with the turn by what is asked: the same question is not asked again, and another is.
+      if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
     tell: (turn, input) => judging(turn, async (isJudged) => {
       // Copied wrongly, all that they just said counts.
