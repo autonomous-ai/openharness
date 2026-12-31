@@ -91,6 +91,8 @@ export interface Talk {
   talking(): string | undefined
   /** What waits for them has changed: Chief may begin a talk with it. */
   changed(): void
+  /** The one that the talk is in. */
+  tongue(): Tongue
   /** The languages they lately spoke with Chief in. */
   tongues(): Tongue[]
   /** The session is a new one: it is told everything again. */
@@ -163,9 +165,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, isMisheard, topicElse, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, isMisheard, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     topics: openTopics(topicElse),
     endedAt: 0,
     isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
@@ -1719,6 +1721,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     model: talk.model,
     isNew: talk.isNew,
     meets: talk.meets,
+    tongue: () => talk.tongue,
     tongues: () => [...new Set(talk.past.filter((one) => one.heard).map((one) => tongueOf(one.heard)))],
     shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES); privacy.refresh() },
     fresh: tellAnew,

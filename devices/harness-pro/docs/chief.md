@@ -393,6 +393,10 @@ terminal to see.
 - No sentence of Chief's is in two languages. A topic that is in the other one than they talk in is said in theirs (`topics.ts`: asked of Harness's own model as
   soon as it waits, two to five words, names as they are), and as long as that is not there nobody waits for it: "Shop has a question for you. Want to hear it?" /
   "Shop có câu hỏi. Nghe luôn không?", and in a list "Shop's question" (`topicIn` in `picking.ts`).
+- The question itself, its options and why Chief would take one are said in the language they talk in too (`inTheirs.ts`). A question is written in the one that they write to its
+  agent in. Where that is the other, it is written anew by Harness's own model the moment it waits, line by line, and kept only where the figures, the yes and the no and the number of options
+  are the same and a second reading finds that both mean the same. Nobody waits for it: until it is there they hear the agent's own, and what was put to them in that stays so for that talk.
+  Their answer counts by the number of the option: the agent gets its own option and its own question. What cannot be undone is looked for in both.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
   that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",
@@ -1610,7 +1614,7 @@ that they said in that breath. What is not for the agent, by that one word, is l
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
 `think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
-`think-still`, `think-say`, `think-about`, `think-comes`, `topic`, `think-unlike`, `think-passing`, `think-borne` (one word each), `think-nears`,
+`think-still`, `think-say`, `think-about`, `think-comes`, `topic`, `in-theirs`, `in-theirs-same`, `think-unlike`, `think-passing`, `think-borne` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)) and `past-own`. On a model of others
 where Harness chose it: `talk` and `ideas`, as above, `whom`, `done`, `through`, `lasting`, `guard`, `draft`, `orders`, `order-for`, `near-name`, `near-name-english`, `picks`, `claims`, `fits`, `aloud`, `needed` and `quiet-over` (one word each), `reads`, `line-whom` (one word: whose a note of [LIVE](live-talk.md) was that nobody ended, or a softer word on the light) and `line-says`, which says an agent's message there. `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
