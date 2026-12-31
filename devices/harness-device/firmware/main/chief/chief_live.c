@@ -74,5 +74,5 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
             if (there && !(top + nav->away)) hit(f, x, y + nav->away, POD_A_PICK_APP, a->id);
         }
     }
-    chief_dots(f->scene, pages, (scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, true);
+    chief_dots(f->scene, pages, (scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, true, CHIEF_DOTS, 0);
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_apps.h"
 #include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
@@ -117,7 +118,13 @@ static void reveal(pod_ui_t *u, const char *id)
             else if (row >= top + POD_LIVE_ROWS) *offset = (row - POD_LIVE_ROWS + 1) * POD_LIVE_STEP;
             return;
         }
-        u->nav.app[0] = 0;   // not among these: all of them
+        u->nav.app[0] = 0;   // not among these: all of them, or where Live is of one app, its own
+        if (POD_LIVE_BY_APP) {
+            const pod_agent_t *a = pod_model_find(&u->model, id);
+            uint8_t rows[POD_APPS_MAX];
+            for (int i = a ? pod_line(&u->model, rows) - 1 : -1; i >= 0; i--)
+                if (pod_in_app(a, u->model.apps[rows[i]].id)) pod_copy_str(u->nav.app, sizeof u->nav.app, u->model.apps[rows[i]].id);
+        }
         u->nav.apps_x = 0;
     }
 }
@@ -934,7 +941,8 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         if (a) tile_tap(u, a, now);
         break;
     }
-    case POD_A_APPS:
+    case POD_A_APPS:   // the key of an open line goes out of sight, and the line ends as on the way to another screen
+        if (on_line(&u->model.chief)) closes(u, now);
         picker(u, true, now);
         break;
     case POD_A_PICK_APP:   // nothing on the computer changes by it: whom each app holds is known here
