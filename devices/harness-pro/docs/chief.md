@@ -2025,7 +2025,7 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 
 `order` is there only on an idea of Chief's own (`kind` `idea`): what `agent` is asked to do on a yes.
 
-`how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
+`how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, an hour on
 unless they said when, and always before `due`. `isSet`: they named that time themselves. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
