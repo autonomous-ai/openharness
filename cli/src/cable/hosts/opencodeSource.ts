@@ -146,6 +146,7 @@ const unheard = (row: Row, { idle }: Entry): boolean =>
 
 export class OpencodeSource implements HostSource {
   readonly id = 'opencode'
+  readonly tellsRest = true
   private readonly listeners = new Set<() => void>()
   /** By opencode's session id, newest first. */
   private rows = new Map<string, Row>()

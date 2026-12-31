@@ -45,6 +45,8 @@ export interface ChiefAgent {
   engineId?: string
   folder: string
   state: ChiefState
+  /** Of an agent outside Harness: the app it is in, by name. What it asks is answered there. */
+  app?: string
   /** The question open on its screen, while `asking`. [isLeave]: it asks leave to run a command, which is answered on that computer and never through Chief. */
   question?: { id: string; text: string; options: string[]; isLeave?: true }
   /** The agent that started it, by name. */
@@ -145,6 +147,8 @@ export interface PastAnswer {
 export interface Reader {
   /** Listen also reads conversations in other apps. Only then can Chief say so. */
   readonly readsOutside?: boolean
+  /** The person was told so: it may read them now. Asked as often as that is known. */
+  readOutside?(): void
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
   /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */
@@ -179,7 +183,7 @@ export type Log = (line: string) => void
 /** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. [forgotten]: when the
  *  person last had everything forgotten. [wrote]: words of this computer's agents were written, for their other computers. [isAlone]: this
  *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; isAlone?: true }) => Promise<Reader>
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; readsApps?: () => void; isAlone?: true }) => Promise<Reader>
 
 /** [device] is the same digest used for the volume of the Pro that would speak next. */
 export interface ProState { pro: boolean; quiet: boolean; isMute?: true; device?: string }
@@ -410,8 +414,8 @@ export interface Decision {
   screen?: string
   /** And its words and choices, as a digest: it may be drawn again under another id. */
   shows?: string
-  /** Leave to run a command that its screen asks: answered on that computer alone, so Chief tells where and asks nothing, and its
-   *  row goes with that question (part 8). */
+  /** Leave to run a command that its screen asks, or whatever one in another app does: answered there alone, so Chief tells where and asks
+   *  nothing, and its row goes with that question (part 8), or once they wrote to it there. */
   isAtKeyboard?: true
   /** An idea of Chief's own, which nobody asked for and nobody waits for (brain/check.ts `isIdea`): what [agent] is asked to do on a yes, as the person
    *  would write it. */

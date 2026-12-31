@@ -22,6 +22,9 @@ const SAME_MS = 60_000
 const SAVE_MS = 60 * 60_000
 /** More computers than a person has: another computer tells these. */
 const MACHINES_MOST = 64
+/** Not a machine id. Kept with the last Pro and carried with it, for this account alone. */
+const APPS = '.apps'
+export type ProNews = Record<string, string | true>
 
 const timeIn = (value: unknown): number => (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) ? Date.parse(value) : NaN)
 
@@ -32,6 +35,7 @@ export interface ProTimeDeps {
   self(): string
   /** A Pro is there within 7 days somewhere, or no longer is. */
   changed(isOn: boolean, here: boolean): void
+  apps?(isOn: boolean): void
   saved?(last: number): void
   log(line: string): void
   now(): number
@@ -46,6 +50,8 @@ export class ProTime {
   private isHere = false
   private wasOn = false
   private wasHere = false
+  private hasTold = false
+  private reading: string | null = null
   private hasFailed = false
   private timer: NodeJS.Timeout | undefined
 
@@ -75,11 +81,20 @@ export class ProTime {
     return this.isWithin(machine)
   }
 
+  /** Only a computer with a Pro of its own can first tell the person about other apps. */
+  readsApps(): boolean {
+    if (!this.isAt(this.deps.self()) || !this.markApps()) return false
+    this.check()
+    return true
+  }
+
   /** What the other computers are told: each time that still counts, by this computer's clock and never later than it. */
-  said(): Record<string, string> {
+  said(): ProNews {
     this.look()
     const now = this.deps.now()
-    return Object.fromEntries([...this.times].filter(([machine]) => this.isWithin(machine)).map(([machine, time]) => [machine, new Date(Math.min(time, now)).toISOString()]))
+    const news: ProNews = Object.fromEntries([...this.times].filter(([machine]) => this.isWithin(machine)).map(([machine, time]) => [machine, new Date(Math.min(time, now)).toISOString()]))
+    if (this.hasTold) news[APPS] = true
+    return news
   }
 
   /** The person said forget, and the file went with all the others: that a Pro was there is none of what they forgot. */
@@ -89,9 +104,9 @@ export class ProTime {
   }
 
   /** What another computer [said], [at] by its own clock. */
-  hear(said: unknown, at: string): void {
+  hear(said: unknown, at: string): boolean {
     const now = this.deps.now(), theirs = timeIn(at)
-    if (!this.look() || !said || typeof said !== 'object' || Number.isNaN(theirs)) return
+    if (!this.look() || !said || typeof said !== 'object' || Number.isNaN(theirs)) return false
     for (const [machine, value] of Object.entries(said).slice(0, MACHINES_MOST)) {
       const ago = Math.max(0, theirs - timeIn(value))
       // One that is over is not taken up: it would be told on for ever.
@@ -99,7 +114,9 @@ export class ProTime {
       this.times.set(machine, now - ago)
     }
     this.times = new Map([...this.times].sort(([, a], [, b]) => b - a).slice(0, MACHINES_MOST))
+    const learned = APPS in said && said[APPS] === true && this.markApps()
     this.check()
+    return learned
   }
 
   /** At the start, each minute, and at every change: tells when that a Pro was there has begun or ended. */
@@ -108,13 +125,31 @@ export class ProTime {
     const isOn = this.isOn()
     if ([...this.times].some(([machine, time]) => time - (this.saved.get(machine) ?? -Infinity) >= SAVE_MS)) this.save()
     const here = this.isWithin(this.deps.self())
+    const reading = isOn && this.hasTold ? this.folder : null
+    if (this.reading !== reading) {
+      if (this.reading) this.deps.apps?.(false)
+      this.reading = reading
+      if (reading) this.deps.apps?.(true)
+    }
     if (isOn === this.wasOn && here === this.wasHere) return
     this.wasOn = isOn
     this.wasHere = here
     this.deps.changed(isOn, here)
   }
 
-  stop(): void { clearInterval(this.timer) }
+  stop(): void {
+    clearInterval(this.timer)
+    if (this.reading) this.deps.apps?.(false)
+    this.reading = null
+  }
+
+  private markApps(): boolean {
+    if (this.hasTold || !this.isOn()) return false
+    this.hasTold = true
+    if (this.save()) return true
+    this.hasTold = false
+    return false
+  }
 
   private isWithin(machine: string): boolean { return this.deps.now() - (this.times.get(machine) ?? -Infinity) < PRO_MS }
 
@@ -124,12 +159,16 @@ export class ProTime {
     if (folder !== this.folder) {
       this.times = new Map()
       this.saved = new Map()
+      this.hasTold = false
       this.folder = null
       if (!folder) return false
       const read = readState(join(folder, 'pro.json'), 'cache', jsonObject)
       if (read.state === 'unreadable') return false
       this.folder = folder
-      if (read.state === 'ok') this.times = new Map(Object.entries(read.value).map(([machine, value]): [string, number] => [machine, timeIn(value)]).filter(([machine, time]) => isFileName(machine) && !Number.isNaN(time)))
+      if (read.state === 'ok') {
+        this.hasTold = read.value[APPS] === true
+        this.times = new Map(Object.entries(read.value).map(([machine, value]): [string, number] => [machine, timeIn(value)]).filter(([machine, time]) => isFileName(machine) && !Number.isNaN(time)))
+      }
       this.saved = new Map(this.times)
     }
     if (!folder) return false
@@ -137,16 +176,19 @@ export class ProTime {
     return true
   }
 
-  private save(): void {
-    if (!this.folder) return
+  private save(): boolean {
+    if (!this.folder) return false
     try {
-      atomicWriteFile(join(this.folder, 'pro.json'), JSON.stringify(Object.fromEntries([...this.times].map(([machine, time]) => [machine, new Date(time).toISOString()]))), 'cache')
+      const times = Object.fromEntries([...this.times].map(([machine, time]) => [machine, new Date(time).toISOString()]))
+      atomicWriteFile(join(this.folder, 'pro.json'), JSON.stringify({ ...times, ...(this.hasTold && { [APPS]: true }) }), 'cache')
       this.deps.saved?.(Math.max(...this.times.values()))
       this.saved = new Map(this.times)
       this.hasFailed = false
+      return true
     } catch (error) {
       if (!this.hasFailed) this.deps.log(`[chief] words: the time of the last Pro was not kept (${errorKind(error)})`)
       this.hasFailed = true
+      return false
     }
   }
 }

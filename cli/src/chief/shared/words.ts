@@ -40,7 +40,7 @@ import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine, type Ma
 import { redact } from '../listen/redact.js'
 import { BACK_MOST } from '../listen/theirs.js'
 import type { ChiefAgent, ChiefMessage, ChiefState } from '../types.js'
-import { ProTime } from './proTime.js'
+import { ProTime, type ProNews } from './proTime.js'
 
 /** Words are gathered for so long from the first of them. */
 export const GATHER_MS = 2_000
@@ -128,7 +128,7 @@ export function accountsInWords(value: unknown): AccountThere[] {
 }
 
 /** One of a computer's agents, as the others know it. */
-export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'engineId' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
+export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'engineId' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation' | 'app'> {
   /** Commands that still run once its turn is over. `waits`: it goes on when they end. */
   background?: { count: number; waits?: true }
 }
@@ -142,21 +142,24 @@ const isConversation = (value: unknown): value is string => typeof value === 'st
 
 /** [value] with what an agent's row may hold and nothing else: before it is sent, and as it comes. */
 export function rowIn(value: unknown, now: number): AgentRow | null {
-  const { id, name, engine, engineId, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
+  const { id, name, engine, engineId, folder, state, question, startedBy, at, background, conversation, app } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
   const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(one), most) : '')
-  const asked = object(question), { count, waits } = object(background)
+  // No app's name is a path.
+  const asked = object(question), { count, waits } = object(background), isOutside = typeof app === 'string' && app !== '' && !/[\\/]/.test(app)
   return {
     id, name: text(name), engine: text(engine), ...(typeof engineId === 'string' && /^[a-z0-9-]{1,40}$/.test(engineId) && { engineId }),
     // Its name alone: a path never leaves its computer.
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,
-    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true
+    // Of one in another app whatever it asks is answered there, and for leave it has LEAVE itself (own/outside.ts).
+    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true && !isOutside
       ? { id: questionId(asked.id), text: asked.text === WAITS ? WAITS : LEAVE, options: [], isLeave: true as const }
-      : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)) } }),
+      : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)), ...(isOutside && { isLeave: true as const }) } }),
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),
     ...(isConversation(conversation) && { conversation }),
+    ...(isOutside && { app: text(app) }),
   }
 }
 
@@ -185,7 +188,7 @@ interface Said {
   /** When, by its own clock. */
   t: string
   /** When a Pro was last at each computer (proTime.ts). */
-  pro: Record<string, string>
+  pro: ProNews
   /** What was said until then is forgotten: the person's last word on it that this side knows of (book.ts `Forgot`). */
   forgotten?: string
   /** The last agent deleted at the other that this side was told of. */
@@ -208,7 +211,7 @@ function saidIn(value: unknown): Said | null {
   if (v !== 1 || at === null) return null
   const has = object(have), { run, from, to, newest } = object(words), { on, rev, from: since, more } = object(states)
   return {
-    v, t: at, pro: object(pro) as Record<string, string>, ...(until !== null && { forgotten: until }), told: isCount(told) ? told : 0,
+    v, t: at, pro: object(pro) as ProNews, ...(until !== null && { forgotten: until }), told: isCount(told) ? told : 0,
     ...(isCount(has.n) && { have: { ...(isRun(has.run) && { run: has.run }), n: has.n, ...(isStamp(has.on) && isCount(has.rev) && { on: has.on, rev: has.rev }) } }),
     ...(isRun(run) && isCount(from) && isCount(to) && isCount(newest) && from < to && newest <= NUMBER_MOST && { words: { run, from, to, newest } }),
     ...(isStamp(on) && isCount(rev) && { states: { on, rev, ...(isCount(since) && { from: since }), ...(more === true && { more }) } }),
@@ -345,6 +348,7 @@ export interface WordsDeps {
   changed(machine: string, tookBack?: number[], agents?: string[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean, alone: boolean): void
+  apps?(isOn: boolean): void
   saved?(last: number): void
   /** Reachability can change without any new messages. */
   reach?(machine: string): void
@@ -380,6 +384,7 @@ export class Words {
     this.pro = new ProTime({
       folder: deps.folder, self: deps.self, log: deps.log, now: this.now,
       saved: deps.saved,
+      apps: deps.apps,
       changed: (isOn, here) => {
         if (!isOn) this.rest()
         deps.turned(isOn, isOn && !here)
@@ -405,6 +410,10 @@ export class Words {
   }
 
   proWent(): void { this.pro.went() }
+
+  readsApps(): void {
+    if (!this.isStopped && this.pro.readsApps()) this.exchangeAll(true)
+  }
 
   /** Listen wrote `words` of this computer's agents, or one of these stands otherwise. Words of the same moment go with a state. */
   wrote(what: 'words' | 'states'): void {
@@ -898,7 +907,7 @@ export class Words {
       if (this.isOver(store)) throw coded('CHANGED')
       peer.isHeard = true
       peer.isOld = false
-      this.pro.hear(said.pro, said.t)
+      if (this.pro.hear(said.pro, said.t)) this.exchangeAll(true, (other) => other !== peer)
       peer.told = said.told
       peer.has = said.have
       if (peer.left && said.have?.run === peer.left.run && said.have.n > peer.left.from) {

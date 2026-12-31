@@ -4101,6 +4101,35 @@ describe('ObservedSource actions', () => {
     expect(await first).toEqual({ ok: true })
   })
 
+  describe('way', () => {
+    const told = async (at: Partial<ObservedHookEvent>, events: Array<ObservedHookEvent['event']>, { ready = false, state = 'on', over = {} as Partial<Fakes> } = {}) => {
+      const fake = fakeActions(over)
+      if (ready) fake.ready.add('s1')
+      fake.plugin.set('/home/u/.claude/settings.json', state as 'on')
+      const { src, ev } = setup({ actions: fake.actions })
+      for (const event of events) src.ingest(ev(event, at))
+      return await src.way(src.list()[0])
+    }
+    it('is there for Claude Code whose mod asks, also only after a moment, and for Codex by its queue', async () => {
+      expect(await told({}, ['session-start'], { ready: true })).toBeUndefined()
+      const ready = new Set<string>()
+      expect(await told({}, ['session-start'], { over: { modReady: vi.fn((id: string) => ready.has(id)), modPolled: vi.fn(async (id: string) => { ready.add(id); return true }) } })).toBeUndefined()
+      expect(await told({ engine: 'codex', sessionId: THREAD, transcriptPath: `/home/u/.codex/sessions/rollout-${THREAD}.jsonl` }, ['session-start', 'turn-start'])).toBeUndefined()
+    })
+    it('is none in a terminal that takes no typed words, for any other engine and for Claude Code without the plugin', async () => {
+      for (const state of ['on', 'off']) expect(await told({}, ['session-start'], { state })).toBe('none')
+      for (const engine of ['cursor', 'copilot', 'pi'] as const) expect(await told({ engine }, ['session-start'])).toBe('none')
+    })
+    it('is unsure where words are typed and nobody tells that it rests, or will', async () => {
+      for (const engine of ['pi', 'kilo', 'grok'] as const) for (const events of [['session-start'], ['session-start', 'turn-start']] as const) expect(await told({ engine, ...withHandle }, [...events])).toBe('unsure')
+      // Its turn ends with a word: until then it is held, and before the first one nobody knows.
+      expect(await told({ engine: 'copilot', ...withHandle }, ['session-start'])).toBe('unsure')
+      expect(await told({ engine: 'copilot', ...withHandle }, ['session-start', 'turn-start'])).toBeUndefined()
+      expect(await told({ engine: 'cursor', ...withHandle }, ['session-start'])).toBeUndefined()
+      expect(await told(withHandle, ['session-start', 'turn-start'], { state: 'off' })).toBeUndefined()
+    })
+  })
+
   it('did not answer with neither', async () => {
     const { actions } = fakeActions({ toMod: vi.fn(async (): Promise<Delivery> => 'missed') })
     const { src, ev } = setup({ actions })

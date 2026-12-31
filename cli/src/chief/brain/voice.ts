@@ -44,7 +44,7 @@ export interface Voice {
   say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
   /** [text] may be said next, in [on] or as a clip: its sound is made meanwhile. Nobody hears of it, and nothing is written. Without [text] that sound is thrown away. */
   make(text?: string, on?: Clip): void
-  /** Of a clip that did not come to its end: how many of its letters they may have heard, none where no sound of it was made. */
+  /** Of a clip that is over: how many of its letters they may have heard, none where no sound of it was made, and Infinity where it came to its end. */
   line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): { clip: Clip; heard: number } | undefined
 }
 
@@ -121,7 +121,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       one.end()
       going.delete(one.clip.id)
       trace({ id: one.clip.step, ms: Date.now() - one.at, code: [...one.code, line.said.ok ? 'they heard it to its end' : 'it did not come to its end: they cut it off, or the voice failed'] })
-      return line.said.ok ? undefined : { clip: one.clip, heard: one.soundsSince === undefined ? 0 : (Date.now() - one.soundsSince) / 1_000 * LETTERS_A_SECOND }
+      return { clip: one.clip, heard: line.said.ok ? Infinity : one.soundsSince === undefined ? 0 : (Date.now() - one.soundsSince) / 1_000 * LETTERS_A_SECOND }
     },
   }
 }

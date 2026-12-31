@@ -1,0 +1,121 @@
+/** An agent in another app is one of theirs like any: a question or an order goes to it. One that waits for them there takes nothing, and they hear where to answer it. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, shop: ChiefAgent, says: string, delivery: Delivery, took: string[]
+/** What the model's tool is given, once. */
+let order: { to: ChiefAgent; message: string } | undefined
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = undefined
+  docs = reader.add('Docs'); shop = reader.add('Shop')
+  reader.write(docs, 'agent', 'I am working on the guide and the letters.', { state: 'idle', app: 'iTerm' })
+  reader.write(shop, 'agent', 'The prices are in.', { state: 'idle' })
+  // As the gate on its computer answers (cable/chiefAnswer.ts, cableHost.ts `asksOutside`).
+  devices.taking = async ({ agentId, text }) => {
+    const { name, app, state } = reader.agent(agentId)!
+    if (app && state === 'asking') return { ok: false, reason: `${name} in ${app} needs you. Open it to answer.` }
+    took.push(`${name}: ${text.split('\n')[0]}`)
+    return { ok: true }
+  }
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    session: {
+      ask: async (text) => {
+        const its = order
+        order = undefined
+        if (its) await delivery.tell(talk.turn(), { agents: [its.to.id], isById: true, message: its.message, words: its.message })
+        return { text: written(says, text), tokens: 1 }
+      },
+      close: async () => {},
+    },
+  })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+let voices = 0
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `o${++voices}`, text } }); await pass(3_000); return devices.clips.slice(from).map((one) => one.text.replace(/\[\w+\] ?/g, '')).join(' ') }
+const waits = () => reader.write(docs, 'agent', 'Which door is it?', { state: 'asking', app: 'iTerm', question: { id: 'p1', text: 'Which door is it?', options: ['Red', 'Blue'], isLeave: true } })
+const THERE = 'Docs in iTerm needs you. Open it to answer.'
+
+describe('one in another app that is at rest or at work', () => {
+  it.each(['idle', 'working'] as const)('gets the order they give it: %s', async (state) => {
+    reader.write(docs, 'agent', 'The letters are next.', { state, app: 'iTerm' })
+    order = { to: docs, message: 'add the courtyard as the venue' }
+    await say('Tell Docs to add the courtyard as the venue.')
+    expect(took).toEqual(['Docs: add the courtyard as the venue'])
+  })
+  it('is asked what nobody has told', async () => {
+    says = "Docs hasn't said how many pages it has."
+    // Code looks in what it wrote first.
+    expect(await say('How many pages does Docs have?')).toMatch(/Docs hasn't said how many pages it has\. I'm asking Docs\.$/)
+    expect(took).toEqual(['Docs: How many pages does Docs have?'])
+  })
+})
+
+describe('one in another app that no words get to', () => {
+  const none = () => { devices.taking = async () => ({ ok: false, reason: "I can't reach Docs in iTerm, so tell it there." }) }
+  it('is told so at once, and nobody asks whether to send it again', async () => {
+    none()
+    order = { to: docs, message: 'add the courtyard as the venue' }
+    expect(await say('Tell Docs to add the courtyard as the venue.')).toBe("Nothing sent. I can't reach Docs in iTerm, so tell it there.")
+    order = { to: docs, message: 'thêm sân trong làm chỗ tổ chức' }
+    expect(await say('Bảo Docs thêm sân trong làm chỗ tổ chức nhé.')).toBe('Chưa gửi gì cả. Không gửi được tới Docs trong iTerm, nói trực tiếp ở đó nhé.')
+  })
+  it('is not said to be asked', async () => {
+    none()
+    says = "Docs hasn't said how many pages it has."
+    const said = await say('How many pages does Docs have?')
+    expect(said).toContain("I can't reach Docs in iTerm, so tell it there.")
+    expect(said).not.toMatch(/I'm asking Docs|again\?/)
+  })
+})
+
+describe('one in another app that waits for them there', () => {
+  it('takes no order: they hear where to answer it, once', async () => {
+    waits()
+    order = { to: docs, message: 'add the courtyard as the venue' }
+    const said = await say('Tell Docs to add the courtyard as the venue.')
+    expect(said).toBe(`Nothing sent. ${THERE}`)
+    expect(took).toEqual([])
+  })
+  it('is asked nothing, and nobody says that it is', async () => {
+    waits()
+    says = "Docs hasn't said how many pages it has."
+    const said = await say('How many pages does Docs have?')
+    expect(said).toContain(THERE)
+    expect(said).not.toContain("I'm asking Docs")
+    expect(took).toEqual([])
+  })
+  it('gets no answer by a yes or by a choice, and neither does another agent', async () => {
+    waits()
+    order = { to: docs, message: 'add the courtyard as the venue' }
+    await say('Tell Docs to add the courtyard as the venue.')
+    for (const heard of ['Yes.', 'Red.', 'Do it.']) await say(heard)
+    expect(took).toEqual([])
+  })
+  it('and an order for one in Harness goes meanwhile', async () => {
+    waits()
+    order = { to: shop, message: 'put the prices up' }
+    await say('Tell Shop to put the prices up.')
+    expect(took).toEqual(['Shop: put the prices up'])
+  })
+  it('in Vietnamese as well', async () => {
+    waits()
+    order = { to: docs, message: 'thêm sân trong làm chỗ tổ chức' }
+    const said = await say('Bảo Docs thêm sân trong làm chỗ tổ chức nhé.')
+    expect(said).toBe('Chưa gửi gì cả. Docs trong iTerm đang chờ trả lời. Mở lên để trả lời nhé.')
+    expect(said).not.toContain('needs you')
+    expect(took).toEqual([])
+  })
+})

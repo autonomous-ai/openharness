@@ -1240,6 +1240,7 @@ export interface ChiefActs {
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   wordsWritten(): void
+  readsApps(): void
   /** Its model is refused, or answers again. */
   model(out: boolean, until?: number): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. [forThem]: Chief's own, in Auto. */
@@ -1275,7 +1276,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefMakes' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefWords' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefMakes' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefWords' | 'chiefReadsApps' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   const agents = (tell: (ids: string[]) => void): ListenerHandler => ({
     maxBytes: CHIEF_KEYS_MAX_BYTES,
@@ -1347,6 +1348,10 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
     chiefWords: {
       maxBytes: 64, perSecond,
       handle: (message) => Object.keys(message).every((key) => key === 'type') ? chief.wordsWritten() : REFUSED,
+    },
+    chiefReadsApps: {
+      maxBytes: 64, perSecond,
+      handle: (message) => Object.keys(message).every((key) => key === 'type') ? chief.readsApps() : REFUSED,
     },
     chiefWrote: {
       maxBytes: 128,

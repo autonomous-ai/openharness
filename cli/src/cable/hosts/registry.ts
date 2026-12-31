@@ -106,6 +106,14 @@ export class HostRegistry {
     return undefined
   }
 
+  /** That agent as the other sources outside Harness list it, by its session or its pane, each with its source. */
+  copies({ agent, source }: HostEntry): HostEntry[] {
+    const key = sessionKey(agent), panes = new Set(agent.paneKeys ?? [])
+    return this.listed().filter((other) => other !== source && other.id !== 'harness').flatMap((other) => other.list()
+      .filter((one) => !one.ended && ((key !== undefined && sessionKey(one) === key) || one.paneKeys?.some((pane) => panes.has(pane))))
+      .map((one) => ({ agent: one, source: other })))
+  }
+
   /** The agent a source other than Harness keeps unlisted by this id, with that source: the first that answers. */
   kept(agentId: string): HostEntry | undefined {
     for (const source of this.listed()) {

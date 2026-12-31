@@ -5,9 +5,10 @@
  * begins (opening.ts).
  */
 import type { Turn } from '../deliver.js'
+import { errorKind } from '../../../lib/log.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, languageOf } from '../heard.js'
 import { namedIn } from '../names.js'
-import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
+import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst, tellsApps } from '../opening.js'
 import { topicsSaid } from '../picking.js'
 import { byVoice } from '../byVoice.js'
 import { withoutPair } from '../pronouns.js'
@@ -32,6 +33,10 @@ const FIRST_MS = 3 * 60_000
 /** What Chief says of itself first of all (types of `own`): all of it. Or, where their agents are not read yet, who it is and that it reads, and what it found
  *  once they are. The light had been Chief's for twenty seconds before it said a word: that silence was the first they had of it. */
 export const FIRST = 'first', HELLO = 'hello', REST = 'rest'
+/** That it reads the agents of other apps: kept as told once they heard it whole, as those are read from then on. */
+const APPS = 'apps'
+/** A line of the talk is kept for a month: that they were told is written anew at a start, where it is older than this. */
+const TOLD_AGAIN_MS = 24 * 60 * 60_000
 export const SETUP = 'setup'
 interface Question { heard: string; at: number; tongue: Tongue }
 /** One that was asked while Chief's own program was fetched, and its [answer] once there is one. */
@@ -65,6 +70,10 @@ export interface Self {
   turnOver(): void
   /** What Chief said was heard to its end, or cut off. */
   heardIt(): void
+  /** They heard [said] to its end. */
+  heardWhole(said: string): void
+  /** What is known of the talk was read, here or from another computer: the agents of other apps are read, where they were told so. */
+  knowsApps(): void
   /** They touched a Pro while Chief is out. */
   seenOut(): void
   /** All is there again, the voice too: out since [since]. */
@@ -114,6 +123,20 @@ export function openSelf(talk: Talking): Self {
   const warned = (): boolean => talk.past.some((one) => one.warned || one.stands?.offer?.warning || one.stands?.replyTo)
   const owesRest = (): boolean => !warned() && !talk.isOut() && talk.now() - toldAt(HELLO) < REST_MS && toldAt(REST) < toldAt(HELLO)
   const isNobodys = (): boolean => !warned() && !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
+  /** [isKnown]: whether anybody has spoken with Chief was looked at. */
+  let isKnown = false
+  const owesApps = (): boolean => talk.reader.readsOutside === true && isKnown && toldAt(APPS) < 0 && (met === undefined || !isNobodys())
+  const toldApps = (): void => {
+    const t = talk.iso(talk.now())
+    talk.raise(APPS, Date.parse(t))
+    // Beside the talk: what stands before them is as it was.
+    try { talk.book.write('talk', { t, heard: '', said: '', again: true, told: [APPS] }) } catch (error) { talk.log(`talk: that they know what it reads was not kept: ${errorKind(error)}`) }
+  }
+  const knowsApps = (): void => {
+    if (!talk.reader.readsOutside || toldAt(APPS) < 0) return
+    if (talk.now() - toldAt(APPS) > TOLD_AGAIN_MS) toldApps()
+    talk.reader.readOutside?.()
+  }
   const isFirst = (): boolean => met !== undefined && isNobodys() && !talk.isOut()
   const firstWords = (n: number, isReading: boolean): string =>
     introSaid(n, { agents: running(), isReading, tongue: talk.tongue, readsOutside: talk.reader.readsOutside })
@@ -224,6 +247,13 @@ export function openSelf(talk: Talking): Self {
       void answerWaiting()
     },
     heardIt,
+    heardWhole(said) {
+      // To an empty room it was told to nobody. Who has just spoken is there.
+      if (!talk.reader.readsOutside || !tellsApps(said) || !(talk.reader.presence().there || talk.past.at(-1)?.heard)) return
+      if (toldAt(APPS) < 0) toldApps()
+      knowsApps()
+    },
+    knowsApps,
     seenOut() { noticed = true },
     cameBack(since) {
       // Out at night with nobody there, it is no news in the morning.
@@ -232,7 +262,11 @@ export function openSelf(talk: Talking): Self {
       if (!isSeen) return
       void (answering ?? Promise.resolve()).then(() => { back = `back:${since}`; backAt = talk.now(); talk.opening.changed() })
     },
-    meets() { if (isNobodys() && !talk.decisions.all().some((d) => d.how === 'said')) { met = talk.now(); talk.opening.changed() } },
+    meets() {
+      isKnown = true
+      if (isNobodys() && !talk.decisions.all().some((d) => d.how === 'said')) met = talk.now()
+      if (met !== undefined || owesApps()) talk.opening.changed()
+    },
     notYet() {
       const setup = talk.session.setup?.()
       // The first second or two of every start, as `own` has it.
@@ -296,6 +330,7 @@ export function openSelf(talk: Talking): Self {
       }
       // With what waits in the same breath: by itself "Ready when you are" led nowhere, and the decisions came ten minutes later.
       const isOn = SAID.isNew[talk.tongue]
+      if (!version && owesApps()) return { id: `${APPS}:${talk.iso(talk.now()).slice(0, 10)}`, text: SAID.readsApps[talk.tongue], stands: { tells: true }, ids: [] }
       return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {

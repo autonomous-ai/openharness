@@ -28,6 +28,7 @@ export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell
   dataDir: string
   /** Provided at the join with the new reader. A peer's Pro starts Listen alone. */
   listen?(isOn: boolean, alone: boolean): void
+  apps?(isOn: boolean): void
   /** This computer's id in the account, empty while nobody is signed in or it is not known yet. */
   self(): string
   machines: Pick<MachineListCache, 'list' | 'find' | 'refresh'>
@@ -56,6 +57,7 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
   isWaiting(): boolean
   wordsWritten(): void
+  readsApps(): void
 }
 
 export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
@@ -121,6 +123,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     proCame: () => run((share) => { share.proCame(); words?.proCame() }),
     proWent: () => there((share) => { share.proWent(); words?.proWent() }),
     wordsWritten: () => there(() => words?.wrote('words')),
+    readsApps() {
+      const at = folder()
+      if (at) there(() => { if (folder() === at) words?.readsApps() })
+    },
     chiefCame: () => run((share) => {
       share.chiefCame()
       // A peer may have answered after Listen read others.json but before its stream opened.
