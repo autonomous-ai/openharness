@@ -390,12 +390,14 @@ export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): P
   return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and both write the very same: the person is asked once, by both names, and ${seen.name} gets that answer too.`] }
 }
 
+/** What settles it, and whether it was said to the very agent that asks: only that one has its answer. */
+export interface SaidBy { agent: string; message: ChiefMessage; isOwn: boolean }
 /**
  * Whether the message the check names may settle it: the person's own word, or another agent's, and one the looks were not
  * shown. What they were shown they have judged, and a second judge of the same words only loses decisions (measured on
  * 99 real moments, 2026-12-29: 7 of 43).
  */
-export async function settles(word: { agent: string; message: number }, seen: Pick<Seen, 'agent' | 'name'>, shown: Set<number>, { reader }: Pick<Desk, 'reader'>): Promise<{ ok: boolean; code: string }> {
+export async function settles(word: { agent: string; message: number }, seen: Pick<Seen, 'agent' | 'name'>, shown: Set<number>, { reader }: Pick<Desk, 'reader'>): Promise<{ ok: boolean; code: string; by?: SaidBy }> {
   const agents = reader.agents()
   const found = findAgent(agents, word.agent)
   const no = (why: string) => ({ ok: false, code: `The check says ${flat(word.agent, 60)} #${word.message} settles it, but ${why}, so it stands.` })
@@ -405,7 +407,7 @@ export async function settles(word: { agent: string; message: number }, seen: Pi
   const message = (await reader.read(found.agent.id, { before: word.message + 1, limit: 1 })).find((m) => m.n === word.message)
   if (!message) return no('there is no such message')
   if (message.from !== 'person' && !(message.from === 'agent' && !own)) return no(own ? `that is ${seen.name}'s own word` : 'neither the person nor that agent wrote it')
-  return { ok: true, code: `${message.from === 'person' ? 'The person' : handles(agents).get(found.agent.id)} settled it already, in ${handles(agents).get(found.agent.id)} #${message.n}: "${flat(message.text, 400)}"` }
+  return { ok: true, by: { agent: found.agent.id, message, isOwn: own }, code: `${message.from === 'person' ? 'The person' : handles(agents).get(found.agent.id)} settled it already, in ${handles(agents).get(found.agent.id)} #${message.n}: "${flat(message.text, 400)}"` }
 }
 
 /** One that [d] stands for already. */

@@ -118,6 +118,49 @@ export function askedWith(name: string, d: { topic?: string; options: string[]; 
   return full.length <= BREATH && !unspeakable(full) ? full : undefined
 }
 
+const DENIES = /\b(?:not|no|never|without|except|instead|but|rather|neither|nor|if|unless|when|once|out|too)\b|n['’]t\b|(?:^|\s)(?:không|đừng|chưa|trừ|thay|nhưng|nếu|khi|quá)(?=[\s,.!?]|$)/iu
+/** What one says as one picks. With any other word that the other agent had not written it is no plain pick: "Skip walnut.", "Walnut is too expensive." */
+const PICKS = words('please choose chose pick picked take took want like prefer select use using say go with definitely final sure great perfect chọn lấy dùng muốn thích')
+/** They turn it down, or think again, also in words that the other agent had used itself. */
+const TURNS = /\b(?:skip|drop|leave|stop|remov|reject|hold|hang|back|think|delet|gone|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?:^|[.!?;]\s+)(?:no|nope|nah|not)(?=[\s,]*(?:[.!?,;]|$)|\s+(?:that|this|it)\b)|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
+/** Which of [options] they took by [said], what they told another agent, [known] being what was said there before: by a word or a number that is of that way alone. Undefined where they
+ *  name none or two, say more of it than that, or think again anywhere in it. */
+export function optionSaid(options: string[], said: string, known: string): number | undefined {
+  const own = ownMarks(options), there = words(`${known}\n${options.join('\n')}`), named = saysOf(said).flatMap((one) => { const has = marksOf(one); return own.flatMap((marks, n) => ([...marks].some((mark) => has.has(mark)) ? [{ n, one }] : [])) })
+  return !TURNS.test(said) && new Set(named.map(({ n }) => n)).size === 1 && named.every(({ one }) => !one.endsWith('?') && !DENIES.test(one) && [...words(one)].every((word) => there.has(word) || PICKS.has(word))) ? named[0]!.n : undefined
+}
+/** Until when the answer is asked for, which is new each time. "At nine" and "tonight" may be what is chosen. */
+const CLOCK = String.raw`(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2} giờ(?: (?:sáng|trưa|chiều|tối|đêm))?|\d{1,2}(?=[.,?!]|$)|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)`
+const DAY = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tonight|tomorrow|hôm nay|tối nay|ngày mai)`
+const UNTIL = new RegExp(String.raw`(?<![\p{L}\d])(?:(?:by|before|trước) (?:${CLOCK}(?:,? (?:on )?${DAY})?|${DAY})|(?:within|in the next|trong) (?:the )?\d{1,3} (?:minutes?|hours?|phút|giờ))(?![\p{L}\d])`, 'giu')
+/** That its own work is done, before it asks. */
+const REPORTS = 'ready done finished final complete completed prepared drafted xong sẵn sàng'
+/** What says nothing by itself. "Up", "after" and "door B" do. */
+const LINKS = new Set(`${REPORTS} which what should would is are was it this that has have need know choose pick use using take want prefer or option options question answer decide decision tell me please now one a an the of to for and on in at by i we you do does with be will can your my our its there here asks ask nào hay hoặc cho của là và thì có nên cần chọn dùng mình em anh chị tôi cái một này đó`.split(' '))
+/** "Cookies" are the cookie, and "production" is no product. */
+const bareWord = (word: string): string => (/\d/.test(word) ? word : word.replace(/(?<=\p{L}{3})(?:ing|ed|es|s)$/u, '').replace(/(?<=\p{L}{3})e$/u, ''))
+const eachOf = (text: string): string[] => text.toLowerCase().match(/\d+(?:[.,:]\d+)*|[\p{L}\p{N}]+/gu) ?? []
+/** Whether [its] says nothing that was not said there, in [known], but until when it is asked for: no other thing, number or consequence, whatever that names. What it quotes is its work. What
+ *  they told this agent themselves is not of it: with a subject of its own it is another question. */
+export const isNoMoreHere = (its: Asks, known: string): boolean => {
+  const there = new Set(eachOf(known).map(bareWord)), all = [its.question, its.spoken, its.message.replace(/["“][^"“”]*["”]/gu, ' '), ...its.options].map((text) => text.replace(UNTIL, ' '))
+  return !all.slice(0, 3).some((text) => DENIES.test(text)) && all.flatMap(eachOf).every((word) => LINKS.has(word) || there.has(bareWord(word)))
+}
+/** In what is said of a way: it is that way only with this. */
+const LIMITS = /\b(?:not|no|only|but|and|except|without|with|if|unless|until|after|before|then|also|plus|when|once|while|for|as|on|at|in)\b|\d|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ|nếu|sau|trước|kèm|rồi|khi|cho)(?!\p{L})/iu
+/** A way that is something to do: "asks wait or send it again" says another thing. */
+const DOES = /^(?:wait|keep|leave|move|start|stop|send|delete|remove|add|use|publish|ship|merge|open|close|restart|run|build|go|do|make|put|take|hold|cancel|try|fix|update|change|create|write|post|pay|buy|order|skip|drop|let|ask|turn|set|roll|switch|yes|no|có|không|chờ|đợi|giữ|gửi|xóa|xoá|đăng|mở|đóng|chạy|làm|để|bỏ|dừng|sửa|đổi)(?!\p{L})|\b(?:it|them|this|that)\b|(?<!\p{L})nó(?!\p{L})/iu
+/** So many words has a thing that is one of two. */
+const FEW = 3
+/** An agent waits for what they told another one before, one of two things: "Bakery asks walnut or lemon again. You chose walnut before. Same?" All else, a yes and a no too, is asked in its own words. */
+export function askedAgain(name: string, d: { options: string[]; spoken: string }, option: number): string | undefined {
+  // "Walnut (travels well)": why is left out, a condition never.
+  const ways = d.options.map((one) => { const whole = one.trim().replace(/[\s.!?]+$/u, ''), [, way = whole, tail = ''] = /^([^(,;:–—]+?)\s*[(,;:–—]\s*(.+)$/u.exec(whole) ?? []; return small(LIMITS.test(tail) ? whole : way) }), way = ways[option]
+  if (!way || ways.length !== 2 || ways[0] === ways[1] || ways.some((one) => DOES.test(one) || /[(,;:–—]/u.test(one) || one.split(/\s+/).length > FEW)) return undefined
+  const full = tongueOf(d.spoken) === 'vi' ? `${name} lại hỏi ${ways.join(' hay ')}. Lần trước đã chọn ${way}. Vẫn vậy nhé?` : `${name} asks ${ways.join(' or ')} again. You chose ${way} before. Same?`
+  return full.length <= BREATH && !unspeakable(full) && !stiff(full) ? full : undefined
+}
+
 /** [spoken], which each of [names] asks, by all their names: a yes is to those they heard. Undefined where there is no room for that. */
 export function askedOfAll(names: string[], spoken: string): string | undefined {
   const isVi = tongueOf(spoken) === 'vi', said = `${names.slice(0, -1).join(', ')} ${isVi ? 'và' : 'and'} ${names.at(-1)} ${isVi ? 'hỏi cùng một câu' : 'ask the same'}. ${spoken}`
@@ -127,10 +170,12 @@ export function askedOfAll(names: string[], spoken: string): string | undefined 
 /** Longer than this it is no breath. */
 const BREATH = 80
 
+/** As it is said inside a sentence: "Green" is written small there, "PDF" is not. */
+const small = (way: string): string => (/^\p{Lu}(?!\p{Lu})/u.test(way) ? way.charAt(0).toLowerCase() + way.slice(1) : way)
 /** The question in one breath: whether [option], which they have just chosen, goes for the agent [name] too. */
 export function askedToo(name: string, option: string, spoken: string): string {
-  const isVi = tongueOf(spoken) === 'vi', way = option.replace(YES, '').replace(NO, '').replace(/[\s.!?]+$/u, '')
-  const said = way.charAt(0).toLowerCase() + way.slice(1)
+  // "No sugar" is no answer to a question: said as "sugar too?", a yes sent the other thing.
+  const isVi = tongueOf(spoken) === 'vi', said = small(option.replace(/^(?:yes|no|có|ừ|không)(?=\s*(?:[,:–—]|-\s|[.!]?$))[\s,:–—-]*/iu, '').replace(/[\s.!?]+$/u, ''))
   const full = isVi ? `${name} cũng hỏi vậy: ${said} luôn nhé?` : `${name} asks the same: ${said} too?`
   if (said && full.length <= BREATH) return full
   return isVi ? `${name} cũng hỏi vậy. Trả lời như lúc nãy nhé?` : `${name} asks the same. The same answer there?`

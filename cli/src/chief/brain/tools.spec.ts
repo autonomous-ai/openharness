@@ -382,6 +382,16 @@ describe('Think', () => {
     expect(await use('think', 'write_page', { project: 'Beta' })).toMatchObject({ refused: true })
   })
 
+  it('closes for the agent that has its answer, and asks on for the other that asked the same', async () => {
+    const d = decisions.add({ ...one, kind: 'design', agent: site.id, message: reader.write(site, 'agent', one.question).n, also: [{ agent: docs.id, message: reader.write(docs, 'agent', one.question).n }] })
+    await new Promise((done) => setTimeout(done, 5))
+    const { n } = reader.write(docs, 'person', 'The wide one, and mind the margins of the second page too.')
+    expect(await use('think', 'close_decision', { id: d.id, agent: 'Docs', message: n })).toMatchObject({ refused: false })
+    const left = decisions.open().filter((it) => it.agent === site.id || it.also?.some((side) => side.agent === site.id))
+    expect(left).toHaveLength(1)
+    expect(left[0]!.also ?? []).toEqual([])
+  })
+
   it('does not let Think use a delivered order as a keyboard answer, even for another agent', async () => {
     const d = decisions.add({ ...one, kind: 'ship', agent: site.id, message: reader.write(site, 'agent', one.question).n })
     const order = 'Fix the footer first.'

@@ -802,17 +802,21 @@ Chief to devices:
   model of their own where there is one ([Learning](#learning)), and written down before they answer. No look ever sees a past
   call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
-  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for.
+  in the last ten minutes, or a message settles it that they were not shown. One that they are being asked, or answer now, is waited for.
   What they have just answered for one agent goes to no other by itself: it is asked in one breath, "Shop asks the same: green
   too?", and in its own words where more hangs on it there (`brain/too.ts`). Code finds what could, in the last day's words,
   which it holds in memory; only then is the model asked, in one reasoned call, and once more when that gives no answer. What
-  it says is held to the messages, and no answer counts as nothing found. What is found after a decision opened takes it back,
-  joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
+  it says is held to the messages, and no answer counts as nothing found. **An agent that waits is never held in silence:** only where the
+  person told that very agent is it held back. What they told another one is asked, in one breath where it is one of two things, their words
+  there plainly picked one, nothing in what this one writes is new, and it can be taken back, "Bakery asks walnut or lemon again. You chose walnut before. Same?" (`askedAgain`), and else in its own words. What is found after a
+  decision opened says it so then, or takes it back, joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
 - **Right before it opens** the newest messages are read once more (`theirs` in `brain/think.ts`): a look and its check take up to a minute, and by then they may have answered it
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
-  long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
+  long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`). **What they typed to its agent a moment ago**
+  is read before Chief speaks of it at all, in 1.4 s and 2 at most (`typedFirst`, `brain/talk/stands.ts`): "Read me Bakery's question." read out one that they had just settled at its keyboard. Each
+  time they typed is waited for once, and never for the question that they are answering: that one stays theirs to answer.
 - **Words that are caught up on are read once.** A computer that is heard again brings all that its agents wrote meanwhile: 13 agents that came back had the models asked 5,047 times in two minutes, 4,535
   of them cancelled (2026-12-31). Words older than a minute as they come are held until they stand still for two seconds, 15 at most, and then judged together as live ones are: the agent's last words, and
   up to three questions that nobody wrote to it after (`readOnce` in `brain/think.ts`). What someone answered since is not read.
@@ -1400,9 +1404,9 @@ Chief to devices:
     for two hours. With an agent's question before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
-- **They come first** (`brain/reason.ts`). What they wait for stands in no line: what came of their order, and "Is the demo ready?", are asked of the model also while they talk. While they talk with Chief no look begins, one that runs is stopped and begins again
-  later, and Think's session does the same: the turn it is in is stopped, and it is told the same again once the talk is over.
-  The first word took 4.7 s with looks on the same model, 0.5 s without.
+- **They come first** (`brain/reason.ts`). What they wait for stands in no line: what came of their order, and "Is the demo ready?", are asked of the model also while they talk. The looks go on beside it, and Think's own session
+  waits: the turn it is in is stopped, and it is told the same again once the talk is over. Where one model answers both, all of it waits: the first word took 4.7 s with
+  looks on the same model, 0.5 s without ("While they talk", below).
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
   words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model

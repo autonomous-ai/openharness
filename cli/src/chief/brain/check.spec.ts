@@ -307,12 +307,14 @@ describe('closing a decision', () => {
   })
 
   it('closes on a later message of the agent itself', async () => {
-    expect(await checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([moved()], [decision()]))).toEqual({ ok: true, id: 'd1', how: 'moved_on', settled: {} })
+    expect(await checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([moved()], [decision()]))).toEqual({ ok: true, id: 'd1', agent: 'shop-0000-id', how: 'moved_on', settled: {} })
   })
 
-  it('closes on what the person told another agent since, with their words and the option', async () => {
-    expect(await checkClose({ id: 'd1', agent: 'site', message: 1, call: 1 }, world([shop(), site()], [decision()])))
-      .toEqual({ ok: true, id: 'd1', how: 'typed', settled: { words: 'Tell the shop to wait until after the sale', call: 1 } })
+  it('stays open on what the person told another agent since: the one that waits never got it', async () => {
+    const at = world([shop(), site()], [decision()])
+    expect(await why(checkClose({ id: 'd1', agent: 'site', message: 1, call: 1 }, at))).toContain('What they told another one never reached it')
+    const both = decision({ also: [{ agent: 'site-0000-id', message: 0 }] })
+    expect(await checkClose({ id: 'd1', agent: 'site', message: 1, call: 1 }, world([shop(), site()], [both]))).toEqual({ ok: true, id: 'd1', agent: 'site-0000-id', how: 'typed', settled: { words: 'Tell the shop to wait until after the sale', call: 1 } })
   })
 
   it('never closes on another agent\'s word, an older message or none', async () => {

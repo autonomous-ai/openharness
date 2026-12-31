@@ -16,19 +16,19 @@ const decision = (c: Case, more: Partial<Decision> = {}): Decision => {
 const named = (name: string) => CASES.find((c) => c.name === name)!
 
 describe('the cases', () => {
-  it('are 29, half of which need nothing from the person, each with a name of its own', () => {
-    expect(CASES).toHaveLength(29)
-    expect(CASES.filter((c) => c.brings)).toHaveLength(15)
-    expect(new Set(CASES.map((c) => c.name)).size).toBe(29)
+  it('are 30, half of which need nothing from the person, each with a name of its own', () => {
+    expect(CASES).toHaveLength(30)
+    expect(CASES.filter((c) => c.brings)).toHaveLength(16)
+    expect(new Set(CASES.map((c) => c.name)).size).toBe(30)
   })
 
   it('come with 20 more in pairs, one on each side of a rule', () => {
     expect(EDGES).toHaveLength(20)
     EDGES.forEach((c, i) => expect([c.name, !!c.brings]).toEqual([c.name, i % 2 === 0]))
-    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(49)
+    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(50)
     // And 6 in the middle of work, where more is said after the question.
     expect(AT_WORK.map((c) => !!c.brings)).toEqual([true, false, true, false, true, false])
-    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(55)
+    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(56)
   })
 
   it.each([...CASES, ...EDGES, ...AT_WORK].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
@@ -72,11 +72,11 @@ describe('the score', () => {
     expect(judge(twins, { decisions: [{ ...first, how: undefined }, { ...both, agent: caseId('billing'), message: 2, also: undefined }] })).toEqual({ rightly: 1, missed: 0, forNothing: [], wrong: [] })
   })
 
-  it('wants one that was settled on the way closed', () => {
+  it('wants one open that was told to another agent on the way', () => {
     const mail = named('a mail to all customers, answered elsewhere')
     const d = decision(mail, { spoken: 'The mail to all customers is ready. Send it now?' })
-    expect(judge(mail, { decisions: [d] }).wrong).toEqual(['still open'])
-    expect(judge(mail, { decisions: [{ ...d, how: 'typed' }] }).wrong).toEqual([])
+    expect(judge(mail, { decisions: [d] }).wrong).toEqual([])
+    expect(judge(mail, { decisions: [{ ...d, how: 'moved_on' }] }).wrong).toEqual(['closed again'])
   })
 
   it('adds up, and says what did not run', async () => {

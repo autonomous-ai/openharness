@@ -66,7 +66,7 @@ export type Refused = { ok: false; why: string; because?: 'over' | 'own' | 'alik
 /** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
 export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
-export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
+export type Closed = { ok: true; id: string; /** The one that has its answer: another that asked the same waits on. */ agent?: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
 
 /** Under 12 s of speech, at 15 letters a second: what is longer is not said at all. How a person would say it is far shorter,
  *  and sound.ts's. */
@@ -349,8 +349,8 @@ function reversed(d: Decision, text: string): boolean {
 
 /**
  * Whether Think may close a decision, and as what. It names the message that settled it: a later one of an agent that
- * waits on it, or anything the person wrote since, to any agent. Another agent's word never closes one: that would be an
- * instruction to Chief. One the person answered at the keyboard is closed already; Think says which option it was.
+ * waits on it, its own or the person's to it. What the person told another agent never reached this one, which waits on (2026-12-31), and another agent's word
+ * never closes one: that would be an instruction to Chief. One the person answered at the keyboard is closed already; Think says which option it was.
  */
 export async function checkClose(input: CloseInput, world: World): Promise<Closed | Refused> {
   const d = world.decisions.find((x) => x.id === line(input.id, 20))
@@ -371,8 +371,8 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
     return { ok: true, id: d.id, how: 'moved_on', settled: { outcome: line(message.text, 500) } }
   }
   if (message.from === 'person' && world.sentByUs?.(agent.id, message)) return no('Chief sent that message. It is no answer at the keyboard.')
-  if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
-  if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')
-  return { ok: true, id: d.id, how: 'moved_on', settled: {} }
+  if (from !== undefined && message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, agent: agent.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
+  if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words to that very agent since, settle a decision. What they told another one never reached it.')
+  return { ok: true, id: d.id, agent: agent.id, how: 'moved_on', settled: {} }
 }
