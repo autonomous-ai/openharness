@@ -984,7 +984,7 @@ Chief to devices:
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. So is a question about what an agent asks them, "Start it tonight?"
-  "How long does it take?": its own agent is asked, and the decision stays open. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
+  "How long does it take?": its own agent is asked, and the decision stays open. What looks right, is nicer or worth it (`asksTaste`) is theirs to weigh: it goes to nobody, and Chief talks on. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
   the other one.") hears nothing (`thinksAloud`, `brain/heard.ts`), and a plain no to what would be added goes at once (`isNotAdded`, `brain/lasting.ts`). The answer comes by itself. The "có" of "Có bản sao không?" is no yes (`asksIfAny`, `brain/heard.ts`);
   that of "Có, sao không" is one.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken

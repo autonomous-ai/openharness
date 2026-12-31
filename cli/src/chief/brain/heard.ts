@@ -116,6 +116,13 @@ export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) 
  *  it is a question, and "I wonder if the page is up." is one without. */
 const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu
 export const thinksAloud = (text: string): boolean => /[.…]\s*$/.test(text) && !(ASKS.test(plain(text)) || SAID_NO.test(plain(text)) || /^(?:not|no|yes|không|có|ừ) /u.test(plain(text))) && (MUSES.test(plain(text)) || MUSES_VI.test(text.trim().normalize('NFC')))
+const TASTE = new RegExp([
+  '(?:look|looks|feel|feels|seem|seems|sound|sounds) (?:even |really |just |a bit |too |so |all |more |less )*(?:right|wrong|good|bad|nice|nicer|better|worse|best|pretty|ugly|odd|strange|weird|silly|cheap|busy|plain|empty|heavy|cold|warm|dull|loud|natural|friendly|modern|clean|ok|okay|fine)',
+  '(?:nicer|prettier|uglier|worth (?:it|the|that|doing))', '(?:good|bad|better|right|best|wise|smart) (?:idea|choice|way|move|thing to do)', '(?<=^(?:(?:so|and|but|well|chief) )*)(?:would|do) you (?:do|take|pick|go|choose|like|prefer|think|say)',
+  '(?:nhìn|trông|nghe|coi) (?:\\S+ )?(?:có )?(?:ổn|đẹp|xấu|kỳ|kì|hợp|rối|sang|được)', '(?:đẹp|xấu|hợp|hay) hơn', 'có (?:đáng|nên|kỳ|kì|đẹp|hợp|xấu)', '(?:có )?đáng không', 'ý (?:hay|kiến em)',
+].map((one) => `(?:^| )${one}(?= |$)`).join('|'), 'u')
+/** They ask what looks right, is nicer, or is worth it: theirs to weigh, and no fact that an agent could tell them. */
+export const asksTaste = (text: string): boolean => TASTE.test(plain(text))
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
