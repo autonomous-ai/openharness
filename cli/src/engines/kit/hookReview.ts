@@ -4,7 +4,7 @@
  * pane, and a person who picks "Continue without trusting" switches Harness's hooks off without knowing it.
  *
  * The record is the engine's own, written as the engine writes it on "Trust all": a table per hook in its
- * config file, keyed by the settings file in the real path of the engine's home, the event, the block and
+ * config file, keyed by the settings file in the engine's home (`reviewedAs`), the event, the block and
  * the hook, holding the hash the engine computes of the hook. The hash is the engine's: the hook normalized
  * (its matcher only where the engine honours one, a timeout always, clamped as the engine clamps it, `async`),
  * every object's keys sorted, compact JSON, sha256. It is matched against `codex app-server` `hooks/list` of codex-cli 0.169.0
@@ -16,8 +16,10 @@
  */
 import { parse as parseToml } from 'smol-toml'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
+import { accountHome } from '../../lib/accountHome.js'
 import { errorKind, outsideHome } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, runHookPreparation, type HookPreparationAttempt } from './nativeHookFiles.js'
 import { isMessagesBlock, messagesHookWritten, messagesRoot } from './messagesHook.js'
@@ -63,8 +65,9 @@ const trustable = (command: string): boolean => {
   return root === null || messagesHookWritten(root)
 }
 
-/** The records Harness's own blocks in `settings` need: key → hash; only the hooks [trusted] keeps. */
-export function reviewRecords(record: HookReviewRecord, settingsFile: string, settings: Settings,
+/** The records Harness's own blocks in `settings` need: key → hash, under each of [settingsFiles]; only the hooks
+ *  [trusted] keeps. */
+export function reviewRecords(record: HookReviewRecord, settingsFiles: string | readonly string[], settings: Settings,
   platform: NodeJS.Platform = process.platform, trusted: (command: string) => boolean = () => true): Map<string, string> {
   const records = new Map<string, string>()
   for (const [event, label] of Object.entries(record.events)) {
@@ -79,11 +82,26 @@ export function reviewRecords(record: HookReviewRecord, settingsFile: string, se
         // A hook edited into a shape Harness does not write is one the engine reads its own way: it asks.
         if ((hook.timeout !== undefined && typeof hook.timeout !== 'number') || (block.matcher !== undefined && typeof block.matcher !== 'string')) continue
         if (!trusted(hook.command)) continue
-        records.set(`${settingsFile}:${label}:${blockIndex}:${hookIndex}`, reviewHash(record, event, block.matcher, hook))
+        const hash = reviewHash(record, event, block.matcher, hook)
+        for (const file of [settingsFiles].flat()) records.set(`${file}:${label}:${blockIndex}:${hookIndex}`, hash)
       }
     }
   }
   return records
+}
+
+/**
+ * The settings file of the home whose real folder is [directory], as the engine may key it: by that folder, and, where the
+ * engine's default home leads there through a link, by the default home as spelled too. Which one a run of the engine uses
+ * hangs on its own environment, so both are kept. Never on Windows, where the installer refuses a link on the way.
+ */
+export function reviewedAs(record: HookReviewRecord, directory: string, settingsFile: string, platform: NodeJS.Platform): string[] {
+  const name = basename(settingsFile), real = join(directory, name)
+  if (platform === 'win32') return [real]
+  const spelled = join(accountHome(), record.defaultHome)
+  let leads: string
+  try { leads = realpathSync(spelled) } catch { return [real] }
+  return leads === directory && spelled !== directory ? [real, join(spelled, name)] : [real]
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -231,9 +249,9 @@ export function withoutReviewRecords(text: string, record: HookReviewRecord, own
 export function prepareReviewed(record: HookReviewRecord, home: string, settingsFile: string, settings: Settings,
   platform: NodeJS.Platform = process.platform, pruned?: Settings) {
   const config = join(home, record.fileName), observed = inspectHookFile(config, 0o600)
-  // Codex uses the real home plus the literal hooks filename, even when that
-  // leaf is an alias. The config's own leaf alias does not change that home.
-  const keyed = join(observed.directory, basename(settingsFile))
+  // Codex uses the home plus the literal hooks filename, even when that leaf is
+  // an alias. The config's own leaf alias does not change that home.
+  const keyed = reviewedAs(record, observed.directory, settingsFile, platform)
   const records = reviewRecords(record, keyed, settings, platform, trustable)
   if (records.size === 0) throw new HookPreparationHeld('the hooks have no verifiable approval records')
   const text = observed.content ?? ''
