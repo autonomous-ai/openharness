@@ -281,7 +281,9 @@ said; one more puts it to rest.
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
   office is never quiet: from the first word made out the pause is theirs, as the Pro knows by then how loud their voice is,
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
-  (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
+  (`chief.heard`), and none for 4 s after one is an end, should their stream hang. There Chief thinks
+  about what they said from the first second without a word, as it does at a pause elsewhere, and whose the words
+  behind it are is asked then too: it is over as soon as in a quiet room, but for a word begun before that, of which it is asked first.
 - How long they are waited for as they stop, their words tell, and no clock. As they pause the model that holds the talk is asked whether they are through, and for as long as it
   says no it is asked again at 1.5, 3, 5, 8 and 12 s of silence, each time told how long (`brain/pause.ts`, `through.ts`, measured by `brain/testing/throughScore.ts`). It is told what Chief said last, and the question that still waits for their answer with
   its options where Chief has gone on to something else since: "The other one." is all of it then, and had read as the half of something for 12 s. Who

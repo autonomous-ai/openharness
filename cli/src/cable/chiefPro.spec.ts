@@ -2766,6 +2766,27 @@ describe('others are heard farther off', () => {
     expect(pro.pro.theirs(true)(pro.words!.text)).toBe('Is the page ready?')
   })
 
+  // Where the Pro hears a voice all the time their soft last words came with the look that would have ended it, and were dropped unasked.
+  it.each([[true, 'Paint it Red please.'], [false, 'Paint it']])('in a room that is never quiet what was begun before it was over is asked about first: theirs %s', async (isTheirs, all) => {
+    const { desk, lines, plug } = deskOf(), pro = plug(), hears = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 250, listenedMs, isFinal: false, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    pro.isLoud = true
+    hears('Paint it', 2_000)
+    await pass(1_000)
+    hears('Paint it', 3_000)
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true })
+    pro.isNear = false
+    await pass(1_000)
+    hears('Paint it Red please.', 4_000)
+    const isOver = () => pro.told.some(([, what]) => what === 'over')
+    expect([isOver(), asidesIn(lines).map(({ text }) => text)]).toEqual([false, ['Red please.']])
+    desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs } })
+    await pass(100)
+    expect([isOver(), pro.pro.theirs(true)(pro.words!.text)]).toEqual([!isTheirs, all])
+  })
+
   it('they trail off themselves: it is in its place, told to the Pro, and they are waited for anew from there', async () => {
     const { desk, lines, pro, at } = await asked('And tell her that'), first = perhapsIn(lines)[0]!
     desk.through(first.id, { chance: 0.1, ready: true })
@@ -3077,15 +3098,18 @@ describe('a room that is never quiet', () => {
     const { desk, lines, pro } = begun(), told = () => pro.told.map(([, what]) => what).filter((what) => what !== 'hold')
     await known(pro, 'Sure.', 2)
     pro.isLoud = true
+    // Chief thinks of it meanwhile, as at a pause in a quiet room, and nothing ends by that: it asked only then, and they waited for both, one after the other (2026-12-31).
     await known(pro, 'Sure.', 3)
-    expect([told(), guesses(lines)]).toEqual([['word'], []])
+    expect([told(), guesses(lines)]).toEqual([['word'], ['Sure.']])
+    isThrough(desk, lines)
+    expect(told()).toEqual(['word'])
     await known(pro, 'Sure. What is the issue?', 4)
     await known(pro, 'Sure. What is the issue?', 5)
-    expect([told(), guesses(lines)]).toEqual([['word', 'word'], []])
+    expect([told(), guesses(lines)]).toEqual([['word', 'word'], ['Sure.', 'Sure. What is the issue?']])
+    isThrough(desk, lines)
+    expect(told()).toEqual(['word', 'word'])
     // Two of them without a word, and it was the room.
     await known(pro, 'Sure. What is the issue?', 6)
-    expect(guesses(lines)).toEqual(['Sure. What is the issue?'])
-    isThrough(desk, lines)
     expect(told()).toEqual(['word', 'word', 'over'])
   })
 
