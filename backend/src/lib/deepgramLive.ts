@@ -9,7 +9,7 @@
  * upgrade's Authorization header; no URL, log or failure detail carries it.
  */
 import { WebSocket, type RawData } from 'ws'
-import { deepgramLiveUrl } from './deepgramListen.js'
+import { deepgramLiveUrl, unsureIn } from './deepgramListen.js'
 
 export const LIVE_OPEN_TIMEOUT_MS = 3_000
 /** Deepgram closes a stream after about 10 s without audio; this keeps one open until the first chunk. */
@@ -41,10 +41,11 @@ export const RESULT_TEXT_MAX_BYTES = 4 * 1024
 const LIVE_MAX_PAYLOAD = 64 * 1024
 
 export type LiveFailure = 'UPSTREAM_FAILED' | 'UPSTREAM_SLOW'
-export interface LiveResult { text: string; final: boolean; start: number; end: number }
+/** `unsure`: the words of `text` that Deepgram doubts, on a stream that names words, left out when there are none. */
+export interface LiveResult { text: string; final: boolean; start: number; end: number; unsure?: string[] }
 /** `partial`: the finalize got no answer to the end of the audio in time, so `text` is only what was confirmed.
  *  `flushed`: its first answer was short, so the rest was waited for. */
-export interface LiveDone { text: string; ms: number; partial: boolean; flushed?: true }
+export interface LiveDone { text: string; ms: number; partial: boolean; flushed?: true; unsure?: string[] }
 
 /** After `open`, exactly one of `done` or `failed` is called, once, unless the caller closes first. */
 export interface LiveHandlers {
@@ -56,6 +57,11 @@ export interface LiveHandlers {
 }
 
 export interface DeepgramLive {
+  /** The words the recording is likely to hold, the likeliest first (voiceTerms.ts), once for a stream opened with `terms`. The
+   *  audio never waits for them, and those it does not take change nothing of what it hears. */
+  expect(terms: readonly string[]): void
+  /** How many it holds. */
+  readonly expected: number
   send(chunk: Buffer): void
   finalize(): void
   /** The caller's end: ends Deepgram's stream and calls no handler after. */
@@ -66,6 +72,8 @@ export interface DeepgramLiveOptions {
   apiKey: string
   lang: string
   sr: number
+  /** Words will be named on it. */
+  terms?: boolean
   /** Test seam: a local stand-in for Deepgram. */
   url?: string
 }
@@ -84,9 +92,12 @@ const bare = (word: string | undefined): string =>
   (word ?? '').normalize('NFC').toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
 
 interface ResultsFrame {
-  type?: unknown; start?: unknown; duration?: unknown; is_final?: unknown; from_finalize?: unknown
+  type?: unknown; start?: unknown; duration?: unknown; is_final?: unknown; from_finalize?: unknown; code?: unknown
   channel?: { alternatives?: Array<{ transcript?: unknown; words?: unknown }> }
 }
+
+/** The most words doubted that a `done` names. */
+const UNSURE_IN_ALL_MAX = 100
 
 const num = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
 
@@ -98,6 +109,10 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
   })
   // Confirmed segments in order: the done's text, joined as the daemon joins them (none between Japanese ones).
   const finals: string[] = []
+  const unsure: string[] = []
+  // The words it was last told to expect, and how many of them it holds.
+  let terms: readonly string[] = []
+  let expected = 0
   const join = () => finals.join(opts.lang === 'ja' ? '' : ' ')
   let state: 'opening' | 'open' | 'finalizing' | 'ended' = 'opening'
   let keepAlive: NodeJS.Timeout | undefined
@@ -121,6 +136,10 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
   const openTimer = setTimeout(() => fail('UPSTREAM_FAILED', 'open timeout'), LIVE_OPEN_TIMEOUT_MS)
 
   const sendJson = (frame: object) => { try { ws.send(JSON.stringify(frame)) } catch { /* its close reports it */ } }
+  const configure = (next: readonly string[]) => {
+    terms = next
+    if (terms.length) sendJson({ type: 'Configure', keyterms: terms })
+  }
 
   function stop(): void {
     state = 'ended'
@@ -150,7 +169,7 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     if (state !== 'finalizing') return
     stop()
     shut()
-    on.done({ text: join(), ms: Math.round(performance.now() - finalizeStarted), partial, ...(flushing ? { flushed: true } : {}) })
+    on.done({ text: join(), ms: Math.round(performance.now() - finalizeStarted), partial, ...(flushing ? { flushed: true } : {}), ...(unsure.length ? { unsure } : {}) })
   }
 
   ws.on('open', () => {
@@ -167,6 +186,9 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     if (binary || state === 'ended') return
     let frame: ResultsFrame
     try { frame = JSON.parse(raw.toString()) as ResultsFrame } catch { return }
+    if (frame?.type === 'ConfigureSuccess') expected = terms.length
+    // Its own count of what they come to, which nobody else knows: the likelier half is asked for.
+    if (state === 'open' && frame?.type === 'ConfigureFailure' && frame.code === 'CONFIGURE_KEYTERM_LIMIT_EXCEEDED') configure(terms.slice(0, terms.length >> 1))
     if (frame?.type !== 'Results') return
     // With text or none: it says Deepgram is listening.
     unansweredBytes = 0
@@ -175,6 +197,7 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     silentTimer = undefined
     const { transcript, words: timed } = frame.channel?.alternatives?.[0] ?? {}
     const words: Array<{ start?: unknown; end?: unknown } | null> = Array.isArray(timed) ? timed : []
+    let twice = 0
     let text = typeof transcript === 'string' ? cutUtf8(transcript.trim(), RESULT_TEXT_MAX_BYTES) : ''
     const final = frame.is_final === true
     const start = num(frame.start)
@@ -192,16 +215,21 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
       const onCut = (at: number) => Math.abs(at * 1000 - cutMs) <= ANSWER_ROUNDING_MS
       const [first] = text.split(/\s/, 1)
       if (opts.lang !== 'ja' && onCut(start) && words[0] && onCut(num(words[0].start)) && cutMs - lastWordMs <= FINALIZE_SHORT_MS &&
-        bare(first) && bare(first) === bare(finals.at(-1)?.split(/\s/).at(-1))) text = text.slice(first.length).trim()
+        bare(first) && bare(first) === bare(finals.at(-1)?.split(/\s/).at(-1))) {
+        text = text.slice(first.length).trim()
+        twice = 1
+      }
     }
     if (final) heardMs = Math.max(heardMs, end * 1000)
     if (text) {
+      const doubted = opts.terms ? unsureIn(words.slice(twice)) : []
       if (final) {
         finals.push(text)
+        unsure.push(...doubted.slice(0, UNSURE_IN_ALL_MAX - unsure.length))
         wordsMs = end * 1000
         lastWordMs = num(words.at(-1)?.end) * 1000
       }
-      on.result({ text, final, start, end })
+      on.result({ text, final, start, end, ...(doubted.length ? { unsure: doubted } : {}) })
     }
     if (state !== 'finalizing' || !(flushing || frame.from_finalize === true)) return
     if (heardMs >= (sentBytes * 1000) / (opts.sr * 2) - FINALIZE_SHORT_MS) { finish(false); return }
@@ -212,6 +240,8 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
   })
 
   return {
+    expect(next) { if (opts.terms && state === 'open') configure(next) },
+    get expected() { return expected },
     send(chunk) {
       if (state !== 'open') return
       clearInterval(keepAlive)

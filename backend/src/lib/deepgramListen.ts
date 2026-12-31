@@ -16,6 +16,23 @@ export function deepgramListenUrl(params: Record<string, string | number | boole
   return `https://api.deepgram.com/v1/listen?${listenQuery(params)}`
 }
 
+/** A word's confidence is the chance that it is right, and under this it is very likely wrong, as Deepgram says of its own
+ *  (developers.deepgram.com/docs/confidence, read 2026-12-29). */
+const UNSURE_BELOW = 0.65
+const UNSURE_MAX = 20
+const UNSURE_CHARS_MAX = 60
+
+/** The words of an answer that Deepgram itself doubts, each as it stands in the text, without the marks around it. */
+export function unsureIn(words: unknown): string[] {
+  if (!Array.isArray(words)) return []
+  return (words as Array<{ word?: unknown; punctuated_word?: unknown; confidence?: unknown } | null>).flatMap((one) => {
+    if (typeof one?.confidence !== 'number' || one.confidence >= UNSURE_BELOW) return []
+    const word = [one.punctuated_word, one.word].find((said) => typeof said === 'string') as string | undefined
+    const bare = word?.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
+    return bare && bare.length <= UNSURE_CHARS_MAX ? [bare] : []
+  }).slice(0, UNSURE_MAX)
+}
+
 /** The model of every live stream (#5666): nova-3 in every language, vi included, because speed is the point. The
  *  pre-recorded WAV path keeps its own measured choice (deepgramWav.ts). */
 export const DEEPGRAM_LIVE_MODEL = 'nova-3'
@@ -23,13 +40,14 @@ export const DEEPGRAM_LIVE_MODEL = 'nova-3'
 /**
  * Deepgram's live socket for headerless 16-bit mono PCM. `endpointing=300` only marks segments final at pauses, so
  * words are confirmed sooner; the person's tap still ends the turn. The key rides the upgrade's Authorization header,
- * never this URL.
+ * never this URL. [terms]: words will be named on it (voiceTerms.ts), a person's own, so it also asks for redacted usage
+ * records (developers.deepgram.com/docs/redact-usage). Any other stream is asked for as it always was.
  */
-export function deepgramLiveUrl({ lang, sr }: { lang: string; sr: number }): string {
+export function deepgramLiveUrl({ lang, sr, terms }: { lang: string; sr: number; terms?: boolean }): string {
   return `wss://api.deepgram.com/v1/listen?${listenQuery({
     model: DEEPGRAM_LIVE_MODEL, language: lang, encoding: 'linear16', sample_rate: sr, channels: 1,
     interim_results: true, punctuate: true, smart_format: false, endpointing: 300,
-  })}`
+  })}${terms ? '&redact_usage=true' : ''}`
 }
 
 /** A PCM sample rate a client states, held to what Deepgram is asked to read: 8-48 kHz, 16 kHz when unstated. */
