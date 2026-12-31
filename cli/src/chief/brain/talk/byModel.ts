@@ -502,8 +502,8 @@ export function openByModel(talk: Talking): ByModel {
       code.push('it said again what they had not understood, and is asked for what is behind it')
       reply = await askMore(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(talk.tongue)}`)
     }
-    // "Why?" is no order, whatever it wanted to send for that: its reason is heard.
-    if (!did() && turn.isRefused && !turn.spoken && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
+    // "Why?" is no order, whatever it wanted to send for that: its reason is heard. So is what it says to words that were read as no answer.
+    if (!did() && turn.isRefused && !turn.spoken && !(turn.read?.is === 'else' && reply.text) && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words. They asked something, and its answer to that is
       // heard as well, where what it was told bears it out.
       const states = isQuestion(heard) && !acting && !maybe && !turn.earlier ? sentences(reply.text).filter((one) => !one.endsWith('?')) : []

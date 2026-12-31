@@ -28,6 +28,7 @@ describe('how a text begins', () => {
     'Put them up today\n\nThat is my answer to "Put them up today, or wait for the two photos from the launch and do it on Monday?"',
     'Go on with the next page of the menu.\n\nWhat I said aloud to Chief: "tell Menu to go on with the next page"',
     'Say when the tea is done, aloud and only once.\n\nThat is Chief\'s idea, and I said yes to it: "Nobody hears when the tea is done. Shall I have Timer say it?"',
+    'I said yes to this idea of Chief\'s: "Nobody hears when the tea is done. Shall I have Timer say it?"\nI said: "Yes, but only once."',
     'Ask Menu how many pages there are now, and which of them nobody opens.\n\nThis is for you, Menu. I said it aloud to Chief.',
   ])('is nothing to go by for what Chief gave for them: "%s"', (text) => { expect(beginningOf(text)).toBe('') })
 

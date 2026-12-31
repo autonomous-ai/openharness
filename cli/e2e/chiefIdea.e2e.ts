@@ -67,7 +67,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     expect(await says('Yes, what is it?')).toContain('Shall I have timer end that?')
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
     const given = await world.given(timer, 'right away')
-    expect(given).toMatch(/^Make each reminder come right away\.\n+That is Chief's idea, and I said yes to it: "The reminders take up to twenty seconds/)
+    expect(given).toMatch(/^I said yes to this idea of Chief's: "The reminders take up to twenty seconds/)
     expect(idea(id)).toMatchObject({ how: 'said', call: 0 })
     world.pro.hangUp()
     const since = world.pro.heard.length

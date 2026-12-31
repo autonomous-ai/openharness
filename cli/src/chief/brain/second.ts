@@ -157,6 +157,8 @@ const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/
 const isBareAct = (words: string): boolean => { const rest = plain(words).split(' ').slice(1).join(' '); return rest === '' || CHATTER.test(rest) }
 /** What a question read back may take of what is said in one breath: behind it may stand how to confirm it, with the name, and what is longer loses its end, the question itself. */
 const ROOM = MOST_LETTERS - 45
+/** The same question once more, before what cannot be taken back. */
+export const sureSaid = (question: string, tongue: Tongue): string => (tongue === 'vi' ? `Cho chắc nhé: ${question.replace(/[.!?…]+$/u, '')}?` : `Just to be sure: ${question.replace(/[.!?…]+$/u, '')}?`)
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)

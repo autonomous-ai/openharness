@@ -38,6 +38,7 @@ import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
 import type { Paused, Chances } from '../pause.js'
+import type { Answers } from './answer.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -399,6 +400,8 @@ export interface State {
 
 /** What brings a turn to its answer (talk.ts). */
 export interface Turns {
+  /** How a second reader reads their words to that question: once for each. */
+  readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>
   raise(id: string, at: number, isMissed?: true): void
   nameOf(id: string): string
   /** Every agent that an answer to this decision goes to, by name: "Shall I tell Site?" had gone to both that waited on it. */
@@ -451,4 +454,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks {}
+export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks {}

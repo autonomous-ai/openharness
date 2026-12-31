@@ -31,7 +31,7 @@ export function openStanding(talk: Talking): Standing {
   const yesNo = (): string[] => (talk.tongue === 'vi' ? ['Có', 'Không'] : ['Yes', 'No'])
   const saysYesTo = async (turn: Answering): Promise<boolean> => {
     if (!talk.reads || turn.stands.isAgain || isAsking(turn.heard) || ADDS.test(turn.heard)) return false
-    const read = await talk.reads({ d: { question: turn.before, options: yesNo(), spoken: turn.before }, before: '', heard: turn.whole ?? turn.heard }, turn.signal).catch(() => undefined)
+    const read = await talk.reads({ d: { question: turn.before, options: yesNo(), spoken: turn.before }, since: [], heard: turn.whole ?? turn.heard }, turn.signal).catch(() => undefined)
     return read !== undefined && isSame(read, 0)
   }
   const toStanding = async (turn: Answering): Promise<boolean> => {
@@ -62,7 +62,7 @@ export function openStanding(talk: Talking): Standing {
     // Once: to the same words again it would be the same question for ever.
     if (!(offer || crowd) || stands.isAgain || !question || !talk.reads || turn.forRoom || turn.isWhose || isAsking(heard)) return false
     const options = yesNo()
-    const read = await talk.reads({ d: { question: before, options, spoken: before }, before: '', heard }, turn.signal).catch(() => undefined)
+    const read = await talk.reads({ d: { question: before, options, spoken: before }, since: [], heard }, turn.signal).catch(() => undefined)
     if (!read || turn.signal.aborted || turn.spoken) return false
     const is: number | Way = mostly(read)
     if (typeof is === 'number' ? !isSame(read, is) : read.ways[is] < 0.5) return false

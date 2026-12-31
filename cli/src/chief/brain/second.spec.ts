@@ -173,11 +173,11 @@ describe('an order', () => {
 describe("an idea of Chief's own", () => {
   it('goes at the second yes', async () => {
     const d = await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
-    expect(await say('Yes.')).toBe('Should I ask Site to delete the old videos?')
+    expect(await say('Yes.')).toBe('Just to be sure: Shall I have Site delete the old videos?')
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
     await say('Yes.')
     expect([sent().length, decisions.get(d.id)!.how]).toEqual([1, 'said'])
-    expect(sent()[0]).toContain('Delete the old videos.')
+    expect(sent()[0]).toContain('Shall I have Site delete the old videos?')
   })
 })
 
@@ -209,22 +209,23 @@ describe('that yes is fresh, and to just that', () => {
     await say('Yes.')
     expect(sent()).toHaveLength(2)
   })
-  it('what is too long to follow by ear is asked for in fewer words, and no yes sends it', async () => {
+  it('what is too long to follow by ear is asked short, and all of it goes with their yes', async () => {
     await ask('Publish the guide?')
     const limit = Array.from({ length: 12 }, (_, at) => `not page ${at + 1} of the winter list`).join(' and ')
-    expect(await say(`Yes, but ${limit}.`)).toBe('I can\'t read all of that back. Nothing sent. Could you shorten it?')
-    await say('Yes.')
+    expect(await say(`Yes, but ${limit}.`)).toBe('Just to be sure: Publish the guide?')
     expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent().join()).toContain('not page 12 of the winter list')
   })
   it("a limit of theirs to an idea is read back, and goes with it", async () => {
     await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
     const back = await say('Yes, but only the big ones.')
     expect(sent()).toEqual([])
-    if (/^Should I/.test(back)) { expect(back).toBe('Should I ask Site to delete the old videos, but only the big ones?'); await say('Yes.'); expect(sent()[0]).toContain('only the big ones') }
+    expect(back).toBe('Just to be sure: Shall I have Site delete the old videos?'); await say('Yes.'); expect(sent()[0]).toContain('only the big ones')
   })
   it('an idea given to another names that one', async () => {
     await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })
-    expect(await say('Give it to Docs.')).toBe('Should I ask Docs to delete the old videos?')
+    expect(await say('Give it to Docs.')).toBe('Just to be sure: Shall I have Docs delete the old videos?')
     expect(sent()).toEqual([])
     await say('Yes.')
     expect(devices.sends.map((one) => one.agentId)).toEqual([docs.id])
@@ -292,7 +293,7 @@ describe('what they say to what was read back', () => {
     await ask('Your disk fills up. Shall I have Site delete the old videos?', { ...VIDEOS, agent: site.id })
     let back = ''
     for (const one of says) back = await say(one)
-    expect(back).toBe('Should I ask Site to delete the old videos, but only the big ones?')
+    expect(back).toMatch(/Shall I have Site delete the old videos\?$/)
     expect(sent()).toEqual([])
     await say('Yes.')
     expect(sent()).toHaveLength(1)
