@@ -81,6 +81,8 @@ export interface Exchange {
   stands?: Stands
   /** Chief began the talk with it, for these decisions. */
   began?: string[]
+  /** A warning opened the talk, even when it asked for no answer. */
+  warned?: true
   /** Chief broke in by itself with it: where their own last words to agents were before it (whereWas.ts). */
   was?: Was
   /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
