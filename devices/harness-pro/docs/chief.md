@@ -1723,6 +1723,14 @@ has it until a release.
   nothing: it is heard as before.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
+- **Two languages at once** (`cli/src/cable/voiceEars.ts`): on a dial set to Vietnamese what is said to Chief goes to two streams, one for
+  Vietnamese and one for English, as people change from one sentence to the next and a stream keeps the language that it was opened for.
+  The English one's words count only where the Vietnamese one has none in the end, or some that are no Vietnamese, by its marks and syllables: of
+  102 texts made of Vietnamese clips all stay, and of 42 of English ones 40 go to the English stream (2026-12-31). It costs the
+  day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
+- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the
+  microphone waits anyway, and the words are there as it shuts, not 1.6 to 2.2 s later. They count only where nothing at all is
+  heard behind them. Once for a pause, twice for a recording at most.
 - **Far fewer words than speech never count as they are.** The stream hears one language: "Yes, … but not today." on a Pro set to
   Vietnamese was "Yes,", and an agent had it (2026-12-30). So the computer counts for how long somebody spoke in a note to Chief
   (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was

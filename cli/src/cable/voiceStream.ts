@@ -271,12 +271,12 @@ export class VoiceStream implements VoiceRecording {
     })
   }
 
-  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. */
-  paused(): void {
+  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. [isKnown]: whether somebody else is sure of it. */
+  paused(isKnown?: () => boolean): void {
     if (this.sure !== undefined || this.aheads >= AHEAD_MOST || this.finishing || this.phase !== 'live' || this.ahead()) return
     this.sure = this.timer.set(() => {
       this.sure = undefined
-      if (this.phase !== 'live' || !this.isFit() || this.isSure()) return
+      if (this.phase !== 'live' || !this.isFit() || this.isSure() || isKnown?.()) return
       this.aheads++
       this.aheadAt = this.now()
       const ask = this.ask()
@@ -287,7 +287,7 @@ export class VoiceStream implements VoiceRecording {
   }
 
   /** The stream is sure of words, and they can be all of what was said. */
-  private isSure(): boolean {
+  isSure(): boolean {
     return this.confirmed !== '' && !isTooFew(this.confirmed, this.spokenFrom(0)) && this.spokenFrom(this.confirmedMs) <= AFTER_WORDS_MS
   }
 

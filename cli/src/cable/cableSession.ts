@@ -27,7 +27,8 @@ import { dialHeard, type DialHeard } from './dialHeard.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
-import { VoiceAhead } from './voiceAhead.js'
+import { VoiceAhead, type AheadRecording } from './voiceAhead.js'
+import { VoiceEars } from './voiceEars.js'
 import { loudnessOf } from './voiceGain.js'
 import { AFTER_WORDS_MS, isTooFew, isTooMany, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
@@ -1442,11 +1443,16 @@ export class CableSession {
       transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options) }
   }
 
-  /** One that listens while they speak, where the backend has it. */
-  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): VoiceStream | undefined {
-    const dial = this.host.voiceStreamDial?.(lang, rate)
-    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
-      ...(isTalk && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
+  /** One that listens while they speak, where the backend has it. In a talk with Chief on a Vietnamese dial, two (voiceEars.ts). */
+  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): AheadRecording | undefined {
+    const log = (line: string) => this.log(line)
+    const streamIn = (language: string) => {
+      const dial = this.host.voiceStreamDial?.(language, rate)
+      return dial && new VoiceStream({ ...this.recordingTo(to, language, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
+        ...(isTalk && { more: () => this.chief?.listened() }), log })
+    }
+    const own = streamIn(lang), other = own && to === CHIEF && lang === 'vi' ? streamIn('en') : undefined
+    return own && other ? new VoiceEars({ own, other, terms: this.host.voiceTerms?.(to) ?? [], timer: realTimer, log }) : own
   }
 
   /** The next recording to Chief has its stream open before its microphone is. */

@@ -170,8 +170,8 @@ export class FakeBackend {
    *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
    *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
   speechStream: { wordMs: number; finalMs: number } | null = null
-  /** It is said in another language than the stream was opened for: that shows a word of it, and has none in the end. */
-  isForeign = false
+  /** What is said is in another language than this: a stream that was opened for it shows a word of it, and has none in the end. */
+  foreignTo: string | null = null
   /** One word more than was made out until then, in the last text of the next recording with words in it. */
   lastWord: string | null = null
   /** The words of somebody whose sound carries the number of each (harness/realPro.ts), from 1 on: a recording that has most of one hears it, whatever `speech` says. */
@@ -803,7 +803,7 @@ export class FakeBackend {
       return
     }
     if (url.pathname === '/api/voice-stream-ws' && this.speechStream) {
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.attachSpeech(ws, this.speechStream!))
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.attachSpeech(ws, this.speechStream!, url.searchParams.get('lang')))
       return
     }
     refuse(404, 'Not Found')
@@ -854,7 +854,8 @@ export class FakeBackend {
 
   // ── speech ───────────────────────────────────────────────────────────────────────────────────
 
-  private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>): void {
+  private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>, lang: string | null): void {
+    const isForeign = () => this.foreignTo !== null && this.foreignTo === lang
     /** What each stretch of sound says, as it began: by the time it is made out a story may be saying the next thing already. */
     const said: string[] = []
     const later = (ms: number, frame: Record<string, unknown>, then?: () => void) => setTimeout(() => {
@@ -887,7 +888,7 @@ export class FakeBackend {
       }
     }
     const wordsOf = (stretch: number): string => this.numbered.length > 1 ? heard.filter((one) => one.part === stretch && one.blocks > 12).map(({ word }) => this.numbered[word]).join(' ') : said[stretch] ?? ''
-    const words = (final: boolean) => this.isForeign ? undefined : later(wordMs, { type: 'partial', text: wordsOf(part), final, start: from / 1_000, end: until / 1_000 })
+    const words = (final: boolean) => isForeign() ? undefined : later(wordMs, { type: 'partial', text: wordsOf(part), final, start: from / 1_000, end: until / 1_000 })
     later(0, { type: 'ready', model: 'e2e' }, () => { this.speechOpened++ })
     ws.on('error', () => { /* its close says so */ })
     ws.on('message', (raw, binary) => {
@@ -897,7 +898,7 @@ export class FakeBackend {
         let isLoud = this.numbered.length > 1 && hasWord(pcm)
         for (let i = 0; this.numbered.length === 1 && i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
-          if (this.isForeign && !until) later(wordMs, { type: 'partial', text: 'H\u00e0o', final: false, start: 0, end: (at + ms) / 1_000 })
+          if (isForeign() && !until) later(wordMs, { type: 'partial', text: 'H\u00e0o', final: false, start: 0, end: (at + ms) / 1_000 })
           if (!isSounding) { said[++part] = (this.textIn(pcm) ?? this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true
           still = 0
@@ -917,7 +918,7 @@ export class FakeBackend {
       const { type } = JSON.parse(String(raw)) as { type?: string }
       if (type === 'close') ws.close(1_000)
       else if (type === 'finalize') {
-        let text = this.isForeign ? '' : said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim()
+        let text = isForeign() ? '' : said.map((_, stretch) => wordsOf(stretch)).filter(Boolean).join(' ').trim()
         if (text && this.lastWord) [text, this.lastWord] = [`${text} ${this.lastWord}`, null]
         later(finalMs, { type: 'done', text, ms: at }, () => ws.close(1_000))
       }
