@@ -32,7 +32,7 @@ import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
-import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn, type OfItself } from '../opening.js'
+import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn, type OfItself } from '../opening.js'
 import { couldDo } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, saysAllDo } from '../saidWhom.js'
@@ -1072,6 +1072,10 @@ export function openByCode(talk: Talking): ByCode {
       const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
       const said = [lost.length ? sendingSaid('unknown', lost.map(talk.nameOf), talk.tongue) : '', stop?.said, isOnlyNo && gone.length ? arrivedSaid({ who: gone.map(talk.nameOf), how: after.sent!.every((one) => one.held) ? 'held' : 'has' }, talk.tongue) : ''].filter(Boolean).join(' ') || sendingSaid('not gone', '', talk.tongue)
       return did(isOnlyNo ? 'a no, right after something went: nothing goes by it, and they hear where that stands' : 'they want no more of what was just sent: who has it is told to stop, or they are asked', () => talk.finish(turn, said, stop?.stands ?? { went: true }))
+    }
+    if (isTheirs && !turn.isGuess && asksWhatSaid(whole)) {
+      const of = mentioned(talk.reader.agents(), whole).map(({ agent }) => agent.id), owed = talk.owedNow().filter(({ agent }) => !of.length || of.includes(agent))
+      if (owed.length) return did('they ask what an agent said, and Chief had asked it for them: that answer', () => talk.finish(turn, talk.owedSaid(owed), { asks: asked?.id }))
     }
     if (isTheirs) {
       const told = toldIn(whole)

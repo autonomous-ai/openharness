@@ -120,7 +120,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isSet = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isSet = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isOwed = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -142,6 +142,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isWith?: (id: string) => boolean
   /** What became of a piece of news, or an idea, that was told already. */
   toldOf?: (id: string) => Raised | undefined
+  /** It is the answer to what they had Chief ask: said as soon as it is there, by itself and before all other news. */
+  isOwed?: (id: string) => boolean
   /** It is what somebody new hears first of all: others are not waited for. */
   isFirst?: (id: string) => boolean
   /** They had put it off, and its time has come. */
@@ -209,7 +211,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (isNews(id)) {
       if (told && isIdea(id) && told.isTheirs) return told.due
       if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
-      return returned || isFirst(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
+      return returned || isFirst(id) || isOwed(id) ? 0 : came.get(id)! + (isLeave(id) ? LEAVE_MS : GATHER_MS)
     }
     const was = raised(id), end = deadline(id)
     if (promised(id) && (end === undefined || end > now())) return reminder(id)!
@@ -234,14 +236,14 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
-    if (at < endedAt + AFTER_MS && !ids.some((id) => promised(id) || (isWarning(id) && deadline(id) === undefined) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
+    if (at < endedAt + AFTER_MS && !ids.some((id) => isOwed(id) || promised(id) || (isWarning(id) && deadline(id) === undefined) || warning(id) <= at)) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     // Not now, for a time they named or the one their wish for quiet set: a warning that something is about to go against their word
     // still comes, as it does when they are away.
     const notNow = Math.max(before.until, before.hush)
     if (at < notNow && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they said not now', until: notNow }
     // One whose time is near is never held back for that: it lay there past it (2026-12-31).
     const isNearEnd = (id: string): boolean => !raised(id) && (deadline(id) ?? Infinity) <= at + NOTICE_MS
-    const isPressing = returned !== undefined || ids.some((id) => pressing(id) || raised(id)?.isTheirs || isNearEnd(id))
+    const isPressing = returned !== undefined || ids.some((id) => pressing(id) || isOwed(id) || raised(id)?.isTheirs || isNearEnd(id))
     const shutUntil = before.shutAt + SHUT_MS
     if (at < shutUntil && !ids.some((id) => {
       if (promised(id)) return true
@@ -259,7 +261,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
    *  that waits: who sat at other work and gave no sign for ten minutes was never told. What is urgent, leave to run a command, their
    *  own time and the first words go as before, and take the rest with them. */
   const atWork = (ids: string[], at: number): number | undefined => {
-    if (returned || ids.some((id) => pressing(id) || isLeave(id) || isFirst(id) || raised(id)?.isTheirs)) return undefined
+    if (returned || ids.some((id) => pressing(id) || isLeave(id) || isFirst(id) || isOwed(id) || raised(id)?.isTheirs)) return undefined
     const { isHere, didAt } = around()
     const from = Math.min(...ids.map((id) => raised(id)?.due ?? came.get(id)!))
     const until = Math.min(isHere ? didAt + PAUSE_MS : Infinity, from + MOST_PAUSE_MS)
@@ -321,6 +323,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
     ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
+    const owes = returned || ids.some(priority) ? [] : ids.filter(isOwed)
+    if (owes.length) ids.splice(0, ids.length, ...owes)
     // Nothing else goes to an empty desk with a time they set.
     if (around().isGone && ids.some(kept)) {
       for (const id of ids) if (!kept(id)) held(id, 'they are away')
