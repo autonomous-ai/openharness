@@ -1301,7 +1301,7 @@ describe('Chief begins', () => {
     const [site, docs] = agents
     const question = { id: 'p1', text: 'Paint it red?', options: [], isLeave: true as const }
     for (const [agent, app] of [[site!, undefined], [docs!, 'iTerm']] as const) {
-      const { n } = reader.write(agent, 'agent', 'Which one?', { state: 'asking', machineName: 'MacBook.m2m', question, ...(app && { app }) })
+      const { n } = reader.write(agent, 'agent', 'Which one?', { state: 'asking', machineName: 'MacBook.desk', question, ...(app && { app }) })
       decisions.add({ kind: 'access', agent: agent.id, message: n, question: question.text, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
     }
     await pass(121_000)
