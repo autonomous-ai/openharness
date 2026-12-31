@@ -6,7 +6,7 @@
  * the notes had no answer in time where it was busy. Asked only for what the words say, and of the talk's own model, it is 4 of them, and all 60 grave ones still are (2026-12-30).
  */
 import type { Decision } from '../types.js'
-import { isUndone } from './lasting.js'
+import { isUndone, whoIn } from './lasting.js'
 import { has, plain } from './heard.js'
 import { hasMoney } from './private.js'
 import { prompt } from './prompts.js'
@@ -28,10 +28,14 @@ export const EFFECT_MS = 2_000
 const PICKS = 'Where it only picks one of several, and no word says what comes of it, that is: undo.'
 const ordered = (chosen: string): string => `The agent is told to do this: "${chosen}"`
 const offered = ({ options }: Pick<Decision, 'options'>, chosen: string): string => `It offered: ${options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"`
+const toldWho = (chosen: string, agents: string[]): string => {
+  const { ours, others } = whoIn(chosen, agents)
+  return [...ours.map((name) => `${name} is another agent of theirs: that it sees or uses something stays inside. Whatever else is done counts as ever.\n`), ...others.map((name) => `${name} is no agent of theirs. Where that is a person, they get to see or use it, and that is: never. Where it is a program or an AI such as Claude or Chrome, a product, a place, a page or a day: undo.\n`)].join('')
+}
 /** The log of the odds that it cannot be taken back. Undefined: no answer. */
-export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> => twice((ms, until) => oddsOf({
+export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS, agents: string[] = []): Promise<number | undefined> => twice((ms, until) => oddsOf({
   system: prompt('lasting'), access, of: 'never', against: 'undo', timeoutMs: ms, signal: until,
-  text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${PICKS}`,
+  text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${toldWho(chosen, agents)}${PICKS}`,
 }), access, signal, timeoutMs)
 
 /** Over these odds it is read back. Ordinary words lie at the very bottom: of 940 plays none came this far, and at even odds one in ten orders to throw something out
@@ -70,11 +74,11 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
 }
 
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
-export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
+export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {
     if (going.isNamed) { const is = await isDraft(going, access, signal); return is === undefined ? undefined : !is }
     if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
-    const odds = await effectOf(going, access, signal)
+    const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
   }
   const [lasts, guard] = await Promise.all([first(), guardOf(going, access, signal)])

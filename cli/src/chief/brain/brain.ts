@@ -95,7 +95,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const lasts = lastsBy({ ...model, ...model.minds?.word })
+  const lasts = lastsBy({ ...model, ...model.minds?.word }, () => reader.agents().map(({ name }) => name))
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts, needs: needsBy({ ...model, ...model.minds?.word }, log), picks: picksBy({ ...model, ...model.minds?.word }) })
   let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
