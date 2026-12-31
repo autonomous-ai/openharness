@@ -1633,6 +1633,9 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
   All this is for a yes and a bare answer. "Tell Shop to use squares for the guest passes" names the agent and what it is told: it goes at once, whatever came in
   between, also where Chief had not put that question to them, and though they had said "not yet" before.
+- **After a bare no, a bare yes sends nothing** (`turnsDown` in `brain/whichOpen.ts`): "Thôi.", "No thanks.", "Never mind.", "Not now.", "Leave it." right behind a
+  question take it out of reach of "yes", also where the no met silence. Asking it again, or an answer in full, brings it back. And such a no chooses only the no,
+  whatever a reader makes of it.
 - **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." At most eight words of it, sixteen in Vietnamese, where a
   word is written in two, and of a longer one that there is more. So a wrong one is heard, and can be taken back.
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its

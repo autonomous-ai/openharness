@@ -216,6 +216,9 @@ export function openSays(talk: Talking): Says {
     talk.stayOn()
     if (turn && untagged(words.text).trim()) turn.isAnswered = true
     const comes = words.second?.comes, text = comes && clip.text.endsWith(` ${comes}`) ? clip.text.slice(0, -comes.length - 1) : clip.text
+    // Asked again: a yes is to that once more.
+    const again = text.includes('?') ? [words.asks, words.put?.of, laid?.id] : []
+    if (again.some((id) => id !== undefined && talk.turnedDown.has(id))) talk.turnedDown = new Set([...talk.turnedDown].filter((id) => !again.includes(id)))
     talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(text, words.advice), at: talk.now(), step: clip.step }
     if (await taken) return clip.id
     if (canceled && talk.talking) talk.talking.canceled ??= canceled
