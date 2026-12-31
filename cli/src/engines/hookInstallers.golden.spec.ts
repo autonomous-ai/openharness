@@ -297,7 +297,9 @@ async function run(engine: Engine, via: Via, scenario: Case) {
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 beforeAll(async () => {
   Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
-  root = mkdtempSync(join(tmpdir(), 'hook-golden-'))
+  // By its real path: macOS reaches the temporary folder through a link, and Codex's own home below a link is recorded
+  // under both its paths (kit/hookReview.spec.ts).
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'hook-golden-')))
   for (const name of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'ADAPTER_CLI_DIR', 'CLAUDE_PROJECTS_DIR']) saved[name] = process.env[name]
   // Every folder the hook command names is inside the throwaway root, so the command reads the same on every machine.
   process.env.HOME = join(root, 'home')
@@ -351,8 +353,7 @@ beforeAll(async () => {
   // The log names each settings file, and the hook script, by its hash (lib/log.ts hashOf): each known one by its path.
   const named = [notify.HOOK_SCRIPT, ...(['claude', 'codex'] as const).flatMap((engine) => (['install', 'installIn'] as const).map((via) => join(all[engine][via], FILE[engine])))]
   const pathHashes = named.map((path): [string, string] => [hashOf(path), `<hash ${path}>`])
-  // The real path first: on macOS the temporary folder is reached through /var, and Codex keys by /private/var.
-  tokens = [...hashes, ...commands, ...pathHashes, [notify.HOOK_SCRIPT, '<script>'], [node, '<node>'], [realpathSync(root), '<root>'], [root, '<root>'], [`.${process.pid}.`, '.<pid>.']]
+  tokens = [...hashes, ...commands, ...pathHashes, [notify.HOOK_SCRIPT, '<script>'], [node, '<node>'], [root, '<root>'], [`.${process.pid}.`, '.<pid>.']]
 })
 
 afterAll(() => {

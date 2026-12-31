@@ -10,17 +10,21 @@
  * the devices, and no hook review dialog and no "Hook failed" over the session. Evidence goes to
  * CODEX_TRUST_OUT/<install>/, with no hash values and no words but the stub's.
  *
+ * And per install, the hooks Harness writes into Codex's own home (hooks.json), for each way that home is reached: a
+ * plain `~/.codex`, one that is a link, one under a linked home, and one CODEX_HOME names. Codex keys its trust by the
+ * path as it spells it, which differs between them (#6488). Codex is asked for its list; no turn runs.
+ *
  * It runs in a container with no network, through codexHookTrust/run.sh: weekly and by hand on GitHub
  * (.github/workflows/codex-hook-trust.yml), and with Podman on a Mac. PR CI's linux-e2e and the nightly leave it out
  * (scripts/ci-plan.py LINUX_E2E_NEVER, vitest.e2e.ci.config.ts); with its variables unset it is one skipped case.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { startStub, type CodexStub, type Step, type StubRequest } from '../evals/dial-skill/lib/codexStub.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { installOutcome, IsolatedDaemon, until } from './harness/daemon.js'
 import { killServer } from '../src/testing/spawnedRuns.js'
 import { Desk } from './harness/desk.js'
 
@@ -325,6 +329,75 @@ class Case {
   }
 }
 
+interface ListedHook { eventName: string; trustStatus: string }
+
+/** The hooks a real Codex finds in [env]'s home, and whether it trusts each, asked of its app server. */
+function listedHooks(install: string, env: Record<string, string>, cwd: string): Promise<ListedHook[]> {
+  return new Promise((resolve, reject) => {
+    const codex = spawn(join(install, 'bin', 'codex'), ['app-server'], { env, cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+    const end = (settle: () => void): void => { clearTimeout(late); codex.kill('SIGKILL'); settle() }
+    const late = setTimeout(() => end(() => reject(new Error('Codex did not list its hooks within 30 s'))), 30_000)
+    const say = (message: unknown): void => { codex.stdin.write(`${JSON.stringify(message)}\n`) }
+    codex.on('error', (error) => end(() => reject(error)))
+    codex.on('exit', () => end(() => reject(new Error('Codex ended before it listed its hooks'))))
+    codex.stdin.on('error', () => { /* its exit says it */ })
+    let text = ''
+    codex.stdout.on('data', (chunk: Buffer) => {
+      text += chunk
+      const lines = text.split('\n')
+      text = lines.pop()!
+      for (const line of lines) {
+        let message: { id?: number; result?: { data?: Array<{ hooks: ListedHook[] }> } }
+        try { message = JSON.parse(line) } catch { continue }
+        if (message.id === 1) { say({ method: 'initialized' }); say({ id: 2, method: 'hooks/list', params: { cwds: [cwd] } }) }
+        if (message.id === 2) end(() => message.result?.data ? resolve(message.result.data.flatMap(({ hooks }) => hooks)) : reject(new Error('Codex refused to list its hooks')))
+      }
+    })
+    say({ id: 1, method: 'initialize', params: { clientInfo: { name: 'harness-e2e', version: '0' } } })
+  })
+}
+
+const HOMES = ['plain .codex', 'linked .codex', 'linked home', 'linked .codex, CODEX_HOME set'] as const
+
+/** Harness installs its hooks into Codex's own home, reached as [kind] says; throws unless Codex trusts them all. */
+async function homeHooks(install: string, kind: (typeof HOMES)[number]): Promise<void> {
+  const out = join(OUT!, basename(install))
+  mkdirSync(out, { recursive: true })
+  const note = (line: string): void => {
+    appendFileSync(join(out, 'homes.log'), `${kind}: ${line}\n`)
+    console.log(`[${basename(install)}] ${kind}: ${line}`)
+  }
+  const d = await IsolatedDaemon.create({ scriptPath: join(BUNDLE!, 'cli.js') })
+  try {
+    const moved = join(d.root, 'moved')
+    mkdirSync(moved, { mode: 0o700 })
+    if (kind === 'linked home') {
+      symlinkSync(d.env.HOME!, join(d.root, 'person'))
+      d.env.HOME = join(d.root, 'person')
+    }
+    const home = join(d.env.HOME!, '.codex')
+    if (kind.startsWith('linked .codex')) symlinkSync(moved, home)
+    else mkdirSync(home, { mode: 0o700 })
+    // Named to the daemon, as every daemon under test must (assertHooksContained): its own default, the same path. Codex
+    // is told of it only where the case says so.
+    d.env.CODEX_HOME = home
+    await d.start()
+    await until('Codex\'s hooks installed', () => installOutcome('codex').test(d.log()) || null, MIN, 250)
+    const env: Record<string, string> = {
+      HOME: d.env.HOME!, PATH: `${join(install, 'bin')}:${d.env.PATH}`, TMPDIR: d.env.TMPDIR!,
+      ...(kind.endsWith('CODEX_HOME set') && { CODEX_HOME: home }),
+    }
+    const said = (hooks: ListedHook[]): string => hooks.map((h) => `${h.eventName} ${h.trustStatus}`).join(', ') || 'none'
+    const hooks = await listedHooks(install, env, d.projectsDir)
+    note(said(hooks))
+    if (hooks.length === 0) throw new Error('Codex lists none of Harness\'s hooks')
+    const refused = hooks.filter((h) => h.trustStatus !== 'trusted')
+    if (refused.length) throw new Error(`${refused.length} of ${hooks.length} hooks not trusted`)
+  } finally {
+    await d.close()
+  }
+}
+
 const installs = BUNDLE && CODEX && OUT ? CODEX.split(':').filter(Boolean) : []
 
 // The check itself, with no Codex: the start line has quotation marks and line breaks, which JSON writes escaped (#6357).
@@ -375,5 +448,7 @@ describe('Codex hook trust on a real Codex', () => {
       }
       if (failure) throw failure
     }, 10 * MIN)
+
+    for (const kind of HOMES) it(`${basename(install)}: ${versionOf(install)}, ${kind}`, () => homeHooks(install, kind), 3 * MIN)
   }
 })
