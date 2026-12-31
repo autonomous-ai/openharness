@@ -50,11 +50,11 @@ describe('between Talk and the model', () => {
   })
 
   it('tells who watches where the day is used up, and not where it is only busy', async () => {
-    let told = 0
-    const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: () => { told++ }, log: () => {} })
+    let told: number | undefined
+    const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: (until) => { told = Math.round((until - Date.now()) / 60_000) }, log: () => {} })
     const asks = async (after: string) => { answers = (_, response) => { response.writeHead(429, { 'retry-after': after }).end('{}') }; const its = await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) }); await its.text(); return [its.status, told] }
-    expect(await asks('30')).toEqual([429, 0])
-    expect(await asks('47927')).toEqual([429, 1])
+    expect(await asks('30')).toEqual([429, undefined])
+    expect(await asks('47927')).toEqual([429, 799])
     await one.close()
   })
 

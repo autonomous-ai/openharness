@@ -85,7 +85,7 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). [usedUp]: told that nobody
  *  answers for the rest of the day. */
-export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, lateMs = LATE_MS, besideMs = BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: () => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
+export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, lateMs = LATE_MS, besideMs = BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
   const away = openAway({ now })
   const masked = new Map<string, string>()
@@ -174,7 +174,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     // [heard] is of a model of their own, which says nothing of ours.
     if (!heard) sawLine()
     // All of its day is given: Claude Code leaves it at once by itself (measured with 2.1.358, 2026-12-31).
-    if (usedUntil(answer.status, answer.headers.get('retry-after'), now()) !== undefined) usedUp?.()
+    const until = usedUntil(answer.status, answer.headers.get('retry-after'), now())
+    if (until !== undefined) usedUp?.(until)
     // 400: the request itself is wrong, which says nothing of the model.
     if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
     response.writeHead(answer.status, passed(answer.headers))
@@ -213,7 +214,7 @@ export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think', he
 }
 
 /** The door to the model of Ideas, or of Think: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
-export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, { heard, usedUp }: { heard?: (how: Heard) => void; usedUp?: () => void } = {}): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
+export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, { heard, usedUp }: { heard?: (how: Heard) => void; usedUp?: (until: number) => void } = {}): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs: _, isTheirs, ...its } = ours.minds?.[mind] ?? {}, model = { ...ours, ...its }
   const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => false, log, ...(isTheirs ? { heard } : { usedUp }) })
   return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
@@ -221,7 +222,7 @@ export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', l
 
 /** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place where that one is ours
  *  too (`isOurs`). [model]: as Talk's session has it. */
-export async function openTalkDoor(ours: ModelAccess, { heard, usedUp, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; usedUp?: () => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
+export async function openTalkDoor(ours: ModelAccess, { heard, usedUp, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; usedUp?: (until: number) => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs, isTheirs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
   const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs ? { heard } : { usedUp }) })
   return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }

@@ -2,13 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openReach, type Reach } from './reach.js'
 import { type Taken, untilFree } from './reason.js'
 
-let reach: Reach, probes: number, answers: Taken, changes: boolean[]
+let reach: Reach, probes: number, roomy: number, answers: Taken, changes: boolean[], hours: Array<number | undefined>
 beforeEach(() => {
   vi.useFakeTimers()
-  probes = 0
+  probes = roomy = 0
   answers = 'refused'
   changes = []
-  reach = openReach({ log: () => {}, trace: () => 's', changed: (isOut) => changes.push(isOut), probe: async () => { probes++; return answers } })
+  hours = []
+  reach = openReach({ log: () => {}, trace: () => 's', changed: (isOut) => { changes.push(isOut); hours.push(reach.until()) }, probe: async (isUsedUp) => { probes++; if (isUsedUp) roomy++; return answers } })
 })
 afterEach(() => { reach.close(); vi.useRealTimers() })
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -98,4 +99,33 @@ it('is asked as soon as a computer that slept past that hour is awake', async ()
   answers = 'took'
   await pass(60_000)
   expect([changes, probes]).toEqual([[true, false], 2])
+})
+
+// The server refuses only what is more than is left: each question was refused, and the plain word was answered each time.
+it('believes the hour that a refused call names, and no small answer after it', async () => {
+  answers = 'took'
+  const until = Date.now() + 13 * 3_600_000
+  reach.took(false, until)
+  expect([reach.isOut(), reach.until(), probes]).toEqual([true, until, 0])
+  reach.took(true)
+  reach.took(false, until + 200)
+  expect([reach.isOut(), changes]).toEqual([true, [true]])
+  // At a touch it is asked with room for a whole turn.
+  await pass(61_000)
+  expect([await reach.tryNow(), probes, roomy, changes]).toEqual([true, 1, 1, [true, false]])
+})
+
+it('says no hour that is past, where it fails otherwise by then', async () => {
+  const until = Date.now() + 13 * 3_600_000
+  reach.took(false, until)
+  answers = 'none'
+  await pass(12 * 3_600_000)
+  expect(await reach.tryNow()).toBe(false)
+  expect([hours, reach.until()]).toEqual([[until], until])
+  await pass(3_600_000)
+  expect([reach.isOut(), changes, hours]).toEqual([true, [true, true], [until, undefined]])
+  // And is tried as any that refuses.
+  answers = 'took'
+  await pass(5_000)
+  expect(reach.isOut()).toBe(false)
 })

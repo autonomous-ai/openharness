@@ -125,6 +125,8 @@ export function openSelf(talk: Talking): Self {
 
   return {
     async toldOut(turn) {
+      // What is still being judged does not go behind "That is not sent."
+      turn.over.abort()
       const { heard } = turn, isOrder = turn.acting || turn.maybe
       const isAsked = !isOrder && (isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard))
       noticed = true
@@ -137,8 +139,10 @@ export function openSelf(talk: Talking): Self {
       await talk.finish(turn, said, { ends: true })
     },
     model(is, when) {
+      const isAnother = is && isTold && when !== until
       isOut = is
       until = when
+      if (isAnother) return talk.devices.model(true, until)
       // In a turn it is told as that ends.
       if (is) return tellPro()
       isTold = false

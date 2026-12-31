@@ -71,9 +71,9 @@ const running = new Set<Call>()
 let holds = 0
 let whenFree: Array<() => void> = []
 
-/** Told of each call whether the model took our key (reach.ts). */
-const asked = new Set<(took: boolean) => void>()
-export function whenAsked(told: (took: boolean) => void): () => void {
+/** Told of each call whether the model took our key, and [until] when its day is used up, where it is (reach.ts). */
+const asked = new Set<(took: boolean, until?: number) => void>()
+export function whenAsked(told: (took: boolean, until?: number) => void): () => void {
   asked.add(told)
   return () => { asked.delete(told) }
 }
@@ -93,8 +93,11 @@ export const isCutOff = (): boolean => Date.now() - cutAt < CUT_MS
 const PROBE_MS = 10_000
 /** What a plain word tells of the model: it took our key, refused it, or has given all of its day, until when. 'none': nobody knows, it was not reached. */
 export type Taken = 'took' | 'refused' | 'none' | { until: number }
-export const takesKey = (access: Reasoned['access']): Promise<Taken> =>
-  reason({ system: 'Answer in one word.', text: 'Are you there?', access, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
+/** What a turn of the talk may come to. The server refuses only what is more than is left of the day: a plain word was answered while each question was refused, so where
+ *  that is asked it is by a word that has room for so much. */
+const TURN_TOKENS = 32_000
+export const takesKey = (access: Reasoned['access'], hasRoom = false): Promise<Taken> =>
+  reason({ system: 'Answer in one word.', text: 'Are you there?', access, thinking: 0, maxTokens: hasRoom ? TURN_TOKENS : 8, timeoutMs: PROBE_MS, theirs: true })
     .then(() => 'took' as const, (error: unknown) => !(error instanceof LookFailed) ? 'none' as const : error.until !== undefined ? { until: error.until } : error.kind === 'refused' ? 'refused' as const : 'none' as const)
 
 export function reason(asked: Reasoned): Promise<Reasoning> {
@@ -230,7 +233,7 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   }
   if (!response.ok) {
     await response.body?.cancel()
-    if (!access.isTheirs && (response.status === 401 || response.status === 403 || until !== undefined)) for (const told of asked) told(false)
+    if (!access.isTheirs && (response.status === 401 || response.status === 403 || until !== undefined)) for (const told of asked) told(false, until)
     throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model', until)
   }
   if (!access.isTheirs) for (const told of asked) told(true)

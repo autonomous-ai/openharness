@@ -28,6 +28,7 @@ beforeEach(async () => {
   isOut = false
   until = undefined
   fails = 'refused'
+  orders = undefined
   refuses = undefined
   asked = []
   tries = voices = 0
@@ -39,11 +40,12 @@ beforeEach(async () => {
       if (!isOut && !refuses?.test(text)) { const out = '<say>[cheerful] Two pages are live.</say>'; return { text: out, tokens: 1, run: { out, ms: 1 } } }
       await new Promise((done) => setTimeout(done, 2_300))
       if (isOut) went(true)
+      if (isOut) orders?.()
       throw new SessionFailed(fails, true)
     },
   }
   known = false
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, isOut: () => known, tryNow: () => { tries++ } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices, fits: async () => { if (orders) await new Promise((done) => setTimeout(done, 5_000)); return 'so' } }), devices, session, log: () => {}, isOut: () => known, tryNow: () => { tries++ } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -53,7 +55,8 @@ afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers()
 let known: boolean
 /** Until when its day is used up, and what Claude Code ends such a turn with. */
 let until: number | undefined, fails: 'refused' | 'model'
-const bare = (text: string): string => text.replace(/\[\w+\] /g, '')
+/** An order that the model gave as its day ran out. */
+let orders: (() => void) | undefined, delivery: ReturnType<typeof openDelivery>
 const went = (out: boolean): void => { if (known !== out) { known = out; talk.model(out, until) } }
 /** The devices, once Chief has told them. */
 const shown = (out: boolean, since: string): void => { talk.line(out ? { out: since } : { back: since }); talk.line(out ? { pro: false, quiet: false } : { pro: true, quiet: false }) }
@@ -269,7 +272,9 @@ describe('where its day is used up', () => {
   it.each(['model', 'refused'] as const)('they hear at once until when, for a question: Claude Code ends with "%s"', async (kind) => {
     usedUp(kind)
     talk.line({ touch: 'talk' })
-    expect(await say('what is new on the site', 2_400)).toBe(bare(usedUpSaid('en', { until: until! })))
+    await say('what is new on the site', 2_400)
+    // With its feeling: only what is said to the letter has a sound that is kept.
+    expect(devices.felt.at(-1)).toBe(usedUpSaid('en', { until: until! }))
     expect(devices.clips).toHaveLength(1)
     // It is asked no second time, and the devices know the hour.
     expect(asked).toHaveLength(1)
@@ -279,8 +284,18 @@ describe('where its day is used up', () => {
   it('an order is told as not sent, once, in the same sentence', async () => {
     usedUp('model')
     talk.line({ touch: 'talk' })
-    expect(await say('Tell Docs to use the short title.', 2_400)).toBe(bare(usedUpSaid('en', { until: until!, isUnsent: true })))
+    orders = () => { const turn = talk.turn(); if (turn) void delivery.tell(turn, { agents: ['Docs'], message: 'Use the short title.', words: turn.heard }) }
+    await say('Tell Docs to use the short title.', 2_400)
+    expect(devices.felt.at(-1)).toBe(usedUpSaid('en', { until: until!, isUnsent: true }))
     await pass(30_000)
     expect([devices.clips.length, devices.sends]).toEqual([1, []])
+  })
+  it('the devices hear of another hour, and that there is none', async () => {
+    usedUp('model')
+    talk.line({ touch: 'talk' }); await say('what is new on the site', 2_400); heard(); await pass(10)
+    until! += 86_400_000; talk.model(true, until)
+    expect([devices.outs, devices.outUntil]).toEqual([[true, true], until])
+    talk.model(true); talk.model(true)
+    expect([devices.outs, devices.outUntil]).toEqual([[true, true, true], undefined])
   })
 })
