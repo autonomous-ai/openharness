@@ -3,7 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { afterYes, content, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
+import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
@@ -164,7 +164,24 @@ export function restOf(agents: ChiefAgent[], heard: string, missed: ReadonlyArra
 }
 /** Chief asks only for whom something is. [known]: what they had said, and the names. */
 export const asksOnlyWhom = (question: string, known: string): boolean => { const has = new Set([...ASKS_WHOM, ...content(known)]); return content(question).every((word) => has.has(word)) }
-const ASKS_WHOM = content('do did you mean is that this for the one agent right just both of them two other isn t it s which who whom should i tell and what say ý là cho con đó phải không hay chỉ một trong hai cả hả đúng đứa kia rồi chứ nào ai vậy thế nhắn gì')
+const ASKS_WHOM = content('do did you mean is that this for the one agent right just both of them two other isn t it s which who whom should i tell and what say send either only ý là cho con đó phải không hay chỉ một trong hai cả hả đúng đứa kia rồi chứ nào ai vậy thế nhắn gì đều lẫn gửi bảo')
+/** Whom an order is for where no name says it, and what stands before that. What comes behind it is what they are to do. */
+const FOR_WHOM = /^(?:(?:and|but|then|also|please|ok|okay|còn|và|rồi|nhưng|vậy)[\s,]+)*(?:(?:can|could) you )?(?:(tell|ask|let|have|get|bảo|kêu|nói với|nói|nhắn|nhờ|hỏi)\s+)?(?:the other (?:one|two|agent)|(?:the )?two of them|both(?: of (?:them|those))?|(?:all of )?them(?: (?:both|all))?|those two|(?:cả |mấy |hai )*(?:đứa|con)(?: (?:kia|nó|còn lại|đó))+|(?:cả |hết )?(?:tụi|bọn) nó|cả hai(?: đứa)?(?: nó)?)\s+(to |should |nên |là |rằng )?(\S.*)$/isu
+const NOT_TOLD = /^(?:\S+ ){0,2}(?:don t|do not|never|đừng|khoan|chưa)(?= )|(?:^| )(?:not yet|yet|later|chưa|vội|hẵng|khoan)(?= |$)/u
+/** Chief asked for nothing but whom their order is ([question]), and they said a plain yes: whom it names, and what they are to do. Undefined: it asked which of them, or asked for more, or what
+ *  they are to do cannot be told by code. */
+export function saidYesToWhom(agents: ChiefAgent[], order: string, question: string): { agents: string[]; message: string } | undefined {
+  const { named } = namesIn(agents, question), asks = plain(question)
+  if (!named.length || order.includes('…') || isQuestion(order) || NOT_TOLD.test(plain(order)) || !asksOnlyWhom(question, `${order} ${agents.map(({ name }) => name).join(' ')} ${[...handles(agents).values()].join(' ')}`)) return undefined
+  if (named.length > 1 && !/(?:^| )(?:and|both|all|và|với|lẫn|cả)(?= |$)/u.test(asks)) return undefined
+  const [, tells, to, does] = FOR_WHOM.exec(order.trim()) ?? []
+  if (does === undefined) return undefined
+  // "Ask both for a title" is that as it stands: who is asked reads what they are asked for (speech.ts askedOf).
+  const isAsked = !to && /^(?:ask|hỏi)$/iu.test(tells ?? ''), what = isAsked ? order.trim() : does
+  // "The other one looks nice." orders nothing.
+  if (!tells && !to && !/^(?:còn|và|rồi)\s/iu.test(order.trim())) return undefined
+  return { agents: named, message: `${what.charAt(0).toUpperCase()}${what.slice(1)}`.replace(/(?<![.!?…])$/u, '.') }
+}
 /** Where one part of an order ends and the next begins. */
 const PARTS = /(?<=[,;.!?])\s+|\s+(?=(?:and|but|then|còn|và|rồi|nhưng)\s)/iu
 /** Whom [words] name, as they come in it. */
