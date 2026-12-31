@@ -53,10 +53,10 @@ export const saysTheyKeptIt = (said: string, names: readonly string[]): boolean 
 const ANYONE = '(?:anyone|anybody|any of them|everyone)(?! else)|(?:ai|đứa nào)(?! (?:nữa|khác))'
 /** [said] is one part of theirs, plain: it says that [name], or nobody at all, is to hear of it. */
 function holds(said: string, name: string): boolean {
-  const them = `(?:(?:the|con|bên|either) )?(?:(?:\\S+ ){1,3}(?:or|and|nor|hay|hoặc|và) )?(?:${name}|${ANYONE})(?! (?:to (?!know)|again))`, THIS = '(?:it|this|that|anything|a word|so)', END = '(?: (?:for now|yet|for today|please|vội|nhé|nha))*$'
+  const them = `(?:(?:the|con|thằng|bên|either) )?(?:(?:\\S+ ){1,3}(?:or|and|nor|hay|hoặc|và) )?(?:${name}|${ANYONE})(?! (?:to (?!know)|again))`, THIS = '(?:it|this|that|anything|a word|so)', END = '(?: (?:for now|yet|for today|please|vội|nhé|nha))*$'
   const not = `(?:(?:don t|do not|never|not to|no need to|(?:let s|rather|better|should|must|(?:can|could|would) (?:you|we)(?: please)?) not)(?: (?:you|even|ever|go|and|need to|have to|want to|want you to))*|hold off(?: on)?|wait (?:before(?: you)?|with))`
   return all(
-    `(?:^| )${not} (?:tell|telling|ask|asking|message|inform|notify|involve) ${them}`, `(?:^| )${not} (?:mention|say|share|bring|discuss|show|breathe|send|pass)(?: ${THIS})?(?: (?:up|on))? (?:to|with) ${them}`, `(?:^| )${not} let ${them} (?:know|hear|see)`,
+    `(?:^| )${not} (?:tell|telling|ask|asking|message|inform|notify|involve) ${them}`, `(?:^| )${not} (?:tell|mention|say|share|bring|discuss|show|breathe|send|pass)(?: ${THIS})?(?: (?:up|on))? (?:to|with) ${them}`, `(?:^| )${not} (?:send ${them} ${THIS}|write to ${them}${END})`, `(?:^| )${not} let ${them} (?:know|hear|see)`,
     `(?:^| )(?:don t|do not) want ${them} (?:to (?:know|hear|see|be told)|told|asked)`, `(?:^|(?<=^(?:please|just|and|so|let s|can we|could we|can you|could you|can we please|can you please) ))(?:keep|hide) (?:it|this|that|them|all of (?:it|this|that)) (?:away )?from ${them}`, `(?:^| )(?:not a word|nothing)(?: (?:of|about) \\S+)? to ${them}`,
     `(?:^| )leave ${them} out(?: of (?:it|this|that))?${END}`, `(?:^| )${name} (?:(?:does not|doesn t|need not) (?:need to |have to )|should not |shouldn t |must not |mustn t )know`, '(?:^| )(?:tell|ask) (?:nobody|no one)', `(?:^| )(?:keep (?:it|this|that)|(?:it|this|that) stays)(?: \\S+)? (?:between us|to yourself|secret)${END}`,
     `(?:^| )(?:đừng|khoan|khỏi|chớ|không cần|chưa cần|không muốn|chưa muốn)(?: (?:hãy|có|vội|đi))* (?:nói|báo|kể|nhắn|hỏi|nhắc|gửi)(?: (?:gì|hết|(?:chuyện|điều|cái|vụ|việc) (?:này|đó|kia|ấy)))*(?: (?:với|cho))? ${them}`, `(?:^| )(?:đừng|khoan|khỏi|chớ|không muốn|chưa muốn)(?: hãy)?(?: (?:để|cho))+ ${them} (?:biết|hay|nghe|thấy)`,
@@ -84,7 +84,7 @@ const toldIt = (said: string, name: string): string => (REFUSES.test(said) ? '' 
 /** They want one of these names asked just now, though they order nothing: "Why don't you ask Shop how long it needs?" Not where they ask of the telling itself: "When should we tell Shop?" */
 export const wantsItAsked = (said: string, names: readonly string[]): boolean => names.map(escaped).filter(Boolean).some((name) => parts(said).some((one) => {
   const its = plain(one)
-  return !((FORBIDS.test(its) || !isAsking(one)) && holds(its, name)) && new RegExp(`${isAsking(one) ? '(?:^| )(?:why don t (?:you|we)|why not|(?:can|could|would|will) you|sao (?:em |mình )?(?:không|chưa))' : '^(?:(?:please|just|and|so|then|okay|ok|let s|i want you to|i d like you to) )*'}(?: (?:please|just|quickly|thử))? ?(?:ask|check with|find out from|${isAsking(one) ? 'tell|' : ''}hỏi)(?: (?:thử|lại))? (?:the |con |bên )?${name}(?= |$)`, 'u').test(its)
+  return !((FORBIDS.test(its) || !isAsking(one)) && holds(its, name)) && new RegExp(`${isAsking(one) ? '(?:^| )(?:why don t (?:you|we)|why not|(?:can|could|would|will) you|(?:can|could) we|sao (?:em |mình )?(?:không|chưa))' : '^(?:(?:please|just|and|so|then|okay|ok|let s|i want you to|i d like you to) )*'}(?: (?:please|just|quickly|thử))? ?(?:ask|check with|find out from|${isAsking(one) ? 'tell|' : ''}hỏi)(?: (?:thử|lại))? (?:the |con |bên )?${name}(?= |$)`, 'u').test(its)
 }))
 
 /** They said not to tell the agent of these names yet, and have not lifted it since: the last word on it counts, and one of Chief's that it will not. An order that they give it goes all the

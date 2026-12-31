@@ -152,14 +152,14 @@ describe('while an agent is not to be told', () => {
   const at = (heard: string, more = {}) => ({ t: '2026-12-31T10:00:00Z', heard, said: 'Okay.', ...more })
   it.each([
     "Squares, but don't tell Falcon yet.", 'Do not let Falcon know.', 'Keep that from Falcon.', 'Not a word to Falcon.', "Don't ask Falcon about it.", 'Khoan nói với Falcon.', 'Đừng cho Falcon biết vội.', 'Đừng hỏi Falcon.', 'Giấu Falcon nhé.',
-    'Do not tell Falcon yet.', 'Do not ask Falcon yet', 'Do not mention it to Falcon yet.', 'I want squares but do not tell Falcon yet', 'Can you not tell Falcon yet?', 'Can we keep it from Falcon for now?', "Don't send it to Falcon yet.", "Don't pass it on to Falcon.", 'Đừng gửi cho Falcon.',
+    'Do not tell Falcon yet.', 'Do not ask Falcon yet', 'Do not mention it to Falcon yet.', 'I want squares but do not tell Falcon yet', 'Can you not tell Falcon yet?', 'Can we keep it from Falcon for now?', "Don't send it to Falcon yet.", "Don't pass it on to Falcon.", "Don't tell it to Falcon.", "Don't tell that to Falcon yet.", "Don't send Falcon anything yet.", "Don't write to Falcon yet.", 'Đừng nói với thằng Falcon.', 'Đừng gửi cho Falcon.',
     "Squares, but don't mention it to Falcon yet.", "Don't say anything to Falcon yet.", "I don't want Falcon to know yet.", 'Hold off on telling Falcon.', "Don't share this with Falcon.", 'Leave Falcon out of it.', "Let's not tell Falcon yet.", 'Đừng nói chuyện này với Falcon.', 'Falcon chưa cần biết.', "Don't tell Harbor Two or Falcon yet.",
   ])('by what they said: "%s"', (heard) => { expect([isKeptFrom([at(heard)], ['Falcon']), isKeptFrom([at(heard)], ['Harbor'], { others: ['Harbor Two'] })]).toEqual([true, false]) })
   it.each(["I won't tell Falcon yet.", 'Chưa nói gì với Falcon.'])('by what Chief said to that: "%s"', (said) => { expect(isKeptFrom([at('Keep it between us.', { said })], ['Falcon'])).toBe(true) })
   it.each(["Don't tell anyone yet.", 'Keep it between us.', 'This stays between us.', 'Tell nobody yet.', 'Đừng nói ai hết.'])('nor anybody: "%s"', (heard) => { expect([isKeptFrom([at(heard)], ['Falcon']), isKeptFrom([at(heard)], ['Harbor'])]).toEqual([true, true]) })
   it.each([
     "I don't know. Tell Falcon to look.", 'Never mind, tell Falcon to go on.', 'Đừng quên báo Falcon.', 'No, not Harbor, ask Falcon.', "Don't worry, tell Falcon.", 'I did not tell Falcon to stop.', 'Không, hỏi Falcon đi.', 'Keep the old logo from Falcon.', "Why don't you ask Falcon how long it needs?", "Don't tell Falcon to stop yet.",
-    "Falcon doesn't know how to deploy.", 'Keep it quiet tonight.', "Don't bother anyone tonight.", "Don't give Falcon more work today.", "Don't mention Falcon on the page.", 'Leave Falcon out of the menu.', "Don't ask anyone else, ask Falcon.", "Don't ask Falcon again.", 'Keep that secret key in the vault.',
+    "Falcon doesn't know how to deploy.", 'Keep it quiet tonight.', "Don't bother anyone tonight.", "Don't give Falcon more work today.", "Don't mention Falcon on the page.", 'Leave Falcon out of the menu.', "Don't ask anyone else, ask Falcon.", "Don't ask Falcon again.", "Don't send Falcon the old files.", "Don't write to the Falcon folder.", 'Keep that secret key in the vault.',
     'Wait ask Falcon how long it needs.', 'Đừng hỏi ai nữa, bảo Falcon làm.', "Don't tell Falcon Two yet.", "Don't forget to tell Falcon.",
   ])('and these keep nothing from it: "%s"', (heard) => { expect(isKeptFrom([at(heard)], ['Falcon'], { others: ['Falcon', 'Falcon Two'] })).toBe(false) })
   it("nor does what Chief says of another", () => { expect(isKeptFrom([at('Circles.', { said: "I won't tell Harbor. Falcon is done." })], ['Falcon'])).toBe(false) })
@@ -181,7 +181,7 @@ describe('while an agent is not to be told', () => {
     await say(heard, "Falcon hasn't said.")
     expect(sent()).toEqual([])
   })
-  it.each(["Why don't you ask Falcon how long it needs?", 'Would you check with Falcon how long it needs?', 'Sao không hỏi Falcon cần bao lâu?'])('who wants it asked just now has it asked: "%s"', async (heard) => {
+  it.each(["Why don't you ask Falcon how long it needs?", 'Would you check with Falcon how long it needs?', 'Can we ask Falcon how long it needs?', 'Sao không hỏi Falcon cần bao lâu?'])('who wants it asked just now has it asked: "%s"', async (heard) => {
     expect([wantsItAsked(heard, ['Falcon']), wantsItAsked(heard, ['Harbor']), wantsItAsked("Don't ask Falcon.", ['Falcon'])]).toEqual([true, false, false])
     await say(NOT_YET[0][0], 'Okay.')
     tells = 'How long do you need?'
