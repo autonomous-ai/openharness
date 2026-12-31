@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
@@ -12,7 +12,7 @@ import type { Settled, Wanting } from './settled.js'
 import type { Overheard } from './toWhom.js'
 
 const NEAR = -20
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, clock: number, voices: number, odds: number | undefined, overheard: Overheard[], asked: Wanting[], settles: (one: Wanting) => Settled, reading: Reading | undefined
+let delivery: Delivery, reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, clock: number, voices: number, odds: number | undefined, overheard: Overheard[], asked: Wanting[], settles: (one: Wanting) => Settled, reading: Reading | undefined
 const now = (): number => clock
 beforeEach(async () => {
   clock = Date.now(); voices = 0; odds = 5; overheard = []; asked = []; settles = () => 'send'; reading = undefined
@@ -20,7 +20,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[attic] = ['Attic', 'Kettle'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  const delivery = openDelivery({ reader, decisions, devices, settles: async (one) => { asked.push(one); return settles(one) } })
+  delivery = openDelivery({ reader, decisions, devices, settles: async (one) => { asked.push(one); return settles(one) } })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>I see.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, whom: async (what) => { overheard.push(what); return odds }, now, reads: async () => reading, claims: readsSent((one) => one === 'I see.') })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
@@ -163,5 +163,28 @@ describe('an order', () => {
   it('goes where they want it', async () => {
     await say('Tell Attic to print the poster.')
     expect(sent().join()).toContain('rint the poster')
+  })
+})
+describe('there is one door, and each way to an agent goes through it', () => {
+  const words = "Circles, but don't tell them yet."
+  const turnOf = (more: Partial<Turn> = {}): Turn => ({ heard: words, before: 'Circles or squares for the badges?', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map(), ...more }) as Turn
+  const d = (more: Partial<Decision> = {}): Decision => { const question = 'Circles or squares for the badges?'; return decisions.add({ kind: 'design', agent: attic.id, message: reader.write(attic, 'agent', question).n, question, options: ['Circles', 'Squares'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, ...more } as Parameters<Decisions['add']>[0]) }
+  const WAYS: Record<string, () => Promise<{ ok: boolean }>> = {
+    choose: () => delivery.choose(turnOf({ table: d().id }), 0),
+    'decide, an option': () => { const { id } = d(); return delivery.decide(turnOf({ table: id }), { decision: id, option: 'Circles', words, clear: true }) },
+    'decide, their own words': () => { const { id } = d(); return delivery.decide(turnOf({ table: id, isOffered: true, earlier: 'Triangles.' }), { decision: id, words: 'Triangles.' }) },
+    change: () => { const { id } = d({ pick: 1 }); decisions.took(id, 1, [{ agent: attic.id, ok: true }]); return delivery.change(turnOf(), id, { option: 0 }) },
+    handOver: () => { const { id } = d(); return delivery.handOver(turnOf({ table: id }), id) },
+    entrust: () => { const { id } = d({ kind: 'idea', order: 'Draw circles.', yes: 0, no: 1 }); return delivery.entrust(turnOf({ table: id }), id, reader.agents()[1]!.id) },
+    tell: () => delivery.tell(turnOf(), { agents: ['Attic'], message: 'Circles.', words }),
+    'tell, offered': () => delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.' }), { agents: ['Attic'], message: 'Draw circles.', words }),
+    'tell, several': () => delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.' }), { agents: ['Attic', 'Kettle'], message: 'Draw circles.', words, isSure: true }),
+  }
+  it.each(Object.keys(WAYS))('%s', async (way) => {
+    for (const how of ['hold', 'later', 'open', 'unsure'] as const) {
+      settles = () => how
+      expect([how, (await WAYS[way]!()).ok, sent()]).toEqual([how, false, []])
+    }
+    expect(asked.length).toBeGreaterThan(0)
   })
 })
