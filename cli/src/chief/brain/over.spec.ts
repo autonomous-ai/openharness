@@ -69,9 +69,9 @@ describe('what is over by the time it would open', () => {
     const row = (await asks({ stores }, { check: yes })).rows().find((d) => d.agent === 'walls')!
     expect([row.how, row.spoken]).toEqual([undefined, paint.spoken])
   })
-  it('is asked in one breath, where that was the answer to a card of the other a moment ago', async () => {
+  it('is asked in its own words also where that was the answer to a card of the other a moment ago: it costs money', async () => {
     const row = (await asks({ stores }, { check: yes, hasCard: true })).rows().find((d) => d.agent === 'walls')!
-    expect([row.how, row.spoken, row.options[row.yes!]]).toEqual([undefined, 'walls asks the same: buy it too?', 'Yes, buy it'])
+    expect([row.how, row.spoken]).toEqual([undefined, paint.spoken])
   })
   it('does not, where its agent took it back meanwhile, and no model is asked where that is plain', async () => {
     const it_ = await asks({ walls: [[0.5, 'agent', 'Never mind, there are two tins in the cellar.']] })

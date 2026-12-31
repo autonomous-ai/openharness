@@ -122,7 +122,7 @@ const DENIES = /\b(?:not|no|never|without|except|instead|but|rather|neither|nor|
 /** What one says as one picks. With any other word that the other agent had not written it is no plain pick: "Skip walnut.", "Walnut is too expensive." */
 const PICKS = words('please choose chose pick picked take took want like prefer select use using say go with definitely final sure great perfect chọn lấy dùng muốn thích')
 /** They turn it down, or think again, also in words that the other agent had used itself. */
-const TURNS = /\b(?:skip|drop|leave|stop|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
+const TURNS = /\b(?:skip|drop|leave|stop|remov|reject|hold|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?:^|[.!?;]\s+)(?:no|nope|nah|not)(?=[\s,]*(?:[.!?,;]|$)|\s+(?:that|this|it)\b)|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
 /** Which of [options] they took by [said], what they told another agent, [known] being what was said there before: by a word or a number that is of that way alone. Undefined where they
  *  name none or two, say more of it than that, or think again anywhere in it. */
 export function optionSaid(options: string[], said: string, known: string): number | undefined {
@@ -134,15 +134,17 @@ const CLOCK = String.raw`(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2
 const DAY = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tonight|tomorrow|hôm nay|tối nay|ngày mai)`
 const UNTIL = new RegExp(String.raw`(?<![\p{L}\d])(?:(?:by|before|trước) (?:${CLOCK}(?:,? (?:on )?${DAY})?|${DAY})|(?:within|in the next|trong) (?:the )?\d{1,3} (?:minutes?|hours?|phút|giờ))(?![\p{L}\d])`, 'giu')
 /** That its own work is done, before it asks. */
-const REPORTS = words('ready done finished final complete completed prepared drafted xong sẵn sàng')
+const REPORTS = 'ready done finished final complete completed prepared drafted xong sẵn sàng'
+/** What says nothing by itself. "Up", "after" and "door B" do. */
+const LINKS = new Set(`${REPORTS} which what should would is are was it this that has have need know choose pick use using take want prefer or option options question answer decide decision tell me please now one a an the of to for and on in at by i we you do does with be will can your my our its there here asks ask nào hay hoặc cho của là và thì có nên cần chọn dùng mình em anh chị tôi cái một này đó`.split(' '))
+/** "Cookies" are the cookie, and "production" is no product. */
+const bareWord = (word: string): string => (/\d/.test(word) ? word : word.replace(/(?<=\p{L}{3})(?:ing|ed|es|s)$/u, '').replace(/(?<=\p{L}{3})e$/u, ''))
+const eachOf = (text: string): string[] => text.toLowerCase().match(/\d+(?:[.,:]\d+)*|[\p{L}\p{N}]+/gu) ?? []
 /** Whether [its] says nothing that was not said there, in [known], but until when it is asked for: no other thing, number or consequence, whatever that names. What it quotes is its work. What
  *  they told this agent themselves is not of it: with a subject of its own it is another question. */
 export const isNoMoreHere = (its: Asks, known: string): boolean => {
-  const there = words(known), means = new Set(content(known)), message = its.message.replace(/["“][^"“”]*["”]/gu, ' ')
-  return !DENIES.test(`${its.question}\n${its.spoken}`) && [its.question, its.spoken, message, ...its.options].every((text) => (text.replace(UNTIL, ' ').match(/[\p{L}\p{N}]+/gu) ?? []).every((one) => {
-    const all = [...words(one)]
-    return all.every((word) => SMALL_TALK.has(word) || REPORTS.has(word)) || (all.every((word) => there.has(word)) && content(one).every((word) => means.has(word)))
-  }))
+  const there = new Set(eachOf(known).map(bareWord)), all = [its.question, its.spoken, its.message.replace(/["“][^"“”]*["”]/gu, ' '), ...its.options].map((text) => text.replace(UNTIL, ' '))
+  return !all.slice(0, 3).some((text) => DENIES.test(text)) && all.flatMap(eachOf).every((word) => LINKS.has(word) || there.has(bareWord(word)))
 }
 /** In what is said of a way: it is that way only with this. */
 const LIMITS = /\b(?:not|no|only|but|and|except|without|with|if|unless|until|after|before|then|also|plus|when|once|while|for|as|on|at|in)\b|\d|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ|nếu|sau|trước|kèm|rồi|khi|cho)(?!\p{L})/iu

@@ -43,10 +43,14 @@ describe('what one more agent asks right after they have answered it', () => {
     const known = 'The card is ready. Which cookie should I stock, walnut (travels well) or lemon (costs less)?\nWalnut.', is = (asks_: Asks): boolean => isNoMoreHere(asks_, known)
     expect(is(its('The card is ready: "A cookie for your long ride!" Which should I stock, walnut or lemon?'))).toBe(true)
     for (const when of ['by 5 pm', 'by five', 'by 5', 'by 12:35 am on January 1', 'before tomorrow', 'by Friday', 'within 53 minutes']) expect([when, is(its(`The card is done. Which should I stock ${when}, walnut (travels well) or lemon (costs less)?`))]).toEqual([when, true])
-    for (const more of ['Walnut also doubles the price.', 'With it the old menu is deleted.', 'Walnut at 5 each.', 'The supplier has doubled the price of nuts.', 'Nuts are 300 more now.', 'The old card gets deleted.', 'Your answer goes to print at once.', 'The oven has to be rebuilt for nuts.', 'It is for three hundred people.']) expect([more, is(its(`${more} Which cookie should I stock, walnut or lemon?`))]).toEqual([more, false])
+    for (const more of ['Walnut also doubles the price.', 'With it the old menu is deleted.', 'Walnut at 5 each.', 'The supplier has doubled the price of nuts.', 'Nuts are 300 more now.', 'The old card gets deleted.', 'Your answer goes to print at once.', 'The oven has to be rebuilt for nuts.', 'It is for three hundred people.', 'Walnut is out here.', 'Walnut is no more.']) expect([more, is(its(`${more} Which cookie should I stock, walnut or lemon?`))]).toEqual([more, false])
     expect(is(its('Which cookie for the wedding, walnut or lemon?', { question: 'Which cookie for the wedding?' }))).toBe(false)
     expect(is(its('Which cookie should I stock, walnut or lemon?', { question: 'Which cookie should I not stock?' }))).toBe(false)
     expect(isNoMoreHere({ question: 'Which color for the contact page?', options: ['Green', 'Blue'], spoken: 'Green or blue?', message: 'Which color for the contact page, green or blue?' }, 'Which color for the content page, green or blue?')).toBe(false)
+    for (const [there, here] of [['door A', 'door B'], ['the page that goes up', 'the page that goes down'], ['the product page', 'the production page'], ['the slide before lunch', 'the slide after lunch']]) {
+      const asks_ = (what: string): Asks => ({ question: `Which color for ${what}?`, options: ['Green', 'Blue'], spoken: 'Green or blue?', message: `Which color for ${what}, green or blue?` })
+      expect([here, isNoMoreHere(asks_(here!), asks_(there!).message), isNoMoreHere(asks_(there!), asks_(there!).message)]).toEqual([here, false, true])
+    }
     expect(is(its('Which cookie should I stock tonight at 9 pm, walnut or lemon?', { question: 'Which cookie to stock tonight at 9 pm?' }))).toBe(false)
   })
   it('the way they took is the one that their words plainly pick, and no other', () => {
@@ -54,7 +58,7 @@ describe('what one more agent asks right after they have answered it', () => {
     expect(['Walnut.', 'I am at the keyboard. Walnut cookies for the mountain tram. No tools or other steps.', 'I choose the walnut for the card.', 'Lemon, please.'].map((said) => optionSaid(ways, said, there))).toEqual([0, 0, 0, 1])
     for (const said of ['Not walnut.', 'Walnut or lemon?', 'Walnut for the tram, lemon for the card.', 'Go on.', "I don't like walnut.", 'Walnut if it is cheap.', 'Skip walnut.', 'Walnut is too expensive.', 'Avoid the walnut.', 'Walnut is out.', 'Bỏ walnut đi.', 'No walnut today.']) expect([said, optionSaid(ways, said, there)]).toEqual([said, undefined])
     // Also where the other agent had that word itself, and where they think again a sentence later.
-    for (const said of ['Skip walnut.', 'Drop walnut.', 'Walnut is wrong.', 'Walnut. No, the other one.', 'Walnut. Never mind.', 'Walnut. Actually, wait.']) expect([said, optionSaid(ways, said, `3 tests were skipped, one was wrong, and I drop it.\n${there}`)]).toEqual([said, undefined])
+    for (const said of ['Skip walnut.', 'Drop walnut.', 'Walnut is wrong.', 'Walnut. No, the other one.', 'Walnut. Never mind.', 'Walnut. No.', 'Walnut. Hold on.', 'Walnut. Not that one.', 'Remove walnut.', 'Reject walnut.', 'Walnut. Actually, wait.']) expect([said, optionSaid(ways, said, `3 tests were skipped, one was wrong, and I drop it.\n${there}`)]).toEqual([said, undefined])
   })
 
   it('is that only where nothing more hangs on it', () => {
