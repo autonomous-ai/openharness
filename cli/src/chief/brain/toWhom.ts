@@ -12,7 +12,7 @@ import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
 import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
-import { oddsOf } from './reason.js'
+import { oddsOf, twice } from './reason.js'
 import { prompt } from './prompts.js'
 import { questionsIn } from './speech.js'
 
@@ -44,7 +44,7 @@ const PAST = 2
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
 const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
-const EVEN = -0.5
+const EVEN = -1
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
@@ -55,7 +55,8 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
+  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, WHOM_MS)
+  return odds === undefined ? undefined : odds - EVEN
 }
 
 /**

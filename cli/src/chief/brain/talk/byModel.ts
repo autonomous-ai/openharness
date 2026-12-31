@@ -717,7 +717,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
     }
     // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
-    if (turn.isAmong && turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
+    if (turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
       talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
       code.push('the answer repeats a private question that was only offered: it stays covered')
       return await talk.finish(turn, '', { heardBySession: true, tells: true })
