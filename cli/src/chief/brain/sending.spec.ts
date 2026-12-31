@@ -13,6 +13,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, docs: ChiefAgent
+let slow: Promise<void> | undefined
 let voices: number, mind: () => string | Promise<string>, delivery: Delivery, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -23,14 +24,14 @@ const say = async (text: string): Promise<string> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
-  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = 4
+  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = 4; slow = undefined
   docs = reader.add('Docs'); reader.add('Site')
   // A model that says of every sending what is not so.
   mind = () => "<say>[calm] I won't send that to Docs.</say>"
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async ({ message, said }) => (/fence|hàng rào/.test(message) && !/fence|hàng rào/.test(said) ? 'more' : 'so') })),
+    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async ({ message, said }) => (await slow, /fence|hàng rào/.test(message) && !/fence|hàng rào/.test(said) ? 'more' : 'so') })),
     session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
@@ -171,9 +172,11 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
       return from
     }
     const ASKS = tongue === 'en' ? 'What did you just ask Docs to do?' : 'Vừa nhờ Docs làm gì đấy?'
-    it.each([100, 500, 880])('waits where they have begun by then, and is told with what answers them (%d ms)', async (ms) => {
+    // They pause in it before that time is over, or the Pro hears their voice and takes no clip.
+    it.each([[100, true], [500, true], [880, false]])('waits where they have begun by then, and is told with what answers them (%d ms)', async (ms, isPaused) => {
       const from = await opens(ms)
-      await pass(1_500)
+      if (isPaused) await pass(700)
+      else { devices.takes = ({ answers }) => answers !== undefined; await pass(1_500) }
       talk.line({ perhaps: { id: 'next', text: ASKS, silentMs: 500 } })
       await pass(4_000)
       expect(devices.clips).toHaveLength(from)
@@ -181,15 +184,37 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
       expect(devices.clips.slice(from).map((one) => one.text).join(' ')).toMatch(/Docs/)
       expect(devices.sends).toHaveLength(1)
     })
+    // The model had taken its time: the microphone opened 0.3 s after both agents had it, and 0.9 s before they heard so.
+    it('is told in the same clip where the order went a moment before: no microphone opens in between', async () => {
+      let goes = (): void => {}
+      const { length } = devices.clips
+      slow = new Promise<void>((done) => { goes = done })
+      devices.taking = () => new Promise((done) => { end = done })
+      await say(ORDER[tongue]); await pass(9_000); goes(); await pass(3_000)
+      expect([devices.sends.length, devices.clips.length]).toEqual([1, length])
+      end({ ok: true }); await pass(500)
+      expect(devices.clips.slice(length).map((one) => one.text)).toEqual([expect.stringMatching(/Docs/)])
+    })
+    it('but opens where that takes longer, once and for all', async () => {
+      let goes = (): void => {}
+      const { length } = devices.clips
+      slow = new Promise<void>((done) => { goes = done })
+      devices.taking = () => new Promise((done) => { end = done })
+      await say(ORDER[tongue]); await pass(9_000); goes(); await pass(5_000)
+      expect(devices.clips).toHaveLength(length + 1)
+      talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+      end({ ok: true }); await pass(2_000)
+      expect(devices.clips.at(-1)!.text).toMatch(/Docs/)
+    })
     it('and is told soon where nobody speaks', async () => {
       const from = await opens(880)
       expect(devices.clips).toHaveLength(from)
-      await pass(4_500)
+      await pass(700)
       expect(devices.clips.slice(from).map((one) => one.text).join(' ')).toMatch(/Docs/)
     })
     it('and where what they had begun was nothing', async () => {
       const from = await opens(880)
-      await pass(1_000); talk.line({ perhaps: { id: 'cough', text: 'And', silentMs: 500 } }); await pass(5_000)
+      await pass(300); talk.line({ perhaps: { id: 'cough', text: 'And', silentMs: 500 } }); await pass(5_000)
       expect(devices.clips).toHaveLength(from)
       talk.line({ speaking: false }); await pass(1_000)
       expect(devices.clips.slice(from).map((one) => one.text).join(' ')).toMatch(/Docs/)
