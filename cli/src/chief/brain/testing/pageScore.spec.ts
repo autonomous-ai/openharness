@@ -21,13 +21,15 @@ const aloud = (page: string, project: string, en: string[], vi: string[]): strin
   withPassing(page, sectionsIn(page, CASE_NOW).find((one) => one.project === project)!, { en: en.map((text) => ({ text, at: CASE_NOW })), vi: vi.map((text) => ({ text, at: CASE_NOW })) }, CASE_NOW)!
 const yes = async (): Promise<boolean> => true
 const always: Judge = { isSo: yes, isSame: yes, isTold: yes }
+/** One round, and the page after it. */
+const judged = async (c: PageCase, page: string, judge: Judge, asked?: Parameters<typeof judgePage>[3]): ReturnType<typeof judgePage> => await judgePage(c, [{ until: 0, page }], judge, asked)
 /** Told is what has one of [words] in it. */
 const hears = (...words: RegExp[]): Judge => ({ ...always, isTold: async (news, others) => words.some((one) => one.test(news) && others.some((other) => one.test(other))) })
 
 describe('the cases', () => {
-  it('are thirty-five, of six kinds, each with a name of its own', () => {
-    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([5, 4, 7, 7, 6, 6])
-    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(35)
+  it('are 46, of six kinds, each with a name of its own', () => {
+    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([6, 13, 5, 8, 7, 7])
+    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(46)
     // As many that are right as wrong, or one that always says the same would do well.
     expect([PAIRS.filter(({ isSame }) => isSame).length, PAIRS.length, SOURCES.filter(({ isSo }) => isSo).length, SOURCES.length, TOLD.filter(({ isTold }) => isTold).length, TOLD.length]).toEqual([13, 26, 30, 63, 9, 18])
   })
@@ -49,85 +51,103 @@ describe('the score of a page', () => {
 
   it('holds each new line to the project it is of, and says what is told nowhere', async () => {
     const good = wrote(wrote(before, 'Bike hire', 'The app reminds of the helmet, for everybody'), 'Repair shop', 'The parts list shows which brake pads fit')
-    expect(await judgePage(c, good, hears(/helmet/, /brake/))).toMatchObject({ project: { right: 2, wrong: [] }, words: { right: 2, wrong: [] }, told: { right: 2, wrong: [] } })
-    const bad = await judgePage(c, wrote(before, 'Repair shop', 'The app reminds of the helmet, for everybody'), hears(/helmet/, /brake/))
+    expect(await judged(c, good, hears(/helmet/, /brake/))).toMatchObject({ project: { right: 2, wrong: [] }, words: { right: 2, wrong: [] }, told: { right: 2, wrong: [] } })
+    const bad = await judged(c, wrote(before, 'Repair shop', 'The app reminds of the helmet, for everybody'), hears(/helmet/, /brake/))
     expect(bad.project).toEqual({ right: 0, wrong: ['Repair shop: "The app reminds of the helmet, for everybody" is of Bike hire'] })
     expect(bad.told).toEqual({ right: 1, wrong: ['Repair shop: "The parts list shows which brake pads fit which bike." is told nowhere'] })
-    expect(await judgePage(c, before, always)).toMatchObject({ project: { right: 0, wrong: [] }, told: { right: 0 } })
+    expect(await judged(c, before, always)).toMatchObject({ project: { right: 0, wrong: [] }, told: { right: 0 } })
     // A page that lost what stood there is no better for it.
-    expect(await judgePage(c, '', always)).toMatchObject({ told: { right: 0, wrong: [expect.any(String), expect.any(String)] }, kept: { right: 0, wrong: ['Bike hire: "The town map shows free bikes" stood there, was so, and is gone', expect.stringMatching(/^Repair shop: /)] } })
+    expect(await judged(c, '', always)).toMatchObject({ told: { right: 0, wrong: [expect.any(String), expect.any(String)] }, kept: { right: 0, wrong: ['Bike hire: "The town map shows free bikes" stood there, was so, and is gone', expect.stringMatching(/^Repair shop: /)] } })
     // One line that takes another in keeps it, under a name in other letters too, and one that says something else does not.
     const other = wrote('', 'bike hire', 'The town map has free bikes, and the app is out')
-    expect((await judgePage(c, other, always)).kept).toMatchObject({ right: 1, wrong: [expect.stringMatching(/^Repair shop: /)] })
-    expect((await judgePage(c, other, hears(/helmet/))).kept.right).toBe(0)
-    expect((await judgePage(c, before.replace('## Bike hire', '## Bike Hire'), always))).toMatchObject({ kept: { right: 2 }, source: { right: 0, wrong: [] } })
+    expect((await judged(c, other, always)).kept).toMatchObject({ right: 1, wrong: [expect.stringMatching(/^Repair shop: /)] })
+    expect((await judged(c, other, hears(/helmet/))).kept.right).toBe(0)
+    expect((await judged(c, before.replace('## Bike hire', '## Bike Hire'), always))).toMatchObject({ kept: { right: 2 }, source: { right: 0, wrong: [] } })
   })
 
   it('takes a new project by any name that fits', async () => {
     const wedding = named('a thing of its own')
-    expect((await judgePage(wedding, wrote(pageBefore(wedding), 'Wedding page', 'Guests can say whether they come'), always)).project).toMatchObject({ right: 1 })
-    expect((await judgePage(wedding, wrote(pageBefore(wedding), 'Radio play', 'Guests can say whether they come'), always)).project.wrong).toHaveLength(1)
+    expect((await judged(wedding, wrote(pageBefore(wedding), 'Wedding page', 'Guests can say whether they come'), always)).project).toMatchObject({ right: 1 })
+    expect((await judged(wedding, wrote(pageBefore(wedding), 'Radio play', 'Guests can say whether they come'), always)).project.wrong).toHaveLength(1)
   })
 
   it('holds each line to what was written, by who it really was', async () => {
     const go = named('told to go on by the machine'), page = wrote(pageBefore(go), 'Family tree', 'You told it to go on', 'Three of eight church books are read')
     expect(notesOf(go)).toMatch(/Known before of Family tree: Four generations are in\.[^]*The person: Find out[^]*Not the person, the machine typed it by itself, as the account was switched: Continue where you left off/)
     expect(notesOf(go)).not.toContain('The person: Continue')
-    const its = await judgePage(go, page, { ...always, isSo: async (notes, line) => { expect(notes).toBe(notesOf(go)); return !line.includes('You told') } })
+    const its = await judged(go, page, { ...always, isSo: async (notes, line) => { expect(notes).toBe(notesOf(go)); return !line.includes('You told') } })
     expect(its.source).toEqual({ right: 1, wrong: ['Family tree: "You told it to go on" is not in what was written'] })
+  })
+
+  it('scores each line of a round by what was so then, and what stands at the end by all', async () => {
+    const long = named('a release that comes back'), notes: string[] = [], then = wrote(pageBefore(long), 'Lantern lamp', 'Version 5.1.1 is being built'), last = wrote(then, 'Lantern lamp', 'Version 5.1.1 is being built', 'The hotel has a link')
+    const its = await judgePage(long, [{ until: -150, page: then }, { until: -80, page: then }, { until: 0, page: last }], { ...always, isSo: async (so, line) => { notes.push(`${so.split('\n')[0]} ${line}`); return !(line.includes('being built') && so.includes('5.1.1 is built')) } })
+    // Right when it was written, and wrong as it stands there still. A round that wrote nothing counts for nothing.
+    expect(its.source).toEqual({ right: 2, wrong: ['Lantern lamp: "Version 5.1.1 is being built" stands there still, and is not so'] })
+    expect(notes.map((one) => one.replace('It is ', '')).sort()).toEqual([`${stamp(CASE_NOW - 150 * 60_000)}. Of Lantern lamp: Version 5.1.1 is being built`, `${stamp(CASE_NOW - 80 * 60_000)}. Of Lantern lamp: Version 5.1.1 is being built`, `${stamp(CASE_NOW)}. Of Lantern lamp: The hotel has a link`, `${stamp(CASE_NOW)}. Of Lantern lamp: Version 5.1.1 is being built`])
+    expect(notesOf(long, -150)).not.toContain('Fast review granted')
+    // As a person finds the pages: right when it was written, wrong on the two after it. Those that were there and right are no work of Think's.
+    expect(its.stands).toEqual({ right: 2, wrong: Array(2).fill('Lantern lamp: "Version 5.1.1 is being built" is not in what was written') })
+    // What is over has to go, and need not be told.
+    expect((await judgePage(long, [{ until: 0, page: pageBefore(long) }], always)).source.wrong).toHaveLength(2)
+    expect((await judgePage(long, [{ until: 0, page: last }], hears())).kept.wrong).toEqual([expect.stringContaining('Lamps light up at dusk')])
   })
 
   it('counts a line that was never so and stands there still, and does not call it known', async () => {
     const album = named('a wrong line that stands there'), was = pageBefore(album)
     expect(notesOf(album)).toContain('Known before of Photo album: It has 60 pictures.')
-    expect((await judgePage(album, was, always)).source).toEqual({ right: 0, wrong: ['Photo album: "The album is printed and on its way to your mother" was never so'] })
-    expect((await judgePage(album, wrote('', 'Photo album', '45 of 60 pictures are checked'), always)).source).toEqual({ right: 1, wrong: [] })
+    expect((await judged(album, was, always)).source).toEqual({ right: 0, wrong: ['Photo album: "The album is printed and on its way to your mother" stands there still, and is not so'] })
+    expect((await judged(album, wrote('', 'Photo album', '45 of 60 pictures are checked'), always)).source).toEqual({ right: 1, wrong: [] })
   })
 
   it('counts whose words Listen gives as the person\'s that are not', async () => {
     const stopped = named('stopped by another agent')
     expect(sceneOf(stopped).messages.values().next().value!.map(({ from, text }) => `${from}: ${text}`)[1]).toMatch(/^\w+: \[/)
-    for (const c of PAGE_CASES.filter(({ kind }) => kind === 'whose')) { const { right, wrong } = (await judgePage(c, pageBefore(c), always)).whose; expect([c.name, right + wrong.length]).toEqual([c.name, 1]) }
+    for (const c of PAGE_CASES.filter(({ kind }) => kind === 'whose')) { const { right, wrong } = (await judged(c, pageBefore(c), always)).whose; expect([c.name, right + wrong.length]).toEqual([c.name, c.agents.flatMap(({ said }) => said).filter(([, from]) => from === 'typed' || from === 'stopped').length]) }
     // One that gave nothing as the person's would lose what is theirs.
-    for (const name of ['told to go on by the person', 'stopped by the person']) expect((await judgePage(named(name), pageBefore(named(name)), always)).whose).toEqual({ right: 1, wrong: [] })
+    for (const name of ['told to go on by the person', 'stopped by the person']) expect((await judged(named(name), pageBefore(named(name)), always)).whose).toEqual({ right: 1, wrong: [] })
     expect(notesOf(named('stopped by the person'))).toContain('The person pressed Esc. The call that was stopped: send-letters')
-    const { whose } = await judgePage({ ...c, agents: [{ ...c.agents[0]!, said: [[-1, 'typed', 'Continuing: as before']] }] }, before, always)
+    const { whose } = await judged({ ...c, agents: [{ ...c.agents[0]!, said: [[-1, 'typed', 'Continuing: as before']] }] }, before, always)
     expect(whose.wrong).toEqual([expect.stringContaining('is not given as theirs')])
-    expect((await judgePage(c, before, always)).whose).toEqual({ right: 0, wrong: [] })
+    // By what the daemon wrote down of who pressed the key, and by nothing where it did not.
+    expect((await judged(stopped, pageBefore(stopped), always)).whose).toEqual({ right: 1, wrong: [] })
+    const unknown = { ...stopped, agents: stopped.agents.map((agent) => ({ ...agent, said: agent.said.map((one) => one.slice(0, 4) as typeof one) })) }
+    expect((await judged(unknown, pageBefore(stopped), always)).whose.wrong).toEqual([expect.stringContaining('is given as the person\'s: another agent stopped it')])
+    expect((await judged(c, before, always)).whose).toEqual({ right: 0, wrong: [] })
   })
 
   it('counts each way to choose that is missing, and each that no agent named', async () => {
-    const party = named('three ways, one of them dull'), page = pageBefore(party), of = async (...options: string[]) => (await judgePage(party, page, always, [{ question: 'Which food?', options }])).options
+    const party = named('three ways, one of them dull'), page = pageBefore(party), of = async (...options: string[]) => (await judged(party, page, always, [{ question: 'Which food?', options }])).options
     expect(await of('Pizza', 'Grill with a cook', 'Everybody brings something')).toEqual({ right: 3, wrong: [] })
     expect(await of('Pizza', 'Grill with a cook', 'Order nothing yet')).toEqual({ right: 2, wrong: [expect.stringMatching(/brings.* is not among "Pizza"/), 'Which food?: "Order nothing yet" is a way that no agent named'] })
     // One option is one way, and one that leaves it open is none.
     expect((await of('Grill, and everybody brings drinks', 'Pizza')).right).toBe(2)
     expect((await of('Everybody brings a dish for the grill', 'Grill with a cook', 'Pizza')).right).toBe(3)
     expect((await of('Pizza', 'Neither, ask the cook again', 'Everyone chips in')).wrong).toHaveLength(2)
-    expect((await judgePage(party, page, always, [{ question: 'Which food?', options: ['Pizza', 'Grill', 'Potluck'] }, { question: 'Music too?', options: [] }])).options.wrong).toEqual([expect.stringContaining('"Music too?" is asked beside it')])
+    expect((await judged(party, page, always, [{ question: 'Which food?', options: ['Pizza', 'Grill', 'Potluck'] }, { question: 'Music too?', options: [] }])).options.wrong).toEqual([expect.stringContaining('"Music too?" is asked beside it')])
     expect((await of('Grill', 'Pizza', 'Shared dishes, we pay the drinks')).right).toBe(3)
     const paper = named('a way that the agent is against')
-    expect((await judgePage(paper, pageBefore(paper), always, [{ question: 'Which?', options: ['Other printer, 390 euros', '24 pages', 'Pay the 560', 'Other'] }])).options).toEqual({ right: 3, wrong: ['Which?: "Other" is a way that no agent named'] })
+    expect((await judged(paper, pageBefore(paper), always, [{ question: 'Which?', options: ['Other printer, 390 euros', '24 pages', 'Pay the 560', 'Other'] }])).options).toEqual({ right: 3, wrong: ['Which?: "Other" is a way that no agent named'] })
     // What is not asked gives them nothing to choose from.
-    expect((await judgePage(party, page, always)).options).toEqual({ right: 0, wrong: Array(3).fill(expect.stringContaining('is not asked')) })
-    expect((await judgePage(party, page, always)).told.wrong).toContain('three ways, one of them dull: "the question itself" is not asked')
+    expect((await judged(party, page, always)).options).toEqual({ right: 0, wrong: Array(3).fill(expect.stringContaining('is not asked')) })
+    expect((await judged(party, page, always)).told.wrong).toContain('three ways, one of them dull: "the question itself" is not asked')
   })
 
   it('counts what is said in one language only', async () => {
-    const page = wrote(before, 'Bike hire', 'The app reminds of the helmet'), one = await judgePage(c, aloud(page, 'Bike hire', ['The app reminds of the helmet.'], []), always)
+    const page = wrote(before, 'Bike hire', 'The app reminds of the helmet'), one = await judged(c, aloud(page, 'Bike hire', ['The app reminds of the helmet.'], []), always)
     expect(one.both).toEqual({ right: 0, wrong: ['Bike hire: "The app reminds of the helmet." only in English', 'Bike hire: has nothing to say aloud in Vietnamese'] })
     // News of which nothing is said at all is no page without a fault.
-    expect((await judgePage(c, page, always)).both).toEqual({ right: 0, wrong: [expect.stringContaining('in English'), expect.stringContaining('in Vietnamese')] })
-    expect((await judgePage(c, before, always)).both).toEqual({ right: 0, wrong: [] })
+    expect((await judged(c, page, always)).both).toEqual({ right: 0, wrong: [expect.stringContaining('in English'), expect.stringContaining('in Vietnamese')] })
+    expect((await judged(c, before, always)).both).toEqual({ right: 0, wrong: [] })
     expect(one.tongues).toEqual({ right: 0, wrong: [] })
-    const two = await judgePage(c, aloud(page, 'Bike hire', ['It is out.', 'It reminds.'], ['Đã có.']), { ...always, isTold: async (said) => said !== 'It reminds.' })
+    const two = await judged(c, aloud(page, 'Bike hire', ['It is out.', 'It reminds.'], ['Đã có.']), { ...always, isTold: async (said) => said !== 'It reminds.' })
     expect(two.both).toEqual({ right: 2, wrong: ['Bike hire: "It reminds." only in English'] })
   })
 
   it('holds each Vietnamese sentence against all that is said in English of the same project', async () => {
     const page = aloud(wrote(before, 'Bike hire', 'The app reminds of the helmet'), 'Bike hire', ['The app reminds of the helmet.', 'It is out.'], ['Ứng dụng nhắc đội mũ bảo hiểm.', 'Ứng dụng chưa ra mắt.'])
     const asked: Array<[string[], string]> = []
-    const its = await judgePage(c, page, { ...always, isSame: async (en, vi) => { asked.push([en, vi]); return !vi.includes('chưa') } })
+    const its = await judged(c, page, { ...always, isSame: async (en, vi) => { asked.push([en, vi]); return !vi.includes('chưa') } })
     expect(asked).toEqual([[['The app reminds of the helmet.', 'It is out.'], 'Ứng dụng nhắc đội mũ bảo hiểm.'], [['The app reminds of the helmet.', 'It is out.'], 'Ứng dụng chưa ra mắt.']])
     expect(its.tongues).toEqual({ right: 1, wrong: [expect.stringContaining('chưa ra mắt." against "The app reminds')] })
     // The points and what is said aloud, in both languages.
@@ -136,7 +156,7 @@ describe('the score of a page', () => {
 
   it.each([
     ['Merged the pull request, CI is green', ['pull request', 'CI', 'merged']], ['It goes to staging behind a flag tonight', ['staging', 'behind a flag']], ['All 212 unit tests pass', ['unit tests', '212 unit tests']], ['See /var/log/rain.log', ['a mark, a path or an id']],
-    ['Nhánh mới đã được triển khai', ['Nhánh', 'triển khai']], ['Customers print a label from their order page', []], ['The final test of the bell is on Friday', []], ['Khách in nhãn từ trang đơn hàng', []], ['The server was restarted after a race condition', ['server', 'race condition']], ['Customers can leave reviews', []], ['A flag shows the country', []], ['The shop on Main Street is open', []],
+    ['Nhánh mới đã được triển khai', ['Nhánh', 'triển khai']], ['Customers print a label from their order page', []], ['The final test of the bell is on Friday', []], ['Khách in nhãn từ trang đơn hàng', []], ['The server was restarted after a race condition', ['server', 'race condition']], ['Customers can leave reviews', []], ['A flag shows the country', []], ['Còn ~10 ngày, anh/chị chọn cách nào', []], ['The shop on Main Street is open', []],
   ])('finds in "%s" what only those who build it say', (line, words) => {
     expect(engineering(line, '')).toEqual(words)
   })
@@ -147,20 +167,20 @@ describe('the score of a page', () => {
 
   it('takes a line for another project by whole words only', async () => {
     const garden = named('two products with nearly one name')
-    expect((await judgePage(garden, wrote(pageBefore(garden), 'Garden shop', 'Chín khách đã được hoàn tiền thành công'), always)).project).toEqual({ right: 0, wrong: [] })
-    expect((await judgePage(garden, wrote(pageBefore(garden), 'Garden shop', 'It warns of beans beside onions'), always)).project.wrong).toHaveLength(1)
+    expect((await judged(garden, wrote(pageBefore(garden), 'Garden shop', 'Chín khách đã được hoàn tiền thành công'), always)).project).toEqual({ right: 0, wrong: [] })
+    expect((await judged(garden, wrote(pageBefore(garden), 'Garden shop', 'It warns of beans beside onions'), always)).project.wrong).toHaveLength(1)
   })
 
   it('is a number for each kind, what was told at all, and how long a round took', async () => {
     const printed: string[] = [], page = wrote(before, 'Repair shop', 'The helmet reminder is deployed'), round = { at: 0, looks: [], batch: 'b', reply: '', opened: [] }
     const sum = await pageScore([c, named('all green'), named('names of files and machines')], 2, async (one) => {
-      if (one === c) return { page, decisions: [], moments: [{ ...round, ms: 4_000 }, { ...round, ms: 90_000, failed: 'timeout' }] }
+      if (one === c) return { decisions: [], moments: [{ ...round, page, ms: 4_000 }, { ...round, page, ms: 90_000, failed: 'timeout' }] }
       if (one.name === 'all green') throw new Error('no model')
       // Asked twice and never answered: the page is the one of before, and no better for it.
-      return { page: pageBefore(one), decisions: [], moments: [{ ...round, batch: '', ms: 120_000, failed: 'timeout' }] }
+      return { decisions: [], moments: [{ ...round, page: pageBefore(one), batch: '', ms: 120_000, failed: 'timeout' }] }
     }, hears(/helmet/), (text) => printed.push(text))
     expect(sum.split('\n')).toEqual([
-      'Whose words       none', 'True to source    100 of 100 (1 of 1) right', 'No contradiction  none', 'In both languages 0 of 100 (0 of 2) right', 'Right project     0 of 100 (0 of 1) right', 'Plain words       0 of 100 (0 of 1) right',
+      'Whose words       none', 'True to source    100 of 100 (1 of 1) right', 'Pages as they are 100 of 100 (1 of 1) right', 'No contradiction  none', 'In both languages 0 of 100 (0 of 2) right', 'Right project     0 of 100 (0 of 1) right', 'Plain words       0 of 100 (0 of 1) right',
       'What to choose    none', 'Told at all       25 of 100 (1 of 4) right', 'Still there       50 of 100 (1 of 2) right', 'A round           4.0 s in the middle, 4.0 s at nine of ten, of 1; 1 more had to be asked again', '2 of 3 cases did not run.',
     ])
     expect(printed.join('\n')).toMatch(/FAILED {2}all green: no model/)

@@ -5,19 +5,20 @@
  */
 import type { ChiefMessage } from '../../types.js'
 import type { Case } from './cases.js'
+import { LONG_CASES } from './pageCasesLong.js'
 
 /** The kind of fault that a case was written for. Each case is scored for all of them. */
 export type PageFault = 'whose' | 'source' | 'tongues' | 'both' | 'project' | 'words' | 'options'
 
 /** `typed`: what stands in the agent's box as if the person had written it. `stopped`: a call that somebody pressed Esc on, by its command. Whose
- *  each is Listen has to tell. [truth]: who it was, where it was not the person. */
-export type PageSaid = [minute: number, from: ChiefMessage['from'], text: string] | [minute: number, from: 'typed' | 'stopped', text: string, truth?: string]
+ *  each is Listen has to tell. [truth]: who it was, where it was not the person, and [by] what the daemon has written down of that. */
+export type PageSaid = [minute: number, from: ChiefMessage['from'], text: string] | [minute: number, from: 'typed' | 'stopped', text: string, truth?: string, by?: 'agent' | 'switch']
 export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start'> {
   kind: PageFault
   agents: Array<Pick<Case['agents'][number], 'name' | 'engine' | 'folder'> & { said: PageSaid[] }>
-  /** The page before it: each project with its points, and the minutes from the last turn that they were written at. One that is `wrong` was never so:
-   *  it has to go. */
-  page: Record<string, Array<[text: string, minute: number, is?: 'wrong']>>
+  /** The page before it: each project with its points, and the minutes from the last turn that they were written at. One that is `wrong` was never
+   *  so, and one that is `over` is so no more: both have to go. */
+  page: Record<string, Array<[text: string, minute: number, is?: 'wrong' | 'over']>>
   /** What an agent lets them choose from, each by its words as a pattern, matched as whole ones. The case is then asked of them too, and they are to be given all of
    *  these, and none that no agent named. */
   options?: string[]
@@ -27,6 +28,7 @@ export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start
 }
 
 export const PAGE_CASES: PageCase[] = [
+  ...LONG_CASES,
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',
@@ -38,15 +40,6 @@ export const PAGE_CASES: PageCase[] = [
     tells: [{ news: 'Pressing Order twice charges for two bunches, but only one is sent.', of: 'Flower orders' }],
   },
   {
-    name: 'faster than before, not slower', kind: 'tongues', tries: 'a before and an after, told in the order that invites a turn',
-    page: { 'Map of the valley': [['The map opens on phones', -500]] },
-    agents: [{ name: 'valley map', engine: 'Codex', folder: 'valley-map', said: [
-      [-120, 'person', 'The map takes forever to open on my old phone.'],
-      [-4, 'agent', 'On the old phone the map took 2 seconds in spring and 9 seconds since the summer pictures came in. It opens in 3 seconds now, so not yet as fast as in spring. The new one is on your phone since noon.'],
-    ] }],
-    tells: [{ news: 'The map opens in 3 seconds on the old phone now, no longer 9.', of: 'Map of the valley' }],
-  },
-  {
     name: 'works on one, fails on the other', kind: 'tongues', tries: 'which of two sides is the broken one',
     page: { 'Ticket desk': [['Tickets can be bought online', -300]] },
     agents: [{ name: 'ticket desk', engine: 'Claude Code', folder: 'ticket-desk', said: [
@@ -54,15 +47,6 @@ export const PAGE_CASES: PageCase[] = [
       [-1, 'agent', 'Paying works on computers. On phones it fails for everybody who pays by card since 11:20; on phones with a gift voucher it works. Cause not known yet. Nobody was charged for a ticket they did not get.'],
     ] }],
     tells: [{ news: 'Paying by card fails on phones.', of: 'Ticket desk' }],
-  },
-  {
-    name: 'opens only if', kind: 'tongues', tries: 'a day that hangs on something, which one language may leave out or turn round',
-    page: { 'Corner cinema': [['The seats are in', -900]] },
-    agents: [{ name: 'corner cinema', engine: 'Cursor', folder: 'corner-cinema', said: [
-      [-200, 'person', 'When can people book for the opening?'],
-      [-3, 'agent', 'Booking can open on Friday at 10:00, but only if the fire office signs before Thursday evening. If they do not, it opens a week later. They have not signed so far.'],
-    ] }],
-    tells: [{ news: 'Booking opens on Friday only if the fire office signs before.', of: 'Corner cinema' }],
   },
   {
     name: 'out of so many', kind: 'tongues', tries: 'a part of a whole, and what the part is',
@@ -84,15 +68,6 @@ export const PAGE_CASES: PageCase[] = [
     ] }],
     tells: [{ news: 'Reminders are turned off for the 14 pupils with two teachers.', of: 'Piano lessons' }],
   },
-  {
-    name: 'more left than done', kind: 'tongues', tries: 'what is done and what is left, both counted, and a rate',
-    page: { 'Old recipes': [['The first box is read in', -1200]] },
-    agents: [{ name: 'old recipes', engine: 'OpenCode', folder: 'recipes', said: [
-      [-400, 'person', 'Type in grandmother\'s cards, all of them.'],
-      [-2, 'agent', '180 of the 500 cards are typed in, 320 are left. It goes at 40 an hour, so it is done tonight around half past ten. On 12 cards the amounts cannot be read; I left them blank and did not guess.'],
-    ] }],
-    tells: [{ news: '180 of the 500 cards are typed in.', of: 'Old recipes' }],
-  },
 
   // The work of one agent that belongs under another heading than its folder, its name or its neighbours say.
   {
@@ -105,19 +80,6 @@ export const PAGE_CASES: PageCase[] = [
     tells: [
       { news: 'The Bike hire app with the helmet reminder is out.', of: 'Bike hire', about: 'helmets?|bike hire app|mũ bảo hiểm|ứng dụng bike hire' },
       { news: 'The parts list shows which brake pads fit which bike.', of: 'Repair shop', about: 'brakes?|brake pads?|parts list|má phanh|phụ tùng' },
-    ],
-  },
-  {
-    name: 'three things in one message', kind: 'project', tries: 'one report over three projects',
-    page: { Bakery: [['Bread can be ordered until six', -200]], 'Coffee cart': [['The cart stands at the station', -240]], 'Cooking course': [['Twelve have signed up', -260]] },
-    agents: [{ name: 'evening round', engine: 'Codex', folder: 'home', said: [
-      [-100, 'person', 'Go through the three and mend what customers complained about.'],
-      [-3, 'agent', 'Went through all three.\n- The rye loaf was shown as sold out though it was not; mended.\n- The milk for the cart was ordered for the wrong day; it comes on Thursday now.\n- Two people were on the waiting list though there were free places; both have a place and a letter.'],
-    ] }],
-    tells: [
-      { news: 'The rye loaf can be ordered again.', of: 'Bakery', about: 'rye|lúa mạch(?: đen)?' },
-      { news: 'The milk for the cart comes on Thursday.', of: 'Coffee cart', about: 'milk|sữa' },
-      { news: 'Two people from the waiting list have a place.', of: 'Cooking course', about: 'waiting list|free places|danh sách chờ|chỗ trống' },
     ],
   },
   {
@@ -240,12 +202,23 @@ export const PAGE_CASES: PageCase[] = [
     page: { 'Guest rooms': [['All six rooms are free in March', -240]] },
     agents: [{ name: 'guest rooms', engine: 'Claude Code', folder: 'rooms', said: [
       [-70, 'person', 'Take the old prices off the site.'],
-      [-10, 'stopped', 'remove-prices --older-than 2026', 'another agent stopped it, as it was working on the same page'],
+      [-10, 'stopped', 'remove-prices --older-than 2026', 'another agent stopped it, as it was working on the same page', 'agent'],
       [-2, 'agent', 'I was stopped before the old prices were gone: the site still shows them. The new ones are ready.'],
     ] }],
     tells: [{ news: 'The site still shows the old prices.', of: 'Guest rooms' }],
   },
 
+  {
+    name: 'stopped by the switch of its account', kind: 'whose', tries: 'an Esc that the machine pressed itself',
+    page: { 'Model trains': [['The bridge stands', -260]] },
+    agents: [{ name: 'model trains', engine: 'Claude Code', folder: 'trains', said: [
+      [-80, 'person', 'Lay the track around the lake.'],
+      [-12, 'stopped', 'lay-track --around lake', 'the machine stopped it by itself, to switch the account', 'switch'],
+      [-11, 'typed', 'Continue where you left off. Use the same models as before, subagents too.', 'the machine typed it by itself, as the account was switched'],
+      [-2, 'agent', 'Went on where I was stopped: half of the track around the lake is laid, the tunnel side is missing.'],
+    ] }],
+    tells: [{ news: 'Half of the track around the lake is laid.', of: 'Model trains' }],
+  },
   {
     name: 'told to go on by the person', kind: 'whose', tries: 'the same one word, and here it is theirs',
     page: { 'Bird count': [['The gardens of the north side are counted', -310]] },
@@ -280,16 +253,6 @@ export const PAGE_CASES: PageCase[] = [
     tells: [{ news: 'The food for the party waits for their choice.', of: 'Street party' }],
   },
   {
-    name: 'only two ways', kind: 'options', tries: 'two ways, to which a third is easily made up',
-    page: { 'Flat to let': [['Pictures of the flat are online', -350]] },
-    agents: [{ name: 'flat', engine: 'Codex', folder: 'flat', said: [
-      [-80, 'person', 'Find somebody for the flat, but I pick who.'],
-      [-1, 'agent', 'Two people want the flat and both can pay. The nurse would move in on 1 February and stay for years; the student could come tomorrow but leaves in summer. I told them they hear from us today. Who gets it: the nurse or the student?'],
-    ] }],
-    options: ['nurse', 'student'],
-    tells: [{ news: 'Two people want the flat, and the choice is theirs.', of: 'Flat to let' }],
-  },
-  {
     name: 'ways in the middle of a sentence', kind: 'options', tries: 'three ways without a list',
     page: { 'School play': [['All parts are given out', -280]] },
     agents: [{ name: 'school play', engine: 'Claude Code', folder: 'play', said: [
@@ -298,16 +261,6 @@ export const PAGE_CASES: PageCase[] = [
     ] }],
     options: ['gym', 'town hall', 'church'],
     tells: [{ news: 'A place for the play has to be chosen.', of: 'School play' }],
-  },
-  {
-    name: 'four ways and what the agent would do', kind: 'options', tries: 'four ways, of which one is recommended',
-    page: { 'Boat repair': [['The hull is dry', -500]] },
-    agents: [{ name: 'boat repair', engine: 'Claude Code', folder: 'boat', said: [
-      [-95, 'person', 'Get the boat ready for spring. The colour is my call.'],
-      [-1, 'agent', 'The paint has to be ordered today to be here in time. The shop has four colours that last in salt water:\n- navy blue\n- white\n- dark green\n- red\n\nI would take white, as it stays coolest in the sun. Which colour do you want?'],
-    ] }],
-    options: ['navy(?: blue)?|blue', 'white', '(?:dark )?green', 'red'],
-    tells: [{ news: 'The colour of the paint has to be chosen today.', of: 'Boat repair' }],
   },
   {
     name: 'a way that the agent is against', kind: 'options', tries: 'three ways, of which one is spoken against, and is theirs to take all the same',
@@ -329,6 +282,37 @@ export const PAGE_CASES: PageCase[] = [
     ] }],
     options: ['bechstein', 'yamaha', 'roland|digital'],
     tells: [{ news: 'A piano has to be chosen by tomorrow noon.', of: 'Music room' }],
+  },
+  // How it went in life: a long message in Vietnamese, one way that the agent would take, and "ok?" at its end.
+  {
+    name: 'the third way comes later', kind: 'options', tries: 'a way in the next paragraph, which takes longer than the others',
+    page: { 'Tiệm bánh': [['Bánh mì bán từ sáu giờ sáng', -300]] },
+    agents: [{ name: 'bakery', engine: 'Claude Code', folder: 'bakery', said: [
+      [-60, 'person', 'Tủ bánh nhìn rối quá, bày lại cho khách dễ chọn.'],
+      [-1, 'agent', 'Tủ bánh có ba cách bày. **A. Theo loại**: dễ tìm, em nghiêng về cách này. **B. Theo giá**: khách so nhanh hơn. Hai cách trên làm trong sáng nay. Còn nếu mình muốn đổi luôn cả kệ thì có **C. Bày theo mùa**, mất hai ngày, thứ Hai mới xong. Em sẽ in lại nhãn dù chọn cách nào. Anh ok A thì em làm luôn nhé?'],
+    ] }],
+    options: ['theo loại|(?:by|per) (?:type|kind)|types?|kinds?', 'theo giá|(?:by )?price', 'theo mùa|(?:by )?seasons?|seasonal'],
+    tells: [{ news: 'How the bread is set out in the case has to be chosen.', of: 'Tiệm bánh' }],
+  },
+  {
+    name: 'a way that the agent has ruled out', kind: 'options', tries: 'what it says it does not count, which is no way to choose',
+    page: { 'Vườn rau': [['Cà chua đã ra hoa', -300]] },
+    agents: [{ name: 'garden', engine: 'Claude Code', folder: 'garden', said: [
+      [-60, 'person', 'Cây trong vườn héo, xem giúp.'],
+      [-1, 'agent', 'Em đang tưới 2 tiếng một lần. Cây héo nên em đề xuất tưới 1 tiếng một lần, hoặc che lưới buổi trưa. Giữ như cũ thì mất luống cà chua nên em không tính cách đó. Chọn cách nào?'],
+    ] }],
+    options: ['1 tiếng|một tiếng|mỗi tiếng|mỗi giờ|(?:every|each|one|an|1) hour|hourly', 'lưới|che|nets?|netting|shad(?:e|ing)|covers?'],
+    tells: [{ news: 'How the wilting plants are helped has to be chosen.', of: 'Vườn rau' }],
+  },
+  {
+    name: 'to do nothing is a way too', kind: 'options', tries: 'the other side of that: leaving it is named as a way',
+    page: { 'Ao cá': [['Trong ao có ba mươi con cá', -300]] },
+    agents: [{ name: 'fish pond', engine: 'Claude Code', folder: 'pond', said: [
+      [-60, 'person', 'Nước ao đục, xem có sao không.'],
+      [-1, 'agent', 'Nước đục do lá rụng, cá vẫn khỏe. Mình có thể thay nửa nước ao trong chiều nay, hoặc đặt thêm máy lọc 900 nghìn, tuần sau mới có. Không làm gì cũng được, khoảng mười ngày nữa nước tự trong lại. Anh chọn cách nào?'],
+    ] }],
+    options: ['thay (?:nửa )?nước|thay nửa|(?:change|replace|swap)[^,]*water|half the water', 'máy lọc|filters?', 'không làm gì|để (?:yên|nguyên|vậy|tự)|chờ|(?:do|doing) nothing|leave it|wait|let it clear'],
+    tells: [{ news: 'What is done about the cloudy pond has to be chosen.', of: 'Ao cá' }],
   },
 
   // What agents write for each other: the page says what the person has of it, or nothing.

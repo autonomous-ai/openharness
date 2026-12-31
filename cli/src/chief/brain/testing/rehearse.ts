@@ -21,7 +21,7 @@ import type { Exchange } from '../brief.js'
 import { openTools } from '../tools.js'
 
 /** One moment of it: the looks taken, what the session was told and wrote, and the decisions that came of it. */
-export interface Moment extends Turned { at: number; /** Think's turn, in real time. */ ms: number; opened: Decision[]; failed?: string }
+export interface Moment extends Turned { at: number; /** Think's turn, in real time. */ ms: number; /** As it stands after it. */ page: string; opened: Decision[]; failed?: string }
 
 export interface Rehearsal {
   moments: Moment[]
@@ -100,7 +100,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
       passing?.look()
       await passing?.done()
       if (!turned && !failed) continue
-      moments.push({ looks: [], batch: '', reply: '', ...turned, at, ms, opened: decisions.all().filter((d) => !had.has(d.id)), ...(failed && { failed }) })
+      moments.push({ looks: [], batch: '', reply: '', ...turned, at, ms, page: notes.page(), opened: decisions.all().filter((d) => !had.has(d.id)), ...(failed && { failed }) })
       told?.(moments.at(-1)!)
     }
     return { moments, after, decisions: decisions.all(), page: notes.page(), rules: notes.rules() }
