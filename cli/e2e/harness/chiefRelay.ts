@@ -101,6 +101,8 @@ export class ChiefRelay {
   /** Which of the options the person would choose, by what they chose before, where Chief asks the model for its letter once for each order of
    *  them (decide/recall.ts). Without it the server has no such question, as before. */
   recalls?: (options: string[]) => string
+  /** What it makes of a word that sounds like an agent's name (brain/nearName.ts): that name, a word of their own, or nothing in time. */
+  nearName: 'name' | 'word' | 'hangs' = 'word'
   /** The one word it says to what Chief asks with [system], as reading an old answer does (decide/read.ts). Left out, or undefined: as below. */
   says?: (system: string, told: string) => string | undefined
   /** How likely it is a small thing, that can be made the other way tomorrow, where Chief asks the model for that one word before it takes one alone
@@ -187,7 +189,10 @@ export class ChiefRelay {
     // What they said beside an order goes along with it (brain/needed.ts).
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     // A word that sounds like an agent's name is a word of their own (brain/nearName.ts).
-    if (path.endsWith('/chat/completions') && body.includes('Write one word: name or word.')) return this.word(['word', 'name'], 0.98, res)
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: name or word.')) {
+      if (this.nearName !== 'hangs') this.word(['name', 'word'], this.nearName === 'name' ? 0.98 : 0.02, res)
+      return
+    }
     if (path.endsWith('/chat/completions') && body.includes('Write one word: private or work.')) return this.hide(body, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('own, later, over, else')) return this.read(body, res)
