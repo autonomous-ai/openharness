@@ -11,8 +11,10 @@ import 'harness_stats.dart';
 /// `windowManager.setPreventClose(true)` and a matching `destroy()` call — and
 /// a bug on that path leaves a window the user cannot close.
 class StatsLifecycle extends StatefulWidget {
-  const StatsLifecycle({super.key, required this.child});
+  const StatsLifecycle({super.key, this.stats, required this.child});
 
+  /// The app's own, unless a test brings its.
+  final HarnessStats? stats;
   final Widget child;
 
   @override
@@ -42,7 +44,7 @@ class _StatsLifecycleState extends State<StatsLifecycle>
       // Awaited: a local file write that finishes in milliseconds, and the ONLY
       // place a turn still running at quit gets its time counted — the
       // debounce timer is cancelled by the process exiting, not fired by it.
-      await harnessStats.flush();
+      await (widget.stats ?? harnessStats).flush();
     }
     return AppExitResponse.exit;
   }

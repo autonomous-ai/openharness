@@ -74,6 +74,8 @@ Future<void> configureDesktopWindow({
   await windowManager.focus();
 }
 
+Future<void> quitByClosing() async {}
+
 int _nativePickers = 0;
 
 /// Whether a native file chooser is on screen right now.
