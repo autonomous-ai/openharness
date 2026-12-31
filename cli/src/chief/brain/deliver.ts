@@ -239,6 +239,12 @@ export interface Turn {
   readLate?: Reading
   /** Told when an agent is not to hear of it now, or nobody can tell whether it is: nothing is sent. [option]: the way they may have meant. */
   onHeld?: (how: 'hold' | 'later' | 'unsure', held: { agents: string[]; decision?: string; option?: number; message?: string; words: string }) => void
+  /** Whether an order for an agent is in their words (orders.ts), asked once for the same words. */
+  holdsOrder?: () => Promise<boolean | undefined>
+  /** An order that did not go, as the judge took their words for undecided: it is never lost without a word, they are asked for just that. */
+  leftOpen?: { agents: string[]; message: string }
+  /** They were asked for just that a moment ago: the judge does not hold it a second time. */
+  isAskedBack?: (agents: string[], message: string) => boolean
   /** Told when they left it open which agent an order is for: they are asked. */
   onWhich?: (message: string) => void
   /** Told when an order is for many: it goes once they said yes to that. */
@@ -1183,14 +1189,20 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // What the agent reads of their words is asked at the same time: nobody waits for one after the other.
       const showing = (async () => await early?.shown ?? await shownTo({ message, words, to }, [earlier ?? given, heard], asks, said.turn.signal))()
       showing.catch(() => {})
-      const heldBy = (how: Settled): Delivered | undefined => {
+      const heldBy = async (how: Settled): Promise<Delivered | undefined> => {
         if (how === 'send') return undefined
+        if (how === 'open' && said.turn.isAskedBack?.(ids, message) && !isNo(heard) && !beginsNo(heard) && !isQuestion(heard) && !isUnsure(heard)) return undefined
+        // One judge finds an order in it, the other nothing decided: they alone can tell.
+        if (how === 'open' && (isOffered || isOrder(heard) || await said.turn.holdsOrder?.())) {
+          said.turn.leftOpen = { agents: ids, message: orderIn(message).replace(/,? (?:nhé|nha|nhá)(?=[.!]*$)/iu, '') }
+          return no('Nobody could tell whether that is decided. Nothing was sent: they are asked for just that order, by itself. Call no tool. To what else they asked, answer in one short sentence, and ask nothing.')
+        }
         if (how !== 'open') said.turn.onHeld?.(how, { agents: ids, message, words: now })
         return no(how === 'hold' ? NOT_NOW : how === 'later' ? NOT_LATER : how === 'open' ? STILL_OPEN : 'Nobody could tell whether they want that sent now. Nothing was sent: they are asked.')
       }
       // "Yes, but don't tell Shop yet.", to what Chief offered.
       if ((isOffered || input.isSure) && turn && !isAlone(said.turn)) {
-        const why = heldBy(said.turn.toldNow ?? await settledIn(said.turn, ids, { message: orderIn(message) }))
+        const why = await heldBy(said.turn.toldNow ?? await settledIn(said.turn, ids, { message: orderIn(message) }))
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (why) return why
       }
@@ -1209,7 +1221,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           return no('Nobody could tell in time whether that is what they want. Nothing was sent: the whole of it is read back to them, and they are asked.')
         }
         if (how !== 'so' && !(how === 'before' && ordersNow(heard, message))) return no(`"${message}" ${NOT_SO[how].is} "${now}". Nothing was sent. ${NOT_SO[how].then}`)
-        const why = heldBy(await wants)
+        const why = await heldBy(await wants)
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (why) return why
         if ((await weighed.opens)?.every(Boolean)) {

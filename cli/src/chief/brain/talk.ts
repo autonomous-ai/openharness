@@ -996,6 +996,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
               : talk.finish(turn, crowdSaid(agents.length, message ?? words, talk.tongue), { crowd: { agents, message: message ?? words, words }, heardBySession: true })
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
+    turn.holdsOrder = () => talk.hasOrder(turn)
+    turn.isAskedBack = (ids, message) => {
+      const { offer } = turn.stands, its = new Set(content(offer?.words ?? ''))
+      return offer?.isLeft === true && ids.length === 1 && ids[0] === offer.agent && content(message).every((word) => its.has(word))
+    }
     turn.onEither = (d) => {
       if (turn.spoken || turn.asking) return
       turn.code.push('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which')
