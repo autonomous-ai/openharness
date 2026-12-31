@@ -588,9 +588,9 @@ export function openSays(talk: Talking): Says {
     at(talk.limits.looks, () => { turn.isLate = true })
     at(talk.limits.known, async () => {
       if (turn.acting || turn.maybe || turn.words || turn.underway || turn.judged?.size || turn.sent.length) return
-      const own = talk.wasAtIt(turn) && !turn.hasFound ? undefined : await talk.known(turn)
+      const own = talk.hasLooked(turn) && !turn.hasFound ? undefined : await talk.known(turn)
       // A question it looked for all that time, and found nothing: that is the answer. So is what code knows of whom they ask about.
-      if (own === undefined && (!talk.wasAtIt(turn) || turn.hasFound)) return
+      if (own === undefined && (!talk.hasLooked(turn) || turn.hasFound)) return
       const said = own === undefined ? talk.unseen(turn.heard) : { text: own }
       turn.code.push('the model has no answer yet, and code has one: it is not waited for')
       await finish(turn, said.text, { offer: said.offer })

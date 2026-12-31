@@ -938,11 +938,11 @@ Chief to devices:
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
   seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, by "Your message is on its way."
   at the fourth second, and by what came of it, all in one clip. By the tenth, what code
-  knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the eighth, and two at most
+  knows of the agent they ask about, or, where the model has looked, that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to
   send and is refused four times is over as well: the model is stopped at its next tool, and asks them. At the twenty-fifth second it is
-  over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." only for a model that gave
-  nothing at all. An order still on its way then is told of once it is there.
+  over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." for a model that had
+  not, whatever it had begun to write. An order still on its way then is told of once it is there.
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1
