@@ -918,10 +918,11 @@ export function openByCode(talk: Talking): ByCode {
       if (put && asksAsWritten(turn.heard)) return did('they ask for it as its agent wrote it', () => talk.finish(turn, talk.asWritten(put).spoken, { asks: put.id }))
       const time = turn.forRoom || turn.isWhose ? undefined : ofDeadline(turn)
       if (time) return did("they ask how long they have, or who moved that: the time is its agent's, and nothing is put off", () => talk.finish(turn, time.said, turn.asked?.id === time.d.id ? { asks: time.d.id } : {}))
+      // Nothing is waited for where neither is asked: what they said yes to may go in that moment, and they are to hear that it changed.
       // Read as an answer it had put off the one before them, and not the one they named.
-      if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && await remindedOf(turn, did)) return true
+      if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && remindsAbout(turn.heard) !== undefined && await remindedOf(turn, did)) return true
       // Before any reader has their words: what they name to "do you mean this one, or that one?" is chosen by nobody.
-      const pointed = turn.forRoom || turn.isWhose ? undefined : await pointsBack(turn, did)
+      const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
       if (pointed !== undefined) return pointed
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is
