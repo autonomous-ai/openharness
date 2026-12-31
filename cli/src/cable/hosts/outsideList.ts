@@ -18,6 +18,7 @@ import { conversations, type ConversationsDeps, type Verdict } from './conversat
 import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
 import { atTheirScreen, isProcessOf, isToldByProcess, mayBePersons } from './personsRun.js'
+import { inPersonsTerminal, type PersonsTerminalDeps } from './personsTerminal.js'
 import type { HostEntry } from './registry.js'
 import type { HostAgent } from './types.js'
 
@@ -54,6 +55,7 @@ export interface OutsideListDeps {
   processes(): Promise<readonly RunningProcess[]> | null
   /** The same, read now. */
   readProcesses(): Promise<readonly RunningProcess[]>
+  tmux: PersonsTerminalDeps['tmux']
   conversations: ConversationsDeps
 }
 
@@ -338,7 +340,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const tableFor = (one: Held): Table => lately && !has(scanned, one) && has(lately, one) ? lately : scanned
     const unread = all.filter((one) => tableFor(one).get(one.pid!)?.tty === undefined).map(({ pid }) => pid!)
     const ttys = unread.length ? await processTtys(unread) : new Map<number, string | null>()
-    const had = all.map(({ row }) => row.hasTerminal), nths = new Map<Held, number>(), toLookAt = new Map<number, string>()
+    const had = all.map(({ row }) => row.hasTerminal), nths = new Map<Held, number>(), toLookAt = new Map<number, string>(), tables = new Map<number, Table>()
     for (const one of all) {
       const { row: { engine } } = one, isUnknown = (): boolean => isToldByProcess(engine) && one.isPersons === undefined
       const pid = one.pid!, seen = tableFor(one).get(pid), tty = seen?.tty === undefined ? ttys.get(pid) : seen.tty && `/dev/${seen.tty}`
@@ -356,13 +358,18 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       const mayBe = mayBePersons(engine, pid, table)
       if (mayBe !== undefined) one.startedAt = isLate(one, row!) ? undefined : row!.started
       if (mayBe === false) one.isPersons = false
-      if (mayBe && one.tty) toLookAt.set(pid, one.tty)
+      if (mayBe && one.tty) { toLookAt.set(pid, one.tty); tables.set(pid, table) }
     }
-    const there = toLookAt.size ? await atTheirScreen(toLookAt) : new Set<number>()
+    const there = toLookAt.size ? [...await atTheirScreen(toLookAt)] : [], since = new Map<number, number>()
+    for (const table of new Set(there.map((pid) => tables.get(pid)!))) {
+      for (const [pid, at] of await inPersonsTerminal(there.filter((one) => tables.get(one) === table), table, { tmux: deps.tmux })) since.set(pid, at)
+    }
     return all.filter((one, n) => {
       // Another process has it since.
       if (one.nth !== nths.get(one)) return false
-      if (there.has(one.pid!)) one.isPersons = true
+      const at = since.get(one.pid!)
+      // What was typed there before a person came was not theirs.
+      if (at !== undefined && one.isPersons === undefined) Object.assign(one, { isPersons: true, after: Math.max(one.after, at) })
       one.row.hasTerminal = !!one.tty && (one.isPersons === true || !isToldByProcess(one.row.engine))
       return one.row.hasTerminal !== had[n]
     })

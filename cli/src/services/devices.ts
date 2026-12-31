@@ -5209,7 +5209,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!isOn || stopped || !scan || !observed || !machineId) return
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
-        folder: chiefFolder(machineId, core.dataDir)!, log, observed, entries: () => registry.entries(), own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses,
+        folder: chiefFolder(machineId, core.dataDir)!, log, observed, entries: () => registry.entries(), own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })
       // Not waited for: with no dial there is none, and what is written until it is in is what was.

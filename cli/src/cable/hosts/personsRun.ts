@@ -2,7 +2,8 @@
  * Whether a person is at an agent's process, for the engines that mark a script's run in nothing they write, or not always
  * (conversation.ts `either`). A program with a person at its screen reads each key itself: its input is its terminal, that is raw,
  * and it is in front there. Another at the same terminal may have made it raw, a shell or a pager, so its command line and who started
- * it are looked at as well, in a list of processes that is read already. In doubt it is no person's.
+ * it are looked at as well, in a list of processes that is read already. In doubt it is no person's. Whose terminal it is:
+ * personsTerminal.ts.
  */
 import { execFile } from 'node:child_process'
 import { readlink } from 'node:fs/promises'
@@ -55,7 +56,7 @@ const isA = (engine: ProcessEngine, row: RunningProcess): boolean => engineProce
 export const isProcessOf = (engine: ProcessEngine, row: RunningProcess | undefined): row is RunningProcess => !!row && !row.other && isA(engine, row)
 /** An app's own program, by its name's capital: a person's terminal may be in it. Claude Code in its app is `claude.app/…/claude`. */
 const isApp = (row: RunningProcess): boolean => /\.app\/Contents\/MacOS\/[A-Z][^/]*$/.test(commandOf(row))
-const isAgent = (row: RunningProcess): boolean => !isApp(row) && (PROCESS_ENGINES.some((one) => isA(one, row)) || ambiguousAgentProcess(row, NO_FILE_OWNERS))
+export const isAgent = (row: RunningProcess): boolean => !isApp(row) && (PROCESS_ENGINES.some((one) => isA(one, row)) || ambiguousAgentProcess(row, NO_FILE_OWNERS))
 
 /** False: a script or another agent started it. True: its terminal is to tell. Undefined: not known, as while [table] has it as the
  *  shell it was before, or not at all, and where not all that is above it can be seen. */
@@ -73,18 +74,18 @@ export function mayBePersons(engine: ProcessEngine, pid: number, table: Readonly
 const ASK_MS = 2_000
 const ASKS_MOST = 4
 /** What it said until it ended, or until it was ended: of each line it is certain. */
-const ask = (program: string, args: readonly string[]): Promise<string> => new Promise((resolve) => {
+export const ask = (program: string, args: readonly string[]): Promise<string> => new Promise((resolve) => {
   patientExec(execFile)(program, [...args], { timeout: ASK_MS, env: psEnv() }, (_error, stdout) => resolve(stdout))
 })
 
-/** What each of [pids] reads from. */
-async function inputs(pids: readonly number[], exec: typeof ask, platform: NodeJS.Platform, link: (path: string) => Promise<string>): Promise<Map<number, string | undefined>> {
-  if (platform === 'linux') return new Map(await Promise.all(pids.map(async (pid) => [pid, await link(`/proc/${pid}/fd/0`).catch(() => undefined)] as const)))
-  const files = parseLsof(await exec('lsof', ['-n', '-P', '-w', '-a', '-p', pids.join(','), '-d', '0', '-F', 'pn']))
-  return new Map([...files].map(([pid, [input]]) => [pid, input]))
+/** What each of [pids] reads from, and where it writes: one that writes into a pager shows its person nothing. */
+async function ends(pids: readonly number[], exec: typeof ask, platform: NodeJS.Platform, link: (path: string) => Promise<string>): Promise<Map<number, readonly (string | undefined)[]>> {
+  if (platform === 'linux') return new Map(await Promise.all(pids.map(async (pid) =>
+    [pid, await Promise.all([0, 1].map((fd) => link(`/proc/${pid}/fd/${fd}`).catch(() => undefined)))] as const)))
+  return parseLsof(await exec('lsof', ['-n', '-P', '-w', '-a', '-p', pids.join(','), '-d', '0,1', '-F', 'pn']))
 }
 
-/** Which of [terminals], by process, read from theirs, in front there, while it is raw. One that isn't known to is not. */
+/** Which of [terminals], by process, read from theirs and write to it, in front there, while it is raw. One that isn't known to is not. */
 export async function atTheirScreen(
   terminals: ReadonlyMap<number, string>, exec = ask, platform = process.platform, link: (path: string) => Promise<string> = readlink,
 ): Promise<Set<number>> {
@@ -100,6 +101,6 @@ export async function atTheirScreen(
   const lines = (await exec('ps', ['-o', 'pid=,stat=', '-p', pids.join(',')])).split('\n').map((line) => line.trim().split(/\s+/))
   const front = lines.filter(([, stat]) => stat?.includes('+')).map(([pid]) => Number(pid))
   if (!front.length) return new Set()
-  const input = await inputs(front, exec, platform, link)
-  return new Set(front.filter((pid) => input.get(pid) === terminals.get(pid)))
+  const files = await ends(front, exec, platform, link)
+  return new Set(front.filter((pid) => [0, 1].every((fd) => files.get(pid)?.[fd] === terminals.get(pid))))
 }

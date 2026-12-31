@@ -119,7 +119,7 @@ const ITERM_SERVER = /^iTermServer-[0-9][0-9A-Za-z.-]{0,31}$/
  *  `iTermServer-<version>` in one of these folders and forks every shell from it; the copy outlives iTerm2 when it
  *  relaunches with its sessions kept, under launchd then (iTerm2's iTermServerDeleter.swift). So a tab may have no
  *  `.app` among its parents. Unmeasured: the form comes from iTerm2's source. */
-function isItermServer(executable: string, home: string): boolean {
+export function isItermServer(executable: string, home: string): boolean {
   const at = executable.lastIndexOf('/')
   const folder = executable.slice(0, at + 1)
   return ITERM_SERVER.test(executable.slice(at + 1))
@@ -280,7 +280,7 @@ export function ptyMaker(pid: number, rows: readonly PtyProcess[]): PtyMaker | u
 const REX_SERVER = '/Rex Server.app/Contents/MacOS/rex'
 
 /** The host PTY_HOSTS names for a process's name; none for any other. */
-function ptyHostOf(executable: string): string | undefined {
+export function ptyHostOf(executable: string): string | undefined {
   if (executable.endsWith(REX_SERVER)) return 'rex'
   const name = basename(executable)
   return Object.hasOwn(PTY_HOSTS, name) ? PTY_HOSTS[name] : undefined
