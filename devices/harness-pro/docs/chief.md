@@ -148,6 +148,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
    A half question that goes to an agent ("The flat one?") goes with what it is of: "About the menu card, folded or flat: the flat one?". One that stands by itself goes as it was said.
+   "And the flat one?" asks what there is to that one: what is known of it is told, or that nobody has said anything of it, and never whether they choose it. "Ask them." asks the agent what they had just asked.
+   "And the other one?" is of the two that were just told, also where no question of them is open, and never of what is settled.
    An option in their own words ("Okay, folded then.") answers the open question it belongs to, also where Chief has offered something else since: the offer falls away, and is no yes.
    Where Chief has just said itself which it would take ("I'd say the close-up"), that one is the one.
    To a question that has not said what there is to choose ("Which tea should it have?") they hear of each option. Only behind one question after

@@ -60,6 +60,17 @@ export function asksOfOne(d: Pick<Decision, 'options'>, heard: string, name: str
   const of = /^(?:(?:and|so|but|then|well|ok|okay) )*(?:(?:what|how) about |what of |and |so |but |then )(.+)$/u.exec(plain(heard))?.[1] ?? /^(?:(?:và|thế|vậy|mà) )*còn (.+?)(?: (?:thì sao|sao|thì thế nào|thế nào))?$/u.exec(plain(heard))?.[1]
   return of === undefined || !/\?\s*$/u.test(heard) ? undefined : meantOf(d, of.replace(/^the /u, '').replace(/ then$/u, ''), name)
 }
+/** The two that Chief has just told them to choose from, "sweet peas or marigolds for the seed packet", where no question of an agent's is open that says so. */
+export function twoIn(said: string): [string, string] | undefined {
+  const all = said.replace(/^\[\w+\]\s*/u, '').replace(/,\s+(?=(?:or|hay|hoặc) )/giu, ' ').split(/[,.;:?!…–—]+/u).flatMap((part): Array<[string, string]> => {
+    const [one, two, ...more] = part.trim().split(/ (?:or|hay|hoặc) /iu)
+    const its = [one, two?.split(/ (?:for|in|on|at|to|by|from|with|as|and|before|cho|để|của|ở|và|trước) /iu)[0]].map((side) => side?.replace(/^(?:either|the|a|an) /iu, '').trim() ?? '')
+    return more.length || its.some((side) => side === '' || side.split(' ').length > MOST_SIDE) || /^(?:whether|if|liệu|nếu) /iu.test(its[0]!) || /^(?:not|no|không|chưa)(?= |$)/iu.test(its[1]!) ? [] : [[its[0]!, its[1]!]]
+  })
+  return all.length === 1 ? all[0] : undefined
+}
+/** So many words each of them has: more is no name of a thing. */
+const MOST_SIDE = 4
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))

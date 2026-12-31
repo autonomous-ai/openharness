@@ -369,6 +369,13 @@ describe('a half question goes with what it hangs on', () => {
     await say('What about a gold edge?'); if (!sent().length) expect(await say('Ask them.')).toBe("I'm asking Falcon.")
     expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: what about a gold edge?'])
   })
+  // Two agents had been spoken of, and "ask them" was taken for an order to both: "Shall I tell Docs: ask them?"
+  it.each(['Ask them.', 'Yes, ask them.', 'Go ahead and ask them.'])('and it is the yes to an offer to ask the one, whoever else was spoken of: "%s"', async (words) => {
+    await menu(); says = 'Harbor is done, and Falcon is still at the menu.'; await say('How are Harbor and Falcon?')
+    says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); expect(sent()).toEqual([])
+    await say(words)
+    expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: what about a gold edge?'])
+  })
   it('and where they had asked nothing it is no yes to anything', async () => {
     await menu(); says = 'Which one would you like?'
     await say('I am not sure about that menu.'); expect(await say('Ask them.')).toBe('What should I ask Falcon?')

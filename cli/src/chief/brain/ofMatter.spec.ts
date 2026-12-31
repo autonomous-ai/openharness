@@ -191,4 +191,22 @@ describe('"And the other one?" is of what was just told, and never of what is se
     expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
     expect(asks.at(-1)).toContain(`With this they mean "Marigolds", of ${d.id}`)
   })
+  // Garden had only written of them, and no question of its was open: the model went back to a sign that was settled (2026-12-31).
+  it.each([
+    ['Sweet peas or marigolds for the school greenhouse seed packet, and garden needs your pick before 12:32.', 'Do you mean the sweet peas, or the marigolds?'],
+    ['Garden asks: sweet peas or marigolds?', 'Do you mean the sweet peas, or the marigolds?'],
+    ['It is about the seed packet: sweet peas, or marigolds.', 'Do you mean the sweet peas, or the marigolds?'],
+  ])('and where nothing of it is open, of the two in what it said: "%s"', async (told, back) => {
+    decisions.close(asked(garden, 'Bee or butterfly for the sign?', ['Bee', 'Butterfly'], 'Garden sign: bee or butterfly?', 'garden sign').id, 'typed', { call: 1 })
+    reader.write(garden, 'agent', 'Sweet peas or marigolds for the seed packet?'); talk.changed()
+    await say('So what are the two choices for garden?', `[calm] ${told}`)
+    expect(await say('And the other one?', '[calm] The other one is bee or butterfly, for the old choice. Which did you mean?')).toBe(back)
+    // Named now, it is of that one, and chooses nothing.
+    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
+    expect(devices.sends).toEqual([])
+  })
+  it('what tells of no two is the model\'s to answer', async () => {
+    await say('What is garden doing?', '[calm] Garden is at the seed packet, and whether it rains or not it goes on.')
+    expect(await say('And the other one?', '[calm] There is only the packet.')).toBe('There is only the packet.')
+  })
 })
