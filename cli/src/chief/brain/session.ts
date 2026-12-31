@@ -51,6 +51,8 @@ export interface SessionOptions {
   waits?: () => Promise<void> | undefined
   /** Told of each turn whether the model took our key (reach.ts). */
   took?: (is: boolean) => void
+  /** After a turn that the server put off: whether nothing is answered for now (reach.ts). */
+  checkOut?: () => Promise<boolean>
   trace?: Trace
 }
 
@@ -424,15 +426,11 @@ export function openSession(options: SessionOptions): Session {
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
       if (turn && Array.isArray(message.message?.content)) for (const block of message.message.content) keepBlock(turn, block)
-    } else if (message.type === 'system' && message.subtype === 'api_retry' && (message.error_status === 401 || message.error_status === 403)) {
+    } else if (message.type === 'system' && message.subtype === 'api_retry' && turn) {
       // Told 2.3 s after the ask, with as long again of tries to come (measured with Claude Code 2.1.358).
-      if (turn && !turn.settled) {
-        // What was refused stands in the conversation, and would be with every turn after it: a new one takes its place.
-        log(`${name}: the model server refused a turn (${message.error_status})`)
-        failures = FAILURES
-        options.took?.(false)
-        stop(turn, 'refused')
-      }
+      if (message.error_status === 401 || message.error_status === 403) { if (!turn.settled) options.took?.(false); refused(turn, message.error_status) }
+      // Busy, or its day is used up: Claude Code would try that for as long as it is let.
+      else if (message.error_status === 429) { const its = turn; void options.checkOut?.().then((isOut) => { if (isOut && turn === its) refused(its, 429) }) }
     } else if (message.type === 'result') {
       over(from, message)
     }
@@ -550,6 +548,13 @@ export function openSession(options: SessionOptions): Session {
     }, STOP_MS)
   }
 
+  /** What was refused stands in the conversation, and would be with every turn after it: a new one takes its place. */
+  const refused = (asked: Turn, status: number): void => {
+    if (asked.settled) return
+    log(`${name}: the model server refused a turn (${status})`)
+    failures = FAILURES
+    stop(asked, 'refused')
+  }
   /** Its reply is no longer wanted. */
   const stop = (asked: Turn, why: SessionFailure): void => {
     if (asked.settled) return

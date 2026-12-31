@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openReach, type Reach } from './reach.js'
-import { untilFree } from './reason.js'
+import { type Taken, untilFree } from './reason.js'
 
-let reach: Reach, probes: number, answers: 'took' | 'refused' | 'none', changes: boolean[]
+let reach: Reach, probes: number, answers: Taken, changes: boolean[]
 beforeEach(() => {
   vi.useFakeTimers()
   probes = 0
@@ -60,4 +60,28 @@ it('holds nothing once it is closed', async () => {
   await reach.check()
   reach.close()
   expect(untilFree()).toBeUndefined()
+})
+
+it('is not asked before its day is over, at no touch either, and then at once', async () => {
+  const until = Date.now() + 13 * 3_600_000
+  answers = { until }
+  reach.took(false)
+  expect(await reach.check()).toBe(true)
+  expect([changes, probes, reach.until()]).toEqual([[true], 1, until])
+  for (let hour = 0; hour < 12; hour++) { await pass(3_600_000); reach.took(false); expect(await reach.tryNow()).toBe(false) }
+  expect(probes).toBe(1)
+  answers = 'took'
+  await pass(3_600_000)
+  expect([changes, probes, reach.isOut(), reach.until()]).toEqual([[true, false], 2, false, undefined])
+})
+
+it('is asked as soon as a computer that slept past that hour is awake', async () => {
+  answers = { until: Date.now() + 13 * 3_600_000 }
+  reach.took(false)
+  await reach.check()
+  // Its timers stood still meanwhile.
+  vi.setSystemTime(Date.now() + 14 * 3_600_000)
+  answers = 'took'
+  await pass(60_000)
+  expect([changes, probes]).toEqual([[true, false], 2])
 })

@@ -602,7 +602,7 @@ Chief to devices:
 | `{"type":"chiefEnd","over":true}` | Another app took the computer's microphone: the talk that is on is over on every Pro (`chief.over`), what is said in it cut, and one `over` line, `lost`, tells it. With no talk on, nothing. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
-| `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
+| `{"type":"chiefModel","out":true,"until":1767225600000}` | The model is refused (401, 403), or its day is used up `until` then (ms, only where the server says so), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it are about to go, and it leaves the light of their other Pros. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefPast","machine":"…","before":"<ISO>","limit":200}` | `{"answers":[…],"more":true}`: what the person answered in old sessions on that computer ([decision-model.md](decision-model.md)); 409 while it does not answer, or still reads. |
 | `{"type":"chiefDrop","id":"…"}` | `{"ok":true}`: the order that waited under that `id` behind a question goes nowhere, also where it was on its way and did not get there. `{"ok":false}`: it went. `{}`: nobody knows, as within a second it is not known, or this computer has no such order. |
@@ -991,6 +991,9 @@ Chief to devices:
   then every 30 s, and at each touch. When all is there again Chief says so by itself, by the rules of every talk it begins:
   "I'm back. You asked about the shop: …" with the answer, else "I'm back. Two things wait, the van colour first."; and nothing
   where it was away for less than a minute and nobody had touched it. A model that is only slow is not out.
+  A day that is used up (`usedUp.ts`: 429, with a `retry-after` of ten minutes or more) says until when. They hear that at once, in one
+  sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour, at no touch either, so an
+  allowance that is raised meanwhile is found out only then, or as Chief starts again.
 - **A new version**, in a test build (`-dev`), says once that it runs, as soon as it can think and is heard: "The new version is
   on. Ready when you are." To a "What's new?" right after that, and to whoever asks what this version brings, code says it: a thing or two
   that they see or hear. That is one constant, `WHATS_NEW` in `brain/opening.ts`, **set anew with each release**, in both languages.

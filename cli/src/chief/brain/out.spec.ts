@@ -8,6 +8,7 @@ import { openNotes } from './notes.js'
 import { ofItselfSaid } from './opening.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
+import { usedUpSaid } from '../usedUp.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
@@ -25,6 +26,8 @@ beforeEach(async () => {
   ;[site, docs] = ['Site', 'Docs'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   isOut = false
+  until = undefined
+  fails = 'refused'
   refuses = undefined
   asked = []
   tries = voices = 0
@@ -36,7 +39,7 @@ beforeEach(async () => {
       if (!isOut && !refuses?.test(text)) { const out = '<say>[cheerful] Two pages are live.</say>'; return { text: out, tokens: 1, run: { out, ms: 1 } } }
       await new Promise((done) => setTimeout(done, 2_300))
       if (isOut) went(true)
-      throw new SessionFailed('refused', true)
+      throw new SessionFailed(fails, true)
     },
   }
   known = false
@@ -48,7 +51,10 @@ beforeEach(async () => {
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 /** As reach.ts tells it. */
 let known: boolean
-const went = (out: boolean): void => { if (known !== out) { known = out; talk.model(out) } }
+/** Until when its day is used up, and what Claude Code ends such a turn with. */
+let until: number | undefined, fails: 'refused' | 'model'
+const bare = (text: string): string => text.replace(/\[\w+\] /g, '')
+const went = (out: boolean): void => { if (known !== out) { known = out; talk.model(out, until) } }
 /** The devices, once Chief has told them. */
 const shown = (out: boolean, since: string): void => { talk.line(out ? { out: since } : { back: since }); talk.line(out ? { pro: false, quiet: false } : { pro: true, quiet: false }) }
 const say = async (text: string, ms = 50): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(ms); return devices.clips.slice(from).map((clip) => clip.text).join(' ') }
@@ -255,5 +261,26 @@ describe('what is new in a new version', () => {
   it.each(['What is new in the shop?', "What's new with Docs?", 'What changed on the page?', 'What did Docs change?', 'Tell Docs to update the version.', 'Which version is the page on?', 'Docs có gì mới?', 'Trang này có gì mới?'])('"%s" is of their work, right after it too', async (words) => {
     await comes()
     expect([NEW, NEW_VI]).not.toContain(await say(words))
+  })
+})
+
+describe('where its day is used up', () => {
+  const usedUp = (kind: 'model' | 'refused'): void => { until = new Date(2026, 11, 30, 7, 0).getTime(); isOut = true; fails = kind }
+  it.each(['model', 'refused'] as const)('they hear at once until when, for a question: Claude Code ends with "%s"', async (kind) => {
+    usedUp(kind)
+    talk.line({ touch: 'talk' })
+    expect(await say('what is new on the site', 2_400)).toBe(bare(usedUpSaid('en', { until: until! })))
+    expect(devices.clips).toHaveLength(1)
+    // It is asked no second time, and the devices know the hour.
+    expect(asked).toHaveLength(1)
+    heard(); await pass(10)
+    expect([devices.outs, devices.outUntil]).toEqual([[true], until])
+  })
+  it('an order is told as not sent, once, in the same sentence', async () => {
+    usedUp('model')
+    talk.line({ touch: 'talk' })
+    expect(await say('Tell Docs to use the short title.', 2_400)).toBe(bare(usedUpSaid('en', { until: until!, isUnsent: true })))
+    await pass(30_000)
+    expect([devices.clips.length, devices.sends]).toEqual([1, []])
   })
 })

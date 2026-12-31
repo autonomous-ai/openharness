@@ -9,6 +9,7 @@ import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
+import { usedUntil } from '../usedUp.js'
 import type { Heard } from '../shared/ownModel.js'
 import { type Away, BESIDE_MS } from './away.js'
 
@@ -27,7 +28,7 @@ const LEAST_THINKING = 1_024
 
 /** Why a call gave no answer, in fixed words that are safe to log. */
 export class LookFailed extends Error {
-  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable') { super(`no answer from a look: ${kind}`) }
+  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable', /** [used up]: when that is over, where the server says so. */ readonly until?: number) { super(`no answer from a look: ${kind}`) }
 }
 
 export interface Reasoned {
@@ -90,10 +91,11 @@ export const isCutOff = (): boolean => Date.now() - cutAt < CUT_MS
 
 /** One call. Rejects with LookFailed. */
 const PROBE_MS = 10_000
-/** Whether the model takes our key: one call of a plain word. 'none': nobody knows, it was not reached. */
-export const takesKey = (access: Reasoned['access']): Promise<'took' | 'refused' | 'none'> =>
+/** What a plain word tells of the model: it took our key, refused it, or has given all of its day, until when. 'none': nobody knows, it was not reached. */
+export type Taken = 'took' | 'refused' | 'none' | { until: number }
+export const takesKey = (access: Reasoned['access']): Promise<Taken> =>
   reason({ system: 'Answer in one word.', text: 'Are you there?', access, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
-    .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const)
+    .then(() => 'took' as const, (error: unknown) => !(error instanceof LookFailed) ? 'none' as const : error.until !== undefined ? { until: error.until } : error.kind === 'refused' ? 'refused' as const : 'none' as const)
 
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
@@ -218,16 +220,18 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
     await response.body?.cancel()
     response = await ask(key = await whileAsked(access.key(key), signal))
   }
-  // Busy for a moment: asked again until its time is up. A day that is used up stays so.
-  while ((response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
+  // Busy for a moment: asked again until its time is up. A day that is used up stays so: it was asked every ten seconds, and they waited all that time (2026-12-31).
+  let until = usedUntil(response.status, response.headers.get('retry-after'))
+  while (until === undefined && (response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
     await response.body?.cancel()
     await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
     response = await ask(key)
+    until = usedUntil(response.status, response.headers.get('retry-after'))
   }
   if (!response.ok) {
     await response.body?.cancel()
-    if (!access.isTheirs && (response.status === 401 || response.status === 403)) for (const told of asked) told(false)
-    throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
+    if (!access.isTheirs && (response.status === 401 || response.status === 403 || until !== undefined)) for (const told of asked) told(false)
+    throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model', until)
   }
   if (!access.isTheirs) for (const told of asked) told(true)
   return response

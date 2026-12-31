@@ -141,6 +141,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
   // As 2.1.358 tells it, 2.3 s after the ask: then two tries more, and its end after five seconds.
   else if (word === 'refused') out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 1146, error_status: 401, error: 'authentication_failed' })
+  else if (word === 'busy') out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 30000, error_status: 429, error: 'rate_limit' })
   else if (word === 'fail') result({ is_error: true, result: 'API Error: 529 Overloaded', terminal_reason: 'api_error' })
   else if (word === 'long') result({ is_error: true, result: 'Prompt is too long', terminal_reason: 'prompt_too_long' })
   else {
