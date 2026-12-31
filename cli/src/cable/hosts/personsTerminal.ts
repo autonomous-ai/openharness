@@ -132,6 +132,8 @@ export async function inPersonsTerminal(pids: readonly number[], table: Table, d
       lines.filter(([kind, of]) => kind === 'client' && of === session).map(([, , client]) => ({ pid: Number(client), at: Number(last) * 1_000 + SECOND_MS }))), depth)
   }
 
+  // In one ask for all of them: each is a run of `ps` where the list doesn't say it.
+  await ttysOf([...new Set(pids.flatMap((pid) => parentChain(pid, table)))])
   const since = await Promise.all(pids.map(async (pid) => [pid, await sinceOf(pid).catch(() => undefined)] as const))
   return new Map(since.flatMap(([pid, at]) => at === undefined ? [] : [[pid, at] as const]))
 }

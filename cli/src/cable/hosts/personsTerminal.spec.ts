@@ -106,6 +106,17 @@ describe('in a multiplexer', () => {
     expect([program, ...args.slice(0, 3)]).toEqual(['/made/bin/tmux', '-L', 'made', 'list-panes'])
   })
 
+  it('terminals that the list doesn\'t name are asked for in one run for all', async () => {
+    const table = tableOf(...TMUX, [200, 98, 'pi', 3]), ttys = vi.fn(async (pids: readonly number[]) => new Map(pids.map((pid) => [pid, named.get(pid) ?? null])))
+    const named = new Map([...table].map(([pid, { tty }]) => [pid, tty && `/dev/${tty}`]))
+    for (const row of table.values()) delete row.tty
+    const found = await inPersonsTerminal([100, 200], table, { tmux: present, ...said(PANE, 'client|$1|50'), ttys, platform: 'linux' })
+    expect([...found.keys()]).toEqual([100])
+    // And one more for the client's.
+    expect(ttys).toHaveBeenCalledTimes(2)
+    expect(ttys.mock.calls.flatMap(([pids]) => pids)).toHaveLength(table.size)
+  })
+
   it('one in another: from the later of the two, and no person where two show each other', async () => {
     const table = tableOf(...PI, [98, 1, 'tmux', 0], [50, 40, 'tmux', 5, 5], [40, 1, 'zellij', 0], [60, 59, 'zellij', 6, 7], [59, 1, 'kitty', 0])
     expect(await since(table, said(PANE, 'client|$1|50'))).toBe(7)
