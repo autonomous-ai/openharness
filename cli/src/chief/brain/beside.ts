@@ -49,7 +49,7 @@ function yoursOf(heard: string): RegExp | undefined {
 const ASKS_ON = /^(?:(?:and|but|so) )?how$|(?:^| )(?:why|how come|how so|since when|what for|vì sao|tại sao|sao vậy|sao thế|từ khi nào)(?= |$)/u, TIME_IS_IT = /(?:^| )what (?:time|day|date|month|year) is it(?= |$)/u
 const asksOn = (heard: string): boolean => { const said = plain(heard); return (ASKS_ON.test(said) || OF_IT.test(said)) && !TIME_IS_IT.test(said) }
 /** With more of it the model takes longer to its first word than it did for its own look. */
-const MOST_LETTERS = 4_000
+const MOST_LETTERS = 4_000, LAST_LETTERS = 700
 
 interface Beside { nameOf(agent: ChiefAgent): string; now: number; /** What Chief said to them last. */ before?: string }
 type Line = { at: string; line: string }
@@ -89,6 +89,17 @@ export async function beside(reader: Reader, heard: string, { nameOf, now, befor
   const yours = isOwn ? undefined : yoursOf(heard)
   const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) })
   return oldestFirst(linesOf(found.filter(({ part }) => part >= LEAST), words.join(' '), nameOf).slice(0, SHOWN))
+}
+
+/** The newest that these agents wrote, as far as it goes on where the line on them in the page's news ends ([shown] letters): "Bakery hasn't said which costs less." was
+ *  said of a message whose last sentence told it (2026-12-31). Whoever they write to themselves or not: it is what the two are talking of. */
+export async function lastOf(reader: Reader, ids: readonly string[], { nameOf, shown }: { nameOf: Beside['nameOf']; shown: number }): Promise<string[]> {
+  const agents = reader.agents().filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
+  const all = await Promise.all(agents.map(async (agent) => ({ agent, message: (await reader.read(agent.id, { limit: 8 })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
+  return all.flatMap(({ agent, message }) => {
+    const text = message && outward(withoutOrders(message.text), { most: LAST_LETTERS, flat: true })
+    return text && text.length > shown ? [`${stamp(message.at)} · ${nameOf(agent)} wrote last: "${text}"`] : []
+  })
 }
 
 /** Where none of that tells it: what was written of it at any time, and the newest of the agents it is about, without what they were [given] already. The model called

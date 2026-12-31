@@ -6,14 +6,14 @@ import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, typ
 import { leaving } from '../letgo.js'
 import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
-import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
+import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { clauses, asksFact, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
-import { beside, further } from '../beside.js'
+import { beside, further, lastOf } from '../beside.js'
 import { asksForHands, byVoice } from '../byVoice.js'
 import { saysPair, withoutPair } from '../pronouns.js'
 import { nearTo } from '../near.js'
@@ -321,7 +321,12 @@ export function openByModel(talk: Talking): ByModel {
     const isOfWork = !isChat || DID_YOU.test(plain(heard))
     const its = talk.stretchOf(heard), stretch = its && await talk.stretchGiven(its)
     if (stretch) (turn.found ??= []).push(...stretch.lines)
+    const namedNow = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
     const written = stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before })
+    // Of whom they name, or else of whom the two are talking, all that it wrote last: its line in the news ends in the middle of it.
+    const ofWhom = !isQuestion(heard) || acting || !isOfWork || stretch ? [] : namedNow.length ? namedNow : talk.matterOf(turn)?.agents ?? []
+    const wrote = await lastOf(talk.reader, ofWhom, { nameOf: (agent) => talk.nameOf(agent.id), shown: LAST_WORDS })
+    if (wrote.length) (turn.found ??= []).push(...wrote)
     // What the page has not taken in of what they ask how it stands: the newest messages of those agents (part 6).
     const fresh = talk.freshOf(heard)
     const since: Since | undefined = fresh?.news.length || fresh?.unread.length ? {
@@ -330,8 +335,8 @@ export function openByModel(talk: Talking): ByModel {
     } : undefined
     const today = talk.brief.isFresh() ? talk.theirs : []
     // What is being talked of, where they name nobody: only an order leaves open which agent it is for.
-    const matter = isQuestion(heard) && !acting && turn.points === undefined && !mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED) ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
+    const matter = isQuestion(heard) && !acting && turn.points === undefined && !namedNow.length ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
+    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, wrote, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())
