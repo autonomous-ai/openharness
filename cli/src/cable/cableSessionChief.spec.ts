@@ -73,14 +73,15 @@ function deskOf() {
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
+  const face = { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() }
   const soon = vi.fn(), here = vi.fn()
   const volumes = { of: vi.fn((_mac: string) => 10), set: vi.fn() }
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
+    voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, face, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
     quiet: { isQuiet: () => false, told: vi.fn() },
   })
-  return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, face, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -204,6 +205,51 @@ describe('which boards are told of Chief', () => {
       const [asks, today] = [await run(ROUND), await run(DIAL)]
       expect(asks).toEqual(today)
       expect(asks.seqs.every((seq) => seq === undefined)).toBe(true)
+    })
+
+    const run = async (hellos: Array<Record<string, unknown> | (() => void)>, chief: ReturnType<typeof deskOf> | null) => {
+      const one = await plugged(sees, chief)
+      let from = 0
+      for (const hello of hellos) {
+        if (typeof hello === 'function') { hello(); continue }
+        from = one.port.sent.length
+        await one.greet(hello)
+      }
+      one.port.say({ t: 'agents.list' })
+      await settle()
+      return { sent: one.port.sent.slice(from), seqs: one.port.seqs.slice(from), ...(chief && { start: chief.start.mock.calls.length, pro: chief.states.at(-1)?.pro }) }
+    }
+
+    it('is a round dial of today where he has not come up yet, to the byte, and his process starts for it', async () => {
+      const desk = deskOf()
+      desk.face.isShown.mockReturnValue(false)
+      const { start, pro, ...asks } = await run([ROUND], desk)
+      expect(asks).toEqual(await run([DIAL], null))
+      expect([start, pro]).toEqual([1, undefined])
+    })
+
+    it('starts no process with nobody signed in', async () => {
+      const desk = deskOf()
+      desk.face.isShown.mockReturnValue(false)
+      desk.face.isSignedIn.mockReturnValue(false)
+      expect((await run([ROUND], desk)).start).toBe(0)
+    })
+
+    it('has him with its next hello once he came up, and is told all as at a first one', async () => {
+      const desk = deskOf(), first = await run([ROUND], deskOf())
+      desk.face.isShown.mockReturnValue(false)
+      expect(await run([ROUND, () => desk.face.isShown.mockReturnValue(true), ROUND], desk)).toEqual(first)
+    })
+
+    it('is one of today again as he goes, or as it has no memory for his face and says hello without him: to the byte, with all of its lists', async () => {
+      const today = await run([DIAL], null)
+      const out = deskOf()
+      const { start: _start, pro, ...signedOut } = await run([ROUND, () => out.face.isShown.mockReturnValue(false), ROUND], out)
+      expect(signedOut).toEqual(today)
+      expect(pro).toBe(false)
+      const { start: _began, pro: still, ...noRoom } = await run([ROUND, DIAL], deskOf())
+      expect(noRoom).toEqual(today)
+      expect(still).toBe(false)
     })
 
     it('that goes back to an image of today is a round dial of today again', async () => {

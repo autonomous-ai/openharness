@@ -29,6 +29,8 @@ describe('Chief, joined', () => {
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
     devices: { news: async () => {}, keys: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
     past: async () => null,
+    takesKey: async () => 'took',
+    isRefused: () => false,
     ...given,
   })
   const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -65,6 +67,34 @@ describe('Chief, joined', () => {
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     expect(happened).toEqual(['reader', 'brain', 'stream'])
     over.abort()
+    await run
+  })
+
+  it('says once that its model answers, asked until it does, and says a refusal', async () => {
+    const said: boolean[] = [], answers = ['none', 'refused', 'none', 'took', 'refused'] as const
+    let asked = 0
+    const run = runChief(parts({ devices: { ...parts().devices, model: (out) => { said.push(out) } }, takesKey: async () => answers[asked++]! }), over.signal, () => {})
+    await settle()
+    expect([asked, said]).toEqual([1, []])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(said).toEqual([true])
+    await vi.advanceTimersByTimeAsync(LOOK_MS * 3)
+    expect([asked, said]).toEqual([4, [true, false]])
+    over.abort()
+    await run
+  })
+
+  it('says of no model at all whether that was a no, or only a server that is away', async () => {
+    const said: boolean[] = []
+    let isRefused = false
+    const run = runChief(parts({ devices: { ...parts().devices, model: (out) => { said.push(out) } }, modelAccess: async () => null, isRefused: () => isRefused }), over.signal, () => {})
+    await settle()
+    expect(said).toEqual([])
+    isRefused = true
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(said).toEqual([true])
+    over.abort()
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
     await run
   })
 
