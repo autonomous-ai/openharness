@@ -113,6 +113,20 @@ describe('loginShellEnvironment', () => {
     } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
   }, 15_000)
 
+  // `env` prints a variable it already has in its old place, and what came after it was left out of an answer taken as whole.
+  it.skipIf(process.platform === 'win32')('reads the whole environment where the shell already has a variable named as the mark', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'marked-shell-')), shell = join(dir, 'zsh')
+    const probes = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`HARNESS_PROBE_${i}`, 'read']))
+    writeExecutable(shell, `#!/bin/sh\nexport __HARNESS_ENV_END__= ${Object.keys(probes).map((name) => `${name}=read`).join(' ')}\nexec /bin/sh -c "$2"\n`)
+    vi.stubEnv('SHELL', shell)
+    try {
+      resetLoginShellEnvironmentCache()
+      const captured = await warmLoginShellEnvironment()
+      expect(captured).toMatchObject({ ...probes, HOME: process.env.HOME, PATH: process.env.PATH })
+      expect(captured).not.toHaveProperty('__HARNESS_ENV_END__')
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
+
   it.skipIf(process.platform === 'win32')('refuses the environment of an env that failed, though what it printed ends well', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'failed-env-'))
     writeExecutable(join(dir, 'env'), `#!/bin/sh\nprintf 'PATH=/partial\\000%s\\000' "$2"\nexit 1\n`)
