@@ -1747,14 +1747,15 @@ has it until a release.
   yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. Where people are about, the yes needs the name. Nothing goes and nothing is answered by the sound alone; with no
   word from the model in time, only what is written as a name in a sentence of Vietnamese is asked for. Six times each on made-up sentences (`testing/nearScore.ts`): in English 58 of 67 names were asked for, none of nine first names that sound like an agent's, and no word of its own; in Vietnamese 59 of 70 names, and of the ordinary words one in six hundred times. 0.6 s in the
   middle, and only for a sentence with such a word. A rarer name of a person that sounds like an agent's is asked for too.
-- **On the stream** (`/api/voice-stream-ws`): `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound,
-  and only when the server's `ready` says `"terms":true`: one from before them ends the stream on a frame it does not know.
+- **On the stream** (`/api/voice-stream-ws`): with words to name the computer opens it with `terms=1`, and any other stream is as it
+  was. Then `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound, and only when the server's `ready` says
+  `"terms":true`: one from before them ends the stream on a frame it does not know.
   Deepgram takes them in the open stream (`Configure`), so the note waits for nothing.
 - **With an upload** (`/api/voice/stt`): the header `x-harness-voice-terms`, the list as JSON in base64url. A Vietnamese upload is
   nova-2's, which takes none; the stream is nova-3's in every language.
 - **The server** checks them again (`backend/src/lib/voiceTerms.ts`): 100 at most and 60 letters each, words alone, 500 tokens in
-  all, which is Deepgram's own limit. What does not fit is left out, and a list that is refused all the same costs the note
-  nothing: it is heard as before.
+  all, which is Deepgram's own limit. A stream's list past that is left whole, so the computer cuts it first, by the same count and the
+  likeliest kept. One that is refused all the same costs the note nothing: it is heard as before.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
 - **Two languages at once** (`cli/src/cable/voiceEars.ts`): on a dial set to Vietnamese what is said to Chief goes to two streams, one for
