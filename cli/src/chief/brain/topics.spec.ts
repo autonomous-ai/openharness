@@ -75,6 +75,19 @@ describe('what they hear', () => {
       await offer(); expect(await hears(words)).toContain(PRICES)
       expect(devices.sends).toEqual([])
     })
+    // Chief had read out both and advised the first, to who had just chosen the second (2026-12-31).
+    describe.each([['offered to them', true], ['not spoken of yet', false]] as const)('a choice by place of what was %s', (_, isOffered) => {
+      it.each([['Shop. Go with the second option.', 'cloth bags', 'Cloth bags'], ['Shop, take the first one.', 'paper bags', 'Paper bags'], ['Shop, I will go with the last one, please.', 'cloth bags', 'Cloth bags']])('"%s": both are read, then what they chose, and their yes sends that', async (words, said, sends) => {
+        if (isOffered) await offer()
+        else { decisions.add({ kind: 'design', agent: shop.id, message: 1, question: PRICES, options: ['Paper bags', 'Cloth bags'], facts: [], spoken: PRICES, pick: said === 'cloth bags' ? 0 : 1, why: 'x', topic: 'Bread bags' }); await opens(); talk.line({ heard: { id: 'n1', text: 'Not now.' } }); await vi.advanceTimersByTimeAsync(3_000) }
+        const back = await hears(words)
+        expect(back).toContain(PRICES)
+        expect(back!.slice(back!.indexOf(PRICES) + PRICES.length)).toMatch(new RegExp(`^ The (?:first|second) one is ${said}\\. Shall I tell Shop\\?$`))
+        expect(devices.sends).toEqual([])
+        await hears('Yes.')
+        expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringContaining(sends)])
+      })
+    })
     it.each(['Tell Shop to wait.', 'Not now.', 'What is Docs doing?', 'How is the weather?'])('"%s" is not that', async (words) => { await offer(); expect(await hears(words)).not.toContain(PRICES) })
   })
   it('is what it is about, in their language, once that is there', async () => {

@@ -316,6 +316,18 @@ export function yesFirst(heard: string, was: string, tongue: Tongue): string | u
   const isOfIt = first === plain(was).split(' ')[0] || ORDERS.test(said) || ACTS_VI.test(said) || saysWhen(rest) || otherThing(was, rest, tongue) !== undefined || /^(?:\d+|to|for|at|on|by|in|before|after|until|except|without|not|cho|lúc|vào|trừ|đừng|để|đổi)(?= )/u.test(said)
   return rest === heard || isQuestion(heard) || !isOfIt || isNo(rest) || /^let s /u.test(said) || limitOf(words) === undefined ? undefined : words
 }
+const MORE_THAN_YES = /^(\s*(?:yes|yeah|yep|yup|sure|ok|okay)[\s,.!–—-]+)((?:please )?(?:send it|go ahead|do it|do that)[\s,.;!–—-]+)?((?:(?:and|then|also) )+((?:ask|tell) (?:it|them|him|her)|add|include) ([^,;]+?)[\s.!]*)$/iu
+/** Of "how long it takes" and "How long does it take?" the words that say what is asked. */
+const saying = (words: string): string[] => plain(words).split(' ').filter((word) => !/^(?:do|does|did|is|are|a|an|the|it|them|to|that|if|whether|too|also)$/u.test(word))
+/** "Yes, send it — and ask them how long it takes.", to what was read back: a plain yes where that is in there already, for it had been read back
+ *  for ever, with more in it each time. Where it is not, only the "send it" goes: it had stood in the order. Undefined: neither, and it is left as said. */
+export function yesWithMore(heard: string, was: string): string | undefined {
+  const [, yes, sends, more, , what] = MORE_THAN_YES.exec(heard) ?? []
+  if (!yes || !more || !what) return undefined
+  const has = plain(was).split(' '), all = saying(what)
+  if (all.length > 0 && all.every((word) => has.some((one) => one === word || `${one}s` === word || `${word}s` === one))) return 'Yes.'
+  return sends ? `${yes}${more}` : undefined
+}
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */
 export function otherAct(heard: string, question: string): boolean {

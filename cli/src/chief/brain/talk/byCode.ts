@@ -38,14 +38,14 @@ import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
-import { wantsRead } from '../readOut.js'
+import { placeChosen, wantsRead } from '../readOut.js'
 import { besideYes } from '../room.js'
 import { notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
-import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
+import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesWithMore } from '../second.js'
 import { asksDeadline, asksOnly, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -830,6 +830,7 @@ export function openByCode(talk: Talking): ByCode {
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
+    if (turn.second) turn.heard = yesWithMore(turn.heard, turn.before) ?? turn.heard
     const agreed = turn.second && yesFirst(turn.heard, turn.stands.crowd?.message ?? turn.stands.offer?.words ?? '', talk.tongue)
     if (agreed) Object.assign(turn, { whole: turn.whole ?? turn.heard, heard: agreed })
     const { asked, heard } = turn
@@ -1924,6 +1925,11 @@ export function openByCode(talk: Talking): ByCode {
     // Nothing was put to them but what Chief has just named or proposed: the first of that is put, whole.
     const isOpen_ = !asked && !turn.earlier && Object.keys(turn.stands).every((key) => key === 'queue' || key === 'picks')
     const [near] = isOpen_ && isYes(heard) ? nearTo(talk.decisions.open(), turn.before, 2) : isOpen_ && asksViewOf(heard, '') ? talk.decisions.open() : []
+    const askers = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), byPlace_ = isOpen_ ? talk.decisions.open().filter((d) => !isIdea(d) && !isUntold(d) && placeChosen(heard, d.options.length) !== undefined && (!askers.length || askers.includes(d.agent))) : []
+    if (byPlace_.length === 1) {
+      turn.spoken = true
+      return did('they chose by place among options that they have not heard: those are read out, and what they chose', () => talk.bring(byPlace_, SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard }))
+    }
     if (near) {
       turn.spoken = true
       return did('nothing is before them yet but what Chief had named: the first of that is put, in its own words', () => talk.bring([near], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }))

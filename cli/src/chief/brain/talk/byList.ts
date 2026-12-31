@@ -6,7 +6,7 @@ import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
-import { READS, wantsOffered, wantsRead } from '../readOut.js'
+import { placeChosen, READS, wantsOffered, wantsRead } from '../readOut.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
 import { thenSaid } from '../when.js'
 import type { Decision } from '../../types.js'
@@ -68,7 +68,9 @@ export function openByList(talk: Talking): ByList {
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
       talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead) && { heard }) })
+      // "Shop, take the first one." is the first of what Shop asks, and not of the list.
+      const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }) })
     })
     // "Yes, read me Shop's question.": code has the words of it, and no model is asked. After "Got a minute?" the others come after that one.
     // Of one they have heard "Tell me about it." asks for more than its words.
