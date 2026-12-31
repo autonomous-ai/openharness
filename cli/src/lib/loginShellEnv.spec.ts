@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import {
   warmLoginShellEnvironment,
 } from './loginShellEnv.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { alive } from '../testing/spawnedRuns.js'
 
 const realShell = process.env.SHELL
 
@@ -76,6 +77,27 @@ describe('loginShellEnvironment', () => {
       expect(oneShotParentEnv().HARNESS_LOGIN_SHELL_PROBE).toBe('from-the-profile')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+
+  // As an ssh-agent or a sync started with no redirect. The answer was there in a moment, and thrown away 5 s later.
+  it.skipIf(process.platform === 'win32').each(['/bin/bash', '/bin/zsh', '/usr/bin/zsh'].filter((path) => existsSync(path)))(
+    '%s: reads the environment at once where a program its startup file left running holds the output', async (shell) => {
+      const dir = mkdtempSync(join(tmpdir(), 'held-shell-')), pidFile = join(dir, 'holder')
+      for (const [name, value] of Object.entries({ HOME: dir, ZDOTDIR: dir, SHELL: shell })) vi.stubEnv(name, value)
+      for (const name of ['.bash_profile', '.zshrc']) {
+        writeFileSync(join(dir, name), `sleep 30 &\necho $! > '${pidFile}'\nexport HARNESS_LOGIN_SHELL_PROBE='two\nlines'\ntrap 'echo after __HARNESS_ENV_BEGIN__X=1' EXIT\n`)
+      }
+      try {
+        resetLoginShellEnvironmentCache()
+        const began = performance.now(), captured = await warmLoginShellEnvironment()
+        expect([captured.HARNESS_LOGIN_SHELL_PROBE, captured.X]).toEqual(['two\nlines', undefined])
+        expect(performance.now() - began).toBeLessThan(4_000)
+        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(true)
+      } finally {
+        vi.unstubAllEnvs()
+        try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch { /* gone, or never started */ }
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 15_000)
 
   it('says nothing about the empty capture on Windows, where there is no login shell', () => {
     expect(loginShellCaptureLine(0, 12, 'win32')).toBeNull()

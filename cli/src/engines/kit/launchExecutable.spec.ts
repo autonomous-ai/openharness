@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { alive } from '../../testing/spawnedRuns.js'
 let root = ''
 const execPath = process.execPath
 afterEach(() => { process.execPath = execPath; vi.unstubAllEnvs(); vi.resetModules(); if (root) rmSync(root, { recursive: true, force: true }); root = '' })
@@ -219,8 +220,8 @@ it('takes the profile as the home on Windows, which sets no HOME of its own', as
 // A login shell whose startup file leaves a program running with no redirect: the shell answers in a moment and exits 0,
 // and the program holds its output pipe as long as it lives. Before #5749 every launch waited for that program to end;
 // with the pipe closed at the capture's deadline, the answer was thrown away at every launch (the core review of #5763).
-// It proves it is whole, the marker and then JSON that parses, so the launch takes it at that deadline, with the probe
-// worker on and off, long before the program ends. Its pid goes to a file, to end it after.
+// The answer goes past that output now, so the launch has it as the shell exits, with the probe worker on and off, and the
+// program goes on as after any launch. Its pid goes to a file, to end it after.
 describe.skipIf(process.platform === 'win32')('a launch environment whose output a program the shell left running holds', () => {
   const HOLDER_S = 30
   const captureHeld = async (shell: string, pidFile: string, worker: boolean): Promise<void> => {
@@ -231,11 +232,14 @@ describe.skipIf(process.platform === 'win32')('a launch environment whose output
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     let bound: NodeJS.Timeout | undefined
     try {
+      const began = performance.now()
       const environment = await Promise.race([launchEnvironment(shell),
         new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 10 s')), 10_000) })])
       expect(environment).toMatchObject({ HOME: root })
-      // Still a held pipe, said once, though its answer was taken. Node's own timeout ends the in-thread capture.
-      expect(warn.mock.calls).toEqual(worker ? [['[probe] a command: output held open by another process']] : [])
+      expect(performance.now() - began).toBeLessThan(4_000)
+      // No output of it is held, and nothing of the capture is left that could end the program.
+      expect(warn.mock.calls).toEqual([])
+      expect(alive(Number.parseInt(readFileSync(pidFile, 'utf8'), 10))).toBe(true)
     } finally {
       clearTimeout(bound)
       warn.mockRestore()
