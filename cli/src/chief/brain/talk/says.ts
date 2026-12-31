@@ -708,11 +708,14 @@ export function openSays(talk: Talking): Says {
       if (left.length) stands.opens = [left[0]!.id]
       talk.some = undefined
     }
-    // What the model answered them is not cut for another one that waits: where there is no room for both that one comes after their next word. What they asked to hear is no other one.
-    if (up && goesOn && heardBySession && !first && !isTold && said_ && !asksToHear(turn.whole ?? turn.heard) && [saidIn(turn), became, said_, words(up)].join(' ').length > MOST_LETTERS) {
+    // What the model answered them is not cut for another one that waits: where there is no room for both that one comes after their next word. What they asked to hear is no other one,
+    // nor is what the agent waits for that they ask about.
+    const isAskedOf = (agent: string): boolean => mentioned(talk.reader.agents(), turn.whole ?? turn.heard).some((one) => one.agent.id === agent)
+    if (up && goesOn && heardBySession && !first && !isTold && said_ && !asksToHear(turn.whole ?? turn.heard) && !isAskedOf(up.agent) && [saidIn(turn), became, said_, words(up)].join(' ').length > MOST_LETTERS) {
       turn.code.push(`"${up.topic ?? up.question}" has no room behind the answer: it comes after their next word`)
       talk.queue = [up.id, ...talk.queue.filter((id) => id !== up!.id)]
-      stands.cameFor = [...talk.queue]
+      // What else Chief had come for waits with it.
+      stands.cameFor = [...new Set([...talk.queue, ...stands.cameFor ?? []])]
       up = undefined
     }
     const its_ = up && (isIdea(up) && !isTold ? asIdea(up) : ofAgent(up, isTold ? questionsIn(up.spoken) || up.spoken : words(up), turn.asked?.agent, turn.whole ?? turn.heard))
