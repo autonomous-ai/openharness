@@ -16,7 +16,7 @@ import 'log_write.dart';
 /// A line written at once is still in the kernel's hands when the call returns
 /// ([settle]), as a crash of this process may come with the next one; only a
 /// disk slower than [patience] is not waited for, and a crash then loses the
-/// lines behind its write. Quitting waits for everything ([finish]).
+/// lines behind its write. Quitting waits longer ([finish]).
 class LogWriter {
   LogWriter({
     this.mostBehind = 256,
@@ -38,9 +38,10 @@ class LogWriter {
   late final _Done _done;
   int _given = 0;
 
-  /// The write [settle] last gave up on. Until it is done, nothing waits
-  /// behind it again.
-  int _gaveUpOn = 0;
+  /// [settle] gave up on a write, and the thread has not caught up since: no
+  /// line waits, so a slow spell of the disk costs one wait and not one a line.
+  /// (Windows wakes a waiting thread by its clock tick: 16 ms, not 4.)
+  bool _behind = false;
 
   /// Starts the thread, and completes once it writes: false if it cannot be
   /// started. Until then, and without it, [add] writes in place.
@@ -75,20 +76,21 @@ class LogWriter {
     if (_given - _done.count >= mostBehind) {
       _done.wait(_given - mostBehind + 1, null);
     }
+    if (_done.count == _given) _behind = false;
     thread.send(write);
     _given++;
   }
 
   /// Returns once what was handed over is written, or after [patience].
   void settle() {
-    if (_thread == null || _done.count < _gaveUpOn) return;
-    if (!_done.wait(_given, patience)) _gaveUpOn = _given;
+    if (_thread == null || _behind) return;
+    _behind = !_done.wait(_given, patience);
   }
 
-  /// Returns once what was handed over is written, however long it takes: for
-  /// quitting, after which there is nothing left to write it.
+  /// Returns once what was handed over is written, or after [patienceAtQuit]:
+  /// for quitting, after which there is nothing left to write it.
   void finish() {
-    if (_thread != null) _done.wait(_given, null);
+    if (_thread != null) _done.wait(_given, patienceAtQuit);
   }
 
   /// Completes once what was handed over is written, holding nothing.

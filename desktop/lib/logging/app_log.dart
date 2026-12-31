@@ -41,9 +41,9 @@ abstract interface class FlushableAppLog implements AppLog {
 }
 
 /// [durable] is for quit and the updater's handoff, the last chance before
-/// the process goes: it holds the app until all is written and synced, and an
-/// fsync can take hundreds of milliseconds on Linux. Export and backgrounding
-/// (every focus change on a desktop) only write.
+/// the process goes: it holds the app until all is written and synced, for 3 s
+/// at most, and an fsync can take hundreds of milliseconds on Linux. Export and
+/// backgrounding (every focus change on a desktop) only write.
 void flushAppLog({bool durable = false}) {
   final sink = appLog;
   if (sink is FlushableAppLog) sink.flush(durable: durable);

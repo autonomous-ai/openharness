@@ -14,6 +14,9 @@ const _slow = Duration(seconds: 1);
 /// write, and far over the few milliseconds a line waits for its write.
 const _held = Duration(milliseconds: 500);
 
+/// Longer than any test here keeps the disk busy: its files are then done with.
+const _all = Duration(seconds: 30);
+
 // Top-level, as the log's thread is handed them.
 void _slowAppend(File file, String contents) {
   sleep(_slow);
@@ -41,7 +44,7 @@ void main() {
 
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('harness-log-writer-');
-    writer = LogWriter();
+    writer = LogWriter(patienceAtQuit: _all);
     await writer.start();
   });
   tearDown(() {
@@ -169,7 +172,7 @@ void main() {
   );
 
   test('a slow spell costs one wait, until all is written', () async {
-    writer = LogWriter(patience: _held);
+    writer = LogWriter(patience: _held, patienceAtQuit: _all);
     await writer.start();
     final file = slow()..append('0');
     expect(time(() => file.append('1')), lessThan(_held * 0.5));
@@ -183,7 +186,7 @@ void main() {
   });
 
   test('too far behind, the app waits and drops nothing', () async {
-    writer = LogWriter(mostBehind: 2);
+    writer = LogWriter(mostBehind: 2, patienceAtQuit: _all);
     await writer.start();
     final file = slow()
       ..append('0')
@@ -196,7 +199,7 @@ void main() {
   test(
     'too far behind, it waits for one write, not for all that wait',
     () async {
-      writer = LogWriter(mostBehind: 5);
+      writer = LogWriter(mostBehind: 5, patienceAtQuit: _all);
       await writer.start();
       final files = [
         for (final base in ['a', 'b', 'c', 'd']) slow(base),
