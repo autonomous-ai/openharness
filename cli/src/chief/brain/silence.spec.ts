@@ -157,3 +157,20 @@ describe.each(Object.keys(STANDS))('right behind %s, nothing they say meets sile
     if (odds !== 4) expect(devices.sends.length).toBe(sent)
   })
 })
+
+describe('they ask for quiet', () => {
+  it.each(['Quiet for an hour.', 'Be quiet for an hour, please.', 'Im lặng một tiếng nhé.'])('"%s": it is at once, and nothing new comes until then', async (words) => {
+    talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is still at work on the map.</say>'; await say('How is Garden doing?')
+    const heard = await say(words)
+    expect(heard).toMatch(/^(?:\[\w+\] )?(?:Quiet for an hour\.|Im lặng (?:trong )?một tiếng\.)$/)
+    talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true })
+    const from = devices.clips.length
+    decisions.add({ kind: 'design', agent: shop.id, message: 1, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })
+    talk.changed(); await pass(55 * 60_000)
+    expect(devices.clips.slice(from)).toEqual([])
+    // Who asks something in that time hears the answer alone.
+    talk.line({ touch: 'talk' }); await pass(100)
+    expect(await say('How is Garden doing?')).not.toMatch(/fish|crab|Bakery/)
+    expect(devices.sends).toEqual([])
+  })
+})
