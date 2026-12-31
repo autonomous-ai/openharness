@@ -455,8 +455,8 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips), isDoing = forms(words).some((form) => DOES.test(form))
     if (advice) {
       if ((isDoing || DOING.test(plain(words))) && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
-      // "Keep the old one? I'd delete it." "Okay." may be to keeping it, and there is no way back from the other.
-      const its = offered.one ? d.yes ?? yes ?? other(no) : undefined, isHeavy = its !== undefined && its !== advice.option && ((plain(options[advice.option] ?? '').match(FINAL) ?? []).length > 0 || (d.kind !== undefined && FINAL_KINDS.includes(d.kind) && restsIn(options) !== advice.option))
+      // "Keep the old one? I'd delete it." "Okay." may be to keeping it, and there is no way back from the other. Nor may "Delete it? I'd keep it.", "Yes." reach its agent as a no.
+      const its = offered.one ? d.yes ?? yes ?? other(no) : undefined, isHeavy = its !== undefined && its !== advice.option && ([its, advice.option].some((one) => (plain(options[one] ?? '').match(FINAL) ?? []).length > 0) || (d.kind !== undefined && FINAL_KINDS.includes(d.kind)))
       return { option: advice.option, sure: its === advice.option || (!advice.isCut && !isHeavy) }
     }
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
