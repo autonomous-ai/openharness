@@ -1024,6 +1024,8 @@ Chief to devices:
   Nor does an offer to ask an agent the question take the order's place, nor an answer of code's own to it ("Kêu Otter dùng hình nhỏ, còn ai đang chờ không?").
   Where the model answers the question alone, twice, they hear that the order did not go. Where there is one, the model is asked once more, with its
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
+  What they want to have from an agent is an order to it as well: "I want a summary from Harbor." goes as "Send a summary.", also as a question ("Can I have a summary from Harbor?") and from all of them, and
+  how Harbor stands is no answer to it. "I want to know how Harbor is doing" and what is new from one stay questions for Chief.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model does send is not this reader's to judge: `fits` alone tells whether they want it, and "Mực says the total is wrong" tells of Mực.
 - **Who calls somebody in the room by name hears nothing of Chief** (`isForPerson` in `brain/toWhom.ts`). "Felix, could you stop the music, please?" had been told whom Chief reaches, or asked who that is: with nobody else

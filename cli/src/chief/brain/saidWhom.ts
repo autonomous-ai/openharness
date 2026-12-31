@@ -31,7 +31,11 @@ const ALL_OF = new RegExp(`(?:^| )(?:${[
   '(?:them|you|they|agents)(?: (?:should|must|can|may|have to|need to))? all', 'they \\p{L}+ all', 'no ?(?:one|body)', 'no agent', 'none of (?:you|them)', 'the lot of (?:you|them)', 'the whole (?:team|lot|bunch|crew)',
   `(?:${TELL}|have) all(?! (?:the|my|your|our|\\p{L}+s|${MANY_EN})(?= |$))`, `${TELL} (?:tất cả|hết)(?! khách(?= |$))`,
   'cả (?:nhóm|đội|đám|bọn|tụi|lũ|team|mấy đứa)', 'mọi (?:người|agent|đứa|con(?! số))', 'ai (?:cũng|nấy)', 'không ai', '(?:đứa|agent|con) nào cũng', 'không (?:đứa|agent|con) nào', 'tất cả (?:(?:các|mấy) )?(?:agent|đứa|con(?! số)|tụi|bọn|mọi người)',
-  'hết (?:tụi|bọn|mấy đứa|thảy)', 'toàn bộ (?:agent|nhóm|đội|tụi|bọn)', '(?:tụi|bọn|chúng|mấy đứa)(?: nó)? (?:đều|tất cả)',
+  'hết (?:tụi|bọn|mấy đứa|thảy)', 'toàn bộ (?:agent|nhóm|đội|tụi|bọn)',
+  // Who is to give it: "cho anh một câu từ mỗi đứa". "Thêm màu cho mỗi agent" says what it is about.
+  '(?:cần|muốn|xin|cho (?:anh|chị|em|tôi|mình|tao)) (?:\\S+ )+từ (?:tất cả(?: (?:đi|nha|nhé|em|với|được không))*$|(?:mỗi|từng) (?:đứa|agent))', `(?:cần|muốn|cho (?:anh|chị|em|tôi|mình|tao)|${TELL}) (?:mỗi|từng) (?:đứa|agent)`,
+  `^(?:mỗi|từng) (?:đứa|agent) (?:cho|gửi|đưa|viết|${REST})`,
+  '(?:tụi|bọn|chúng|mấy đứa)(?: nó)? (?:đều|tất cả)',
 ].join('|')})(?= |$)|(?:(?:^| )${TELL} |^(?:cho )?)nguyên (?:cả )?(?:nhóm|đội|đám|bọn|tụi|lũ|team)(?= |$)|^(?:(?:yes|yeah|no|okay|ok|for|to|ừ|dạ|vâng|cho) )*(?:all|tất cả|hết)(?: (?:please|luôn|nha|nhé|đi|em))*$|^(?:please )?(?:stop|pause|hold|wake|call) all(?: please)?$|^all (?:stop|pause|wait|hold|rest|halt|go|continue|save|commit)(?= |$)|^(?:(?:thôi|hôm nay|bây giờ|từ giờ|giờ|tối nay|ngày mai|mai|rồi|ok|vậy|thì|ừ|cho) )+tất cả ${REST}(?= |$)`, 'u')
 /** "Tell both", "bảo hai đứa nó": the two just spoken of. "Both files" are things. */
 const BOTH = '(?:(?:(?:you|they|them) )?both(?: of (?:you|them))?|(?:the|you) two(?: of (?:you|them))?|(?:cả )?hai đứa(?: (?:nó|đó|kia|này))?|cả hai)'
