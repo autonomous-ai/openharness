@@ -38,6 +38,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
+import { mayBeAloud } from './aloud.js'
 import { isDone } from './done.js'
 import { needsBy } from './needed.js'
 import { isOrdered } from './orders.js'
@@ -118,6 +119,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
+  const isWork = (words: string[], signal: AbortSignal): Promise<boolean> => mayBeAloud(words, { ...model, ...model.minds?.word }, signal)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
@@ -148,7 +150,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       think = {
         session: own,
         think: openThink({
-          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
+          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), isWork, log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
           own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
           proposes: (asked, signal) => proposes(asked, model, signal),
@@ -198,6 +200,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    isWork,
     isDone: (asked, signal) => isDone(asked, { ...model, ...model.minds?.word }, signal),
     claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
     orders: (asked, signal) => isOrdered(asked, { ...model, ...model.minds?.word }, signal),

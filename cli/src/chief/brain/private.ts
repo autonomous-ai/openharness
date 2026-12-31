@@ -92,7 +92,7 @@ function verdictOf(answer: string): string {
 }
 
 /** A row can arrive before the look. Keep the answer with the exact words that were judged. */
-export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, signal: AbortSignal) => Promise<string>) | undefined, rows: () => Decision[]) {
+export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, signal: AbortSignal) => Promise<string>) | undefined, rows: () => Decision[], isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>) {
   const stop = new AbortController()
   const retryAfter = [10_000, 30_000]
   const checks = new Map<string, { text: string; public: boolean; pending: boolean; tries: number; next: number }>()
@@ -105,15 +105,11 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     const check = checks.get(d.id)
     return !check?.public || check.text !== textOf(d)
   }
-  // News is offered at its usual time. Both readings must clear the same report before then.
+  // News is offered at its usual time, and told where it is known by then that it is only of work.
   const publicNews = new WeakSet<News>()
-  const reviewNews = (news: News, said: string, source: string, signal: AbortSignal) => {
-    if (!judge || news.isPrivate !== false || hasMoney(news.what, true) || PERSONAL.test(plain(news.what))) return
-    const until = Date.now() + 5_000
-    const bounded = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5_000)])
-    void Promise.all([judge(said, bounded), judge(source, bounded)]).then(answers => {
-      if (!bounded.aborted && Date.now() < until && answers.every(answer => verdictOf(answer) === 'no')) publicNews.add(news)
-    }).catch(() => {})
+  const reviewNews = (news: News, source: string, signal: AbortSignal) => {
+    if (!isWork || news.isPrivate !== false || hasMoney(news.what, true) || PERSONAL.test(plain(news.what))) return
+    void isWork([source, news.what], AbortSignal.any([signal, stop.signal])).then(may => { if (may) publicNews.add(news) }, () => {})
   }
   // A verdict lasts for these words. A failed check is retried only while its row still needs one.
   const refresh = (asked = false) => {
@@ -154,10 +150,16 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
   return { covered, reviewNews, coveredNews: (news: News) => !publicNews.has(news), refresh, close: () => { stop.abort(); clearTimeout(timer) } }
 }
 
-export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {
+export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean, source?: string, isWork?: (words: string[]) => Promise<boolean>): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {
   const check = privacy(d, agents, true, disagree)
-  if (typeof check === 'boolean') return { isPrivate: check }
-  if (!ask || check.names.length > 8) return { isPrivate: true }
+  if (check === true || (check && check.names.length > 8)) return { isPrivate: true }
+  if (source || isWork) {
+    // Without the agent's own words nobody knows whom the short ones leave out.
+    const clear = source && await isWork?.([source, d.spoken]).catch(() => false)
+    return clear ? { isPrivate: false, ...(check && { checkedNames: check.key }) } : { isPrivate: true }
+  }
+  if (!check) return { isPrivate: false }
+  if (!ask) return { isPrivate: true }
   const names = check.names.map(n => JSON.stringify(n)).join(' or ')
   const question = check.words.some(s => SUBJECT.test(plain(s))) ? 'Is any of this private? yes / no / unsure' : check.particular || !names ? 'Is this about one particular customer, client, deal or contract, or a person? yes / no / unsure'
     : `Is ${names} a person, a customer, a company or a deal here? yes / no / unsure`
