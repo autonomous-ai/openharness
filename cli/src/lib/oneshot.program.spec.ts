@@ -1,5 +1,5 @@
 /**
- * The program a one-shot worker starts: off Windows its command as it is; on Windows the engine the daemon's lookup
+ * The program a one-shot worker starts: off Windows its command by its full path; on Windows the engine the daemon's lookup
  * finds, started through windowsProgram, so neither an npm `.cmd` nor a `claude.exe` off PATH fails with ENOENT.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import { startEngine } from './engineProcess.js'
 import { errorKind } from './log.js'
 import { oneShotProgram, runGrokOneShot, runRouterOneShot } from './oneshot.js'
 import { spawnTied } from './tied.js'
+import { writeExecutable } from '../testing/executableFixture.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -51,8 +52,12 @@ function thrown(run: () => unknown): unknown {
 }
 
 describe('oneShotProgram', () => {
-  it('off Windows, starts the command as it is', () => {
-    expect(oneShotProgram('claude', () => 'claude', ['-p'], { platform: 'linux' })).toEqual({ file: 'claude', args: ['-p'] })
+  it.skipIf(process.platform === 'win32')('off Windows, starts the command by its full path, and none found is ENGINE_NOT_INSTALLED', () => {
+    const dir = folder(), exe = join(dir, 'claude'), environment = { PATH: dir, HOME: dir }
+    const program = () => oneShotProgram('claude', () => 'claude', ['-p'], { platform: 'linux', environment })
+    expect(errorKind(thrown(program))).toBe('ENGINE_NOT_INSTALLED')
+    writeExecutable(exe, '#!/bin/sh\n')
+    expect(program()).toEqual({ file: exe, args: ['-p'], env: environment })
   })
 
   it('on Windows, starts the claude.exe the lookup finds', () => {
@@ -127,6 +132,7 @@ describe('the warm worker on Windows', () => {
 describe.skipIf(process.platform === 'win32')('the warm worker off Windows', () => {
   it('gives Claude no Windows variable', async () => {
     const dir = folder()
+    writeExecutable(join(dir, 'claude'), '#!/bin/sh\n')
     vi.stubEnv('PATH', dir)
     vi.stubEnv('SystemRoot', 'C:\\Windows')
     await expect(runRouterOneShot('claude', { prompt: 'p', cwd: dir })).rejects.toThrow()

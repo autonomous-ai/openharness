@@ -19,6 +19,8 @@
  * what it answered (core/engines/backgroundJobs.ts, #4146).
  */
 import { execFile } from 'node:child_process'
+import { isAbsolute } from 'node:path'
+import { engineEnvironment, engineProgram, shellPathSoon } from '../../lib/enginePath.js'
 import { exitZeroOutput, patientExec } from '../../lib/patientExec.js'
 import type { BackgroundJobStopped } from '../facets/backgroundJob.js'
 
@@ -50,7 +52,7 @@ export function conflictingBackgroundJob(entries: readonly ClaudeAgentListEntry[
   return entries.find(entry => entry.kind === 'background' && entry.sessionId === sessionId && !!entry.id) ?? null
 }
 
-async function liveBackgroundJobs(bin: string, exec: ClaudeAgentsExec, timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<ClaudeAgentListEntry[]> {
+async function liveBackgroundJobs(bin: string, exec: ClaudeAgentsExec, timeoutMs: number, env: NodeJS.ProcessEnv): Promise<ClaudeAgentListEntry[]> {
   const out = await exec(bin, ['agents', '--json'], timeoutMs, env)
   if (out === null) return []
   try {
@@ -82,12 +84,21 @@ export interface StopConflictingBackgroundJobOptions {
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => { const t = setTimeout(resolve, ms); t.unref?.() })
 
+/** The binary as the resume finds it, on the PATH of the person's shell too, and what it runs with (#6495). */
+async function found({ bin, env = process.env }: StopConflictingBackgroundJobOptions): Promise<{ bin: string; env: NodeJS.ProcessEnv }> {
+  if (process.platform === 'win32' || isAbsolute(bin)) return { bin, env }
+  await shellPathSoon()
+  const program = engineProgram('claude', env, bin)
+  return program ? { bin: program, env: engineEnvironment(program, env) } : { bin, env }
+}
+
 /** The job holding the session that it found, and whether `claude stop` took it; null when none held it. */
 export async function stopConflictingBackgroundJob(options: StopConflictingBackgroundJobOptions): Promise<BackgroundJobStopped | null> {
   const {
-    bin, sessionId, env, exec = defaultExec, sleep = defaultSleep, now = Date.now,
+    sessionId, exec = defaultExec, sleep = defaultSleep, now = Date.now,
     listTimeoutMs = 3_000, stopTimeoutMs = 3_000, pollBudgetMs = 5_000, pollIntervalMs = 250,
   } = options
+  const { bin, env } = await found(options)
   const job = conflictingBackgroundJob(await liveBackgroundJobs(bin, exec, listTimeoutMs, env), sessionId)
   if (!job?.id) return null
   if (await exec(bin, ['stop', job.id], stopTimeoutMs, env) === null) return { job: job.id, stopped: false }

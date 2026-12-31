@@ -30,6 +30,7 @@ import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from './accountHome.js'
 import type { AgentEngine } from '../engines/types.js'
 import { engineBin } from './engineBin.js'
+import { shellPathSoon, withEnginePath } from './enginePath.js'
 import { startEngine, type EngineProcess } from './engineProcess.js'
 import { warmLoginShellEnvironment } from './loginShellEnv.js'
 import { settingsText } from './settingsText.js'
@@ -266,7 +267,8 @@ export async function engineAccount(engine: AgentEngine, deps: EngineAccountDeps
   // A daemon the app or launchd started never read the person's shell profile: a key or a config
   // folder exported in ~/.zshrc is seen through the login shell's environment, captured once per
   // process (loginShellEnv.ts), with the daemon's own on top.
-  const env = deps.env ?? { ...await warmLoginShellEnvironment(), ...process.env }
+  // Its CLI is found on that shell's PATH (enginePath.ts).
+  const env = deps.env ?? await Promise.all([warmLoginShellEnvironment(), shellPathSoon()]).then(([shell]) => withEnginePath({ ...shell, ...process.env }))
   // A model API saved on this computer (Models ▸ APIs) serves Claude Code without a
   // subscription, so the machine can run Claude Code on it (headless run, 2026-11-03: a working OpenRouter key saved,
   // and the account read "not signed in").

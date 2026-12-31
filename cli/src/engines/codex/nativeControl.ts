@@ -9,6 +9,7 @@ import { Duplex } from 'node:stream'
 import { realpath } from 'node:fs/promises'
 import WebSocket from 'ws'
 import { engineBin } from '../../lib/engineBin.js'
+import { shellPathSoon, withEnginePath } from '../../lib/enginePath.js'
 import { spawnTied } from '../../lib/tied.js'
 import type { EngineNativeControl, NativeConversation } from '../facets/nativeControl.js'
 import { programPath } from '../../lib/binaryOnPath.js'
@@ -23,10 +24,12 @@ export interface CodexControl {
 export async function connectCodexControl(home: string): Promise<CodexControl> {
   // Tied: each crash of the Codex worker left its proxy running, one more per crash.
   // By its full path: a bare name would be looked for in the working folder and every PATH entry (lib/binaryOnPath.ts).
-  const codex = programPath(engineBin('codex'))
+  await shellPathSoon()
+  const env = withEnginePath(process.env)
+  const codex = programPath(engineBin('codex'), env)
   if (!codex) throw new Error('codex is not installed')
   const child = spawnTied(codex, ['app-server', 'proxy'], {
-    env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'ignore'],
   })
   const pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
   const ws = new WebSocket('ws://localhost/', { createConnection: () => pipe as any,

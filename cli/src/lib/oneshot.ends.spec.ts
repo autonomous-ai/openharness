@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
+import { writeExecutable } from '../testing/executableFixture.js'
 import type { OneShotEngine } from './disposableOneShotPool.js'
 import type { EngineProcess, EngineStart } from './engineProcess.js'
 import type { OneShotOptions } from './oneshot.js'
@@ -204,6 +205,7 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'oneshot-ends-'))
     vi.stubEnv('PATH', dir)
+    for (const engine of BOTH) writeExecutable(join(dir, engine), '#!/bin/sh\n')
     writeFileSync(join(dir, 'cursor-agent'), '', { mode: 0o755 })
     vi.stubEnv('CURSOR_PATH', join(dir, 'cursor-agent'))
     engines = []
@@ -249,11 +251,11 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
     await ask('codex', { ...SMALL, codexHome: '/fixture/codex-work' })
     const rest = { env: expect.any(Object), cwd: dir, stdin: 'pipe', stderr: 'ignore' }
     expect(engines.map(({ start }) => start)).toEqual([{
-      ...rest, file: 'claude', stdout: 'pipe', args: ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
+      ...rest, file: join(dir, 'claude'), stdout: 'pipe', args: ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
         '--no-session-persistence', '--safe-mode', '--disable-slash-commands', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
         '--model', 'small', '--effort', 'low'],
     }, {
-      ...rest, file: 'codex', stdout: 'ignore', args: ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+      ...rest, file: join(dir, 'codex'), stdout: 'ignore', args: ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
         '--ignore-user-config', '--ignore-rules', '--output-last-message', expect.stringMatching(/\/\.codex-recap-[0-9a-f-]{36}\.txt$/),
         '--model', 'small', '-c', 'model_reasoning_effort="low"', '-'],
     }])
