@@ -229,6 +229,34 @@ describe('a talk that is on at another computer', () => {
   })
 })
 
+// One waited 412 s for the end of a talk, though the talk was on another model than the looks (2026-12-31).
+describe('a question that comes while they talk', () => {
+  const looksWith = async (minds: object, on: object): Promise<string[]> => {
+    await brain.close()
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => {
+      if (body.includes('The message to judge is')) asked.push(new URL(url).port)
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: '{}' }] }))
+    })
+    brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, ...minds }, log: () => {} })
+    brain.line({ thinks: true })
+    await pass(1_000)
+    brain.line({ pro: true, quiet: false })
+    brain.line(on as Parameters<Brain['line']>[0])
+    await pass(1_000)
+    reader.write(site, 'agent', 'The pages are drawn. Topics or dates first?', { state: 'idle' })
+    await pass(5_000)
+    return asked
+  }
+  const apart = { minds: { talk: { baseUrl: 'http://127.0.0.1:3', model: 'other', isOurs: true } } }
+  it.each([['here', { speaking: true }], ['at another computer', { talks: true }]])('is looked at meanwhile, with a talk %s on a model of its own', async (_, on) => {
+    expect((await looksWith(apart, on)).slice(0, 2)).toEqual(['1', '1'])
+  })
+  it.each([['here', { speaking: true }], ['at another computer', { talks: true }]])('and waits where they talk %s with that same model', async (_, on) => {
+    expect(await looksWith({}, on)).toEqual([])
+  })
+})
+
 describe('what another computer wrote', () => {
   it('waits here before this one has read what it is about, while the Chief that thinks is there; one that thinks has read it first', async () => {
     const at = new Date(START).toISOString()

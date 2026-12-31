@@ -19,7 +19,7 @@ import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
 import { openAway } from './away.js'
-import { sawLine, type LookAccess } from './reason.js'
+import { holdLooks, sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
 import { usedUntil } from '../usedUp.js'
 import { strays, wholeSoFar } from './speech.js'
@@ -120,9 +120,16 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     }
     const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
     const other = instead && body.length ? (signal: AbortSignal) => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
+    /** Ours looks at what the agents ask, too: where it is to answer them, that waits. */
+    let free: (() => void) | undefined
+    const oursAnswers = (): void => { if (!over.signal.aborted) free ??= holdLooks() }
+    response.once('close', () => free?.())
     const first = async (): Promise<Response> => {
       if (!other) return ask(baseUrl, body, over.signal)
-      if (away.is()) return other(over.signal)
+      if (away.is()) {
+        oursAnswers()
+        return other(over.signal)
+      }
       const nth = away.asked()
       /** Each of the two has its own time for its first words, ours twice as long, as it is there where the other one is not, and is stopped with the turn only while nobody is answered yet: behind that it is let to them. */
       const theirsOver = new AbortController(), oursOver = new AbortController(), theirTime = setTimeout(() => theirsOver.abort(), lateMs)
@@ -139,6 +146,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       beside.catch(() => {})
       const counts = (): Promise<Response> => {
         isCounted = true
+        oursAnswers()
         clearTimeout(ourTime)
         if (oursWrites) writes?.()
         return beside
@@ -177,6 +185,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       isOver = true
       clearTimeout(soon)
       if (answer === theirs) {
+        free?.()
         // Ours has read all of it once its first sentence is there, and is stopped then.
         clearTimeout(ourTime)
         ourTime = setTimeout(() => oursOver.abort(), 2 * lateMs)
