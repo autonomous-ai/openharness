@@ -355,6 +355,19 @@ describe('what never arrived', () => {
     await ends({ again: true }); await say(words); on(); await pass(500)
     expect(went()).toEqual([LOGO, ...more])
   })
+  it('said twice, and nobody knew of either: the later one alone goes again, once', async () => {
+    let n = 0
+    devices.taking = async () => ({ ok: false, unknown: true, id: `h${++n}` })
+    await say('tell Docs to add the logo'); await say('tell Docs to add the logo'); expect(went()).toEqual([LOGO, LOGO])
+    devices.taking = async () => ({ ok: true })
+    expect([await ends({ again: true }), went()]).toEqual(['', [LOGO, LOGO]])
+    expect([await ends({ again: true }, 'h2'), went()]).toEqual(['', [LOGO, LOGO, LOGO]])
+  })
+  it('sent again, and nobody knows whether that arrived: they are asked, once', async () => {
+    await held(); devices.taking = async () => ({ ok: false, unknown: true, id: 'h2' }); await ends({ again: true })
+    talk.line({ over: 'end' }); await pass(5 * 60_000)
+    expect([devices.clips.filter(({ text }) => text.endsWith('?')).map(({ text }) => text), went()]).toEqual([["I can't tell whether Docs got your message. Send it again?"], [LOGO, LOGO]])
+  })
   it('sending it again fails: they are asked', async () => {
     await held(); vi.spyOn(delivery, 'again').mockRejectedValueOnce(new Error('x'))
     expect(await ends({ again: true })).toBe('Your word to Docs did not arrive. Send it again?')

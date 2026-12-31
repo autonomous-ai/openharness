@@ -64,13 +64,13 @@ export function openLost(talk: Talking): Lost {
   }
   /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
-  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at > (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at > (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent, again: isAgain }, i) => {
     if (Date.parse(t) <= (since.get(id)?.at ?? Infinity)) return false
     // They asked whether it got there, and were told: of the last one.
     const isLast = ![...since.values()].some((one) => one.agent === agent && one.at > since.get(id)!.at && one.at < Date.parse(t))
     if (isLast && (['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
-    // At another computer: the same order, by the words that went.
-    if (sent?.some((one) => one.agent === agent && one.ok && order(one.went ?? '') === order(text))) return true
+    // At another computer: the same order, by the words that went. Where nobody knows of that one either, it is the one that is followed.
+    if (sent?.some((one) => one.agent === agent && (one.ok || (one.unknown && !isAgain)) && order(one.went ?? '') === order(text))) return true
     // To another that never arrived, and was asked about just then.
     if (talk.past[i - 1]?.stands?.again) return false
     // "The logo is new. Don't tell Docs." is about the logo.
@@ -175,6 +175,8 @@ export function openLost(talk: Talking): Lost {
       talk.lost.delete(id)
       took(turn.sent, at)
     }
+    // It may have arrived this time, and that is what they are asked.
+    if (went.unknown) since.set(id, { ...since.get(id)!, isUnknown: true })
     // Beside what they had said, and never the last thing that was: what stands before them is as it was.
     const line: Exchange = { t: talk.iso(at + 1), heard: '', said: '', again: true, sent: sentOf(turn.sent) }
     talk.past = [...talk.past, line].sort((a, b) => (a.t < b.t ? -1 : 1))

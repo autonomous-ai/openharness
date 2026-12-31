@@ -1083,7 +1083,8 @@ Chief to devices:
   that does not arrive either they are told once, "Your answer to Docs did not arrive. Send it again?", and it goes with their yes.
   By itself goes only what surely never got there and may the next time (`again`, `cable/chiefHeld.ts`). Asked first is also: what cannot be taken back; where nobody knows whether it arrived, and
   that is said; where something of theirs was for that agent since, or the next they said was a no or a wait, also while that is
-  looked at; where so much was said since that nobody knows; and a word to stop. "Never mind." is to what went last: an older order, or one to another agent, is not taken back by it.
+  looked at; where so much was said since that nobody knows; and a word to stop. "Never mind." is to what went last: an older order, or one to another agent, is not taken back by it. The same order
+  said twice, and nobody knew of either: the later one alone goes again.
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
   plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
