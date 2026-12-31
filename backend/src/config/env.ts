@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import { z } from 'zod'
 import { parseDaemonsSwitch } from '../lib/daemonsSwitch.js'
+import { decideServers } from '../lib/decideKeys.js'
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -273,6 +274,20 @@ const envSchema = z.object({
   // the default is about $34 a day. A decision at the route's size bounds costs several times that, so the
   // key's OpenRouter credit limit stays the hard cap. Past it ⌘B says Harness's Jev budget has run out until the next UTC day.
   JEV_DAILY_DECISIONS: z.coerce.number().int().positive().default(200_000),
+
+  // The GPU servers that learn how people decide (lib/decideServer.ts), as `name=key` parted by commas: the key is the public half of the one that the server
+  // signs with, SPKI in base64, and the other half is on that server alone. One more server is one more entry, and one that is taken out is nobody's: its
+  // people are learned again on another. Empty, nobody has a decision model of their own.
+  CHIEF_DECIDE_SERVERS: z.string().default('gpu-1=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE48QP9e54S8SzDdzXXa8GNZ9CFEyTabEt5QzUpYHXSoqo8LXTK0ofx3UUImwwoHpcVN5TLr0LvCWTWXh1VeU3jg==').transform((text, ctx) => {
+    const servers = decideServers(text)
+    if (!servers) ctx.addIssue({ code: 'custom', message: 'name=public key, P-256, SPKI in base64, and more of them behind commas' })
+    return servers ?? z.NEVER
+  }),
+  // Chief's relay (lib/chiefRelay.ts): our own GPUs for its model, in Anthropic's format, and its voice. The address is the
+  // relay's root and the key a server's: neither is written in this public repository. Without both, Chief's routes say
+  // that it is not set up here.
+  CHIEF_RELAY_URL: z.string().trim().url().or(z.literal('')).default(''),
+  CHIEF_RELAY_KEY: z.string().trim().default(''),
 
   // Where the Swarm stored its files, read only by the removal of its data (lib/db/swarmDataRemoval.ts), and gone with it: the
   // attachments bucket and its chat folder, the base64 of the service account JSON key that writes to it (empty: application

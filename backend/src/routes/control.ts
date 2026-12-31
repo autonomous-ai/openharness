@@ -4,6 +4,7 @@ import type { JevRouteOptions } from './jevRoute.js'
 import type { ReadinessReport } from '../lib/readiness.js'
 import { cursorRoutes } from './cursor.js'
 import { voiceRoutes } from './voice.js'
+import { chiefRoutes } from './chief.js'
 import { harnessShareRoutes } from './harnessShares.js'
 import { machineShareRoutes } from './machineShares.js'
 import { harnessLinkRoutes } from './harnessLinks.js'
@@ -21,6 +22,7 @@ import { deskRoutes } from './desk.js'
 import { connectorRoutes } from './connectors.js'
 import { connectorVaultRoutes } from './connectorVault.js'
 import { agentMessagesRoutes } from './agentMessages.js'
+import { chiefDecideRoutes } from './chiefDecide.js'
 import { goneRoutes } from './gone.js'
 import { zooRoutes } from './zoo.js'
 import { experimentalSettingsRoutes } from './experimentalSettings.js'
@@ -54,6 +56,7 @@ export async function registerControlRoutes(app: FastifyInstance, opts: {
   // The cabled dial's transcription, authenticated by the caller's SSO token rather than a shared secret.
   // Absent from the auth middleware's skip-list on purpose: that absence IS the gate.
   await app.register(voiceRoutes)
+  await app.register(chiefRoutes)      // Chief's model and voice for a computer with no key of its own (lib/chiefRelay.ts)
   await app.register(deviceAuthRoutes) // device-authorization grant: how the desktop app gets a machine key
   await app.register(storeRoutes)      // the Harness Store's ratings and reviews; the catalogue is the CLI's registry
   await app.register(harnessShareRoutes)
@@ -73,6 +76,7 @@ export async function registerControlRoutes(app: FastifyInstance, opts: {
   await app.register(connectorRoutes)     // sign-in to GitHub, Slack, Google… for local agents (lib/connectorGateway.ts)
   await app.register(connectorVaultRoutes) // those connections sealed for the account's computers, which keep them in step
   await app.register(agentMessagesRoutes)   // which tabs' harnesses may message each other (lib/agentMessages.ts)
+  await app.register(chiefDecideRoutes)     // how each person decides, learned by servers that ask here for their work (lib/decideServer.ts)
   await app.register(goneRoutes)          // what Harness took out (Swarms): a plain 410 for the clients still asking
   await app.register(experimentalSettingsRoutes, { daemons: opts.daemons })
   // Availability is separate from opt-in: every account starts off, and its collection is retained.

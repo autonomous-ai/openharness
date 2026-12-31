@@ -196,6 +196,48 @@ The backend stores neither the audio nor the transcript. Only two short holds ex
 mid-upload is kept in Redis for up to 60 seconds so the device can resume it, and a transcript waiting for the device
 to confirm its agent is kept in memory for up to two minutes.
 
+### Chief
+
+Chief's model and voice for a computer with no relay key of its own (`src/routes/chief.ts`): the computer's sign-in gets it a token
+that opens this model and nothing else. `CHIEF_RELAY_URL` is the relay's root (the model under `/qwen`, the voice under
+`/elevenlabs`) and `CHIEF_RELAY_KEY` its key; without both, the routes answer that Chief is not set up. Neither is written in this
+repository: they are set where the server runs, as every other key of it.
+
+Before both are set: the ingress passes `/api/chief/v1/` and `/api/chief/speech` unbuffered, takes 4 MB, and waits 90 s for a byte; the relay and its GPUs are
+confirmed to log no request; and one call to the voice with `enable_logging=false` answers sound, as ElevenLabs gives zero retention
+to enterprise accounts alone. `chief_answers_total{outcome!~"ok|gone"}` is the measure to alert on (`gone`: the caller left, as Chief
+does when the person interrupts it).
+
+### The decision model
+
+A person's Chief (the chief of staff on a Harness Pro) can have a model of its own that learns how that person decides. It learns
+and answers on GPU servers of ours, and `/api/chief/decide/*` is the one way there, with the person's sign-in.
+
+`CHIEF_DECIDE_SERVERS` lists the servers, `name=public key` each, parted by commas. Empty, nobody has a model. A server has no
+address and opens no port: it asks this backend for work, a request at a time, and signs each one with a key that never leaves it.
+A person's model is on one of them, the one with the most room as their first decisions came; its name is kept with their account
+(`User.decideServer`).
+
+- **One more server:** run `setup.sh` and then `service.sh <name>` on it (the Harness Pro's `training/`), put the line that prints
+  behind the others and release. New people go there. A list with an entry that cannot be read keeps the new pods from starting.
+- **One fewer:** take it out of the list. Its people are asked for their decisions again within a day, and learned on another.
+- **A release that changes what goes through:** this backend first, then the GPU servers, then the computers: each may then send what
+  the next one takes.
+- **No room, or none there:** `chief_decide_room` tells for how many more people each has room. With none left, somebody new is
+  answered with 503 and an error is logged; everybody else goes on.
+
+What goes through is somebody's own words, packed by their Chief, 8 MB at most. The live ingress takes that as it is
+(measured on 2026-12-30: a body of 8,000,000 bytes came whole). It is not unpacked, stored, logged or measured here:
+Redis passes it on and holds none of it, and nothing of it is told again once whoever sent it is answered or gone. Two people's
+decisions at once are on their way, over all pods, and no more: whoever comes then hears 429 and sends them again within minutes; a body that has not come within 30 s ends its connection. One
+account may ask for 300 picks an hour, two at once.
+
+The GPU server keeps what it learned, under an id that says nothing of the person, and deletes the decisions once it has learned from
+them. Deleting an account, or their Chief as it is told to forget, deletes what was learned of it on every server of the list. That is
+answered with 200 once each of them has forgotten the person or is owed it: one that is away is told as it next asks for work, for
+thirty days (`chief-decide:owed:<server>` in Redis, the ids alone), and again each minute until it says that it is done. After thirty days a server forgets by itself whom it has not heard
+of.
+
 ### Product usage with an account-wide privacy control
 
 **Settings → Privacy → Share product usage data** on desktop and phone, or
