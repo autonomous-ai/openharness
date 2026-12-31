@@ -838,6 +838,54 @@ class Live(Glass):
         d('front vscode')
         self.assertEqual((d.now['app'], d.now['page'], self.key(d, 'docs')['much']), ('harness', 1, 0))   # its page, too
 
+    def test_live_goes_where_they_are_once_its_key_is_at_rest(self):
+        def note(d):
+            self.press(d, 'ota')
+            d('hears 80')
+            d('wait 1000')
+        with self.subTest('sent'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            self.press(d, 'ota')
+            d('wait 300')
+            self.assertEqual((d.now['app'], self.key(d, 'ota')['much']), ('harness', 0))   # its pet sends their words
+            self.assertEqual((d('wait 8000')['app'], [k['id'] for k in d.now['keys']]), ('vscode', ['shop']))
+        with self.subTest('thrown away'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            d('button')
+            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'live'))
+        with self.subTest('played'):
+            d = self.live(TIM)
+            d('news ota')
+            d('wait 1000')
+            self.press(d, 'ota')
+            d('front vscode')
+            d('speaks 60')
+            self.assertEqual(d('wait 1000')['app'], 'harness')
+            d('news')
+            d('spoke')
+            self.assertEqual(d('wait 100')['app'], 'vscode')
+        with self.subTest('its agent went to another app'):
+            d = self.live(TIM)
+            note(d)
+            d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))
+            self.assertEqual(d.now['app'], 'vscode')
+            d('button')
+            self.assertEqual(d('wait 100')['app'], 'harness')
+        with self.subTest('picked'):
+            d = self.live(TIM, 'vscode')
+            d.tap()
+            w = next(w for w in d.now['words'] if w['text'] == 'Tim')
+            d.tap(w['x'] + w['w'] // 2, w['y'] - 30)
+            note(d)
+            d('button')
+            self.assertEqual(d('wait 8000')['app'], 'harness')   # what they picked holds
+            d('front harness')
+            self.assertEqual(d('front vscode')['app'], 'vscode')   # until the next change of app
+
     def test_the_apps_to_pick_from_end_what_a_key_does(self):
         for plays in False, True:
             with self.subTest(plays=plays):
