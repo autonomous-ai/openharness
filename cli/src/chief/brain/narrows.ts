@@ -12,17 +12,15 @@ const WANTS = /^(?:(?:yes|no|but|and|so|well|sorry) )*(?:(?:maybe|perhaps) (?:i 
 /** Of what is asked only this wants something: "Can we only take the ones from May?". "Did you watch the game last night?" does not. */
 const ASKS_FOR = /^(?:(?:and|but|so|yes|no|ok|okay) )*(?!(?:can|could|may) i (?:have|get|eat|take|see|watch|try) )(?:(?:can|could|should|would|shouldn|couldn|can|wouldn)(?: t)?|shall|may|might|what about|how about|what if|why not|why don t we|do (?:we|you) (?:only|want|just)|is it (?:ok|okay|fine|possible|all right|alright) (?:if|to)|do you mind|would you mind|aren t we|do we have to)(?= )/u
 const HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?:it|them|that))?$/u
-/** "My wife took the last one.", "Grab the big one for me." and "The new one broke." have such a one in them, and are of none of these: May was gone for the first (2027-01-01). It
- *  is one that they begin with, that they want, or that something is to be done with that can be done here. */
-const BEFORE = /^(?:(?:yes|no|but|and|so|well|sorry|maybe|perhaps|please|just|only|not|except|all|everything|any|make it|it s|chỉ|trừ|không|có|ừ|nhưng|thôi) ?)*$/u, DOES = /^(?:(?:yes|no|but|and|so|well|sorry|maybe|perhaps|please|just|only|not|don t) )*(?:delete|remove|pay|publish|post|send|keep|leave|do|clear|drop|skip|use|merge|approve|cancel|close|take(?= (?:just |only )?the (?:\p{L}+ )?ones(?: |$)))(?= |$)/u
-const DID = /(?:^| )(?:took|had|has|got|ate|saw|bought|lost|found|made|broke|was|were|came|went|missed|finished|wants|likes)(?= |$)/u, LIMITS = /(?:^| )(?:only|just|except)(?= |$)/u, GOES_ON = /^(?:of|from|in|on|with|without|for|at|by|before|after|under|over|about|that|which|who|please|only|then|instead|thanks|i|we|you|he|she|they|called|named|marked|older|newer)(?= |$)/u
-const isPick = (heard: string, said: string, of: string): boolean => {
-  const at = WHICH.exec(said), head = said.slice(0, at?.index ?? 0).trim(), behind = said.slice((at?.index ?? 0) + (at?.[0].length ?? 0)).trim()
-  if (!at) return false
-  // "The ones Lamp wrote." has its name behind it. "The new one broke." tells of one.
-  const next = behind.split(' ')[0]!, isNamed = heard.split(/[^\p{L}\p{N}]+/u).some((word) => /^\p{Lu}/u.test(word) && word.toLowerCase() === next)
-  if (/ones?$/u.test(at[0]) && behind && !GOES_ON.test(behind) && !isNamed && !WANTS.test(said)) return false
-  return BEFORE.test(head) || (!DID.test(head) && (WANTS.test(said) || DOES.test(said) || LIMITS.test(head) || shares(head, of)))
+/** "My wife took the last one.", "Grab the big one for me." and "The new one broke." have such a one in them, and are of none of these: May was gone for the first (2027-01-01). Only
+ *  what is plainly that is left out: a limit that is lost is worse than small talk that is read back. */
+const DID = /(?:^| )(?:took|had|has|got|ate|saw|bought|lost|found|made|broke|came|went|missed|finished|wants|likes|loves)(?= |$)/u, MEANS = /(?:^| )(?:to|only|just) (?:keep|save|spare|skip|leave|delete|remove|pay|publish|send|hide|archive|do)(?= |$)/u
+const HANDS = /^(?:(?:yes|no|but|and|so|well|please|just|can you|could you|will you) )*(?:grab|eat|drink|try|pass|hand|give|bring|buy|fetch|show|take(?! .*ones(?: |$))|get(?! rid ))(?= )|(?:^| )me (?=the )|(?:^| )for me(?: please)?$/u, TOLD = /^(?:broke|fell|died|arrived|failed|ended|finished|started|stopped|came|went|leaked|melted|cracked|burned)(?= |$)/u
+/** "I was thinking only the last two." */
+const LIMITS = /^i (?:was|am|m) (?:thinking|saying|hoping|meaning) (?:of )?(?:only|just)(?= )/u
+const isPick = (said: string): boolean => {
+  const at = WHICH.exec(said), head = said.slice(0, at?.index ?? 0)
+  return at !== null && !TOLD.test(said.slice(at.index + at[0].length).trim()) && !HANDS.test(said) && (!DID.test(head) || MEANS.test(`${head} `))
 }
 /** "Keep Dana's.", "Can you leave out the newest?", "Everything but the newest." "Keep them." is their no. */
 const NOT_ALL = /^(?:(?:yes|no|but|and|please|can we|could we|can you|could you) )*(?:not all(?: of (?:it|them|those|these))?|leave (?!(?:it|them|that|this|me) out).+ out)$/u
@@ -53,7 +51,7 @@ export function narrows(heard: string, of: string, isBack = false): boolean {
   // "Tell them to keep Dana's.": what they are told is what it is.
   const said = plain(heard).replace(/^(?:(?:please|and|but|yes|no) )*(?:tell|ask) \p{L}+ (?:to )?(?=\p{L})/u, '')
   if (isQuestion(heard) && !ASKS_FOR.test(said) && !STAYS.test(said) && !wantsThen(said, of)) return false
-  if (wantsThen(said, of) || (WHICH.test(said) && !/(?:^| )(?:only|just) one (?!of |from |in |on |with |for |please)/u.test(said) && !TELLS.test(said) && (isQuestion(heard) || (isPick(heard, said, of) && (WANTS.test(said) || !CHAT.test(said))))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || STAYS.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
+  if (wantsThen(said, of) || (WHICH.test(said) && !/(?:^| )(?:only|just) one (?!of |from |in |on |with |for |please)/u.test(said) && !TELLS.test(said) && isPick(said) && (isQuestion(heard) || WANTS.test(said) || !CHAT.test(said) || LIMITS.test(said))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || STAYS.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
   if (isQuestion(heard) || CHAT.test(said)) return false
   if (onlyWhen(heard) && !NOW.test(said)) return true
   const rest = LED.exec(said)?.[1], [head = '', ...more] = heard.split(/[,.;]\s*/u), instead = plain(more.join(' '))

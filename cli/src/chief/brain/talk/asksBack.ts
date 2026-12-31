@@ -402,7 +402,7 @@ export function openAsksBack(talk: Talking): AsksBack {
         // They asked something, and what they say behind that is how it is to be.
         isClear = now !== undefined
       }
-      if (isReadBack(one, d)) { now = one.stands?.offer?.words; isClear = true }
+      if (isReadBack(one, d)) { now = one.stands?.offer?.words ?? (one.stands?.put && changes(one, d, all[at + 1]) ? now : undefined); isClear = true }
     }
     return isClear ? now ?? (isAgain ? last : undefined) : undefined
   }

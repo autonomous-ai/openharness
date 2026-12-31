@@ -1217,10 +1217,10 @@ export function openByCode(talk: Talking): ByCode {
         if (small === 'no' && means === 'neither') return did('a no behind something small they had asked, and the question is a choice: it is put again', () => talk.askWhether(turn, asked!, true))
       }
       // "What should I ask Magnet?" "All but Dana's.": that is all of it, and is read back.
-      const toWhole = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) && lastingIn(asked, asked.yes ?? 0, talk.namesIn(heard)) !== undefined ? limitNow(talk.tongue === 'vi' ? 'Có' : 'Yes', heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`) : undefined
+      const toWhole = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) && lastingIn(asked, asked.yes ?? 0, talk.namesIn(heard)) !== undefined ? limitNow(talk.tongue === 'vi' ? 'Có' : 'Yes', withJoin(turn), `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`) : undefined
       if (toWhole !== undefined) return did('asked for the whole of it they say how it is to be: that is read back', () => talk.asLimited(turn, asked!, toWhole))
       // "No, June.", with something small in between: May was read back, and June by itself had gone.
-      const was_ = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put ? talk.heldOf(asked)?.stands?.offer?.words : undefined, instead = was_ !== undefined && /, /u.test(was_) ? limitNow(was_, heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, true) : undefined
+      const was_ = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put ? talk.heldOf(asked)?.stands?.offer?.words : undefined, instead = was_ !== undefined && /, /u.test(was_) ? limitNow(was_, withJoin(turn), `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, true) : undefined
       if (instead !== undefined) return did('another limit than the one that was read back before: it takes the place of that one, and is read back', () => talk.asLimited(turn, asked!, instead))
       // They were asked for the whole of it, and say yes: the whole of what was asked is read back, and not the same words once more.
       const isWhole = asked && !turn.question && SAYS_YES.test(plain(heard)) && isYesOrNo(heard) && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) ? readBackOf(turn, asked, understood({ ...asked, advice: undefined }, heard)) : undefined
@@ -1611,7 +1611,7 @@ export function openByCode(talk: Talking): ByCode {
       const { offer, crowd } = turn.stands, its = turn.put?.option ?? (yesIs === 'advice' ? asked!.advice!.option : undefined)
       const was = (crowd?.message ?? offer?.words)?.replace(/[.!…]+$/u, '') ?? (its !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[its] ?? 'yes')) ? asked!.options[its]!.replace(/[.!…]+$/u, '') : talk.tongue === 'vi' ? 'Có' : 'Yes')
       // "No, June.", to "but only the ones from May?": June takes the place of May, and it is read back so.
-      const now = turn.second && offer && asked && !isIdea(asked) && offer.decision === asked.id ? limitNow(offer.words, heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`, true) : undefined
+      const now = turn.second && offer && asked && !isIdea(asked) && offer.decision === asked.id ? limitNow(offer.words, withJoin(turn), `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`, true) : undefined
       if (now !== undefined && /, /u.test(offer!.words)) return did('another limit than the one that was read back: it takes the place of that one, and is read back', () => talk.asLimited(turn, asked!, now))
       const rest = afterYes(heard)
       const agents = turn.second?.agents ?? [turn.put?.to ?? asked!.agent]

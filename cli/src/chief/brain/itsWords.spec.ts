@@ -772,6 +772,27 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes.')
       expect(wentNow()).toEqual([expect.stringMatching(/only the ones from June/)])
     })
+    it.each([['And June.', /only the ones from May and June\?$/], ['June too.', /only the ones from May and June\?$/], ['No, June.', /only the ones from June\?$/]])('"%s" right behind the read-back, and with something small in between', async (words, back) => {
+      for (const isBetween of [false, true]) {
+        await asked({ ...DRAFTS, topic: `Old drafts ${isBetween}` })
+        await then('Yes, but only the ones from May.')
+        if (isBetween) { says = ['Lamp is working on the guide.']; await say('What is Lamp doing?') }
+        const { length } = wentNow()
+        expect([await then(words), wentNow().length]).toEqual([expect.stringMatching(back), length])
+        await then('Yes.')
+        expect(wentNow().slice(length)).toHaveLength(1)
+      }
+    })
+    it('a limit that Chief took for the other option is still one', async () => {
+      const d = decisions.get((await asked(DRAFTS), decisions.open()[0]!.id))!
+      says = ['Send keep them to Otter?']
+      await then('Maybe leave the newest.')
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      await then('Yes.')
+      await then('Yes.')
+      expect([d.question, wentNow().filter((one) => /^Delete the 40 old drafts\.?$/.test(one))]).toEqual([DRAFTS.question, []])
+    })
     it('that a no stands is said once, and the yes behind it hears what it was', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')

@@ -21,6 +21,8 @@ const SENTENCE = /^(?:i|i m|i d|we|we d|you|let s|it s|that s|the ones? (?!(?:fr
 const ADDS = /^(?:(?:yes|yeah|oh|no|có|ừ|à) )*(?:and|plus|also|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u, ADDED = /[\s,]+(?:too|as well|also|nữa)$/iu
 /** "Shouldn't the wedding stay?" is how they say that it is to be kept. */
 const STAYS = /^(?:(?:maybe|but|and) )*(?:should|shouldn['’]?t|can|can['’]?t|could|couldn['’]?t) (.+?) (?:stay|be kept|remain)(?: please)?\??$/iu
+/** "Can we keep Dana's?", "Can we only take the ones from May?": what they ask for is how it is to be. */
+const POLITE = /^(?:(?:please|and|but) )*(?:can|could|shall|should|may|can['’]?t|couldn['’]?t|shouldn['’]?t) (?:we|you|i) (?:please )?(?=(?:keep|skip|spare|leave|only|just) )/iu
 type Kind = 'when' | 'sum' | 'which' | 'act'
 const PICKS = /(?:^| )(?:ones?|first|last|half|all|everything|newest|oldest|latest|biggest|smallest|cái|dòng|tấm|bản)(?= |$)/iu
 /** May by itself is when. The ones from May are which of them, on whatever day. "Hide the prices" is something to do, and nothing takes its place. */
@@ -48,7 +50,7 @@ function swapped(part: string, own: string, isMore = false): string | undefined 
     return `${part.slice(0, at)}${mine}${unit ? ` ${unit}${behind.replace(/^ \S+/u, '')}` : behind}`
   }
   // "And Erin.", to "only Dana's".
-  const its = isMore && /^\p{Lu}\p{L}+$/u.test(own) ? oneOf(part, OWNER) : undefined
+  const its = isMore && /^\p{Lu}\p{L}+$/u.test(own) && !/^(?:thanks|thank|me|you|him|her|us|them|same|that|this|it|yes|no|good|nice|great|fine|okay|ok|sorry)$/iu.test(own) ? oneOf(part, OWNER) : undefined
   return its && part.replace(its, () => `${its} and ${own}'s`)
 }
 /**
@@ -56,10 +58,12 @@ function swapped(part: string, own: string, isMore = false): string | undefined 
  * back. Undefined: they say nothing of how it is to be, or it is not clear.
  */
 export function limitNow(was: string, heard: string, of: string, isBack = false): string | undefined {
-  const all = heard.trim().replace(/[\s.!…,;]+$/u, ''), stays = STAYS.exec(all.replace(LEAD, ''))?.[1], isMore = !stays && ADDS.test(plain(all)), own = stays ? `keep ${stays}` : (isMore ? all.replace(ADDED, '') : all).replace(LEAD, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
+  const all_ = heard.trim().replace(/[\s.!…,;]+$/u, ''), isAsked = POLITE.test(all_), all = isAsked ? all_.replace(POLITE, '').replace(/[\s?]+$/u, '') : all_, stays = STAYS.exec(all.replace(LEAD, ''))?.[1], isMore = !stays && ADDS.test(plain(all)), own = stays ? `keep ${stays}` : (isMore ? all.replace(ADDED, '') : all).replace(LEAD, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
   const old = was.replace(/[\s.!…]+$/u, ''), at = old.search(/[.!…]?, /u), head = at < 0 ? old : old.slice(0, at), rest = at < 0 ? '' : old.slice(at).replace(/^[.!…]?, /u, '')
+  // "On Friday, after lunch" is all one, and theirs: nothing of it is a limit to the rest.
+  if (rest && saysWhen(head)) return undefined
   // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.
-  if (!own || (isQuestion(heard) && !stays && !/ thôi$/iu.test(own))) return undefined
+  if (!own || / too (?:late|early|soon|much|many|long)$/iu.test(own) || (isQuestion(heard) && !stays && !isAsked && !/ thôi$/iu.test(own))) return undefined
   // "June.", by itself, is one only where a month stood.
   const parts = rest ? rest.replace(/^(?:but|nhưng) /iu, '').split(/, (?:but |nhưng )?/iu) : [], isOf = narrows(heard, of, isBack) || (rest !== '' && wantsAll(heard))
   if (!isOf && !(isBack && (parts.length ? parts : [head]).some((part) => swapped(part, own, isMore) !== undefined))) return undefined
@@ -80,7 +84,11 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   }
   // "60 on Monday" is two at once: which of them takes whose place is theirs to say.
   if (own.match(SUM) && own.match(DAY)) return undefined
-  const isSum = parts.some((part) => !BESIDE.test(part) && kindOf(part) === 'sum'), kind = isSum && (MOST.test(own) || /(?:^| )half(?= |$)/iu.test(own)) ? 'sum' : kindOf(limits)
+  if (MOST.test(own)) {
+    const left = parts.filter((part) => BESIDE.test(part) || !['which', 'sum'].includes(kindOf(part)))
+    return put([own, ...left])
+  }
+  const isSum = parts.some((part) => !BESIDE.test(part) && kindOf(part) === 'sum'), kind = isSum && /(?:^| )half(?= |$)/iu.test(own) ? 'sum' : kindOf(limits)
   // One thing is put in the place of its like, and all else stands: the day was gone with the month (2027-01-01).
   const same = parts.findIndex((part) => !BESIDE.test(part) && swapped(part, own) !== undefined)
   if (same >= 0) return put(parts.map((part, n) => (n === same ? swapped(part, own)! : part)))
