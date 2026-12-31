@@ -15,17 +15,19 @@ set(PRO_SRCS
     pod/pets_codex.c
     pod/pod_apps.c
     pod/pod_draw.c
+    pod/pod_inflate.c
+    pod/pod_key.c
     pod/pod_model.c
     pod/pod_nav.c
     pod/pod_pet.c
     pod/pod_shared.c
     pod/pod_time.c
     pod/home/ph_chief.c
+    pod/home/ph_decisions.c
     pod/home/ph_ink.c
-    pod/home/ph_light.c
 )
 list(TRANSFORM PRO_SRCS PREPEND "${PRO_MAIN}/")
-file(GLOB CHIEF_SRCS "${CMAKE_CURRENT_LIST_DIR}/*.c")
+file(GLOB CHIEF_SRCS "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/pod/*.c")
 idf_component_register(
     SRCS ${CHIEF_SRCS} ${PRO_SRCS}
     INCLUDE_DIRS "."

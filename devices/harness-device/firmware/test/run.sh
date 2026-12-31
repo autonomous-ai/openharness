@@ -21,6 +21,7 @@ python3 "$here/../scripts/gen_needs_bubble.py" --check
 python3 "$here/test_needs_bubble.py"
 python3 "$here/test_needs_glow.py"
 python3 "$here/test_ring_raster.py"
+python3 "$here/test_round_light.py"
 python3 "$here/test_pets_layout.py"
 python3 "$here/test_pets_golden.py"
 
@@ -203,6 +204,12 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
 bash "$here/chief_sim.sh" "$out" "$here/chief_beside.c" "$here/chief_face_model.c"
 python3 "$here/test_chief_sim.py" "$out/chief_sim"
 mv "$out"/chief/{chief_beside,chief_face_model}.o "$out"
+# LIVE's keys: round pictures of its own under the Pro's pod_key.c.
+python3 "$here/../../../harness-pro/firmware/scripts/gen_live_art.py" --round --check
+cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -include "$here/../main/chief/chief_build.h" \
+   -I "$here/../main/chief" -I "$here/../../../harness-pro/firmware/main/display" -I "$here/../../../harness-pro/firmware/main" \
+   -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o -lm
+"$out/test_round_key"
 python3 "$here/test_chief_names.py" "$out"/chief/*.o
 python3 "$here/chief_switch_check.py" "$out"/chief/*.o "$out/chief_face_model.o"
 # Today's pictures and Needs you rows, alone and with that copy in the same program: they are the same.
