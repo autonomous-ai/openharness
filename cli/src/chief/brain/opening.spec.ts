@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { APART_MS, type Around, type Back, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, quietOverSaid, type Raised, restMs, wantsIt } from './opening.js'
+import { againMs, type Around, type Back, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, quietOverSaid, type Raised, restMs, wantsIt } from './opening.js'
 import { openMoment, type Moment } from './moment.js'
 import type { Waits } from './picking.js'
 
@@ -19,7 +19,7 @@ const start = (): Opening => opening = openOpening({
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
-    for (const id of ids) { const { times = 0, heard } = begun.raised.get(id) ?? {}; begun.raised.set(id, { times: times + 1, ...(heard && { heard }), at: Date.now(), due: Date.now() + APART_MS, isMissed: true }) }
+    for (const id of ids) { const { times = 0, heard } = begun.raised.get(id) ?? {}; begun.raised.set(id, { times: times + 1, ...(heard && { heard }), at: Date.now(), due: Date.now() + againMs(times + 1 - (heard ?? 0)), isMissed: true }) }
     begun = { ...begun, at: Date.now(), times: begun.times + 1 }
     moment.spoke(Date.now(), moment.numbers(around.didAt))
     // Nobody says a word, and the talk is over.
@@ -1074,6 +1074,10 @@ describe('an answer to "Got a minute?", as people speak', () => {
     'is Shelf busy', 'how is Porch', 'tell Porch to wait', 'hmm', 'uh', '', 'the later version', 'what is the weather', 'what is it about the price that is wrong', 'who is there', 'stop Porch', 'no go on', 'he is in a meeting', 'hello this is about the printer', 'go to the shop', 'what is waiting', 'yes and tell Porch to stop',
     'Shelf bận không', 'nó đang làm gì', 'có gì chờ không', 'bảo Porch dừng', 'mai trời mưa', 'nói Porch dừng lại', 'gì mà lâu vậy',
   ])('"%s" is neither', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([false, false]) })
+})
+
+it('what was brought for nothing rests ten minutes, and twice as long each time, a day at most', () => {
+  expect([1, 2, 3, 4, 20].map((tries) => againMs(tries) / MINUTE)).toEqual([10, 20, 40, 80, 24 * 60])
 })
 
 describe('until when they want none of it', () => {

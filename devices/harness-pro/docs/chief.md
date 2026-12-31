@@ -373,10 +373,11 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
   Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
 - Again, for as long as an ordinary question waits: one they took up and left open an hour after it was last put to them, then two, four and so on up to a day; one that was only announced, and got
-  a no or silence, at a good moment from ten minutes on. One question alone comes back as
+  a no or silence, at a good moment after ten minutes, then twenty, forty, eighty and so on up to a day, twice as long for each time it was brought for nothing, also where they come back meanwhile. Only the
+  first return after the first one that nobody answered brings it at once. A new question is not held back by that. One question alone comes back as
   "Site's still waiting for an answer. Want to hear the question again?", without "again" where they never heard it, and a yes tells it. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. A "no", "later" or
-  "not now" to "Got a minute?" holds until their next break, from ten minutes on, also for a question with a deadline and for an idea of Chief's. "Later" to a question they have heard is an hour. A time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
+  "not now" to "Got a minute?" holds for that rest, and then until their next break, also for a question with a deadline and for an idea of Chief's. "Later" to a question they have heard is an hour. A time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
 - "Not now, how's the shop?" is an answer to that alone, and what Chief came for waits for their next break.
 - After a no nothing is said for ten minutes, a new question neither, but what is urgent, near its deadline (15 minutes), or at a time they said. Who tapped Chief's question shut without a word said no to it.

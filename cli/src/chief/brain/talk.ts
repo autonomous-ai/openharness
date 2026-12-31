@@ -38,7 +38,7 @@ import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
-import { APART_MS, asksOfItself, isWait, hasNoTime, isBusy, isNear, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
+import { againMs, asksOfItself, isWait, hasNoTime, isBusy, isNear, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { whenTaken } from './microphone.js'
 import { openPause, type Paused } from './pause.js'
 import { reportQuestion, warningOf } from './talk/warning.js'
@@ -224,8 +224,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   const raise = (id: string, at: number, isMissed?: true): void => {
     const { times = 0, heard = 0 } = talk.begun.raised.get(id) ?? {}
-    // What was only announced comes again at a better moment. What they heard, and left open, rests.
-    talk.begun.raised.set(id, { times: times + (isMissed ? 1 : 0), at, due: at + (isMissed ? APART_MS : restMs(heard)), ...(heard && { heard }), ...(isMissed && { isMissed }) })
+    // What was only announced comes again at a better moment, less often each time. What they heard, and left open, rests.
+    talk.begun.raised.set(id, { times: times + (isMissed ? 1 : 0), at, due: at + (isMissed ? againMs(times + 1 - heard) : restMs(heard)), ...(heard && { heard }), ...(isMissed && { isMissed }) })
   }
   const spoke = (): (() => void) | undefined => {
     const was = talk.speaking

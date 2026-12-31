@@ -2,7 +2,7 @@
  * When Chief begins a talk, and with which words. That it comes to them by itself, so that nobody has to go from agent to agent
  * to see what waits, is what it is there for. It begins as a decision opens (20 s are waited for others, then it opens once for
  * all), and again for one that still waits: at the time they said, after an hour, then two, four and so on where they took it up and
- * left it open, else after ten minutes, and as they come back after ten minutes away when nobody had answered. What is not urgent
+ * left it open, else after ten minutes, then twenty, forty and so on, and once as they come back after ten minutes away when nobody had answered. What is not urgent
  * waits for a break in what they do, or their coming back (moment.ts). The devices have the last word: of the Chiefs on their computers one is let through, and one that is not has said nothing.
  *
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
@@ -97,6 +97,8 @@ export interface Raised {
 export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** When they last wanted none, and named no time. */ noAt: number; /** Nor before this, which their wish for quiet set: over as it is opened again. */ hush: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
 export const isNear = ({ there, lastWord, deskAt }: Pick<Presence, 'there' | 'lastWord' | 'deskAt'>, now: number): boolean => (deskAt !== undefined ? now - Date.parse(deskAt) < AT_DESK_MS : there || now - Date.parse(lastWord) < NEAR_MS)
+/** How long what was brought so often for nothing is let be, where they come back meanwhile too: seven times in 84 minutes was nagging. [tries]: the last one too. */
+export const againMs = (tries: number): number => Math.min(MOST_MS, APART_MS * 2 ** Math.max(0, tries - 1))
 /** How long what they took up so often, and left open, is let be. */
 export const restMs = (heard: number): number => Math.min(MOST_MS, BUSY_MS * 2 ** Math.max(0, heard - 1))
 

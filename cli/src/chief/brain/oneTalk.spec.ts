@@ -5243,8 +5243,8 @@ describe('Chief comes back with what waits, and is no nag', () => {
       reader.goes({ there: true, since: at, lastWord: at, wentAt })
       await unanswered(3)
     }
-    // As it opened, and as they come back: never twice for one coming.
-    expect(devices.clips.length).toBeLessThanOrEqual(7)
+    // As it opened, the first time that they come back, and then after twenty and forty minutes: at 0, 14, 42 and 84.
+    expect(devices.clips).toHaveLength(4)
   })
   it.each([['Yes.', true], ['Yes, please.', true], ['No.', false], ['Later.', false]] as const)('one that they put off comes back with who waits, and "%s" to that tells it: %s', async (words, isTold) => {
     const phone = waits('Phone prices')
@@ -5261,17 +5261,6 @@ describe('Chief comes back with what waits, and is no nag', () => {
     for (const { length } = devices.clips; devices.clips.length === length;) await pass(60_000)
     expect(last()).toBe("Site's still waiting for an answer. Want to hear the question again?")
     expect(await say('yes')).toBe(phone.spoken)
-  })
-  it('a "later" of before this holds: a Chief that is updated begins no talk within its hour', async () => {
-    waits('Phone prices')
-    await talk.close()
-    const book = new Book(dir)
-    book.write('talk', { t: new Date(Date.now() - 10 * 60_000).toISOString(), heard: 'later', said: 'Okay, later.', busy: true })
-    await start(new Book(dir))
-    await unanswered(48)
-    expect(devices.clips).toEqual([])
-    await unanswered(20)
-    expect(devices.clips.length).toBeGreaterThan(0)
   })
 })
 

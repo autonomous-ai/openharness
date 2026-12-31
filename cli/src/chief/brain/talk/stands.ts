@@ -6,7 +6,7 @@ import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
 import { isHum, lastTongues, type Tongue } from '../heard.js'
-import { APART_MS, BUSY_MS, type Raised, restMs } from '../opening.js'
+import { againMs, type Raised, restMs } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { isUntold } from '../speech.js'
 import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
@@ -121,13 +121,12 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.moment.ended(isHum(one.heard) ? undefined : one.notNow || one.busy || one.hush ? 'no' : 'took')
     if (one.notNow) talk.begun.noAt = Math.max(talk.begun.noAt, at)
     // They were there to hear it. "Later" is until then, for these as for any other.
-    // A line of before it had a time says `true`: an hour, as it was then.
-    const until = (one.busy as unknown) === true ? at + BUSY_MS : Date.parse(one.busy ?? '')
+    const until = Date.parse(one.busy ?? '')
     if (one.hush) { if (until > talk.begun.hush) talk.begun.hush = until } else if (until > talk.begun.until) talk.begun.until = until
     for (const id of talk.opened) {
-      const was = talk.begun.raised.get(id)!, heard = (was.heard ?? 0) + 1
+      const was = talk.begun.raised.get(id)!, before = was.heard ?? 0, heard = before + 1
       // A hum acknowledges the opening. The question stays on the list until it changes or comes due.
-      const due = isHum(one.heard) ? { due: Infinity } : until ? { due: until, isTheirs: true } : one.notNow ? { due: at + APART_MS, isNotNow: true } : { heard, due: at + restMs(heard) }
+      const due = isHum(one.heard) ? { due: Infinity } : until ? { due: until, isTheirs: true } : one.notNow ? { due: at + againMs(was.times - before), isNotNow: true } : { heard, due: at + restMs(heard) }
       talk.begun.raised.set(id, { ...was, isMissed: undefined, ...due })
     }
     talk.opened = []
