@@ -5,7 +5,7 @@ import { FakeDevices, FakeReader, folder } from '../brain/testing/fakes.js'
 import { authorOf } from '../listen/authors.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Mode } from '../types.js'
-import { autoText, IN_A_ROW, inARow, openAuto, theirs, WEIGHS_MS, type Auto } from './auto.js'
+import { autoText, IN_A_ROW, inARow, openAuto, theirs, WEIGHS_MS, type Auto, WITH_MS } from './auto.js'
 
 const NOW = Date.parse('2026-12-30T05:00:00Z')
 const site = { id: 'site', machine: 'm1', machineName: 'Mac', name: 'Site', engine: 'Codex', folder: '/work', state: 'idle', last: 7, answered: 6, person: 6, personAt: '2026-12-30T04:00:00.000Z', at: '2026-12-30T04:59:00.000Z' } as ChiefAgent
@@ -88,11 +88,13 @@ it('what its agent gets says whose answer it is and who gave it, and no reader t
 
 describe('taking it', () => {
   let at: string, reader: FakeReader, devices: FakeDevices, decisions: Decisions, auto: Auto, agent: ChiefAgent, mode: Mode, isTalking: boolean, isHere: boolean, isSmall: boolean, waits: () => boolean, picking: Map<string, boolean>
+  /** The agent that they are talking with themselves. */
+  let withThem: string | undefined
   const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(1) }
   const { id: _, t: __, by: ___, machine: ____, ...bare } = page
   const start = async (): Promise<void> => {
     decisions = await openDecisions({ book: new Book(at), reader, model: 'm', log: () => {}, weighs: (d) => auto?.weighs(d) ?? 0 })
-    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, picking: (id) => picking.get(id), still: async () => waits(), small: async () => isSmall, trace: () => 's1', log: () => {} })
+    auto = openAuto({ reader, decisions, devices, modes: { get: () => mode }, isHere: () => isHere, isTalking: () => isTalking, isWith: (one) => one === withThem, picking: (id) => picking.get(id), still: async () => waits(), small: async () => isSmall, trace: () => 's1', log: () => {} })
   }
   /** Chief ends and begins again, with what it had written. */
   const again = async (): Promise<void> => { await auto.close(); decisions.stop(); await start() }
@@ -108,6 +110,7 @@ describe('taking it', () => {
     agent = reader.add('Site')
     ;[mode, isTalking, isHere, isSmall, waits] = ['auto', false, true, true, () => true]
     picking = new Map()
+    withThem = undefined
     at = folder()
     await start()
   })
@@ -144,6 +147,43 @@ describe('taking it', () => {
     isTalking = false
     auto.look()
     await settle()
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('not what the agent asks that they are talking with themselves; once they have turned to something else it goes', async () => {
+    withThem = agent.id
+    const d = opens()
+    auto.look(); await vi.advanceTimersByTimeAsync(WEIGHS_MS); auto.look(); await settle()
+    // The row is there for them, as in Advice.
+    expect([devices.sends, decisions.open().map((one) => one.id)]).toEqual([[], [d.id]])
+    withThem = undefined
+    auto.look(); await settle(); auto.look(); await settle()
+    expect(devices.sends).toEqual([{ agentId: agent.id, text: autoText(d, 0) }])
+  })
+  it('nor longer than ten minutes', async () => {
+    withThem = agent.id
+    const d = opens()
+    vi.setSystemTime(Date.parse(d.t) + WITH_MS - 1)
+    auto.look(); await Promise.resolve()
+    expect(devices.sends).toEqual([])
+    vi.setSystemTime(Date.parse(d.t) + WITH_MS)
+    auto.look(); await settle()
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('nor what they begin to talk with while it is being asked whether its agent waits', async () => {
+    const d = opens()
+    waits = () => { withThem = agent.id; return true }
+    auto.look(); await settle()
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    // Or while the other computers are asked.
+    withThem = undefined; waits = () => true
+    devices.take = async () => { withThem = agent.id; return true }
+    auto.look(); await settle()
+    expect(devices.sends).toEqual([])
+  })
+  it('and another agent has its answer meanwhile', async () => {
+    withThem = reader.add('Docs').id
+    opens()
+    auto.look(); await settle()
     expect(devices.sends).toHaveLength(1)
   })
   it('as its agent comes to rest, where their model had picked before that', async () => {

@@ -15,6 +15,8 @@ import type { Modes } from './mode.js'
 
 /** So many for one agent with no word of the person's to it in between: then it is theirs again. */
 export const IN_A_ROW = 3
+/** What the agent asks that they are talking with themselves is theirs for so long: half of what they answer there comes within 22 s, and 99 in 100 by then (574 answers, 2026-12-31). */
+export const WITH_MS = 10 * 60_000
 /** What it may take waits for nobody until all that is asked of it has said: proposing takes 2 s, and their own model 5 at most (own.ts). */
 export const WEIGHS_MS = 12_000
 /** One that is on its way to its agent waits for nobody either: looked at again so often. */
@@ -85,7 +87,7 @@ export interface Auto {
   close(): Promise<void>
 }
 
-export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, picking, still, small, trace, log, now = Date.now }: {
+export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, isWith, picking, still, small, trace, log, now = Date.now }: {
   reader: Reader
   decisions: Decisions
   devices: Pick<Devices, 'send' | 'take'>
@@ -94,6 +96,8 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   isHere: () => boolean
   /** They talk with Chief, here or at another computer: what is open may be before them. */
   isTalking: () => boolean
+  /** Whether they are talking with that agent themselves (brain/talk.ts `talkingWith`). */
+  isWith: (agent: string) => boolean
   /** Whether somebody may still pick another (brain/better.ts). Undefined where none was asked at this computer. */
   picking: (id: string) => boolean | undefined
   /** Whether its agent still waits, by what was written since. */
@@ -111,6 +115,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     if (!d) return 'it is gone'
     if (isOver || !isHere()) return 'another computer thinks'
     if (isTalking()) return 'they are talking with Chief'
+    if (isWith(d.agent) && now() - Date.parse(d.t) < WITH_MS) return 'they are talking with its agent themselves'
     // Recalling picks first, and their own model may pick another seconds later.
     if (picking(id)) return 'Chief is still weighing it'
     return theirs(d, { mode: modes.get(), agent: reader.agent(d.agent), all: decisions.all() })
