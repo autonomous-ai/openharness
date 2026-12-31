@@ -674,6 +674,22 @@ describe('voice notes', () => {
     // It says how long ago that was: what its agent asks since is not answered by it.
     expect(heardOf(lines)).toEqual([{ id: expect.any(String), text: 'Make it blue.', ms: 4_300, to: 'site' }])
   })
+  it('how loud they are is what they mostly are: one soft note, or one shout, changes nothing of who is near', () => {
+    for (const odd of [-34, -8]) {
+      const { lines, pro } = lineOf()
+      for (const loud of [-20, -20, -21, odd]) ends(pro, records(pro), 'Yes.', { loud })
+      const had = heardOf(lines).length
+      /** Whether what is heard at [loud] is told to the Pro as near, and goes where nobody ended it. */
+      const isNear = (loud: number): boolean[] => {
+        pro.loud = loud; pro.frames.length = 0
+        const note = records(pro); says(pro, 'See you at lunch.', 2)
+        const isTold = told(pro).length > 0, before = heardOf(lines).length
+        ends(pro, note, 'See you at lunch.', { isByTime: true, loud })
+        return [isTold, heardOf(lines).length > before]
+      }
+      expect([had, isNear(-30), isNear(-22)]).toEqual([4, [false, false], [true, true]])
+    }
+  })
   it('one that nobody ended goes as far as their last word, and not on with what the room said since', () => {
     const { lines, pro } = lineOf(), note = records(pro)
     says(pro, 'Count the pages, please.', 3)

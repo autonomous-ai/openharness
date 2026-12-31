@@ -2216,6 +2216,21 @@ static void side_button(void) {
     CHECK(AFTER_GIVE == NULL && !V.open && !pod_ui_talking(&U) && R.end_abort == R.begins);
 }
 
+// The side button, or the computer's unlock, lights a dark glass: what the computer is told of it goes out once the lock is given back, and holds nobody up (the stand-ins of the cable look).
+static void a_wake_tells_outside_the_lock(void) {
+    for (int way = 0; way < 3; way++) {
+        setup();
+        pro_app_chief_ready(true, false);
+        now += 40000;
+        if (way == 2) pro_app_host_sleep(); else pro_app_sleep(PRO_SLEEP_BUTTON);
+        TOLD[0] = 0;
+        if (way == 0) pro_app_button_press();
+        if (way == 1) { pro_app_button_press(); pro_app_button_hold(); }
+        if (way == 2) pro_app_host_wake();
+        CHECK(!pro_app_asleep() && LOCK_DEPTH == 0 && (way == 2 || strstr(TOLD, "seen")));
+    }
+}
+
 // The finger rules: a second finger, a lost sample or the touch that lights the glass is never a tap.
 static void touch_rules(void) {
     setup();
@@ -2774,7 +2789,7 @@ int main(int argc, char **argv) {
         {"link_drop_ends_the_note", link_drop_ends_the_note},
         {"a_lock_drops_the_recording", a_lock_drops_the_recording},
         {"side_button", side_button},
-        {"touch_rules", touch_rules},
+        {"touch_rules", touch_rules}, {"a_wake_tells_outside_the_lock", a_wake_tells_outside_the_lock},
         {"touch_wins_over_a_quiet_wake", touch_wins_over_a_quiet_wake},
         {"an_update_files_quietly", an_update_files_quietly},
         {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet},
