@@ -89,6 +89,72 @@ describe('opening a decision', () => {
     if (done.ok) expect(done.decision.due).toBeUndefined()
   })
 
+  describe('the time its agent named, though no look gave it as one', () => {
+    const at = (hour: number, minute: number): string => { const day = new Date(now); day.setHours(hour, minute, 0, 0); return day.toISOString() }
+    const of = async (text: string, facts: string[], due = ''): Promise<string | undefined> => {
+      const done = await checkOpen(input({ facts, due, spoken: 'Put it live?' }), world([agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', text]])]))
+      if (!done.ok) throw new Error(done.why)
+      expect(done.decision.facts, text).toEqual(facts)
+      return done.decision.due
+    }
+    it.each([
+      ['Oak or pine for the shelf? The carpenter needs your answer by 11:48 p.m. today.', 'When is the answer needed? 11:48 p.m. today', 23, 48],
+      ['Oak or pine for the shelf? I need your pick before 11:30 pm.', 'When is the pick needed? Before 11:30 pm', 23, 30],
+      ['Oak or pine for the shelf? Deadline: 11:48 p.m. today.', 'Deadline: 11:48 p.m. today', 23, 48],
+      ['Oak or pine for the shelf? Please choose by 23:15, or I take oak.', 'I take oak at 23:15', 23, 15],
+      ['Gỗ sồi hay gỗ thông cho cái kệ? Cần chọn trước 11 giờ 30 tối nay.', 'Khi nào cần? Trước 11 giờ 30 tối nay', 23, 30],
+      ['Gỗ sồi hay gỗ thông cho cái kệ? Hạn chót là 23:15 hôm nay.', 'Hạn chót: 23:15 hôm nay', 23, 15],
+      ['Choice needed by 11:48 pm: oak or pine for the shelf?', 'Oak or pine for the shelf', 23, 48],
+      ['Oak or pine for the shelf? I need your answer by **11:48 PM** today.', 'Oak or pine for the shelf', 23, 48],
+      ['Oak or pine for the shelf? Can you get back to me by 11:48pm on that?', 'Oak or pine for the shelf', 23, 48],
+      ["Oak or pine for the shelf? If I don't hear from you by 11:48 pm, I'll go with oak.", 'Oak or pine for the shelf', 23, 48],
+      ["Oak or pine for the shelf? I'm waiting for your yes, and the shop closes at 11:48 pm.", 'Oak or pine for the shelf', 23, 48],
+      ['Gỗ sồi hay gỗ thông cho cái kệ? Anh cho em biết trước 23h15 nhé.', 'Gỗ sồi hay gỗ thông cho cái kệ', 23, 15],
+      ['Gỗ sồi hay gỗ thông cho cái kệ? Nếu đến 11 giờ 30 tối anh chưa trả lời thì em lấy gỗ sồi.', 'Gỗ sồi hay gỗ thông cho cái kệ', 23, 30],
+      ['Oak or pine for the shelf? I need this by 11:48 p.m. today.', 'Oak or pine for the shelf', 23, 48],
+      ['Oak or pine for the shelf? The carpenter needs it by 11:48 p.m.', 'The carpenter needs it by 11:48 p.m.', 23, 48],
+      ['Oak or pine for the shelf? The order closes at 11:48 p.m. today.', 'When is it needed? 11:48 p.m. today', 23, 48],
+      ['Oak or pine for the shelf? The order closes at 11:48 p.m. today.', 'Deadline: 11:48 p.m. today', 23, 48],
+      ['Gỗ sồi hay gỗ thông cho cái kệ? Cần trước 23:15 hôm nay.', 'Khi nào cần? 23:15 hôm nay', 23, 15],
+    ])('"%s"', async (text, fact, hour, minute) => { expect(await of(text, [fact])).toBe(at(hour, minute)) })
+    it('a time with no half of the day is the next one there is, and one that was over as it was written is none', async () => {
+      const wrote = new Date(ago(1)), next = new Date(wrote.getTime() + 20 * 60_000), over = new Date(wrote.getTime() - 60 * 60_000)
+      const clock = (day: Date): string => `${day.getHours() % 12 || 12}:${String(day.getMinutes()).padStart(2, '0')}`
+      const due = await of(`Oak or pine? Please choose by ${clock(next)}, or I take oak.`, [])
+      expect(Math.abs(Date.parse(due!) - next.getTime())).toBeLessThan(60_000)
+      expect(await of(`Oak or pine? I need your answer by ${clock(over)} ${over.getHours() < 12 ? 'am' : 'pm'}.`, [])).toBeUndefined()
+    })
+    it('a long message is read at once', async () => {
+      const from = performance.now()
+      await of(`Oak or pine? ${'\n'.repeat(40_000)}${'“'.repeat(40_000)}`, [])
+      expect(performance.now() - from).toBeLessThan(5_000)
+    })
+    it('and with the dots of "p.m." where a look gave it', async () => {
+      for (const due of ['by 11:48 p.m. today', '11:48 p.m. today', '11:48 pm']) expect(await of('Oak or pine? I need your answer by 11:48 p.m. today. The shop shuts then.', [], due), due).toBe(at(23, 48))
+    })
+    it.each([
+      ['The page went up at 11:10 p.m. today. Keep it?', 'When did it go up? 11:10 p.m. today'],
+      ['The email went out before 11:10 pm. Keep it?', 'The email went out before 11:10 pm'],
+      ['The fair opens at 11:10 p.m. today. You have to choose the lamps. Oak or pine?', 'When does the fair open? 11:10 p.m. today'],
+      ['Oak or pine? I need your answer by Friday 11:10 p.m.', 'When is it needed? Friday 11:10 p.m.'],
+      ['Oak or pine? I need your answer by 11:10 pm or 11:40 pm.', 'When is it needed? 11:10 pm or 11:40 pm'],
+      ['Trang đã lên lúc 23:10. Giữ lại không?', 'Trang lên lúc nào? 23:10'],
+      ['All tests must pass before the merge, and the run at 23:05 was red. Merge it anyway?', 'The run at 23:05 was red'],
+      ['The page needs a mend: it was first seen by the guard at 23:15. Mend it now?', 'It was first seen at 23:15'],
+      ['Báo cáo trong ngày đã gửi lúc 23:30. Gửi lại không?', 'Báo cáo gửi lúc 23:30'],
+      ['I need to wait until 11 pm for the oven to cool. Use the other one?', 'It waits until 11 pm'],
+      ['I need to finish the copy by 11:30 pm. Oak or pine?', 'The copy is done by 11:30 pm'],
+      ['The nightly copy has to run before 11:30 pm. Move it earlier?', 'The copy runs before 11:30 pm'],
+      ['The oak needs about 23h before it can go out. Oak or pine?', 'It needs about 23h'],
+      ['Mỗi mẻ phải xong trong 10 phút. Nâng mức đó không?', 'Mỗi mẻ xong trong 10 phút'],
+      ['Each batch must finish within 10 minutes or it is stopped. Raise that?', 'A batch may take 10 minutes'],
+      ['Gỗ sồi hay gỗ thông? Cần chốt trước 11 giờ tối mai.', 'Cần chốt trước 11 giờ tối mai'],
+      ['Oak or pine? I need your answer by 11 pm on January 3.', 'It is needed by 11 pm on January 3'],
+      ['Oak or pine? I need your answer by 11 pm Fri.', 'It is needed by 11 pm Fri'],
+      ['Gỗ sồi hay gỗ thông? Cần trả lời trước 23:00 ngày 3/1.', 'Cần trả lời trước 23:00 ngày 3/1'],
+    ])('but no other time: "%s"', async (text, fact) => { expect(await of(text, [fact])).toBeUndefined() })
+  })
+
   it('takes a number said in words when it is about right', async () => {
     const lens = (spoken: string) => checkOpen(input({ message: 1, question: 'Buy both lenses?', options: ['Yes', 'No'], facts: [], spoken }), world([agent('shop', [['agent', 'The two sample lenses cost $71. Only you can pay.']])]))
     expect(await lens('The lens test needs two samples, about seventy dollars. Buy both?')).toMatchObject({ ok: true })
