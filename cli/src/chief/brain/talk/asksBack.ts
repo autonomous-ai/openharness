@@ -344,8 +344,10 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** "Tell the one with the food to use the short title.": for whomever that is, it is not for the one that asks. "Tell them to keep Dana's" is. */
   const isToAnother = (heard: string, d: Decision): boolean => {
-    const to = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id), own = plain(heard).replace(/^(?:(?:please|and|but|then|ok|okay|yes|no|so|rồi|và) )+/u, '')
-    return to.length ? !to.includes(d.agent) : isPassedOn(own) && !/^(?:tell|ask|have|let|bảo|nói|nhắn|kêu) (?:it|them|him|her|that one|nó|tụi nó|họ)(?= |$)/u.test(own)
+    const own = plain(heard).replace(/^(?:(?:please|and|but|then|ok|okay|yes|no|so|rồi|và) )+/u, ''), named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
+    // "Only the ones Lamp wrote." names one, and tells it nothing. "Lamp, use only the first two." is said to it.
+    const isTold = isPassedOn(own) || named.some((one) => own.startsWith(`${plain(one.heard)} `) && !own.startsWith(`${plain(one.heard)} s `))
+    return isTold && (named.length ? !named.some(({ agent }) => agent.id === d.agent) : !/^(?:tell|ask|have|let|bảo|nói|nhắn|kêu) (?:it|them|him|her|that one|nó|tụi nó|họ)(?= |$)/u.test(own))
   }
   /** Whether [one] changes how [d] is to be. An order that went to another is none of it. */
   const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok }) => ok) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))

@@ -664,6 +664,14 @@ describe('a yes or a no alone behind something small they had asked is never met
       const back = await then('Yes.')
       expect(back).toMatch(/delete the 40 old drafts\?$/i)
     })
+    it.each(['Only the ones Lamp wrote.', 'Not the ones from Lamp.', "Tell them to keep Dana's.", 'Tell Otter only the first two.'])('one that names another agent, or tells the one that asks, is still theirs: "%s"', async (words) => {
+      await asked(DRAFTS)
+      says = ['All right.']
+      await then(words)
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      expect(await then('Yes.')).not.toMatch(/delete the 40 old drafts\?$/i)
+    })
     it('asked again, what they had said since the first time still counts', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
