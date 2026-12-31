@@ -1068,6 +1068,14 @@ Chief to devices:
   Such an order is heard with the name in its place (`byItsName`), as "Ask the first one if it can go on." told an agent nothing; "The first one, ask it if it can go on." is the same. "Tell them the second one." is an answer to the one just spoken of: where that one's question was not put to them, it is put, and nothing goes to whoever had asked before.
   "Them" is one agent where the last that was said is about one alone (`themIn` in `brain/saidWhom.ts`), and nobody else is asked for then: "both" is two.
   "Yes, send it, and ask them how long it takes.", to what was read back (`yesWithMore` in `brain/second.ts`), is a plain yes where that is in there already.
+  So is a yes that only says what goes once more: "Yes, three tins, not four." (`yesInItsWords`). It is held to what would go, never to the question, as that names the
+  other choice too. Each part of it stands there in one piece ("three lists" is not in "two lists at three"), what stands behind "not" or "except" counts the other
+  way round, and where more than one thing goes, or one in place of another, a part of it is asked about. Without a yes it may be Chief's own voice, heard again:
+  "Friday." is asked about in short, "On Friday, yes?" (`goesSaid`), and sends nothing. An option chosen by its place, "the second one", is read back alone:
+  "should I tell Ledger: on Monday?" (`placeOf`). A place that is not its own is still heard.
+- **What was read back waits for their yes, whatever they only ask in between** (`brain/stillWaits.ts`). "What exactly did you tell them?" "Nothing yet." "Send it through, then." is to the read-back, and never to
+  what they had put aside before it, which had gone (2026-12-31). What cannot be taken back is read back once more before it goes. The model is told what waits, so that it does not tell it wrong.
+  With nothing read back, "send it" does not say which, and they are asked.
   Where it is not, it is one thing more, and only that is put to the order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
 - **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order goes there at once

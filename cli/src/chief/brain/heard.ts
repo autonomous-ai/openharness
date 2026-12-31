@@ -581,7 +581,7 @@ const STATES = /^(?:the|a|an|this|that|these|those|it|its|there|my|our|your|thei
 const ELSE = whole('(?:(?:and|so|ok|okay|yeah|yes|no|nope|thanks|rồi|thế|vậy) )*(?:what(?: s)? else(?: is)?(?: (?:there|waiting|open|left|needs me|do you (?:need|have)))?(?: for me)?|(?:is there )?anything else(?: (?:waiting|open|left|for me|there))*|what about the (?:others?|rest)(?: ones?)?|the (?:others?|rest)(?: ones?)?|còn (?:gì|việc gì|cái gì|cái nào|việc nào)(?: nữa)?(?: (?:đang )?(?:chờ|đợi))?(?: không)?|(?:mấy |những )?cái (?:khác|còn lại)(?: thì sao)?)')
 /** They ask what waits beside the one before them. */
 export const asksElse = (words: string): boolean => ELSE.test(plain(words))
-const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
+const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)(?: so)?|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
 /** They ask why, and nothing else: of what is before them. */
 export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 /** "Why not tonight?", "sao không mở tối nay": what there is against it. "Why not" by itself is a yes, and what stands behind its comma is theirs to say. */
@@ -592,6 +592,9 @@ export const asksViewOf = (words: string, about: string): boolean => asksView(wo
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
 /** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
 const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
+const SENDS_OFF = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|now|ừ|thì|vậy|rồi) )*(?:(?:just |go ahead and )*send (?:it|that)(?: (?:through|off|over|out|along))?|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé|nha))+)(?: (?:then|now|please|nhé|nha|đi|luôn))*$/u
+/** "Send it through, then.": what waits for their yes is to go, and they do not say what that is. Something else may come behind it. */
+export const sendsOff = (words: string): boolean => SENDS_OFF.test(plain(words.trim().split(/[.!?…;]+\s+|\s[—–-]\s/u)[0]!))
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
 export const isRetry = (words: string): boolean => (RETRY.test(plain(words)) || SENDS_IT.test(plain(words))) && !isQuestion(words) && !saysNot(words)
 export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))
