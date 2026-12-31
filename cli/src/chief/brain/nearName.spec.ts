@@ -107,7 +107,20 @@ describe('an order for a name that is none here, and sounds like one', () => {
     it.each(['Get Pine going to write it.', 'Get Tower going to write it.', 'Get Wave done for today.', 'Have old Pine to write it.'])('"%s"', async (heard) => {
       expect(nearIn(await team('Wave', 'Pine', 'Tower', 'Nine', 'Flower', 'Paint'), heard)).toBeUndefined()
     })
-    it('however its letters are written', async () => { expect(nearIn(await team('Sóng'.normalize('NFD'), 'Nhãn'), 'Nói Sóng viết câu ngắn thôi.')).toBeUndefined() })
+    it('however its letters are written', async () => { expect(nearIn(await team('Sóng', 'Nhãn'), 'Nói Sóng xong chưa?'.normalize('NFD'))).toBeUndefined() })
+    it('also one that has stopped', async () => {
+      const [stopped, other] = await team('Sóng', 'Nhãn')
+      expect(nearIn([{ ...stopped!, state: 'stopped' as const }, other!], 'Nói Sóng viết câu ngắn thôi.')).toBeUndefined()
+    })
+    it.each([
+      ['Nói T5 viết câu ngắn thôi.', 'T5', 'Note'], ['Get T5 done for today.', 'T5', 'Docs'], ['Nhắn M5 là xong rồi.', 'M5 dock', 'Nhãn', 'Radio'],
+      ['Nhắn lại Sóng là xong rồi.', 'Sóng', 'Lab'], ['Hỏi xem Sóng làm tới đâu.', 'Sóng', 'Zoom'], ['Hỏi thử Sóng xem sao.', 'Sóng', 'Thu'], ['Nhắn bé Sóng là xong rồi.', 'Sóng', 'Bee'], ['Get back to Wave about it.', 'Wave', 'Bag'],
+    ])('nor is a word before it, or one with a digit: "%s"', async (heard, ...names) => { expect(nearIn(await team(...names), heard)).toBeUndefined() })
+    // Where no name is behind it, it can be one that was misheard.
+    it.each([['Bảo thằng viết ngắn thôi.', 'Thắng', 'thằng'], ['Nhờ cái in lại tờ giá.', 'Kai', 'cái'], ['Bảo bé viết ngắn thôi.', 'Bay', 'bé']])('"%s" may be %s', async (heard, name, word) => {
+      const some = await team(name, 'Sóng')
+      expect(nearIn(some, heard)).toMatchObject({ word, agents: [some[0]!.id] })
+    })
     it('and one that is misheard beside a word of another name is asked for all the same', async () => {
       const some = await team('Test plan', 'Garden')
       expect(nearIn(some, 'Bảo ga đờm test lại đi.')).toMatchObject({ word: 'ga đờm', agents: [some[1]!.id] })
