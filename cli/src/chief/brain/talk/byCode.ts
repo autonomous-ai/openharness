@@ -44,7 +44,7 @@ import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
-import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
+import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
@@ -740,7 +740,10 @@ export function openByCode(talk: Talking): ByCode {
     if (typeof is === 'number' || is === 'own') {
       // Somebody else may have it: an idea is nobody's yet.
       const to = isIdea(d) && is !== (d.no ?? 1) ? givesTo(heard, talk.reader.agents())?.agent ?? turn.put?.to : undefined
-      const given = to !== undefined ? await talk.delivery.entrust(turn, d.id, to) : is === 'own' ? await talk.delivery.handOver(turn, d.id) : await talk.delivery.choose(turn, is)
+      // "Yes, but put the tax on its own line.": the option goes with that behind it.
+      const but = typeof is === 'number' && !isIdea(d) && limitsIt(heard) && !isUnsure(heard) ? limitOf(heard) : undefined, isOwn = is === 'own' || (but !== undefined && !hasAll(d.options[is as number]!, but))
+      if (isOwn && but !== undefined) { turn.whole ??= heard; turn.heard = withLimit(d.options[is as number]!, but); turn.read = { ...turn.read, of: turn.heard, is: 'own' } }
+      const given = to !== undefined ? await talk.delivery.entrust(turn, d.id, to) : isOwn ? await talk.delivery.handOver(turn, d.id) : await talk.delivery.choose(turn, is)
       if (turn.asking) { await turn.asking; return true }
       if (given.ok) return sentThen(turn, isIdea(d) && is === (d.no ?? 1) ? "they want none of Chief's idea: it is closed, and nobody is told" : 'it goes at once', rest, did)
       if (given.over) return isOver(given.over)
