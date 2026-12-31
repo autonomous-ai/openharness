@@ -423,7 +423,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]
 
-      let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
+      // By clocks to the minute, eighteen seconds were "a minute ago".
+      const isJustNow = at - Date.parse(past.at(-1)?.t ?? '') < 60_000
+      let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.${isJustNow ? ' You last spoke with them just now, less than a minute ago.' : ''}\n\n`
       const show = (s: Section): string => {
         const said = aloudOf(s, tongue, at)
         return [`## ${s.project}`, ...(said.length ? [`As you say it: ${said.join(' ')}`] : []), ...s.lines].join('\n')

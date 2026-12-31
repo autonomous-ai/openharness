@@ -86,7 +86,7 @@ describe('a wait to what was read back sends nothing, and it is kept', () => {
     await say(words)
     expect(sent()).toEqual([])
     expect(decisions.get(id)!.how).toBe('later')
-    // No yes to "I'll remind you." sends what cannot be taken back.
+    // No yes to "I'll ask again in two hours." sends what cannot be taken back.
     does = undefined
     await say(yes)
     expect(sent()).toEqual([])

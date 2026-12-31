@@ -1184,7 +1184,7 @@ describe('a decision', () => {
     await say('later')
     expect(decisions.get(video.id)!.how).toBe('later')
     await tap()
-    expect(await say('not now')).toMatchObject({ text: "I'll remind you." })
+    expect(await say('not now')).toMatchObject({ text: "I'll ask again in two hours." })
     expect(decisions.get(beta.id)!.how).toBe('later')
     expect(await say('what needs me')).toMatchObject({ text: 'Nothing needs you right now.' })
     expect(devices.sends).toEqual([])
@@ -2748,7 +2748,7 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
   })
 
   it('a time of theirs puts it off until then, with no model', async () => {
-    for (const [words, said] of [['ask me again tomorrow at nine', 'I will ask you tomorrow at 9.'], ['hỏi lại mai 9 giờ', '9 giờ sáng mai sẽ hỏi lại nhé.'], ['remind me in an hour', 'I will ask you in an hour.'], ['not now', "I'll remind you."]] as const) {
+    for (const [words, said] of [['ask me again tomorrow at nine', 'I will ask you tomorrow at 9.'], ['hỏi lại mai 9 giờ', '9 giờ sáng mai sẽ hỏi lại nhé.'], ['remind me in an hour', 'I will ask you in an hour.'], ['not now', "I'll ask again in two hours."]] as const) {
       const d = open(docs, 'Keep the old video?', video)
       await tap()
       expect((await say(words)).text).toBe(said)

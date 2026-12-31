@@ -9,7 +9,7 @@ import { AWAY, SHORT } from '../standby.js'
 import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
-import { wasSaid } from './when.js'
+import { thenSaid, wasSaid } from './when.js'
 import { withoutOffers } from './offerMark.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
@@ -765,6 +765,11 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
 export function answersSaid(all: Array<{ who: string; asked: string; says?: string; isDone?: boolean }>, tongue: Tongue): string {
   const isVi = tongue === 'vi'
   return all.slice(0, 2).map(({ who, asked, says, isDone }) => says ? `${who} ${isVi ? 'báo' : 'says'}: ${says}.` : `${who} ${isDone ? isVi ? 'làm xong việc này' : 'is done with this' : isVi ? 'đã dừng ở việc này' : 'has stopped on this'}: ${asked}.`).join(' ')
+}
+/** What is put off, and no time was named: when it is asked again, as it is. */
+export function hoursSaid(until: number, now: number, tongue: Tongue): string {
+  const hours = (until - now) / 3_600_000
+  return Math.abs(hours - 1) < 0.02 ? SHORT.later[tongue] : Math.abs(hours - 2) < 0.02 ? SHORT.laterTwo[tongue] : thenSaid(until, now, tongue)
 }
 /** What is said when there is no answer to give. */
 export const SAID = {

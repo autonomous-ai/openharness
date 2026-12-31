@@ -22,6 +22,14 @@ it('and what the marks are is said before the first of them', () => {
   expect(examples.indexOf('{What stands in such marks}')).toBeGreaterThan(-1)
   expect(examples.indexOf('{What stands in such marks}')).toBeLessThan(examples.indexOf('<say>'))
 })
+// 18 seconds were told as "a minute ago": the clocks it has are to the minute (2026-12-31).
+it('what was said in this last minute is given as just now, and nothing older is', async () => {
+  const start = new Date(2026, 11, 31, 12, 0, 50).getTime(), book = new Book(folder()), reader = new FakeReader(), log = (): void => {}
+  const decisions = await openDecisions({ book, reader, model: 'm', log }), brief = openBrief({ reader, decisions, notes: await openNotes({ book, log }), log, now: () => start + 18_000 })
+  const picture = (at: number): string => brief.compose({ heard: 'Which one do I like?', before: '' } as never, { past: [{ t: new Date(at).toISOString(), heard: 'I like the round one.', said: 'Noted.' }], unheard: [], tongue: 'en', behind: { agents: 0, starting: false } }).text
+  expect(picture(start)).toContain('You last spoke with them just now, less than a minute ago.')
+  expect(picture(start - 60_000)).not.toContain('just now')
+})
 // Its state alone, "idle", was told as news: "Harbor says it's finished."
 it('an agent that has written nothing is given as that, until it writes', async () => {
   const book = new Book(folder()), reader = new FakeReader(), log = (): void => {}, harbor = reader.add('Harbor')

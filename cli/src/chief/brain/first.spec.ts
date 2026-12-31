@@ -541,9 +541,9 @@ describe('of many the first three, each as they want it', () => {
   }
   it('"Later." brings the next, and after the last they hear where the others are', async () => {
     const all = await begun()
-    expect(await say('Later.')).toBe("I'll remind you. Docs asks: The button edges are ready. Take them?")
+    expect(await say('Later.')).toBe("I'll ask again in two hours. Docs asks: The button edges are ready. Take them?")
     expect(await say('no')).toMatch(/ The shop colours are ready\. Take them\?$/)
-    expect(await say('Later.')).toBe("I'll remind you. That covers those three. Four more are waiting. Want the next one?")
+    expect(await say('Later.')).toBe("I'll ask again in two hours. That covers those three. Four more are waiting. Want the next one?")
     expect(all.slice(0, 4).map(({ id }) => decisions.get(id)!.how)).toEqual(['later', 'said', 'later', undefined])
     expect(await say('what else?')).toMatch(/four/i)
   })

@@ -115,8 +115,9 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** "Who changed that deadline?", right after what one agent needs by five: only that one can know, and another had been asked (2026-12-31). True: [agent] is none of those just spoken of. */
   const isBesideIt = (turn: Answering, agent: ChiefAgent): boolean => {
-    const agents = talk.reader.agents(), last = talk.past.at(-1), d = turn.asked ?? (last?.table === undefined ? undefined : talk.decisions.get(last.table))
+    const agents = talk.reader.agents(), last = talk.past.at(-1), matter = talk.matterOf(turn), d = turn.asked ?? (last?.table === undefined ? undefined : talk.decisions.get(last.table))
     if (!OF_THAT.test(plain(turn.heard)) || mentioned(agents, turn.heard).length || !last) return false
+    if (matter) return !matter.agents.includes(agent.id)
     const of = new Set([...(d ? [d, ...d.also ?? []].map((one) => one.agent) : []), ...namedIn(agents, `${last.heard} ${last.said}`).map(({ id }) => id)])
     return of.size > 0 && !of.has(agent.id)
   }

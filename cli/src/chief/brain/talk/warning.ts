@@ -54,7 +54,7 @@ function checked(name: string, warning: NonNullable<Decision['warning']>, when: 
 
 const HALF_A_DAY = 12 * 60 * 60_000
 /** The clock [when] with its day, where that is not today: what was planned for tomorrow at nine was said to be at nine. [near]: that time, or the moment it was told. */
-function onItsDay(when: string, near: string | undefined, now: number, wasDone: boolean, tongue: Tongue): string | undefined {
+export function onItsDay(when: string, near: string | undefined, now: number, wasDone: boolean, tongue: Tongue): string | undefined {
   if (!when || near === undefined) return undefined
   const [hour, minute] = when.split(':').map(Number) as [number, number], time = new Date(near)
   time.setHours(hour, minute, 0, 0)
@@ -67,6 +67,14 @@ function onItsDay(when: string, near: string | undefined, now: number, wasDone: 
   return wasDone ? wasSaid(time.getTime(), now, tongue) : atSaid(clockSaid(time.getTime(), now, tongue), tongue)
 }
 
+const NAMES_DAY = /(?:^| )(?:today|tonight|tomorrow|yesterday|last night|this (?:morning|afternoon|evening)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|hôm (?:nay|qua|kia)|ngày|(?:sáng|trưa|chiều|tối|đêm) (?:nay|qua|mai)|mai|mốt|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?= |$)/u
+const OTHER_THAN_AT = 'by|before|after|around|about|until|till|from|since|trước|sau|khoảng|tầm|tới|đến|từ|vào'
+/** The act with [onDay] where its clock stands: "by 9 am tomorrow" where it was "by 09:00". One that names a day itself keeps its own words. */
+function withDay(line: string, act: string, when: string, onDay: string): string {
+  if (NAMES_DAY.test(plain(act))) return line
+  return line.replace(new RegExp(`(?<= )(?:(at|lúc)|(${OTHER_THAN_AT})) ${when}(?!\\d)`, 'u'), (_, at: string | undefined, other: string) => at ? onDay : `${other} ${onDay.replace(/^(?:at|on|lúc) /u, '')}`)
+}
+
 export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = false, now = Date.now()): string {
   const warning = d.warning!
   const { did, plan } = warning
@@ -75,10 +83,10 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
   const when = did ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : ''
   const onDay = onItsDay(when, did ? d.saw?.at : d.due, now, did !== undefined, tongue)
   let words = checked(name, warning, when, tongue)
-  if (words && onDay) words = words.replace(new RegExp(`(?:(?:at|lúc) )?${when}`, 'u'), () => onDay)
+  if (words && onDay) words = withDay(words, warning.action ?? '', when, onDay)
   if (!words) {
     const source = did ?? plan ?? d.topic ?? d.question
-    const time = !did && onDay ? ` ${onDay}.` : !did && when && !source.includes(when) ? (vi ? ` lúc ${when}.` : ` at ${when}.`) : ''
+    const time = !did && onDay && !NAMES_DAY.test(plain(source)) ? ` ${onDay}.` : !did && when && !source.includes(when) ? (vi ? ` lúc ${when}.` : ` at ${when}.`) : ''
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')

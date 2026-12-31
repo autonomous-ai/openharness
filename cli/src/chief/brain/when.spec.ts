@@ -85,8 +85,18 @@ describe('a time that is not of today is said with its day', () => {
     expect([warns(plan, next, 'en'), warns(plan, next, 'vi'), warns(plan, { due: iso(day(0, 14, 30)) }, 'en')]).toEqual(['Shop says, “I will print the menu” at 9 am tomorrow. You said, “Do not print it.”', 'Shop báo: “I will print the menu” lúc 9 giờ sáng mai. Trước đó đã dặn: “Do not print it.”', 'Shop says, “I will print the menu” at 14:30. You said, “Do not print it.”'])
     const act = { plan: 'I will print the menu at 09:00.', against: 'Do not print the menu yet.', action: 'Shop will print the menu at 09:00.', instruction: 'You said not to print the menu yet.' }
     expect([warns(act, next, 'en'), warns(act, { due: iso(day(0, 9)) }, 'en')]).toEqual(['Shop will print the menu at 9 am tomorrow. You said not to print the menu yet.', 'Shop will print the menu at 09:00. You said not to print the menu yet.'])
+    // What the act says beside its clock stays a sentence.
+    const by = (action: string, tongue: 'en' | 'vi' = 'en', instruction = act.instruction): string => warns({ ...act, action, instruction }, next, tongue).split('. ')[0]!
+    expect([by('Shop will print the menu by 09:00.'), by('Shop will print the menu before 09:00.'), by('Shop will print the menu at 09:00 tomorrow.'), by('Shop will print the menu tomorrow at 09:00.')])
+      .toEqual(['Shop will print the menu by 9 am tomorrow', 'Shop will print the menu before 9 am tomorrow', 'Shop will print the menu at 09:00 tomorrow', 'Shop will print the menu tomorrow at 09:00'])
+    expect(warns({ plan: 'I will print the menu at 09:00 tomorrow', against: 'Do not print it.' }, next, 'en')).toBe('Shop says, “I will print the menu at 09:00 tomorrow” You said, “Do not print it.”')
+    const vi = { plan: 'Tôi sẽ in thực đơn trước 09:00.', against: 'Xem xong mới được in.' }, told = 'Trước đó đã dặn xem xong mới được in.'
+    const said = (action: string): string => warns({ ...vi, action, instruction: told }, next, 'vi').split('. ')[0]!
+    expect([said('Shop sẽ tự in thực đơn trước 09:00.'), said('Shop sẽ tự in thực đơn lúc 09:00.'), said('Shop sẽ tự in thực đơn lúc 09:00 sáng mai.')])
+      .toEqual(['Shop sẽ tự in thực đơn trước 9 giờ sáng mai', 'Shop sẽ tự in thực đơn lúc 9 giờ sáng mai', 'Shop sẽ tự in thực đơn lúc 09 giờ 00 sáng mai'])
     const did = { did: 'I printed the menu at 21:40.', against: 'Do not print the menu yet.', action: 'Shop printed the menu at 21:40.', instruction: 'You said not to print the menu yet.' }
     expect(warns(did, { saw: { at: iso(day(-1, 21, 42)), text: 'message' } }, 'en')).toBe('Shop printed the menu last night at 9:40. You said not to print the menu yet. What should I tell Shop?')
+    expect(warns({ ...did, did: 'I printed the menu yesterday at 21:40.', action: 'Shop printed the menu yesterday at 21:40.' }, { saw: { at: iso(day(-1, 21, 42)), text: 'message' } }, 'en')).toContain('the menu yesterday at 21:40.')
     expect(warns(did, { saw: { at: iso(day(0, 0, 10)), text: 'message' } }, 'en')).toContain('last night at 9:40.')
     expect(warns(did, { saw: { at: iso(day(0, 11)), text: 'message' } }, 'en')).toContain('at 21:40.')
   })

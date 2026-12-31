@@ -136,7 +136,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
   it('they were asked whose work they mean: it waits behind that answer too', async () => {
     for (const one of its.agents().filter(({ name }) => name !== 'Bakery')) its.write(one, 'person', 'make the button a bit larger please', { state: 'working' })
     await comes()
-    expect(await say('Is it ready?')).toMatch(/^Which one, /)
+    expect(await say('Would blue suit it better?', '[curious] Which one, Site or Garden?')).toMatch(/^Which one, /)
     expect(await say('Garden.', '[calm] It is nearly there.')).toMatch(/nearly there\.$/)
     expect(await say('Okay.')).toMatch(ASKS)
   })
