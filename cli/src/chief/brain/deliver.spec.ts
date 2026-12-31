@@ -817,6 +817,12 @@ describe('every message is read before it goes', () => {
     expect(await tell('Yes.', 'Draft a sign.', { isOffered: true, second: { key, agents, at: 0 }, earlier: 'Draft a sign.', before: 'Tell Docs: draft a sign?' })).toMatchObject({ ok: true })
     expect([went(), read.length]).toEqual([['Docs: Draft a sign.'], 1])
   })
+  it.each([['Tell Docs to send the letters, except the one for Mia.', 'Send the letters.'], ['Tell Docs to print them, but only the first ten.', 'Print them.']])('nor is one without the limit they set: "%s"', async (heard, message) => {
+    const back: string[] = []
+    how = async () => undefined
+    expect(await tell(heard, message, { onSecond: ({ words }) => { back.push(words) } })).toMatchObject({ ok: false })
+    expect([went(), back]).toEqual([[], []])
+  })
   // Of two in one breath only the first was asked for, and of a long one only its first sentence was read: a yes sent what they had not heard.
   it('nor is a long one, or one of two, read back by half: they are asked to say it again', async () => {
     const back: string[] = [], onSecond = ({ words }: Second) => { back.push(words) }, all = [{ name: 'tell', input: {} }, { name: 'tell', input: {} }]

@@ -1127,7 +1127,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (how === undefined) {
           // Of two orders in one breath only one would be asked for, and of a long one only a part is read: their yes would be to more than they heard.
           const isOne = (said.turn.calls?.all.filter(({ name }) => name === 'tell').length ?? 1) < 2 && !missedIn(reader.agents(), { heard, before, talk: lines }, message, new Set([...ids, ...said.turn.sent.map(({ agent }) => agent)])).length
-          if (!isOne || !isHeardWhole(wholeSaid(namesSaid(to.map(nameOf), tongueOf(message)), { heard: message }, tongueOf(message)))) return no('Nobody could tell in time whether that is what they want. Nothing was sent. Ask them in one short question.')
+          if (!isOne || (holdsLimit(heard) && !holdsLimit(message)) || !isHeardWhole(wholeSaid(namesSaid(to.map(nameOf), tongueOf(message)), { heard: message }, tongueOf(message)))) return no('Nobody could tell in time whether that is what they want. Nothing was sent. Ask them in one short question.')
           said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
           return no('Nobody could tell in time whether that is what they want. Nothing was sent: the whole of it is read back to them, and they are asked.')
         }

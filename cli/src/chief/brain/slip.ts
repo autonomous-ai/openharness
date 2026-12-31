@@ -26,7 +26,7 @@ export function changeOf(heard: string): string | undefined {
   const mark = [...heard.matchAll(CHANGES)].at(-1)
   if (!mark || /\?\s*$/u.test(heard)) return undefined
   const now = heard.slice(mark.index + mark[0].length).split(/[.;!…]/u)[0]!.trim()
-  return wordsOf(heard.slice(0, mark.index)).length < 2 || /^(?:it|that|thanks?(?: you)?)$/u.test(plain(now)) || !now ? undefined : now
+  return wordsOf(heard.slice(0, mark.index)).length < 2 || /^(?:it|that|thanks?(?: you)?)$/u.test(plain(now)) || !now || /^(?:tell|ask|nhắn|bảo)(?= )/u.test(plain(now)) ? undefined : now
 }
 /** What tells of an agent, and gives it nothing to do: "started", "said it starts", "is late", "đã xong". */
 const TOLD = /^(?:is|was|has|says|asks|thinks|wants|needs|tells|claims|reports|writes|knows|means|seems|looks|sounds|works|waits|đã|đang|vừa|mới|nói|bảo|báo|kêu|nhắn|hỏi|là|có|muốn|cần|nghĩ|thấy|chưa|không|xong)$/u
@@ -37,5 +37,5 @@ export function givesIt(heard: string, names: readonly string[]): boolean {
   if (name === undefined) return false
   if (/^\s*[,:]/u.test(heard.trim().slice(name.length))) return true
   const does = said.slice(plain(name).length + 1).split(' ')[0]!
-  return !TOLD.test(does) && (/^[a-z]+s$/u.test(does) || /[^a-z]/u.test(does))
+  return !TOLD.test(does) && (/^(?:starts|begins|opens|closes|ends|uses|goes|gets|sends|makes|does|runs|ships|moves|stays|meets|comes|leaves|takes|handles)$/u.test(does) || /[^a-z]/u.test(does))
 }
