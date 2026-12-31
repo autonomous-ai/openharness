@@ -46,7 +46,7 @@ const said = async (cake: Asked = CAKE): Promise<Decision[]> => {
   const its = [add(SHELF, mill), add(GATE, mill), add(cake, oven)]
   await read(its[2]!)
   model = () => delivery.decide(talk.turn(), { decision: its[0]!.id, option: 'A toy boat', words: talk.turn()!.heard })
-  expect(await say(SHAKY, ['toy', 'boat'])).toMatch(/toy boat\?/i)
+  expect(await say(SHAKY, ['toy', 'boat'])).toMatch(/toy boat.*, to Mill\?$/i)
   expect(went()).toEqual([])
   return its
 }
