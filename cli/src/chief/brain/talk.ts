@@ -1526,7 +1526,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (!waiting) return []
         const { d } = waiting
         const who = talk.nameOf(d.agent), tongue = talk.tongue
-        const notice = d.warning ? await warningOf(d, who, tongue, delivery.lasts, new AbortController().signal) : undefined
+        const notice = d.warning ? await warningOf(d, who, tongue, delivery.lasts, new AbortController().signal, talk.now()) : undefined
         if (notice && (talk.closed || talk.isLocked || talk.isQuiet() || !talk.pro?.pro || talk.talking || talk.speaking || talk.current || talk.onLive() ||
           talk.decisions.get(d.id)?.w !== d.w || (!d.warning?.did && d.due && Date.parse(d.due) <= talk.now()))) return []
         const text = notice?.text ?? waiting.text

@@ -165,8 +165,7 @@ export function ruleEnd(text: string, now: number): End | Day | 'unclear' | unde
   if (clock && (limited || today || tomorrow)) {
     const until = timeIn(text, now)
     if (until === undefined || until <= now) return 'unclear'
-    const time = new Date(until)
-    return { until, said: { en: time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), vi: time.toLocaleTimeString('vi-VN', { hour: 'numeric', minute: '2-digit' }) } }
+    return { until, said: { en: clockSaid(until, now, 'en'), vi: clockSaid(until, now, 'vi') } }
   }
   if (today && !tomorrow && weekday < 0) return { until: at(plus(now, 1), 0), said: { en: 'midnight', vi: 'nửa đêm' } }
   if (tomorrow && !today && weekday < 0) {
@@ -224,8 +223,8 @@ export function wasSaid(time: number, now: number, tongue: Tongue): string {
     const clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''} ${hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối'}`
     return days === 0 ? `lúc ${clock} nay` : days === 1 ? `lúc ${clock} qua` : days < 7 ? `lúc ${clock} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}`
   }
-  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`, day = DAYS[then.getDay()]
-  return days === 0 ? `today at ${clock}` : days === 1 ? `yesterday at ${clock}` : days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${hour < 7 ? ' am' : ''}`, day = DAYS[then.getDay()], isLate = hour >= 18
+  return days === 0 ? `${isLate ? 'tonight' : 'today'} at ${clock}` : days === 1 ? `${isLate ? 'last night' : 'yesterday'} at ${clock}` : days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)}${isLate ? ' night' : ''} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
 }
 
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
@@ -250,14 +249,15 @@ export function dateSaid(time: number, now: number, tongue: Tongue): string {
   if (days === 0) return hour >= 18 ? `tonight at ${clock}` : `today at ${clock}`
   if (days === 1) return hour >= 18 ? `tomorrow night at ${clock}` : `tomorrow at ${clock}`
   const day = DAYS[then.getDay()]
-  return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(days > 180 && { year: 'numeric' }) })}`
+  // "On Saturday at 9" was said of the evening too.
+  return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)}${hour >= 18 ? ' night' : ''} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(days > 180 && { year: 'numeric' }) })}`
 }
 
 /** "4:14 pm", "9 am tomorrow", "Friday at 9 am": with its half of the day, as one says a time that counts. No dots: a sentence would end there. */
 export const clockSaid = (time: number, now: number, tongue: Tongue): string => {
   const said = dateSaid(time, now, tongue), half = new Date(time).getHours() < 12 ? 'am' : 'pm'
   if (tongue === 'vi') return said.replace(/ nay$/u, '')
-  return said.replace(/(?<=at )(\d{1,2}(?::\d{2})?)$/u, `$1 ${half}`).replace(/^(?:today|tonight) at |^on /u, '').replace(/^(tomorrow)(?: night)? at (.+)$/u, '$2 $1')
+  return said.replace(/(?<=at )(\d{1,2}(?::\d{2})?)$/u, `$1 ${half}`).replace(/^(?:today|tonight) at |^on /u, '').replace(/ night(?= at )/u, '').replace(/^(tomorrow) at (.+)$/u, '$2 $1')
 }
 /** "At 4:14 pm", "on Friday at 9 am". */
 export const atSaid = (clock: string, tongue: Tongue): string => (tongue === 'vi' ? `${/^\d/u.test(clock) ? 'lúc ' : ''}${clock}` : `${/^\d/u.test(clock) ? 'at' : 'on'} ${clock}`)

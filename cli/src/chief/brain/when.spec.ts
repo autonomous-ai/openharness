@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { atSaid, dateSaid, laterAt, timeIn, whenSaid } from './when.js'
+import { warningSaid } from './talk/warning.js'
+import { behindSaid, glanceSaid } from './speech.js'
+import { atSaid, clockSaid, dateSaid, laterAt, ruleEnd, timeIn, wasSaid, whenSaid } from './when.js'
 
 /** Tuesday, 29 December 2026, 11:40. */
 const NOW = new Date(2026, 11, 29, 11, 40).getTime()
@@ -53,6 +55,10 @@ describe('they want it brought again', () => {
     // Of 47 minutes an hour was said, and "tomorrow at 5" is of the afternoon.
     expect([hours(47 / 60), hours(54 / 60), hours(1.05), hours(1.4), day(1, 5), day(1, 0, 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['in 47 minutes', 'in 54 minutes', 'in an hour', dateSaid(hours(1.4), NOW, 'en'), 'tomorrow at 5 am', 'tomorrow at 12:30 am'])
     expect([hours(47 / 60), hours(1), hours(1.4)].map((time) => whenSaid(time, NOW, 'vi'))).toEqual(['47 phút nữa', 'một tiếng nữa', dateSaid(hours(1.4), NOW, 'vi')])
+    // The evening of a named day has its own word, and the clock beside it says it once.
+    expect([day(4, 21), day(4, 9), day(4, 18, 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['on Saturday night at 9', 'on Saturday at 9', 'on Saturday night at 6:30'])
+    expect([day(4, 21), day(1, 21), day(0, 21), day(4, 9)].map((time) => clockSaid(time, NOW, 'en'))).toEqual(['Saturday at 9 pm', '9 pm tomorrow', '9 pm', 'Saturday at 9 am'])
+    expect([day(-1, 21, 40), day(-1, 9, 40), day(-1, 2), day(-3, 21), day(-3, 9), day(0, 9)].map((time) => wasSaid(time, NOW, 'en'))).toEqual(['last night at 9:40', 'yesterday at 9:40', 'yesterday at 2 am', 'on Saturday night at 9', 'on Saturday at 9', 'today at 9'])
     expect(['4 pm', 'Friday at 9 am'].map((clock) => atSaid(clock, 'en'))).toEqual(['at 4 pm', 'on Friday at 9 am'])
     expect([hours(1 / 60), hours(1 / 40), hours(1 / 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['in a minute', 'in 2 minutes', 'in 2 minutes'])
     expect([day(1, 9), day(0, 20), hours(1), day(6, 9)].map((time) => whenSaid(time, NOW, 'vi'))).toEqual(['9 giờ sáng mai', '8 giờ tối nay', 'một tiếng nữa', '9 giờ sáng thứ hai'])
@@ -60,3 +66,28 @@ describe('they want it brought again', () => {
 })
 
 it.each(['Cut it from ten minutes to five.', 'Change the timer from 45 minutes to 20.', 'Give it 15 minutes to 8 people.', 'Move page two past three.', 'Ten to six people.', 'Remind me five to ten times.', 'Today two to three pages.'])('"%s" names no time', (words) => { expect(timeIn(words, NOW)).toBeUndefined() })
+
+// A clock alone is heard as today's (2026-12-31).
+describe('a time that is not of today is said with its day', () => {
+  const iso = (time: number): string => new Date(time).toISOString()
+  it('where a rule ends', () => {
+    const until = (words: string): unknown => { const end = ruleEnd(words, NOW); return typeof end === 'object' && 'said' in end && end.said }
+    expect([until('No deploys until tomorrow at 9 am'), until('No deploys until 5 pm')]).toEqual([{ en: '9 am tomorrow', vi: '9 giờ sáng mai' }, { en: '5 pm', vi: '5 giờ chiều' }])
+  })
+  it('when an agent finished, and since when none was read', () => {
+    const glance = (at: number, tongue: 'en' | 'vi'): string => glanceSaid({ name: 'Shop', state: 'idle', at: iso(at), words: '' }, tongue, NOW), behind = (at: number, tongue: 'en' | 'vi'): string => behindSaid({ agents: 1, starting: false, since: iso(at) }, tongue, NOW)
+    expect([glance(day(-1, 21, 40), 'en'), glance(day(-1, 21, 40), 'vi'), glance(day(0, 9, 5), 'en'), glance(day(0, 9, 5), 'vi')]).toEqual(['Shop finished last night at 9:40.', 'Shop xong lúc 9 giờ 40 tối qua.', 'Shop finished at 9:05.', 'Shop xong lúc 9:05.'])
+    expect([behind(day(-1, 21, 40), 'en'), behind(day(-3, 9), 'en'), behind(day(-1, 21, 40), 'vi'), behind(day(0, 9, 5), 'en')]).toEqual(['I could not look at your agents since last night at 9:40.', 'I could not look at your agents since Saturday at 9.', 'Từ 9 giờ 40 tối qua đến giờ chưa xem được các agent.', 'I could not look at your agents since 9:05.'])
+  })
+  it('what an agent plans against their word, or did', () => {
+    const warns = (warning: object, of: { due?: string; saw?: { at: string; text: string } }, tongue: 'en' | 'vi'): string => warningSaid({ t: iso(NOW), question: 'q', topic: 'menu', ...of, warning } as never, 'Shop', tongue, false, NOW)
+    const plan = { plan: 'I will print the menu', against: 'Do not print it.' }, next = { due: iso(day(1, 9)) }
+    expect([warns(plan, next, 'en'), warns(plan, next, 'vi'), warns(plan, { due: iso(day(0, 14, 30)) }, 'en')]).toEqual(['Shop says, “I will print the menu” at 9 am tomorrow. You said, “Do not print it.”', 'Shop báo: “I will print the menu” lúc 9 giờ sáng mai. Trước đó đã dặn: “Do not print it.”', 'Shop says, “I will print the menu” at 14:30. You said, “Do not print it.”'])
+    const act = { plan: 'I will print the menu at 09:00.', against: 'Do not print the menu yet.', action: 'Shop will print the menu at 09:00.', instruction: 'You said not to print the menu yet.' }
+    expect([warns(act, next, 'en'), warns(act, { due: iso(day(0, 9)) }, 'en')]).toEqual(['Shop will print the menu at 9 am tomorrow. You said not to print the menu yet.', 'Shop will print the menu at 09:00. You said not to print the menu yet.'])
+    const did = { did: 'I printed the menu at 21:40.', against: 'Do not print the menu yet.', action: 'Shop printed the menu at 21:40.', instruction: 'You said not to print the menu yet.' }
+    expect(warns(did, { saw: { at: iso(day(-1, 21, 42)), text: 'message' } }, 'en')).toBe('Shop printed the menu last night at 9:40. You said not to print the menu yet. What should I tell Shop?')
+    expect(warns(did, { saw: { at: iso(day(0, 0, 10)), text: 'message' } }, 'en')).toContain('last night at 9:40.')
+    expect(warns(did, { saw: { at: iso(day(0, 11)), text: 'message' } }, 'en')).toContain('at 21:40.')
+  })
+})
