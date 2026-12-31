@@ -611,9 +611,12 @@ const DOING_VI = new Set([...DOES_VI, ...'đợi chờ khoan hoãn ngưng tắt 
 export const inSentence = (option: string): string => (A_DAY.test(option) ? option : option.replace(INSIDE, (first) => first.toLowerCase()))
 const A_DAY = /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December|Chief)(?=\W|$)/u
 const A_PLACE = /^(?:in|on|at|by|for|from|to|of|after|before|until|during|with|without|within|under|over|above|below|between|behind|beside|near|next to|along|around|across|through)(?= )/iu
+/** Nobody picked one of the ways: no advice is made up. */
+const NO_VIEW: Record<Tongue, string> = { en: '[calm] I can\'t tell which is better.', vi: '[calm] Chưa rõ cách nào hơn.' }
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
+  if (d.options[d.pick] === undefined) return NO_VIEW[tongue]
   // An option may be in their own voice: "I'll add the key tonight".
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || (why && tongueOf(why) !== tongue)) return undefined

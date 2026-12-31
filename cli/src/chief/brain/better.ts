@@ -154,7 +154,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
     const unfollow = decisions.follow(() => { const now = decisions.get(d.id); if (!now || !isOpen(now)) answered.abort() })
     const ofLooks = { pick: d.pick, why: d.why }, named = (option: number): string => `"${d.options[option]}"`, tongue = tongueOf(d.spoken)
     const beside = ({ beside: n }: Better): string => (n === 1 ? 'one of their own past calls' : `${n} of their own past calls`)
-    const ofLook = (pick: number): string => (pick === ofLooks.pick ? 'The look would have picked the same.' : `The look would have picked ${named(ofLooks.pick)}.`)
+    const ofLook = (pick: number): string => (ofLooks.pick < 0 ? 'No look picked one.' : pick === ofLooks.pick ? 'The look would have picked the same.' : `The look would have picked ${named(ofLooks.pick)}.`)
     let step: string | undefined
     const show = (pick: number, code: string[]): void => {
       step = trace({ ...(step && { id: step }), kind: 'decision', title: `Chief would choose ${named(pick)} for ${d.id}`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), code })

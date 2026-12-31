@@ -457,7 +457,7 @@ export function openByCode(talk: Talking): ByCode {
   const goTo = (turn: Answering, to: Mode | 'which', did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
     const { asked } = turn, mode = to === 'which' ? talk.modes.get() : to
     if (to !== 'which') talk.modes.set(to)
-    const view = to === 'advice' && asked && !isIdea(asked) ? viewSaid(asked, talk.tongue) : undefined, line = to === 'which' ? `they ask how it goes about what waits: ${mode}` : `from now on: ${mode}`
+    const view = to === 'advice' && asked && !isIdea(asked) && asked.options[asked.pick] !== undefined ? viewSaid(asked, talk.tongue) : undefined, line = to === 'which' ? `they ask how it goes about what waits: ${mode}` : `from now on: ${mode}`
     if (view) return did(`${line}, and what it would do of the one before them`, () => talk.finish(turn, view, { view: true, put: { option: asked!.pick, how: 'view' }, asks: asked!.id }))
     // With the question alone from now on, it is put so: a yes is to nothing else.
     const question = to === 'ask' && asked && tongueOf(asked.spoken) === talk.tongue ? questionsIn(asked.spoken) : ''
@@ -2016,6 +2016,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (asked && asksViewOf(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.topic ?? ''} ${talk.nameOf(asked.agent)}`)) {
       const view = isIdea(asked) ? ideaView(asked, talk.tongue) : viewSaid(asked, talk.tongue)
+      if (view && !isIdea(asked) && asked.options[asked.pick] === undefined) return did('they ask what Chief would do, and nobody picked one: so it is said', () => talk.finish(turn, view, { asks: asked.id }))
       if (view) return did(`they ask what Chief would do: its pick and why, written as it was opened. A "do that" now means "${asked.options[asked.pick]}"`, () => talk.finish(turn, view, { view: true, put: { option: asked.pick, how: 'view' }, asks: asked.id }))
     }
     if (asksWhereWas(heard)) return did('they ask where they were before Chief broke in: from where their words were then, and how that stands now', async () => talk.finish(turn, await whereWasSaid({ reader: talk.reader, past: talk.past, open: talk.decisions.open(), now: talk.now(), tongue: talk.tongue, nameOf: talk.nameOf }), { asks: asked?.id }))

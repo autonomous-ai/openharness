@@ -282,9 +282,10 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const options = (Array.isArray(input.options) ? input.options : []).map((o) => line(o, 80)).filter(Boolean)
   if (options.length < 2 || options.length > 4 || new Set(options.map((o) => o.toLowerCase())).size !== options.length) return no('options: 2 to 4 different ones. With no real choice there is no decision to bring.', 'words')
   const pick = Number(input.pick)
-  if (!Number.isInteger(pick) || pick < 0 || pick >= options.length) return no(`pick is the number of an option, 0 to ${options.length - 1}.`)
+  // -1: nobody picked one, and then there is no why.
+  if (!Number.isInteger(pick) || pick < -1 || pick >= options.length) return no(`pick is the number of an option, 0 to ${options.length - 1}.`)
   const why = line(input.why, 400)
-  if (!why) return no('why is empty: say why you would pick it.')
+  if (!why && pick >= 0) return no('why is empty: say why you would pick it.')
   const spoken = asSaid(line(input.spoken, 1000))
   const bad = unspeakable(spoken)
   if (bad) return no(bad, 'words')

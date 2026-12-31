@@ -196,11 +196,13 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     // A yes to another question than the look's own is a yes to something else.
     const isItsOwn = spoken.endsWith(shorter(a.spoken).match(/[^.!?]+\?$/)?.[0].trim() ?? '\n')
     const takes = Object.fromEntries(Object.entries(isItsOwn ? yesAndNo(a, spoken, a.options) : {}).map(([word, index]) => [word, at(index)] as const).filter(([, index]) => index >= 0))
+    // A way that no look picked is no advice.
+    const pick = Math.max(-1, at(a.pick))
     return {
-      by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
+      by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick, ...takes,
       // Another look that would take the same way has a reason for it as good.
       // In the language it is asked in: in the one they are thought to write a true one was no reason, and its stock sentence none for the question's.
-      why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongueOf(spoken)),
+      why: pick < 0 ? '' : reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongueOf(spoken)),
       facts: withoutI([a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts)),
       topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
