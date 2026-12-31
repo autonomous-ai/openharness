@@ -1,5 +1,6 @@
-// What Chief's speaker knows of this dial's port. The dial has no chip that reads its supply, so nobody can see the port weaken: he is never louder than
-// SPEECH_MOST (chief_build.h), and a loss of power while he speaks is kept in the flash, which the next start reads (audio/speech_power.h).
+// What Chief's speaker knows of this dial's port. The dial has no chip that reads its supply, so nobody can see the port weaken: a loss of
+// power while he speaks is kept in the flash, and the next start is quieter (audio/speech_power.h). His loudest is the Pro's, 60. This board bears more every
+// day: today's chime is a square wave at volume 100 (main/audio_capture.c), 5 dB over the highest peak of a clip at 60.
 #include "audio/speech_power.h"
 #include "board/power.h"
 #include "sys/config_store.h"
