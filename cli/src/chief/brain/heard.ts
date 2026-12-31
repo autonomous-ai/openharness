@@ -1271,6 +1271,19 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
   return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố|đi)(?= |$)/u.test(said))
 }
+const OF_A_DAY = /(?<![\p{L}\p{N}])(?:now|today|tonight|tomorrow|morning|evening|night|hôm nay|tối nay|ngày mai)(?![\p{L}\p{N}])/giu
+const OF_WHAT = /(?:^| )(?:is|are|was|were|does|do|did|has|have|will|can) (?:(?:the|my|our|your|a|an) )?(\p{L}+)/u
+/** What an agent makes, under any name, or nothing named at all: "Is the app ready?", "Is everything tested?" */
+const OF_WORK = /^(?:apps?|sites?|website|pages?|start|tests?|builds?|versions?|release|code|everything|everyone|anything|anyone|all|there|we|i|you)$/u
+/** What they asked shares no more with [d] than a word that anything has, and neither has the answer: "Is the shop open?" "It is open until nine."
+ *  "Yes." had opened the beta. "Is the page ready?" "All 31 checks pass." is of it. */
+export function sharesByChance(words: string, answer: string, d: Parameters<typeof asksOfIt>[1], agent: string): boolean {
+  if (OF_IT.test(plain(words)) || asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return false
+  const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`, known = new Set(content(its.replace(OF_A_DAY, ' ')))
+  if (!shares(words, its)) return false
+  const both = new Set(content(`${words} ${answer}`.replace(OF_A_DAY, ' ')).filter((word) => known.has(word))), of = OF_WHAT.exec(plain(words))?.[1]
+  return both.size === 0 || (both.size === 1 && of !== undefined && !OF_WORK.test(of) && !shares(of, `${its} ${agent}`))
+}
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
