@@ -49,19 +49,27 @@ describe('a choice that will be made unless stopped', () => {
     expect(deadline(message)).toBe(new Date(2026, 11, 29, hour, minute).getTime())
   })
 
-  it('uses the local clock on the day of the message, and none that was past as it was written', () => {
+  it('uses the local clock on the day of the message, and one that had just passed as it was written is over', () => {
     const text = "I'll go with A at 5 pm unless I hear from you."
     const five = new Date(2026, 11, 29, 17).getTime()
     expect(asks(text)).toBe(true)
     expect(deadline(said(3, 'agent', text))).toBe(five)
-    expect(deadline({ ...said(3, 'agent', text), at: at(300) })).toBeUndefined()
+    // Its next time is nearly a day off: it is the one that has just been, and what was to be done then is told as such.
+    expect(deadline({ ...said(3, 'agent', text), at: at(300) })).toBe(five)
     // Written at 23:38, the choice that it makes at 12:38 am had been that day's noon, and over (2026-12-31).
     for (const time of ['at 12:38 am on January 1', 'at 12:38 am', 'at 00:38', 'by 12:38']) expect([time, deadline({ ...said(3, 'agent', `I'll go with A ${time} unless I hear from you.`), at: new Date(2026, 11, 31, 23, 38).toISOString() })]).toEqual([time, new Date(2027, 0, 1, 0, 38).getTime()])
   })
 
+  it('of the night has the day that is named with it, also where a part of the day stands between them', () => {
+    const wrote = (hour: number, words: string): number | undefined => deadline({ ...said(3, 'agent', words), at: new Date(2026, 11, 31, hour, 20).toISOString() }), next = (hour: number, minute = 0): number => new Date(2027, 0, 1, hour, minute).getTime()
+    for (const [words, time] of [["I'll take A at 12:38 am tomorrow unless you object.", next(0, 38)], ["I'll take A at 12:38 am on Friday unless you object.", next(0, 38)], ['Em sẽ lấy A lúc 12 giờ đêm trừ khi anh nói khác.', next(0)], ['Em sẽ lấy A lúc 12 giờ đêm nay trừ khi anh nói khác.', next(0)]] as const) expect([words, wrote(23, words)]).toEqual([words, time])
+    // "On Monday morning at 8 am" had lost its day, and stood as the next eight o'clock.
+    for (const words of ["On Monday morning at 8 am I'll take A unless you object.", "On Saturday morning at 9 am I'll take A unless you object.", "I'll take A at 9 am this Saturday unless you object.", "I'll take A at 9 am the day after tomorrow unless you object.", "I'll take A at 9 am next Friday unless you object.", "Tomorrow night at 9 pm I'll take A unless you object."]) for (const hour of [9, 21, 23]) expect([words, hour, wrote(hour, words)]).toEqual([words, hour, undefined])
+  })
+
   it.each([
     'I will take A unless you object.',
-    "If you don't object, I'll merge.", "I'll put it live tomorrow at 5:48 pm unless you say no.", "I'll put it live on Friday at 5 pm unless you say no.", "I'll put it live at 5 pm on Monday unless you say no.", 'Em sẽ lấy A lúc 5 giờ kém 10 chiều trừ khi anh nói khác.', 'Em sẽ lấy A lúc 12 giờ đêm trừ khi anh nói khác.',
+    "If you don't object, I'll merge.", "I'll put it live tomorrow at 5:48 pm unless you say no.", "I'll put it live on Friday at 5 pm unless you say no.", "I'll put it live at 5 pm on Monday unless you say no.", 'Em sẽ lấy A lúc 5 giờ kém 10 chiều trừ khi anh nói khác.', ,
     'The build takes ten minutes. I take A unless you object.',
     'I take A in ten or twenty minutes unless you object.',
     'I take A in a few minutes unless you say no.',

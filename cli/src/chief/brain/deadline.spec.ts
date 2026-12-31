@@ -81,6 +81,11 @@ describe('a question about the time, or why now, puts nothing off', () => {
 })
 
 describe('how long they have, and until when, code says from the agent\'s own time', () => {
+  // It was said as "by January 7".
+  it.each(['It takes oak at 2 pm Thursday unless you say otherwise', 'It takes oak at 2 pm on December 31 unless you say otherwise'])('one of today that is over is not next week\'s: %s', async (fact) => {
+    await put({ ...asks(undefined), facts: [fact] })
+    expect(await say('What time does Florist need my answer?')).toBe("I haven't seen a deadline from Florist.")
+  })
   it.each<[string, number | undefined, string]>([
     ['How long do I have to decide?', at(14, 30), 'About 24 minutes. Florist needs your answer by 2:30 pm.'], ['How much time do I have left?', at(14, 30), 'About 24 minutes. Florist needs your answer by 2:30 pm.'],
     ['What time does Florist need my answer?', at(14, 30), 'Florist needs your answer by 2:30 pm.'], ["What's the deadline?", at(14, 30), 'Florist needs your answer by 2:30 pm.'], ['When do I have to choose?', at(9, 0, 1), 'Florist needs your answer by 9 am tomorrow.'],
