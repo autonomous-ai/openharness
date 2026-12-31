@@ -274,10 +274,6 @@ export const saysDo = (words: string): boolean => forms(words).some((form) => DO
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
-const SPEAKS = '(?:(?:just|has|also|vừa|mới|đã|cũng) )*(?:says?|said|reports?|reported|told (?:me|us)|writes|wrote|thinks?|complained|mentioned|nói|bảo|báo|kêu|nhắn|viết)(?: (?:that|là|rằng))?'
-/** They pass on what one of theirs said: "Docs says the total is wrong.", "Docs nói tổng bị sai." "Docs nói nhỏ thôi nhé" and "Docs báo lại đi" are orders to it. [name]: as it was heard. */
-export const tellsWhatSaid = (words: string, name: string): boolean => { const said = plain(words), its = `${plain(name)} `
-  return said.startsWith(its) && new RegExp(`^${SPEAKS} (?!(?:lại|nhỏ|to|cho|với) )\\S`, 'u').test(said.slice(its.length)) && !/(?: (?:đi|nhé|nha|giùm|giúp|please|em|anh))$/u.test(said) }
 /** The word that is an agent's name is a thing's here: "a clover green sofa", "màu mực". */
 export const namesAThing = (words: string, name: string): boolean => { const its = plain(name).replace(/^(?:a|an|some|màu|quả|trái|cây) |[^\p{L}\p{N} ]/gu, ''); return new RegExp(`(?:^| )(?:(?:a|an|some) ${its} \\S|(?:màu|quả|trái|cây) ${its}(?= |$))`, 'u').test(plain(words)) }
 /** All of it does, and none of it is a wish or an assent of theirs: "they want it, so open it" is one, "hold it until the euros are

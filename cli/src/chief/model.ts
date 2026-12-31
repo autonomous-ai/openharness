@@ -32,7 +32,7 @@ export const KEY_COMMAND = '__chief-key'
 const MODEL = 'qwen/qwen4-35b-a3b'
 /**
  * Two of Chief's minds run on DeepSeek's models, where the relay has them (2026-12-30). The talk: of 20 questions about a real morning it answered
- * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. And the ideas: of 16 that ours thought of on a real
+ * more right than ours, and in 1.6 s instead of 3.1; of 82 made-up talks 81 were right, and 78. So are its small questions of one word (`word`): nothing of a talk asks ours. And the ideas: of 16 that ours thought of on a real
  * morning not one was worth a minute. What reads along all day stays on ours, which is there for that and costs nothing.
  */
 const DEEPSEEK = '/deepseek', AS_MESSAGES = `${DEEPSEEK}/anthropic`, RELAY_MINDS = { talk: 'deepseek-flash', ideas: 'deepseek-v4-pro' }
@@ -94,7 +94,7 @@ export async function modelAccess(log: Log, theirs: () => OwnModels = ownNow): P
     const key = async () => ownKey(theirs(), mind, chosen.url)
     minds[mind] = { baseUrl: chosen.url, model: chosen.model, keyHelper: keyHelper(undefined, undefined, mind, chosen.url), key, isTheirs: true }
   }
-  // On a model of theirs the talk has none for its one word, which gives odds: ours is asked, and nothing goes to one that they did not choose.
+  // On a model of theirs the talk asks that one for its one word as well (brain.ts `word`): nothing goes to one that they did not choose.
   if (minds.talk?.isTheirs) delete minds.word
   return Object.keys(minds).length ? { ...access, minds } : access
 }

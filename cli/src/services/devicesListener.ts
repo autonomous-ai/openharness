@@ -14,7 +14,7 @@
  * Eye's module (cable/eye/eye.ts); the Desktop, as the watch does, that the computer unlocked (`unlock`), which wakes a
  * Pro's glass, or locked (`lock`), which turns it off; Chief's process what it wrote for the person's other computers (`chiefWrote`), that
  * an answer is about to go (`chiefTake`), what a Harness Pro shows, says and sends for it (`chiefList`,
- * `chiefSay`, `chiefThrough`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), what the person answered in old sessions (`chiefPast`), and
+ * `chiefSay`, `chiefMakes`, `chiefThrough`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), what the person answered in old sessions (`chiefPast`), and
  * holds the stream it hears the person on (`chief`); and `harness
  * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
@@ -1221,6 +1221,8 @@ export interface ChiefActs {
   list(rows: ChiefRow[], mode?: Mode): void
   /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
   say(clip: ChiefClip): boolean | Promise<boolean>
+  /** It may say [text] in a moment, or, with none, does not say what it told so. */
+  makes(text?: string): void
   /** What Chief knows of what `perhaps` [id] told. */
   through(id: string, read: ChiefRead): void
   /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
@@ -1271,7 +1273,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefMakes' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   const agents = (tell: (ids: string[]) => void): ListenerHandler => ({
     maxBytes: CHIEF_KEYS_MAX_BYTES,
@@ -1304,6 +1306,11 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
         const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
         return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
       },
+    },
+    chiefMakes: {
+      maxBytes: CHIEF_TEXT_MAX_BYTES,
+      perSecond,
+      handle: ({ text }) => text === undefined || isChiefText(text) ? chief.makes(text) : REFUSED,
     },
     chiefThrough: {
       maxBytes: 256,

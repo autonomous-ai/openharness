@@ -52,7 +52,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
-    const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
+    const own = lines.filter((one) => !one.again), newest = own.length ? own.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
     // It is one talk: what was asked at the other Pro is what their next words here are to.
     if (newest && !(talk.lastAt && newest.w < talk.lastAt)) {
@@ -70,7 +70,7 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.lastAt = lost
       if (talk.before) breaks()
     }
-    return news
+    return news.filter((one) => !one.again)
   }
   /** When the last talk ended that was heard of, at whichever computer. */
   let overAt = 0
@@ -79,15 +79,12 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.view && one.table) talk.decisions.heardView(one.table)
     talk.reports.line(one)
     if (one.wished) talk.ideas?.wish?.(at)
-    for (const to of one.sent ?? []) { talk.toldAt.set(to.agent, Math.max(at, talk.toldAt.get(to.agent) ?? 0)); if (to.id) talk.underWay.set(to.id, to) }
+    for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
     for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)
       if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted; if (one.landed.unknown) to.unknown = true }
       talk.underWay.delete(one.landed.id)
-      const { again } = one.landed
-      // What they are told of the first is how the second stands.
-      if (to && again) { Object.assign(to, again); if (again.id) talk.underWay.set(again.id, to) }
     }
     if (one.began) {
       talk.opened = one.began

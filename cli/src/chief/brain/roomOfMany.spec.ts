@@ -9,7 +9,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 import type { Overheard } from './toWhom.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
@@ -31,7 +31,7 @@ describe('people beside the Pro', () => {
     const book = new Book(at, now)
     const session: Session = { ask: async () => { await acts?.(); return { text: said && `<say>${said}</say>`, tokens: 1 } }, close: async () => {} }
     delivery = openDelivery({ reader, decisions, devices })
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, now, whom: async (what) => { overheard.push(what); return odds } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, now, whom: async (what) => { overheard.push(what); return odds }, claims: readsSent((one) => one.startsWith("I've sent")) })
   }
   /** Chief ends, and starts so much later. */
   const again = async (ms: number): Promise<void> => { await talk.close(); clock += ms; await opens(); talk.line({ touch: 'talk' }); await say('how is Site'); overheard = [] }

@@ -18,7 +18,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen, isNamed }) => isNamed === true || weighs(chosen) })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen, isNamed }) => isNamed === true || weighs(chosen), fits: async ({ message, said }) => (/close the shop/.test(message) && !/close/.test(said) ? 'more' : 'so') })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
@@ -46,12 +46,11 @@ const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agen
 let told: boolean[] = []
 const calls = (...all: Array<{ decide: string; option?: string } | { tell: string; to?: string }>): void => {
   told = []
-  const beside = all.flatMap((one) => ('tell' in one ? [one.to ?? 'Docs'] : []))
   model = async () => {
     for (const one of all) {
       const turn = talk.turn()
       if (!turn) return
-      told.push(('tell' in one ? await delivery.tell(turn, { agents: [one.to ?? 'Docs'], message: one.tell, words: turn.heard, beside }) : await delivery.decide(turn, { decision: one.decide, words: turn.heard, clear: true, ...(one.option && { option: one.option }) })).ok)
+      told.push(('tell' in one ? await delivery.tell(turn, { agents: [one.to ?? 'Docs'], message: one.tell, words: turn.heard }) : await delivery.decide(turn, { decision: one.decide, words: turn.heard, clear: true, ...(one.option && { option: one.option }) })).ok)
     }
   }
 }
@@ -123,7 +122,7 @@ describe('one order of theirs goes to an agent once a turn, however the second c
     expect([told, sent()]).toEqual([[true, true], [`Docs: ${first}`]])
   })
   it('both called at the same moment: one goes', async () => {
-    model = async () => { const turn = talk.turn()!; await Promise.all(['Sort the list by town.', 'Sort by town, the list.'].map((message) => delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard, beside: ['Docs'] }))) }
+    model = async () => { const turn = talk.turn()!; await Promise.all(['Sort the list by town.', 'Sort by town, the list.'].map((message) => delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard }))) }
     await say('Tell Docs to sort the list by town.')
     expect(sent()).toEqual(['Docs: Sort the list by town.'])
   })

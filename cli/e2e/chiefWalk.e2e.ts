@@ -223,6 +223,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const all = steps.reduce((sum, [weight]) => sum + weight, 0)
     try {
       for (const name of AGENTS) ids.set(name, await world.agent(name))
+      // Who reads each message before it goes (brain/fits.ts) is no part of the bad model: a name in their words is whom it is for, and it says what they did.
+      world.relay.fits = (message, words, to) => {
+        const its = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2), named = AGENTS.filter((name) => its(words).includes(name)), says = its(words)
+        if (named.length && !to.split(', ').every((name) => named.includes(name))) return 'against'
+        return its(message).every((word) => says.includes(word)) ? 'so' : 'against'
+      }
       world.relay.mind = (look) => look.session === 'talk' && !look.results.length ? (modelRoll() < 0.4 ? bad : good)(look) : story.mind(look)
       if (seed % 2 === 0) {
         const isRight = () => modelRoll() < 0.9, ROOMS = /match|eat tonight|mum|salt|rains|great job/i

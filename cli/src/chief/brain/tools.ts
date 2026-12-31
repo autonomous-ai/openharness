@@ -305,7 +305,10 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
     const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
     if (!answer.ok) throw new Refused(answer.why)
-    return 'Done. They hear what became of it without you: say nothing about sending. Answer what else they asked, or write <say></say>.'
+    // Whom they named too, and who got nothing: only the model can tell whether they want something of it.
+    const { left = [] } = 'left' in answer ? answer : {}, isOne = left.length === 1
+    const also = left.length ? ` ${left.join(' and ')} ${isOne ? 'was' : 'were'} named too, and got nothing: only if they want something of ${isOne ? 'it' : 'them'} as well, call tell for that now.` : ''
+    return `Done. They hear what became of it without you: say nothing about sending.${also} Answer what else they asked, or write <say></say>.`
   }
   const talking: Tool[] = [
     {
@@ -334,8 +337,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: ['agents', 'message', 'words'],
       run(input) {
         const turn = talk?.turn()
-        const beside = ordersOf(turn).flatMap(({ agents }) => agents)
-        return delivered(talk?.delivery.tell(turn, { ...inOne(turn, input), beside }))
+        return delivered(talk?.delivery.tell(turn, inOne(turn, input)))
       },
     },
     {

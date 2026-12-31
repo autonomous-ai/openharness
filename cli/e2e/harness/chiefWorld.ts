@@ -341,12 +341,6 @@ export class ChiefWorld {
   /** They told Chief to be quiet, for a year, or that time is over: as the devices have it from him, with no clip that would be heard. */
   setQuiet(is: boolean): void {
     const { daemon } = this.desk, until = new Date(is ? Date.now() + 365 * 86_400_000 : 0).toISOString()
-    if (!is) {
-      const book = new Book(this.folder)
-      let q = 0
-      book.news('quiet', (line) => { q = Math.max(q, Number(line.q)) })
-      book.write('quiet', { q: q + 1, is: true, until, by: 'said' })
-    }
     void tellDevices(daemon.dataDir, { type: 'chiefSay', id: QUIET_CLIP, text: 'Okay.', answers: 'nobody', quiet: until }, { timeoutMs: 10_000 })
   }
   /** Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun

@@ -92,8 +92,7 @@ async function readBook(folder: string, window: Window, forgot?: Forgot) {
       const exchange = row as unknown as TalkRow, { t, began, stands, sent: went, landed: receipt, over, heard, said } = exchange
       const at = time(t)
       if (!Number.isFinite(at) || at > window.end) return
-      // Gone once more by itself, and taken: they have it.
-      if (receipt) landed.set(receipt.id, receipt.ok || (receipt.again?.ok === true && !receipt.again.held))
+      if (receipt) landed.set(receipt.id, receipt.ok)
       if (!inWindow(window, at) || (!said && !heard && !receipt)) return
       days.add(date(at))
       if (!over && !receipt) {

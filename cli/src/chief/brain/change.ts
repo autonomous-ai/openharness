@@ -8,7 +8,7 @@ import type { Exchange } from './brief.js'
 import { wasSaid } from './when.js'
 import { meant, asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
-import { bareOption, SAID, sayable, sendingSaid, sentences } from './speech.js'
+import { bareOption, SAID, sayable, sentences } from './speech.js'
 import { agrees_ } from './letgo.js'
 import { holdsBack, led } from './words.js'
 

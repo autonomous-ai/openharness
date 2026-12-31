@@ -70,7 +70,7 @@ export interface Exchange {
   /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
   isOrder?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** It was read back first, and went with their yes. */ isRead?: true; /** It goes a second time, and there is no third. */ isAgain?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -99,6 +99,8 @@ export interface Exchange {
   over?: true
   /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** Words of theirs that had not arrived went once more, by themselves: beside what they had said then, and no exchange of its own. */
+  again?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true
   /** And they had tapped it shut. */
@@ -106,7 +108,7 @@ export interface Exchange {
   /** Orders that waited behind a question, by their ids, which they want no more, where it was not known here whether they went. */
   unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
-  landed?: { id: string; ok: boolean; /** Nobody knows. */ unknown?: true; /** It never got there, and went once more by itself: that one, followed as any other. */ again?: NonNullable<Exchange['sent']>[number] }
+  landed?: { id: string; ok: boolean; /** Nobody knows. */ unknown?: true }
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {
@@ -199,6 +201,8 @@ export interface Talked {
   written?: string[]
   /** What their agents wrote that the page has not taken in, of what they ask how it stands (fresh.ts). */
   since?: Since
+  /** It is quiet, until then: 0 where that is not known here yet, as they asked for it at another computer. */
+  quietUntil?: number
 }
 
 /** Of each agent with news, its newest messages; and those with news that were not looked at. */
@@ -217,8 +221,6 @@ export interface Brief {
   line(agent: ChiefAgent): string
   /** The agent that most likely knows: the one they name, else the one whose name and last words have most of theirs. */
   near(heard: string, least?: number): ChiefAgent | undefined
-  /** It is surely this one's work that they speak of: they name it, or, where the model takes them so too ([isModels]), say two words of what it last wrote that no other has. */
-  isOf(agent: string, heard: string, isModels: boolean): boolean
   /** One current plan that their words would change. */
   plan(heard: string, tongue: Tongue): Plan | undefined
   /** The session is a new one, or did not get the last: all of it is told again. */
@@ -350,14 +352,6 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       })
       return clash(heard, plans, tongue)
     },
-    isOf(agent, heard, isModels) {
-      const agents = listed(), theirs = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
-      if (theirs.length) return theirs.every((its) => its.agent.id === agent)
-      if (!isModels) return false
-      const words = new Set(content(heard)), shared = (its: ChiefAgent): number => new Set(content(`${its.name} ${lastWords.get(its.id)?.text ?? ''}`).filter((word) => words.has(word))).size
-      const its = agents.find(({ id }) => id === agent), most = its ? shared(its) : 0
-      return most >= 2 && agents.every((other) => other.id === agent || shared(other) < most)
-    },
     near(heard, least = 1) {
       const agents = listed()
       const [sure] = named(agents, heard).one
@@ -367,7 +361,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
+    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -437,6 +431,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
+      if (quietUntil !== undefined) text += `You are quiet${quietUntil ? ` until ${stamp(quietUntil)}` : ''}, as they asked.\n`
+      else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).

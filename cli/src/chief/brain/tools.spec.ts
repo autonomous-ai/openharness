@@ -144,6 +144,12 @@ it('gives a model of others no key, no code, the first words of a command and a 
 })
 
 describe('who may use what', () => {
+  it('quiet: for as long as they said, or an hour', async () => {
+    const now = Date.now(), quietly = async (args: object) => { const its = saying('some words of theirs'), { text } = await use('talk', 'quiet', args); return [text, its.hush && Math.round((its.hush - now) / 60_000)] }
+    expect(await quietly({ minutes: 30 })).toEqual(['It is quiet from here on. Write nothing.', 30])
+    expect(await quietly({})).toEqual(['It is quiet from here on. Write nothing.', 60])
+  })
+
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])

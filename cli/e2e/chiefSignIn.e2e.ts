@@ -83,7 +83,7 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR || !claude)('Chief behind 
     relay.reads = () => '2'
     expect(await toWhom({ heard: 'And the PINEAPPLE one?', past: [] }, access, signal)).toBeGreaterThan(0)
     const d = { question: 'Which beta goes first?', options: ['The small one', 'The PINEAPPLE one'], spoken: 'The small one first, or PINEAPPLE?' }
-    expect(mostly((await readsAs({ d, before: d.spoken, heard: 'PINEAPPLE.' }, access, signal))!)).toBe(1)
+    expect(mostly((await readsAs({ d, since: [], heard: 'PINEAPPLE.' }, access, signal))!)).toBe(1)
     expect(relay.judged).toEqual(['And the PINEAPPLE one?'])
 
     const signIn = new AuthSessionManager(backend.url)

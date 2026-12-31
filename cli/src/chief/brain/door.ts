@@ -177,8 +177,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
 }
 
 /** Where Chief's own calls for [mind] go: the person's own model where they set one, with its key and nothing of ours in its place; else ours
- *  (part 9). Whether words were for Chief, whether a yes is a yes, which option their words propose and whether an order can be taken back
- *  are never asked here: they stay ours. */
+ *  (part 9). */
 export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think', heard?: (how: Heard) => void): LookAccess {
   const its = ours.minds?.[mind]
   return its?.isTheirs ? { baseUrl: its.baseUrl, model: its.model, key: its.key, isTheirs: true, ...(heard && { heard }) } : ours

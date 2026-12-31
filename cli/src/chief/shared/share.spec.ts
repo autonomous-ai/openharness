@@ -487,6 +487,22 @@ describe('quiet', () => {
     expect(desk.share.isQuiet).toBe(true)
   })
 
+  it('is over at every computer with a time that has passed, whatever was said before; with none on, that writes nothing', async () => {
+    const [desk, laptop] = [await new Computer('desk').plug(), await new Computer('laptop').plug()]
+    await desk.share.told(at(60 * MINUTE))
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
+    await laptop.share.told(at(0))
+    await quiet()
+    expect([desk.share.isQuiet, desk.quiets.at(-1), laptop.share.isQuiet, laptop.quiets.at(-1)]).toEqual([false, false, false, false])
+    await desk.share.told(at(0))
+    expect(lines(desk)).toBe(2)
+    // And they may want it again.
+    await desk.share.told(at(10 * MINUTE))
+    await quiet()
+    expect(laptop.share.isQuiet).toBe(true)
+  })
+
   // Until 2026-12-31 a hold of the light wrote one with no end, which only the next hold took back: Chief would be quiet for good.
   it('that a hold of the light left is none any more, here or from a computer with an older Harness', async () => {
     const [desk, laptop] = [await new Computer('desk').plug(), await new Computer('laptop').plug()]

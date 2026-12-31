@@ -160,13 +160,15 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
   return says === 'no' && isNo(words) && !declines(words) ? undefined : says
 }
 
-/** What [d]'s agent reads: the job, as the person would give it, and that the idea was Chief's. [heard]: what they said beside their yes, '' for nothing. */
-export function ideaText(d: Pick<Decision, 'spoken' | 'order'>, heard: string): string {
-  const bare = bareWords(heard), more = bare && !isYesOrNo(bare) && !takesIt(bare) ? ` What I said aloud to Chief: "${heard.trim()}"` : '', limit = more ? limitToIdea(heard, [''])?.replace(/^(?:but|nhưng)\s+/iu, '') : undefined
-  // What they changed stands in the order, and the old one goes nowhere beside it.
-  const its = d.order === undefined ? undefined : ideaWith(d.order, limit), order = its?.order ?? d.order, beside = its ? its.beside?.replace(/^(?:but|nhưng)\s+/iu, '') : limit
-  return `${order}${beside ? `\n\nAnd this from me counts with it: ${beside}.` : ''}\n\nThat is Chief's idea, and I said yes to it: "${d.spoken}" I agreed to that${beside ? ', with what I added' : order !== d.order ? ', as I changed it' : ''}, and to nothing beside it.${more}`
-}
+/** What an idea's agent reads: what they heard of it, and what they said to it, word for word. Nothing stands in it that they did not hear, so nothing has to be read back, and what
+ *  they want otherwise is in it by itself. [since]: what was said between the two. */
+export const ideaText = (d: Pick<Decision, 'spoken'>, since: ReadonlyArray<{ heard: string; said: string }>, heard: string): string =>
+  [`I said yes to this idea of Chief's: "${d.spoken.replace(/\[\w+\]\s*/gu, '')}"`, sinceSaid(since, MOST_SINCE), `I said: "${heard.trim() || 'Yes.'}"`].filter(Boolean).join('\n')
+/** What the two said since, an exchange a line, the last [most] of them. */
+export const sinceSaid = (since: ReadonlyArray<{ heard: string; said: string }>, most: number): string => since.filter((one) => one.heard || one.said).slice(-most)
+  .map((one) => [one.heard && `I ${isQuestion(one.heard) ? 'asked' : 'said'}: "${one.heard}"`, one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/gu, '')}"`].filter(Boolean).join(' ')).join('\n')
+/** So many exchanges about an idea its agent is told, the newest. */
+const MOST_SINCE = 4
 
 const OPENS: Record<Tongue, Array<(topic: string) => string>> = {
   en: [(topic) => `Got a minute? I have an idea about ${topic}.`, (topic) => `I had an idea about ${topic}. Got a minute?`, (topic) => `Something came to me about ${topic}. Good time?`],

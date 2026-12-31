@@ -6,7 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, shop: ChiefAgent, clock: number, voices: number, odds: number | undefined, reply: string, delivery: Delivery, does: () => Promise<unknown>
 const now = (): number => clock
@@ -16,7 +16,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await does(); return { text: `<say>${reply}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, whom: async () => odds, now })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await does(); return { text: `<say>${reply}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, whom: async () => odds, now, claims: readsSent((one) => one === 'I see.') })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Shop')

@@ -489,14 +489,14 @@ export class Share {
     return this.quietLine !== undefined && Date.parse(this.quietLine.until) > this.now()
   }
 
-  /** They told Chief to be quiet until [until]. Never shortens a quiet that stands. */
+  /** They told Chief to be quiet until [until], which never shortens a quiet that stands; or, with a time that has passed, that it is over. */
   async told(until: string): Promise<void> {
     await this.alone(() => {
       const book = this.book()
       // What another computer said of it before is read first.
       book?.readOn()
       const had = this.quietLine
-      if (this.isQuiet && had!.until >= until) return
+      if (Date.parse(until) <= this.now() ? !this.isQuiet : this.isQuiet && had!.until >= until) return
       // `is` and `by` as a computer with an older Harness reads them.
       book?.write('quiet', { q: (had?.q ?? 0) + 1, is: true, until, by: 'said' })
     })

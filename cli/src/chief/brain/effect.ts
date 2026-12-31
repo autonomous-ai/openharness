@@ -32,9 +32,9 @@ const toldWho = (chosen: string, agents: string[]): string => {
   const { ours, others } = whoIn(chosen, agents)
   return [...ours.map((name) => `${name} is another agent of theirs: that it sees or uses something stays inside. Whatever else is done counts as ever.\n`), ...others.map((name) => `${name} is no agent of theirs. Where that is a person, they get to see or use it, and that is: never. Where it is a program or an AI such as Claude or Chrome, a product, a place, a page or a day: undo.\n`)].join('')
 }
-/** The log of the odds that it cannot be taken back. Undefined: no answer. */
-export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS, agents: string[] = []): Promise<number | undefined> => twice((ms, until) => oddsOf({
-  system: prompt('lasting'), access, of: 'never', against: 'undo', timeoutMs: ms, signal: until,
+/** The log of the odds that it cannot be taken back. Undefined: no answer. Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them. */
+export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS, agents: string[] = []): Promise<number | undefined> => twice(async (ms, until) => -await oddsOf({
+  system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
   text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${toldWho(chosen, agents)}${PICKS}`,
 }), access, signal, timeoutMs)
 

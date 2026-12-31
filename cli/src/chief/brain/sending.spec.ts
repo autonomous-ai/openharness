@@ -8,7 +8,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { stopping } from './change.js'
 import { openNotes } from './notes.js'
-import { asksWhole, lostSaid, sendingSaid, stoppedSaid, toldSaid, notSentSaid, withoutClaims, type Sending } from './speech.js'
+import { asksWhole, sendingSaid, stoppedSaid, toldSaid, notSentSaid, type Sending } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
@@ -30,7 +30,7 @@ beforeEach(async () => {
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices })),
+    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async ({ message, said }) => (/fence|hàng rào/.test(message) && !/fence|hàng rào/.test(said) ? 'more' : 'so') })),
     session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
@@ -229,16 +229,6 @@ it.each([['en', 'did you send it?', "I can't tell whether Docs got it."], ['vi',
   expect(await say(asks)).toBe(is)
 })
 
-it.each([
-  "I won't send that to Docs.", "I didn't send it.", "I haven't sent anything yet.", 'Nothing was sent.', "It hasn't been sent.", "I'll hold it for now.", "I'll hold off on that.", 'I asked Shop to look.', "Okay, I won't tell Docs.",
-  'Chưa gửi gì cả.', 'Em chưa gửi đâu.', 'Sẽ không gửi câu đó cho Docs.', 'Mình không nhắn Docs nữa.', 'Để đó đã.', 'Đã bảo Docs rồi.', 'Đã nhắn Shop.',
-])('the model never says it: "%s" is taken out', (claim) => {
-  expect(withoutClaims(`${claim} The page is ready.`).text).toBe('The page is ready.')
-})
-it.each(["Docs won't send letters on a Friday.", 'The invite was not sent by Mail yet.', 'Mail has not sent the invites.', 'Docs chưa gửi thư mời.', "It won't start without the key.", 'I hold no opinion on that.'])('and "%s" is of the agents\' own work: it stays', (told) => {
-  expect(withoutClaims(told).text).toBe(told)
-})
-
 describe.each(['en', 'vi'] as const)('what they ask of it later is answered from what went, and from what became of it (%s)', (tongue) => {
   const ASKS = { en: ['what did you tell Docs?', 'What did you send to Docs?', 'what did you say to them?'], vi: ['em nói gì với Docs rồi?', 'đã nhắn gì cho Docs vậy?', 'bảo Docs làm gì rồi?'] }
   const became: Array<[string, Awaited<ReturnType<FakeDevices['send']>>, Sending]> = [
@@ -285,12 +275,6 @@ describe('what never arrived', () => {
     devices.taking = async () => became
     await say('tell Docs to add the logo'); await pass(1_000)
     expect(devices.sends).toHaveLength(1)
-  })
-  it.each([['went', { ok: true }], ['busy', { ok: true, held: true, id: 'h2' }], ['not', { ok: false, reason: 'It is not running.' }], ['unknown', { ok: false, unknown: true as const, id: 'h2' }]] as const)('held, and lost: it goes again by itself, and they hear how that stands (%s)', async (how, became) => {
-    await held(); devices.taking = async () => became
-    expect(await ends({ again: true })).toBe(untagged(lostSaid(['Docs'], false, 'en', how)))
-    expect(devices.sends.map(({ text }) => text)).toEqual([devices.sends[0]!.text, devices.sends[0]!.text])
-    expect(devices.clips.at(-1)!.text).not.toContain('?')
   })
   it('nobody can tell: that is said, and nothing goes', async () => {
     await held()

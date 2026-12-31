@@ -5,6 +5,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { namesAThing } from './heard.js'
 import { openNotes } from './notes.js'
+import type { Fit } from './fits.js'
 import { isOrdered, type MaybeOrder } from './orders.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -40,14 +41,14 @@ describe('whether an order is in it', () => {
 })
 
 describe('in the talk', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number
   beforeEach(async () => {
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    const delivery = openDelivery({ reader, decisions, devices })
-    ;[judged, verdict, tells, asks] = [[], async () => true, undefined, 0]
+    const delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
+    ;[judged, verdict, fits, tells, asks] = [[], async () => true, async () => 'so', undefined, 0]
     const session = {
       ask: async (words: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
         // Asked again it calls its tool, where it has one to call.
@@ -108,18 +109,16 @@ describe('in the talk', () => {
     says = ['It does sound cosy.']
     expect(await say('We sat by the fire all evening.')).toBe('It does sound cosy.')
   })
-  it.each([['says no', async () => false], ['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('what the model would send all the same, where the word for it %s, is read back first and goes with their yes', async (_, none) => {
-    verdict = none; asks = 1; says = ['']; tells = { agents: ['Otter'], message: 'The gate is too small.' }
-    expect(await say('The gate is too small for Otter.')).toMatch(/Otter.*gate is too small.*\?/)
-    expect(devices.sends).toEqual([])
-    tells = undefined
-    await say('Yes.')
+  // Read back wherever this word was no, 18 plain orders of 290 were asked about once more (2026-12-31).
+  it.each([['says no', async () => false], ['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('what the model does send goes at once, also where the word for it %s', async (_, none) => {
+    verdict = none; asks = 1; tells = { agents: ['Otter'], message: 'Slower.' }
+    expect(await say('Otter a bit slower.')).toMatch(/^Sent to Otter/)
     expect(devices.sends).toHaveLength(1)
   })
-  it('and where it says yes it goes at once', async () => {
-    asks = 1; tells = { agents: ['Otter'], message: 'Emojis are out.' }
-    await say('Emojis are out for Otter.')
-    expect(devices.sends).toHaveLength(1)
+  it('whether they want that is told by the one question of every message: what they only tell of an agent does not go to it', async () => {
+    fits = async () => 'against'; asks = 1; tells = { agents: ['Otter'], message: 'The gate is too small.' }
+    await say('Otter says the gate is too small.')
+    expect(devices.sends).toEqual([])
   })
   it.each(['What is Otter doing?', 'Did Ribbon finish the title?', 'Yes.', 'Tell Otter to wait.'])('and nobody is asked of "%s"', async (heard) => {
     says = ['Otter draws the map.']

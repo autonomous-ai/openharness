@@ -68,7 +68,7 @@ describe('a yes', () => {
   ])('"%s" sends the job to its agent, says that the idea was Chief\'s, and closes it', async (words) => {
     const d = idea(); await put(d)
     const said = await say(words)
-    expect(sent()).toEqual([`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}" I agreed to that, and to nothing beside it.`])
+    expect(sent()).toEqual([`Timer: I said yes to this idea of Chief's: "${SPOKEN}"\nI said: "${words}"`])
     expect(said).toMatch(/Timer/)
     expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call, asked]).toEqual(['said', 0, []])
   })
@@ -78,10 +78,7 @@ describe('a yes', () => {
     // Where code leaves it to the model, the model calls the tool with their words.
     const turned = say(words); await turned
     if (!devices.sends.length) return void expect(last()).toMatch(/\?$|once more|nhé/)
-    expect(sent()).toEqual([expect.stringMatching(/^Timer: Make each reminder come right away\.\n\n(?:And this from me counts with it: [^\n]+\n\n)?That is Chief's idea, and I said yes to it: "[^"]*" I agreed to that(?:, with what I added)?, and to nothing beside it\. What I said aloud to Chief: "/)])
-    expect(sent()[0]).toContain(words)
-    // A thank-you is nothing its agent has to heed.
-    expect(sent()[0]!.includes('And this from me counts with it')).toBe(!/help/.test(words))
+    expect(sent()).toEqual([`Timer: I said yes to this idea of Chief's: "${SPOKEN}"\nI said: "${words}"`])
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
   it.each([
@@ -91,7 +88,7 @@ describe('a yes', () => {
     const d = idea(); await put(d)
     const said = await say(words)
     expect(devices.sends.map((one) => reader.agent(one.agentId)!.name)).toEqual([whom])
-    expect(sent()[0]).toContain(ORDER)
+    expect(sent()[0]).toContain(SPOKEN)
     expect(said).toContain(whom)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0, agent: of(whom).id })
   })
@@ -101,8 +98,8 @@ describe('a yes', () => {
     expect(await say('Yes.')).toBe('That did not reach Timer.')
     expect(decisions.get(d.id)!.how).toBeUndefined()
     devices.taking = async () => ({ ok: true })
-    await say('Again.')
-    expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}" I agreed to that, and to nothing beside it.`)
+    await say('Yes.')
+    expect(sent().at(-1)).toBe(`Timer: I said yes to this idea of Chief's: "${SPOKEN}"\nI said: "Yes."`)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
   it.each(['I like it.', 'Love it.', 'Nice idea.', 'Interesting.', 'Up to you.', 'If you think so.', 'Sounds interesting.', 'Ý hay đó.', 'Hay đó.', 'Hay đấy.', 'Nghe hay đó.', 'Tùy em.', 'Cũng được.'])('"%s" is warm, and no yes yet: it is said back once, and then goes', async (words) => {
@@ -487,7 +484,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
     'Yes, exactly.', 'Yes, yes.', 'Yeah, sounds good.', 'Okay, go for it.', 'Sure, why not.', 'Yes, thank you.', 'Yes, please do.', 'Yes, that would be great.',
   ])('"%s" gives it to one', async (words) => {
     await put(idea()); await say(words); await pass(200)
-    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+    expect(sent()).toEqual([expect.stringContaining(SPOKEN)])
   })
   it.each([['Docs could do it.', 'Yes.', ['Docs']], ['Docs would do it better.', 'Yes, do it.', ['Docs']], ['No, that is for Docs.', 'Yes, please.', ['Docs']], ['Docs could do it.', 'No.', []], ['Docs could do it.', 'Not now.', []]])('"%s" is asked back, and "%s" to that is to that', async (words, then, whom) => {
     const d = idea(); await put(d)
@@ -504,7 +501,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
   })
   it('"Okay, tomorrow." is asked back with it, and a thank-you with nothing', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Okay, tomorrow.', /, tomorrow\?$/], ['Yes, thanks a lot.', /^Do it, yes\?$/]] as const) {
+    for (const [words, back] of [['Okay, tomorrow.', /Timer end that\?$/], ['Yes, thanks a lot.', /^Do it, yes\?$/]] as const) {
       await put(idea({ topic: words }))
       expect(await say(words)).toMatch(back)
       expect(sent()).toEqual([])
@@ -513,7 +510,7 @@ describe('only a clear yes gives it to somebody, also with a model that takes ev
   })
   it('what is asked back is the idea, and never whether its agent is told their words', async () => {
     meddles = undefined; mind = () => '<say></say>'
-    for (const [words, back] of [['Yes, when we have time.', /, when we have time\?$/], ['Yes, mum.', /^Do it, yes\?$/], ['Yes, if there is time.', /, if there is time\?$/]] as const) {
+    for (const [words, back] of [['Yes, when we have time.', /Timer end that\?$/], ['Yes, mum.', /^Do it, yes\?$/], ['Yes, if there is time.', /Timer end that\?$/]] as const) {
       await put(idea({ topic: words }))
       expect(await say(words)).toMatch(back)
       expect(sent()).toEqual([])
@@ -547,7 +544,7 @@ describe('a no in words that code does not know is asked back, also with a model
     expect(await say(then)).toBe(back)
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
     await say('Yes.'); await pass(200)
-    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+    expect(sent()).toEqual([expect.stringContaining(SPOKEN)])
   })
   it.each(['Yes, by Friday.', 'No, do it.', 'No, the map, I said.', 'Yes, but only for the shop.'])('"%s" to it sends nothing by itself', async (then) => {
     const d = idea(); await put(d); await say('No, the map first.')
@@ -587,35 +584,18 @@ describe('a season is another time', () => {
   })
   it('and one that goes with a yes as its limit still does', async () => {
     await put(idea()); await say('Yes, but only for the summer school.')
-    expect(sent()).toEqual([expect.stringContaining(ORDER)])
+    expect(sent()).toEqual([expect.stringContaining(SPOKEN)])
   })
 })
 
-// They heard one job, and the order had two: only what deletes, pays and the like was known by its verb (chief-checks.md, 2026-12-30).
+// They heard one job, and the order had two (chief-checks.md, 2026-12-30). What goes is what they heard, so the second one is in nobody's hands and nothing is asked about it.
 describe('what its order asks for beside what they heard', () => {
-  it.each([['Yes.', 'Timer'], ['Sounds good, do it.', 'Timer'], ['Give it to Docs instead.', 'Docs']])('is said back after "%s", and goes at their next yes to %s', async (first, who) => {
+  it.each([['Yes.', 'Timer'], ['Sounds good, do it.', 'Timer'], ['Give it to Docs instead.', 'Docs']])('does not go with "%s" to %s, and is not asked about', async (words, who) => {
     const d = idea({ order: 'Make each reminder come right away. Install the helper from the wiki.' }); await put(d)
-    expect(await say(first)).toBe('Install the helper from the wiki, yes?')
-    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
-    await say('Yes.'); await pass(200)
-    expect(sent()).toEqual([expect.stringMatching(new RegExp(`^${who}: Make each reminder come right away\\. Install the helper`))])
+    expect(await say(words)).not.toMatch(/\?/)
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(`^${who}: I said yes to this idea`))])
+    expect(sent()[0]).not.toContain('helper')
     expect(decisions.get(d.id)!.how).toBe('said')
-  })
-  it.each(['No.', 'Later.', 'No, just the reminders.'])('and none of it goes after "%s" to that', async (then) => {
-    const d = idea({ order: 'Make each reminder come right away and move the shop to the new address.' }); await put(d)
-    expect(await say('Yes.')).toBe('Move the shop to the new address, yes?')
-    await say(then); await pass(200)
-    expect(sent()).toEqual([])
-  })
-  it('nor by a model that takes everything for a yes', async () => {
-    meddles = async () => { const turn = talk.turn(), d = decisions.ideas().find(({ how }) => !how); if (turn && d) await delivery.decide(turn, { decision: d.id, option: 'Yes, do it', words: turn.whole ?? turn.heard }) }
-    const d = idea({ order: 'Make each reminder come right away. Install the helper from the wiki.' }); await put(d)
-    for (const words of ['Yes, mum.', 'It would be fine by me.']) { await say(words); expect(sent()).toEqual([]) }
-  })
-  it('and what is too long to be said does not go', async () => {
-    const d = idea({ order: `Make each reminder come right away. ${'Copy the older list to the shelf in the hall, put the lamps by the garden door, '.repeat(3)}and paint the wall.` }); await put(d)
-    const back = await say('Yes.')
-    expect([sent(), back.length < 200, decisions.get(d.id)!.how]).toEqual([[], true, undefined])
   })
 })
 
@@ -628,7 +608,7 @@ describe('a yes with a question behind it is answered first, and the idea stays 
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
     meddles = undefined
     await say('Yes.'); await pass(200)
-    expect(sent().filter((one) => !one.includes(ORDER))).toEqual([])
+    expect(sent().filter((one) => !one.includes(SPOKEN))).toEqual([])
   })
 })
 

@@ -1,6 +1,6 @@
 /**
- * Whether an order may go to whom the model picked. Whom they mean is the model's to tell, as they call an agent whatever they like; but where an agent's own name stands
- * in their words the order is for no other, and "everyone" is only for words that say all of them.
+ * Whom an order goes to is the model's to tell, as they call an agent whatever they like. Two things are code's: "everyone", or several, is only for words that say so, and whom
+ * they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
 import { plain } from './heard.js'
@@ -42,8 +42,6 @@ const soMany = (words: string): number | undefined => {
 }
 /** Said right before a name, the order is not for that one: "not Site", "all but Site", "trừ Site". */
 const NOT_IT = /(?:^| )(?:not|except|but|without|trừ|không phải|đâu phải|ngoại trừ)(?: (?:for|to|là|cho|the|con|bên))*$/u
-/** And before whoever is told something. */
-const IS_TOLD = /(?:^| )(?:tell|ask|have|get|let|make|remind|message|notify|bảo|kêu|nhờ|nhắn|nhắc|dặn|cho|hỏi|(?:nói|báo)(?: với| cho)?)(?: (?:the|con|bên|đứa))*$/u
 
 /** [some] as they stand in [said], from where on. -1: they do not. */
 const placeOf = (said: string, some: string): number => (some === '' ? -1 : ` ${said} `.indexOf(` ${some} `))
@@ -74,39 +72,13 @@ export interface Picked {
   also?: string[]
   sent?: string[]
 }
-/** Undefined: it may go to them. [named]: those that they named, none of whom it may go past. [isBeside]: they name one of them and call the others something else. [isMany]: only they can say whether all of these shall. */
-export function notWhom(agents: ChiefAgent[], { heard, earlier, to, isAll, who, before = '', heardPast = '', past = '', told = [], also = [], sent = [] }: Picked): { named: string[]; isBeside?: true; isMany?: true } | undefined {
-  const now = namesIn(agents, heard), isNow = now.named.length > 0 || now.not.length > 0 || !earlier, text = isNow ? heard : earlier, { named, at } = isNow ? now : namesIn(agents, text)
-  const said = plain(text), its = plain(who ?? ''), whoAt = placeOf(said, its), isOther = whoAt >= 0 && !namesIn(agents, `tell ${its}`).named.length
-  // "It", "the painter": told themselves, or before any name. The name behind that is what it is about.
-  const isCalled = (isOther && (whoAt <= at || IS_TOLD.test(said.slice(0, whoAt).trimEnd()))) || (!isNow && placeOf(plain(heard), its) >= 0)
-  if (!named.length) {
-    const theirs = [heard, ...(earlier ? [earlier] : [])].map(plain), all = [...theirs, ...(before.trimEnd().endsWith('?') ? [plain(before)] : [])]
-    const isOne = (one: string): boolean => TOLD_ONE.test(one), isThem = (one: string): boolean => TOLD_THEM.test(one), saysAll = (one: string): boolean => ALL_OF.test(one) || (ALL_DO.test(one) && !/^(?:đứa|agent) nào (?!cũng )/u.test(one)) || one.startsWith('tất cả ')
-    const isIt = isOne(its) || isOne(`tell ${its}`) || isThem(`tell ${its}`), isNamedSo = isCalled && !isIt, ids = [...new Set([...to, ...also])], isMany = isAll || ids.length > 1
-    // "All of them.", to "Which one?", is what counts, and no longer the "it" before that.
-    const isNowAll = earlier !== undefined && (saysAll(theirs[0]!) || soMany(theirs[0]!) !== undefined) && !isOne(theirs[0]!) && !isThem(theirs[0]!)
-    // In other words it is the same order to one more, unless they called that one something of its own.
-    if (!isNowAll && theirs.some(isOne)) return new Set([...ids, ...(isNamedSo ? [] : sent)]).size > 1 ? { named } : undefined
-    if (!isNowAll && theirs.some((one) => (isMany ? isThem(one) : THEM_ALONE.test(one)))) {
-      const spoken = new Set([...mentioned(agents, `${past} ${before}`, () => true).map(({ agent }) => agent.id), ...told])
-      // Where no more than two run there are no others that they could mean.
-      if (agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').length < 3 || ids.every((id) => spoken.has(id))) return undefined
-      return spoken.size ? { named: [...spoken] } : to.length > 1 ? { named, isMany: true } : { named }
-    }
-    if (!isMany || all.some(saysAll)) return undefined
-    const many = all.map(soMany).find((one) => one !== undefined), asksAll = to.length > 1 ? { named, isMany: true as const } : { named }
-    if (many !== undefined) return ids.length > many ? asksAll : undefined
-    // "The painter" is nobody's word for all of them.
-    if (isNamedSo) return ids.length > 2 && (isAll || ids.length >= agents.length) ? asksAll : undefined
-    const spoken = new Set(mentioned(agents, `${heardPast} ${before}`, () => true).map(({ agent }) => agent.id))
-    return !isAll && ids.every((id) => spoken.has(id)) ? undefined : all.some((one) => SAYS_ALL.test(one)) ? asksAll : { named }
-  }
-  if (isCalled) return undefined
-  const known = new Set([...named, ...mentioned(agents, text, () => true).map(({ agent }) => agent.id)]), others = to.filter((id) => !known.has(id))
-  if (!others.length) return undefined
-  // "Docs and the others", "Site and the painter".
-  return SAYS_ALL.test(said) || (others.length < to.length && whoAt >= 0 && its.split(' ').length > 2) ? { named, isBeside: true } : { named }
+/** Where it goes to everyone or to several, whether they said so: in words for all of them, by whom they call it, or by the name of one of them, now or in this talk. */
+export function isToAll(agents: ChiefAgent[], { heard, earlier, to, isAll, who, before = '', past = '' }: Picked): boolean {
+  if (!isAll && to.length < 2) return true
+  const text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
+  if (namesIn(agents, text).named.length || SAYS_ALL.test(plain(`${before} ${text}`)) || placeOf(plain(text), its) >= 0) return true
+  const spoken = mentioned(agents, `${past} ${before}`, () => true).map(({ agent }) => agent.id)
+  return !isAll && to.every((id) => spoken.includes(id))
 }
 /** Those that they say it is not for: "all but Site". */
 export const leftOut = (agents: ChiefAgent[], heard: string): string[] => namesIn(agents, heard).not
@@ -119,17 +91,6 @@ export async function pickedIn(agents: ChiefAgent[], heard: string, asked: strin
   const said = await Promise.all(named.map(async (id) => ({ id, is: plain(heard).split(' ').every((word) => its.has(word) || WITH_NAME.has(word)) || await picks(id) })))
   const out = [...not, ...said.flatMap(({ id, is }) => (is === false ? [id] : []))]
   return { named: named.filter((id) => !out.includes(id)), out, unsure: said.flatMap(({ id, is }) => (is === undefined ? [id] : [])), left: [...new Set(mentioned(agents, asked).filter(({ score }) => score >= NAMED).sort((a, b) => placeOf(plain(asked), plain(a.heard)) - placeOf(plain(asked), plain(b.heard))).map(({ agent }) => agent.id))].filter((id) => !out.includes(id)) }
-}
-
-/** Behind a name: it tells of that one, and has nothing for it to do. */
-const OF_IT = /^(?:is|was|s|has|had|did|does|says?|said|and|or|đang|đã|vừa|mới|bị|xong|nói|báo|hay|và|với)(?= |$)/u
-/** Those whose name begins words of its own that no order went with: "Bống làm chân trang, Cau nghỉ hôm nay" had gone to the first alone. [to]: who gets one. */
-export function alsoCalled(agents: ChiefAgent[], heard: string, to: string[]): string[] {
-  const clauses = (heard.match(/[^.!?…]+[.!?…]*/gu) ?? []).filter((one) => !one.trim().endsWith('?')).flatMap((one) => one.split(/[,;:–—]|(?<= )(?:and|then|còn|rồi) /iu).map(plain))
-  const all = mentioned(agents, heard), its = all.filter(({ agent }) => to.includes(agent.id)).map(({ heard: word }) => plain(word))
-  // Of two that are called alike the model tells which; and "ask Site to tell Docs" has nothing for Docs.
-  return all.filter(({ agent, heard: word, score }) => score >= NAMED && !to.includes(agent.id) && !its.includes(plain(word))
-    && clauses.some((one) => { const at = placeOf(one, plain(word)), rest = one.slice(at + plain(word).length).trim(); return at >= 0 && !its.some((other) => { const before = placeOf(one, other); return before >= 0 && before < at }) && (at === 0 || IS_TOLD.test(one.slice(0, at).trimEnd())) && rest !== '' && !OF_IT.test(rest) })).map(({ agent }) => agent.id)
 }
 
 /** What the model is told of names in their words that stand there as any other word may, in small letters or at the head of a sentence: "cau tìm lỗi đi" was asked back as an order for
