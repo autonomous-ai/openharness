@@ -34,6 +34,6 @@ writeFileSync(join(out, 'app-env.json'), JSON.stringify({ ...A.env, USER: 'teste
 httpServer((q, r) => { const u = new URL(q.url!, 'http://x')
   if (u.pathname === '/up') r.end(JSON.stringify([a, b].map((m) => [m.name, backend.nodeUp(m.machineId)])))
   else if (u.pathname === '/log') r.end((u.searchParams.get('m') === 'b' ? B : A).log().split('\n').slice(-80).join('\n'))
-  else if (u.pathname === '/tmux') r.end(JSON.stringify({ socket: B.tmux.socket, root: B.tmux.root })); else r.end('?') }).listen(19564, '127.0.0.1')
+  else if (u.pathname === '/panes') void B.tmux.run('list-panes', '-a', '-F', '#{pane_current_path} #{pane_current_command}').then((x) => r.end(x), (e) => r.end(String(e))); else r.end('?') }).listen(19564, '127.0.0.1')
 process.on('SIGTERM', () => { void Promise.allSettled([A.close(), B.close()]).then(async () => { front.close(); await backend.close(); off(); process.exit(0) }) })
 console.log('ready'); setInterval(() => {}, 1 << 30)

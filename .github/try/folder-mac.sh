@@ -6,12 +6,12 @@ address="${1:?}"; version="${2:?}"; out="${3:?}"; mkdir -p "$out"; bad=0; n=0; w
 say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "BAD   $2"; bad=1; fi; }
 swiftc -O -o "$work/look" .github/try/look.swift || exit 1
 L="$work/look"
-see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x "$shot"; "$L" words "$shot" >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
+see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x "$shot"; "$L" words "$shot" 2>/dev/null >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
 has() { grep -qiF -- "$1" "$work/words"; }
 want() { has "$1"; say $? "$2"; }
 # The word's own line first, a line that holds it after that; [2] counts from 1, or last.
 tap() {
-  screencapture -x "$work/now.png"; "$L" words "$work/now.png" >"$work/words"
+  screencapture -x "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
   local all; all="$(awk -v w="$1" '{t=$0; sub(/^[0-9-]+ [0-9-]+ /,"",t); if (tolower(t)==tolower(w)) print}' "$work/words")"
   [ -n "$all" ] || all="$(grep -iF -- "$1" "$work/words")"
   [ -n "$all" ] || { echo "note  no \"$1\" to click"; return 1; }
@@ -40,8 +40,8 @@ env.pop('FLUTTER_TEST', None)
 subprocess.Popen(['/Applications/Tim.app/Contents/MacOS/Harness'], env=env, stdout=open(sys.argv[1] + '/app.log', 'w'), stderr=subprocess.STDOUT, start_new_session=True)
 PY
 sleep 12; osascript -e 'tell application "System Events" to set frontmost of (first process whose bundle identifier is "ai.autonomous.harness") to true'
-sleep 3; see start; sleep 15; see start-later
+sleep 5; see start
 . .github/try/steps.sh
-echo "=== the app"; tail -25 "$work/app.log" | cut -c1-300; echo "=== the computers"; for m in a b; do curl -s "127.0.0.1:19564/log?m=$m" | tail -25 | cut -c1-240; echo ---; done
+echo "=== the app"; grep -n -i -E 'exception|error|fatal' "$work/app.log" | head -12 | cut -c1-300; echo ...; tail -25 "$work/app.log" | cut -c1-300; echo "=== the computers"; for m in a b; do curl -s "127.0.0.1:19564/log?m=$m" | tail -25 | cut -c1-240; echo ---; done
 find "$HOME/Library/Logs/DiagnosticReports" -name '*arness*' 2>/dev/null | grep . && say 1 "a crash report" || say 0 "no crash report"
 [ "$bad" = 0 ] && echo "ALL OK" || { echo "NOT OK"; exit 1; }
