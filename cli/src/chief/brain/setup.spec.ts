@@ -12,7 +12,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const SOON = "I'm still getting ready. Give me a few minutes.", ASKS = 'Why did the demo take so long?'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent
-let state: EngineStatus, asked: string[], voices: number, ready: () => void
+let state: EngineStatus, asked: string[], voices: number, ready: () => void, absent: () => void
 /** What the model makes of a question, once it is there. */
 let mind: (text: string, signal?: AbortSignal) => string | Promise<string>
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -31,9 +31,10 @@ beforeEach(async () => {
   asked = []
   voices = 0
   mind = () => 'Two pages are live.'
+  const isAbsent = new Promise<void>((done) => { absent = done })
   const isReady = new Promise<void>((done) => { ready = () => { state = 'ready'; done() } })
   const session: Session = {
-    close: async () => {}, ready: isReady, setup: () => state === 'ready' ? undefined : state,
+    close: async () => {}, ready: isReady, absent: isAbsent, setup: () => state === 'ready' ? undefined : state,
     async ask(text, { signal } = {}) {
       if (state !== 'ready') throw new SessionFailed('missing', false, undefined, state)
       asked.push(text)
@@ -85,6 +86,24 @@ it('says nothing as it is ready where nothing was asked', async () => {
   expect([said(), asked]).toEqual([[SOON], []])
 })
 
+it('says nothing of a start that finds the program there', async () => {
+  // Read whole at each start: a second, and more on a slow disk.
+  state = 'checking'
+  await pass(20_000)
+  ready()
+  await pass(10 * 60_000)
+  expect(said()).toEqual([])
+})
+
+it('says it as soon as the program is found to be missing', async () => {
+  state = 'checking'
+  await pass(20_000)
+  state = 'preparing'
+  absent()
+  await pass(3_000)
+  expect(said()).toEqual([SOON])
+})
+
 it('says why it takes longer to who asks again, and only then', async () => {
   await pass(30_000)
   state = 'disk'
@@ -122,6 +141,39 @@ it('is left for what they say meanwhile, and answered after it', async () => {
   over()
   await pass(3 * 60_000)
   expect(said().at(-1)).toBe('You asked: why did the demo take so long? Two pages are live.')
+})
+
+it('is answered where the program is there while they still hear that it is not', async () => {
+  devices.takes = () => { ready(); return true }
+  await say(ASKS)
+  over()
+  await pass(3 * 60_000)
+  expect(said()).toEqual([SOON, 'You asked: why did the demo take so long? Two pages are live.'])
+})
+
+it('is answered also where the room speaks before it is', async () => {
+  await say(ASKS)
+  mind = () => new Promise(() => {})
+  ready()
+  await pass(10)
+  mind = () => 'Two pages are live.'
+  await say('uh', 500)
+  over()
+  await pass(3 * 60_000)
+  expect(said().at(-1)).toBe('You asked: why did the demo take so long? Two pages are live.')
+})
+
+it.each([['with a try to come', 10], ['as it is asked', 30_010]])('leaves no timer as Chief ends %s', async (_, ms) => {
+  await say(ASKS)
+  over()
+  let cut = (): void => {}
+  mind = () => { mind = () => new Promise((_, reject) => { cut = () => reject(new SessionFailed('closed', true)) }); throw new SessionFailed('model', true) }
+  ready()
+  await pass(ms)
+  await talk.close()
+  cut()
+  await pass(0)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('is not answered twice where they asked the same again themselves', async () => {
