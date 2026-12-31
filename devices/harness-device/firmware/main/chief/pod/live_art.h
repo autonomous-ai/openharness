@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { LIVE_ART_BYTES = 1303916, LIVE_ART_PACKED = 158434, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
+enum { LIVE_ART_BYTES = 1051740, LIVE_ART_PACKED = 159112, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
 enum { LIVE_TILE_W = 150, LIVE_TILE_H = 150, LIVE_SHADE_W = 160, LIVE_SHADE_H = 168, LIVE_SHADE_LEFT = 5 };
 typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a round key and the dark ring around it. Its corners are not drawn
@@ -12,8 +12,8 @@ typedef struct {
     live_tile_t lit_half, lit_down; // green, its lamp full
     live_tile_t out, lit;           // green, at rest: its lamp out, and full
     uint8_t shade[LIVE_SHADE_W * LIVE_SHADE_H];   // what stays of the light around it, of 255: 0 where the key itself is
-    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.
-    uint32_t points[240509];
+    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it. A picture has a word for each of its rows first: from | to << 8 | where that lies << 16.
+    uint32_t points[177465];
 } live_art_t;
 _Static_assert(sizeof(live_art_t) == LIVE_ART_BYTES, "live_art_t");
 

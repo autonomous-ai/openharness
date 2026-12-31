@@ -153,14 +153,18 @@ static const int8_t NOD[8] = {-4, -3, 0, 2, 3, 2, 0, -3};
 
 // The glass lies over it and keeps its gloss: a figure adds its light. Under green glass it stands before the lamp, and hides that. `face`: where the tile of its key is.
 typedef struct { int16_t x, y; } corner_t;
+#ifndef POD_KEY_ROUND   // row y of it, and from where to where there is something
+static const uint32_t *figure_row(const ht_run_t *r, int y, int *from, int *to) { *from = 0; *to = r->w; return (const uint32_t *)(const void *)r->bitmap.pixels + y * r->w; }
+#endif
 static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     corner_t face;
     memcpy(&face, r->text, sizeof face);
     const unsigned much = r->radius ? r->radius : 255;
-    const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const uint32_t *points = (const uint32_t *)(const void *)r->bitmap.pixels + (y - r->y) * r->w;
+        int from, to;
+        const uint32_t *points = figure_row(r, y - r->y, &from, &to);
+        const int x0 = clip.x > r->x + from ? clip.x : r->x + from, x1 = clip.x + clip.w < r->x + to ? clip.x + clip.w : r->x + to;
         const uint16_t *unlit = r->fg ? s_art.out + (y - face.y) * LIVE_TILE_W - face.x : NULL;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
@@ -199,13 +203,16 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
 
 // ---- the ring -----------------------------------------------------------------------------------------------
 
+#ifndef POD_KEY_ROUND
+static const uint16_t *light_rows(const ht_run_t *r, int y, int from, int to) { (void)from; (void)to; return r->bitmap.pixels + 2 * y * r->bitmap.width; }
+#endif
 // Each point is the light of four in the picture, so that threads finer than a point stay whole.
 static void light_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     const unsigned much = r->radius ? r->radius : 255;
     const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const uint16_t *up = r->bitmap.pixels + 2 * (y - r->y) * r->bitmap.width, *low = up + r->bitmap.width;
+        const uint16_t *up = light_rows(r, y - r->y, x0 - r->x, x1 - r->x), *low = up + r->bitmap.width;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
             const uint16_t four[4] = {up[2 * (x - r->x)], up[2 * (x - r->x) + 1], low[2 * (x - r->x)], low[2 * (x - r->x) + 1]};

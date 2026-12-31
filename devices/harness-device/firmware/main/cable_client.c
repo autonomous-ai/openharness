@@ -929,6 +929,7 @@ static void session_up(const cJSON *p)
     atomic_store(&s_features, cable_features_parse(p));
     // A daemon that went back to an older one inside the silence window sends no rows and takes no answer to the held ones.
     if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
+    ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session);
     const char *app = str_of(p, "app");
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
@@ -1023,6 +1024,7 @@ static void session_down(const char *why)
     ui_needs_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
+    ui_chief_unlinked();
     ui_set_connected(false);
 }
 

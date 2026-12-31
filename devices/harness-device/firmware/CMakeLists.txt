@@ -68,6 +68,8 @@ if(_defaults)
     file(WRITE "${_stamp}" "${_defaults_hash}")
 endif()
 
+# Chief's half of the image, a component inside main's folder (main/chief/CMakeLists.txt says why it is one).
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/main/chief")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # Build only the common components, main and main's direct and transitive dependencies (BOARD_REQUIRES),
