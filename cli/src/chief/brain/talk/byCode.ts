@@ -40,7 +40,7 @@ import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
-import { placeChosen, wantsRead } from '../readOut.js'
+import { placeChosen, placeFor, wantsRead } from '../readOut.js'
 import { besideYes } from '../room.js'
 import { toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
@@ -262,7 +262,12 @@ export function openByCode(talk: Talking): ByCode {
       const option = chosenOf(d, heard, `${d.topic ?? ''} ${talk.nameOf(d.agent)} ${named.map((one) => one.heard).join(' ')}`)
       return option === undefined ? [] : [{ d, option }]
     })
-    return found.length === 1 ? found[0] : undefined
+    if (found.length) return found.length === 1 ? found[0] : undefined
+    // "Shop, go with the second option.": of the one question that Shop has, and they have heard. Asked back, it was the third time that they heard it (2026-12-31).
+    const askers = [...new Set(named.map(({ agent }) => agent.id))], its = askers.length === 1 ? talk.decisions.open().filter((d) => !isIdea(d) && [d, ...d.also ?? []].some(({ agent }) => agent === askers[0])) : [], [d] = its
+    if (its.length !== 1 || !d || d.also?.length || isUntold(d) || !talk.hasHeard(d.id)) return undefined
+    const place = placeFor(heard, talk.reader.agents(), d.agent), is = place === undefined ? undefined : understood(d, place)
+    return typeof is === 'object' && is.sure ? { d, option: is.option } : undefined
   }
 
   /** The one decision they name, just put to them or not, and what they say of it. Not a question, nor an order for an agent. */

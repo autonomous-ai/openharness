@@ -33,6 +33,7 @@ import type { Settled, Wanting } from './settled.js'
 import { OTHERS, type Picked } from './which.js'
 import { figures } from './when.js'
 import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
+import { placeFor } from './readOut.js'
 import { askedOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
@@ -1002,7 +1003,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       // Their very words for one of the options stand over what the model made of them.
       const heardAs = { ...d, advice: advisedTo(said.turn, d) }, choice = asked ? (said.turn.put ? undefined : goesAhead(heardAs, words)) ?? understood(heardAs, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
-      const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
+      // "Shop, option two." is a place in its list and nothing more, however they say it.
+      const place = placeFor(said.turn.heard, reader.agents(), d.agent), placed = place === undefined ? undefined : understood(d, place)
+      const exact = typeof choice === 'object' && choice.sure ? choice.option : typeof placed === 'object' && placed.sure ? placed.option : optionOf(d.options, words)
       const given = input.option
       const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))

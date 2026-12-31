@@ -200,9 +200,9 @@ const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|r
   + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
 const PICKS = '(?:(?:um|oh|well|no|yes|yeah|actually|then|ừ|không|thôi) )*(?:(?:take|do|pick|choose|go (?:with|for)|let(?: u)? ?s (?:take|do|go with|go for)|i d (?:take|say|go with|pick|prefer)|i ll (?:take|go with|have)|i (?:want|like|prefer|pick|choose)|make it|lấy|chọn|làm|theo) )?', KINDLY = '(?: (?:please|then|after all|you said|you named|better|đi|nhé|nha|ạ|em))*'
 const NTH = [
-  whole(`${PICKS}(?:(?:the )?(?:first|1st|number one)(?: one| option)?|the former|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1))${KINDLY}`),
-  whole(`${PICKS}(?:(?:the )?(?:second|2nd|number two)(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2))${KINDLY}`),
-  whole(`${PICKS}(?:(?:the )?(?:third|3rd|number three)(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:first|1st|number one|option (?:one|1))(?: one| option)?|the former|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:second|2nd|number two|option (?:two|2))(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:third|3rd|number three|option (?:three|3))(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3))${KINDLY}`),
 ]
 const LAST_ONE = whole(`${PICKS}(?:the last(?: one| option)?|the latter|cái (?:cuối|cuối cùng|sau|sau cùng))${KINDLY}`)
 /** The options in the order that [said] names them, each by a word that no other has. Undefined: one of them is not in it. */
