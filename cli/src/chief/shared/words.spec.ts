@@ -935,7 +935,8 @@ describe('what is forgotten', () => {
     expect(desk.texts('laptop')).toEqual(['a1', 'a2'])
     await pass(3 * DAY)
     laptop.say('agent-a', 'a3')
-    await pass(DAY)
+    // Looked at each hour, and done once a day has gone since the last: that one may have come to the files 2 s after its hour.
+    await pass(DAY + AGAIN_MS)
     expect(desk.texts('laptop')).toEqual(['a2', 'a3'])
     expect(desk.texts('desk')).toEqual(['mine'])
   })

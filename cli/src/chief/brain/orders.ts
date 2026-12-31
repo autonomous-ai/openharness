@@ -28,3 +28,11 @@ export async function isOrdered({ agents, heard }: MaybeOrder, access: LookAcces
   }).catch(() => undefined)
   return odds === undefined ? undefined : odds >= FROM
 }
+
+/** An answer goes no later than this for it: what nobody could say in time is not known. */
+export const ORDER_WAIT_MS = 300
+/** [says], or undefined once that is over. */
+export const inTime = (says: Promise<boolean | undefined> = Promise.resolve(undefined)): Promise<boolean | undefined> => new Promise((done) => {
+  const timer = setTimeout(() => { done(undefined) }, ORDER_WAIT_MS)
+  void says.catch(() => undefined).then((is) => { clearTimeout(timer); done(is) })
+})

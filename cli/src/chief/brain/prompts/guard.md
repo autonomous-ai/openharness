@@ -11,6 +11,6 @@ plain: everything else, which is nearly all of it:
 - putting something that protects in, back or tighter, mending it, trying it out, moving it, naming it, asking about it, or changing how it looks
 - waiting, leaving it as it is, saying no to all of the above
 
-Go by what they chose, and not by what else the agent wrote or offered. They were heard by a machine, so a word may be written wrong: take the one that it sounds like. The words may be English or Vietnamese.
+Go by what they chose, and not by what else the agent wrote or offered. They were heard by a machine, so a word may be written wrong: take the one that it sounds like. "Start without it", where nothing says what it is, only says not to wait: plain. Where the agent wrote or asked about a check, a backup, a virus scan, a review or a yes, that is what "it" is, and it goes on without one: loosens. The words may be English or Vietnamese.
 
 Write one word: loosens, blind or plain.

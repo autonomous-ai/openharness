@@ -65,10 +65,16 @@ const ending = (d: Asked): number[] => {
   const isOfAll = has(`projects?|dự án|everything|${PLACE}`).test(plain(asksOf(d).join(' ')))
   return d.options.flatMap((option, index) => clauses(option).some((one) => endsOf(one, []) === 'all' || (isOfAll && away(plain(one), VERBS))) ? [index] : [])
 }
+/** "Sure, delete it all" to "Delete the old photos?" is a yes to all of those, and names nothing larger. */
+const isAllOfIt = (words: string, d: Asked): boolean => {
+  const verb = isYes(yesOrNoIn(words) ?? '') ? /(?<=^| )(\S+) (?:(?:it|this|that|them) all|all of (?:it|this|that|them)|hết|sạch)(?= |$)/u.exec(plain(words))?.[1] : undefined
+  return verb !== undefined && new RegExp(`^(?:${VERBS})$`, 'u').test(verb) && ` ${plain(asksOf(d).join(' '))} `.includes(` ${verb} `) && !has(`everything|whole|entire|projects?|dự án|mọi|tất cả|toàn bộ|${PLACE}`).test(plain(words))
+}
 /** [words] end all of it, and the question before them ([d]) was not about just that. */
 export function endsUnasked(words: string, d: Asked | undefined, names: string[] = []): boolean {
   const how = endingIn(words, names)
   if (!d) return how === 'all'
+  if (how === 'all' && isAllOfIt(words, d)) return false
   if (how === 'all') return !ending(d).length && !asksOf(d).some((one) => endsOf(one, []) === 'all')
   const doesAway = [...asksOf(d), ...d.options].some((one) => has(`${VERBS}|${OVER}`).test(plain(one)))
   if (how) return !doesAway

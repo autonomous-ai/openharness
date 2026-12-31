@@ -89,6 +89,7 @@ import * as dialSetupModule from '../cable/dialSetup.js'
 import * as dialUsageModule from '../cable/dialUsage.js'
 import * as ringCountsModule from '../cable/ringCounts.js'
 import * as museConsoleModule from '../cable/hosts/museConsole.js'
+import type { Exec } from '../cable/hosts/scannedApp.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -393,6 +394,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
       }
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
+    async ownersNow() { return this.owners() }
     async owner(id: string) { return (await this.owners()).get(id) ?? null }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
   },
@@ -1572,13 +1574,19 @@ describe('Chief at the devices', () => {
     await port.stop()
   })
 
-  it('words that were held as Harness started again are followed on, and lost with the agent\'s next prompt', async () => {
+  // Only where its conversation was read back to before they were sent is it known that they never came, and may the brain send them again (talk/lost.ts).
+  it.each([
+    ['are followed on, and lost with the agent\'s next prompt', ['Before.'], { reason: 'Harness started again before it took them.', again: true }],
+    ['may have arrived, where what came before them was not read', [], { reason: 'No answer came from it. They may have arrived: look before sending them again.', unknown: true }],
+  ])('words that were held as Harness started again %s: told once, and sent by nobody here', async (_, before, end) => {
     vi.useFakeTimers()
     writeFileSync(join(dataDir, 'chief-held.json'), JSON.stringify({ held: [{ id: 'h1', agentId: 'a1', machine: 'machine-1', words: 'x', size: 9, at: Date.now() - 8_000, said: 'held' }] }))
-    const { lines, open } = begin({ line: daemon(['Another.']) })
+    const rows = [...before.map((ask) => ({ ask, at: Date.now() - 60_000 })), { ask: 'Another.', at: Date.now() }].map((row, turn) => ({ turn, answer: '', ...row }))
+    const { core, lines, open } = begin({ line: daemon([], { session_tail: { rows, hasMore: false } }) })
     open()
-    await vi.advanceTimersByTimeAsync(40_000)
-    expect(lines.at(-1)).toEqual({ sent: { id: 'h1', agentId: 'a1', ok: false, reason: 'Harness started again before it took them.' } })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(lines.filter((line) => 'sent' in (line as object))).toEqual([{ sent: { id: 'h1', agentId: 'a1', ok: false, ...end } }])
+    expect(core.turns.deliver).not.toHaveBeenCalled()
   })
 
   it('words that were on their way as the person says forget are followed no more', async () => {
@@ -1604,7 +1612,7 @@ describe('Chief at the devices', () => {
     const answer = await (tell('chiefSend', { agentId: 'orca-1', text: 'Open it.' }) as Promise<{ id: string }>)
     expect(answer).toEqual({ ok: true, held: true, id: expect.any(String) })
     say({ kind: 'stayed_busy', name: 'api' })
-    await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.' } }))
+    await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.', again: true } }))
   })
 
   // What they had said there arrived, and what came of it was never told: "I'm in another app, and I answer there." (2026-12-31).
@@ -3160,6 +3168,56 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     expect(watchedFolders.stopped).toBeGreaterThan(stopped)
   })
 
+  it('the first Muse Code ever on a computer is listed as its record comes, its folder not there as the dial attaches', async () => {
+    vi.useFakeTimers()
+    const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
+    const records = join(env.MUSE_HOME, 'runtime', 'muse', 'sessions')
+    rmSync(env.MUSE_HOME, { recursive: true, force: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    const { port } = start({ faults: ['fleet'] })
+    const watched = () => (watchedFolders.calls as Array<[string[], () => void]>).filter(([folders]) => folders[0] === records)
+    seen.host.watching!(true)
+    await eventually(() => expect(readers.scans).toBe(1))
+    await eventually(() => expect(watched()).toHaveLength(1))
+    readers.known.set(id, 'terminal')
+    readers.owners.set(id, { engine: 'muse', pid: 77 })
+    readers.rows.set(id, { cwd: '/work/web', transcriptPath: null })
+    readers.working.set(id, false)
+    mkdirSync(records, { recursive: true })
+    writeFileSync(join(records, `${id}.json`), '{}')
+    // By its folders alone: the minute's scan is far off.
+    watched()[0][1]()
+    await eventually(async () => expect((await machineList(port)).agents).toEqual([expect.objectContaining({ engine: 'muse' })]))
+  })
+
+  it('on Windows a Muse Code that starts is looked for at once, by the file it writes, from before its folder is there', async () => {
+    vi.useFakeTimers()
+    rmSync(env.MUSE_HOME, { recursive: true, force: true })
+    onTestFinished(() => rmSync(env.MUSE_HOME, { recursive: true, force: true }))
+    const bootstrap = join(env.MUSE_HOME, 'local-tracing', 'bootstrap')
+    start({ faults: ['fleet'], orca: { ...orca, platform: 'win32' } })
+    const watched = () => (watchedFolders.calls as Array<[string[], () => void]>).filter(([folders]) => folders[0] === bootstrap)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toEqual([])
+    seen.host.watching!(true)
+    await eventually(() => expect(watched()).toHaveLength(1))
+    await eventually(() => expect(readers.scans).toBe(1))
+    // Nothing of Muse's yet: a change near it starts no scan.
+    watched()[0][1]()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(readers.scans).toBe(1)
+    mkdirSync(bootstrap, { recursive: true })
+    writeFileSync(join(bootstrap, 'cli-01.log'), '')
+    watched()[0][1]()
+    await eventually(() => expect(readers.scans).toBe(2))
+    // The minute's scan keeps the one watch, and it goes with the dial.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watched()).toHaveLength(1)
+    const stopped = watchedFolders.stopped
+    seen.host.watching!(false)
+    expect(watchedFolders.stopped).toBeGreaterThan(stopped)
+  })
+
   it('the scan finds a Muse Code its hook told of by the process its hook came from, where Muse keeps no record', async () => {
     const id = '01a2c652-b9c3-7f81-9f70-746379d1199a'
     const { port } = start({ faults: ['fleet'] })
@@ -3205,6 +3263,30 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     const row: RunningProcess = { pid: 77, ppid: 1, executable: 'muse-bin-1.5.5.exe', args: 'muse-bin-1.5.5.exe', started: Date.now() - 60_000 }
     expect(await record(id, [row])).toMatchObject({ pid: 77 })
     expect(await record('01a2c652-d001-7f81-9f70-746379d1199b', [row])).toBeNull()
+  })
+
+  it('what types into a Muse Code on macOS and Linux finds its window by the process that made its terminal, kitty and WezTerm alone', async () => {
+    const adapter = vi.spyOn(museConsoleModule, 'createMuseConsoleAdapter')
+    start({ faults: ['fleet'], orca: { ...orca, platform: 'linux' } })
+    const { madeIn, process: read, alive, terminals } = adapter.mock.calls[0][0]
+    expect([alive(process.pid), alive(2 ** 30)]).toEqual([true, false])
+    expect(Object.keys(terminals)).toEqual(['kitty', 'wezterm'])
+    readers.processes.mockResolvedValue([{ pid: 10, ppid: 1, executable: '/usr/bin/kitty' }, { pid: 11, ppid: 10, executable: 'zsh' },
+      { pid: 12, ppid: 11, executable: 'muse' }, { pid: 20, ppid: 1, executable: '/usr/bin/tmux' }, { pid: 21, ppid: 20, executable: 'muse' }])
+    const own = readers.tty.getMockImplementation()!
+    onTestFinished(() => { readers.tty.mockImplementation(own) })
+    readers.tty.mockImplementation(async (pid: number) => new Map([[11, 'pts/1'], [12, 'pts/1'], [21, 'pts/2']]).get(pid))
+    expect(await madeIn(12)).toEqual({ host: 'kitty', found: { pid: 12, tty: 'pts/1', window: 11, makers: [10] } })
+    // By a `ps` of its own, never one from the PATH.
+    expect(readers.processes).toHaveBeenLastCalledWith(expect.any(Function))
+    const [ps] = readers.processes.mock.lastCall as unknown as [Exec]
+    readers.ps.mockResolvedValueOnce('a table')
+    expect(await ps('ps', ['-ax'], { timeout: 1, maxBuffer: 2 })).toBe('a table')
+    expect(readers.ps).toHaveBeenLastCalledWith(['-ax'], { timeout: 1, maxBuffer: 2 })
+    for (const call of readers.tty.mock.calls) expect(call).toEqual([expect.any(Number), expect.any(Function)])
+    expect(await madeIn(21)).toBeUndefined()
+    // This run's own process, on a terminal or on none: read, and never of another form.
+    expect((await read(process.pid))?.tty ?? '/dev/pts/0').toMatch(/^\/dev\/pts\//)
   })
 
   it('the scan asks which app each session it found runs in, by pid', async () => {
@@ -22909,8 +22991,8 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
     seen.host.watching!(false)
     expect(oc.streams.map(({ closed }) => closed)).toEqual([true])
     expect(await listed()).toEqual([])
-    // opencode's, and the Claude app store's.
-    expect(watchedFolders.stopped).toBe(2)
+    // opencode's, the Claude app store's and Muse Code's.
+    expect(watchedFolders.stopped).toBe(3)
   })
 
   // As herdr's: the greeting's list holds opencode's sessions, once its first list has landed.
@@ -23149,8 +23231,8 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
     await live()
     await port.stop()
     expect(oc.streams.map(({ closed }) => closed)).toEqual([true])
-    // opencode's, and the Claude app store's.
-    expect(watchedFolders.stopped).toBe(2)
+    // opencode's, the Claude app store's and Muse Code's.
+    expect(watchedFolders.stopped).toBe(3)
   })
 
   it('an opencode part that throws costs the dial nothing', async () => {
@@ -24029,7 +24111,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
     const { live } = withThreads({ watchStore })
     await live()
     const chains = claudeStoreRoots('darwin', process.env, homedir()).map(({ watch }) => watch)
-    expect(stored.calls).toEqual([...chains, [CODEX_HOME]])
+    expect(stored.calls.filter((folders) => !folders.includes(env.MUSE_HOME))).toEqual([...chains, [CODEX_HOME]])
     const watched = watchedFolders.calls.map(([folders]) => folders)
     for (const folders of stored.calls) expect(watched).not.toContainEqual(folders)
     seen.host.watching!(false)
@@ -37985,10 +38067,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       // The folders watched for a socket (herdr's, Herdr Core's, cmux's) and for a store (opencode's, the Claude app's), and
       // the reads of those two.
       const started = () => [watched.calls.length, watchedFolders.calls.length, opencodeCalls.length, store.folders.mock.calls.length]
-      expect(started()).toEqual([1, 0, 0, 0])
+      // Muse Code's folders are the open scan's own: a Muse that opens is a scan, for the dial elsewhere too.
+      expect(watchedFolders.calls.map(([folders]) => (folders as string[]).includes(env.MUSE_HOME))).toEqual([true])
+      expect(started()).toEqual([1, 1, 0, 0])
       await p.plug(p.b, [PRO])
       await settle()
-      expect(started()).toEqual([3, 2, 1, 1])
+      expect(started()).toEqual([3, 3, 1, 1])
     })
 
     it('take the process list the scan read, kept no longer than the lane', async () => {

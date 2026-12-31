@@ -17,7 +17,7 @@ import { Book, holding } from './shared/book.js'
 import { MODEL_USAGE, runModelCommand } from './modelCommand.js'
 import { runWatch, WATCH_USAGE } from './watch/command.js'
 
-const USAGE = `Usage: harness chief watch [off]
+const USAGE = `Usage: harness chief watch
        harness chief forget
        harness chief model
 

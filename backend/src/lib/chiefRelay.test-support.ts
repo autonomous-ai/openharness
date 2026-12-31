@@ -6,6 +6,8 @@ export interface Asked { method: string; url: string; headers: IncomingMessage['
 /** Chief's relay on 127.0.0.1: what each test makes of it, and everything it was asked. */
 export class FakeRelay {
   readonly asked: Asked[] = []
+  /** How many left before they had their answer. */
+  left = 0
   /** What it answers; a stream of two words unless a test says otherwise. */
   answer: (res: ServerResponse, asked: Asked) => unknown = (res) => { answerWords(res, ['Two ', 'words.']) }
   private constructor(private readonly server: Server, readonly url: string) {}
@@ -18,6 +20,7 @@ export class FakeRelay {
         for await (const piece of req) pieces.push(piece as Buffer)
         const asked = { method: req.method!, url: req.url!, headers: req.headers, body: Buffer.concat(pieces).toString('utf8') }
         relay.asked.push(asked)
+        res.once('close', () => { if (!res.writableFinished) relay.left++ })
         await relay.answer(res, asked)
       })().catch(() => res.destroy())
     })

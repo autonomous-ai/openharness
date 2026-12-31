@@ -3,7 +3,7 @@
  * sent and what the agent wrote since.
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
-import { content, isForChief, isQuestion, plain, tongueOf, type Tongue } from './heard.js'
+import { content, hasMoreParts, isForChief, isQuestion, plain, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED, whichOf } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
@@ -34,6 +34,8 @@ const WROTE_IT = whole([
 ].join('|'))
 /** They ask whether it was told, and the last of it is what. */
 const TOLD_IT = new RegExp(`^(?:(?:did|have) you (?:tell|told|ask|asked|message|messaged|write|written)(?: to)? ${IT}(?: (?:not )?(?:to|that) (?<en>.+?))?${YET}|(?:em |đã |em đã )?(?:bảo|nhắn|nói|báo|kêu|dặn)(?: cho| với)? ${NÓ}(?: (?:là )?(?<vi>.+?))? ${CHƯA})$`, 'u')
+/** "Kêu Docs dùng hình nhỏ, còn Site có gì mới không?" and "... được không?" tell it now, though they end as "Bảo Docs dừng chưa?" does. */
+const tellsNow = (heard: string): boolean => { const told = /(?:^|[^\p{L}])(?:bảo|nhắn|nói|báo|kêu|dặn)(?= )(.*)$/isu.exec(heard)?.[1]; return told !== undefined && (hasMoreParts(told) || / được không$/u.test(plain(told))) }
 /** They ask whether it did something, the last of it being what. */
 const DID_IT = new RegExp(`^(?:(?:did|has|have|is|are|was|were) ${IT} (?:all )?(?<en>.+?)${YET}|${NÓ} (?:đã |có )?(?<vi>.+?) ${CHƯA}|${NÓ} (?:vẫn )?(?:chưa|không) (?<no>.+?) (?:hả|à|sao)|(?<done>(?:${IT} |all )?(?:done|finished|ready) yet|(?:làm )?(?:xong|sẵn sàng) ${CHƯA}))$`, 'u')
 /** Done or being done, whatever it was. */
@@ -105,7 +107,7 @@ export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly 
   // What it wrote is no answer of an order that it never had: "what did Docs say?" "Docs wasn't told."
   if (HAS_IT.test(one)) return WROTE_IT.test(one) && whom.some((id) => !sent.some(({ agent }) => agent === id)) ? undefined : { whom, isDid: false }
   const told = TOLD_IT.exec(one)?.groups, did = told ? undefined : DID_IT.exec(one)?.groups
-  if (!told && !did) return undefined
+  if ((!told && !did) || (told?.vi && tellsNow(heard))) return undefined
   const what = told ? told.en ?? told.vi ?? '' : did!.en ?? did!.vi ?? did!.no ?? 'done'
   if (told && !what) return { whom, isDid: false }
   // One that was never told anything has only that for an answer, and it is none to "is Site done".

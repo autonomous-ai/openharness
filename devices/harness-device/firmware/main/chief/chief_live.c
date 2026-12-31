@@ -38,7 +38,7 @@ static void place(ht_scene_t *s, const pod_app_t *a, int x, int y, int wide, uns
     ht_pro_rect_aa(s, x + 26, y - 62, DOT, DOT, DOT / 2, ht_rgb(PH_NEWS));
 }
 
-static void hit(pod_out_frame_t *f, int x, int y, pod_action_t action, const char *app)
+static void hit(pod_out_frame_t *f, int x, int y, pod_action_t action, const char *app)   // of those to pick from
 {
     pod_hit_add_id(f, x - WIDE / 2, y - HIGH / 2, WIDE, HIGH, action, 0, app);
 }
@@ -60,7 +60,7 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
         for (int i = 0; i < count; i++) elsewhere |= news(m, others[i]->id);
         // The keys were drawn before it, on their plate, and leave it this room. Without them it stands on the night, as all of the apps to pick from do.
         place(f->scene, here, MIDDLE, MIDDLE, BETWEEN_KEYS, PH_ROOM_INK, elsewhere, f->scene->count ? ht_rgb(PLATE) : f->scene->background);
-        if (count) hit(f, MIDDLE, MIDDLE, POD_A_APPS, "");
+        if (count) pod_hit_add(f, MIDDLE - BETWEEN_KEYS / 2, MIDDLE - BETWEEN_KEYS / 2, BETWEEN_KEYS, BETWEEN_KEYS, POD_A_APPS, 0);   // and nothing of the keys round it
         return;
     }
     const int scroll = nav->pick_y + nav->away, pages = pod_live_max(count) / POD_LIVE_STEP + 1;
@@ -78,5 +78,5 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
             if (there && !(top + nav->away)) hit(f, x, y + nav->away, POD_A_PICK_APP, a->id);
         }
     }
-    chief_dots(f->scene, pages, (scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, true);
+    chief_dots(f->scene, pages, (scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, true, CHIEF_DOTS, 0);
 }

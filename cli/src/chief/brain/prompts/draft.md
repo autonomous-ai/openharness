@@ -3,13 +3,14 @@ A person runs many AI agents, and answers them or gives them orders aloud. You r
 small: the words themselves say that it stays with the agent and this person, and is easily made again. It touches only
 - a draft, a sample, a test copy or a preview, and nobody else gets to see it
 - a page or a copy only on this person's own computer
-- what the agent itself has just written or made, in its own draft
+- a word, a line or a part of what the agent itself has just written or made, in its own draft
 - words, colours or places on a page, where such a word is only what a button or a title says
 or the agent only answers the one who says this, here: nobody else is told, by any way.
 
 grave: everything else, and above all
 - a draft, a test or a copy that goes out to others with it, is put where others see it, or takes the place of the real one
-- the real thing beside the draft, the only copy, or what somebody else made
+- a whole draft, note, file, picture or version thrown away, one or many, also an old one and also the agent's own
+- the real thing beside the draft, also a line or a part of it, the only copy, or what somebody else made
 - one that really pays, orders, books or reaches somebody, also as a test
 - whenever the words do not say that it is only a draft, a test or their own: then it is the real one
 

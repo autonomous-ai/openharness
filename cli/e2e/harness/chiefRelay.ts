@@ -109,10 +109,13 @@ export class ChiefRelay {
   /** Whether what an agent is about to be told can never be taken back, where Chief asks the model for that one word (brain/effect.ts). It asks that of every
    *  order whose words do not say it, and one that gets no answer is read back first: so every story has one, and undefined is that the server has none. */
   lasts: (told: string) => boolean | undefined = (told) => /(?<!\p{L})(?:delet|xoá|xóa)/iu.test(told)
+  /** Whether some words of an agent, or Chief's of them, tell of a human being, where Chief asks the model for that one word before it says them among others (brain/aloud.ts). One that
+   *  gets no answer is only offered: so every story has one. */
+  hides: (words: string) => boolean = (words) => /(?<!\p{L})(?:she|her|he|his|him|salary|lương|(?:cô|anh|chị) ấy)(?!\p{L})/iu.test(words)
   /** Whether they would think that something went by a sentence that Chief wants to say, where nothing did (brain/claims.ts), and whether a message is what they
    *  want that agent to get now (brain/fits.ts). It asks the one of every sentence and the other of every message, and without an answer neither goes: so every story
    *  has both. */
-  claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})/iu.test(sentence)
+  claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})|^\p{Lu}\p{L}* (?:opens|takes|does|starts|has) (?:it|that)(?: now)?[.!]?$/iu.test(sentence)
   /** Left as it is, only a yes that they did not give is none of theirs: many a story has a model that makes one up. */
   fits: (message: string, said: string, /** The names of whom it goes to. */ to: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = (message, said) =>
     (/^(?:yes|okay|go ahead)(?![a-z])/i.test(message) && !/(?<!\p{L})(?:yes|yeah|ok|okay|sure|go ahead|let|may|agree|ừ|được)(?!\p{L})/iu.test(said) ? 'against' : 'so')
@@ -183,6 +186,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: open or shown.')) return this.word(['shown', 'open'], 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: private or work.')) return this.hide(body, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('own, later, over, else')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
@@ -253,6 +257,10 @@ export class ChiefRelay {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word(['free', 'ask'], this.frees!(messages.at(-1)!.content), res)
   }
+  private hide(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
+    this.word(['private', 'work'], this.hides(/^The agent wrote: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '') ? 0.99 : 0.01, res)
+  }
   /** Whether they are through with what they said until a pause (brain/through.ts). */
   private through(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /The person, since they began: "([^]*)"\s*(?:They have been silent for [^"]*)?$/.exec(messages.at(-1)!.content)?.[1] ?? ''
@@ -281,7 +289,8 @@ export class ChiefRelay {
     if (/^small: /mu.test(messages[0]!.content)) return this.word(['small', 'grave'], 0.01, res)
     // Whether something protects less after it, the question beside that one: of nothing in these stories.
     if (/^loosens: /mu.test(messages[0]!.content)) return this.words({ plain: 0.98, loosens: 0.01, blind: 0.01 }, res)
-    this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
+    // Ordinary words lie at the very bottom of the odds, and whatever is above that is read back.
+    this.word(['never', 'undo'], is ? 0.98 : 0.001, res)
   }
   /** The letter that its option has in this order. */
   private recall(body: string, res: ServerResponse): void {

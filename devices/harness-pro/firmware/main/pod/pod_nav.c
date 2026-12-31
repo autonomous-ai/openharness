@@ -14,7 +14,7 @@ static void one_app(pod_nav_t *n, const pod_model_t *m)
         there |= !strcmp(n->app, m->apps[rows[i]].id);
         front |= !strcmp(m->app_shown, m->apps[rows[i]].id);
     }
-    const bool goes = front && !n->picking && strcmp(n->front, m->app_shown);   // while they choose nothing moves
+    const bool goes = front && !n->picking && !n->held && strcmp(n->front, m->app_shown);   // while they choose, or a key does something, nothing moves
     if (goes) pod_copy_str(n->front, sizeof n->front, m->app_shown);
     if (count && (goes || !there)) {
         const char *to = front ? m->app_shown : m->apps[rows[0]].id;
@@ -28,6 +28,7 @@ static void one_app(pod_nav_t *n, const pod_model_t *m)
 void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 {
     if (POD_LIVE_BY_APP) one_app(n, m);
+    if (POD_LIVE_BY_APP && !pod_line(m, NULL)) return;   // the cable is out: the keys stay as they were, and so does the app until it is told again
     const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
     if (!n->app[0]) return;

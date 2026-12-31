@@ -1,4 +1,4 @@
-/** Another mode, asked for aloud: theirs only once the judge of whose words they are says so, and else after their yes. Made-up words only. */
+/** Another mode, asked for aloud: theirs only once the judge of whose words they are says so, with silence where it cannot tell. Made-up words only. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDecisions, type Decisions } from '../brain/decisions.js'
 import { openDelivery } from '../brain/deliver.js'
@@ -49,21 +49,20 @@ const asks = async (): Promise<void> => {
 }
 const said = (mode: Mode, tongue: 'en' | 'vi'): string => MODE_SAID[mode][tongue].replace(/^\[\w+\] /, '')
 
-/** What they say, the mode before it and after, and what Chief asks where it cannot tell who said it. */
-const ALL: Array<[string, Mode, Mode, 'en' | 'vi', string]> = [
-  ['Go to auto.', 'advice', 'auto', 'en', 'Switch to Auto?'],
-  ['Give me your advice.', 'ask', 'advice', 'en', 'Switch to Advice?'],
-  ['Just ask me.', 'advice', 'ask', 'en', 'Switch to Ask?'],
-  ['Chuyển sang tự động.', 'advice', 'auto', 'vi', 'Chuyển sang Auto nhé?'],
-  ['Bật chế độ tư vấn.', 'ask', 'advice', 'vi', 'Chuyển sang Advice nhé?'],
-  ['Chuyển sang ask.', 'advice', 'ask', 'vi', 'Chuyển sang Ask nhé?'],
+/** What they say, the mode before it and after. */
+const ALL: Array<[string, Mode, Mode, 'en' | 'vi']> = [
+  ['Go to auto.', 'advice', 'auto', 'en'],
+  ['Give me your advice.', 'ask', 'advice', 'en'],
+  ['Just ask me.', 'advice', 'ask', 'en'],
+  ['Chuyển sang tự động.', 'advice', 'auto', 'vi'],
+  ['Bật chế độ tư vấn.', 'ask', 'advice', 'vi'],
+  ['Chuyển sang ask.', 'advice', 'ask', 'vi'],
 ]
 
 describe('where others are about', () => {
   beforeEach(people)
-  describe.each(ALL)('"%s" in %s', (words, was, to, tongue, question) => {
+  describe.each(ALL)('"%s" in %s', (words, was, to, tongue) => {
     beforeEach(() => { modes.set(was) })
-    const yes = tongue === 'vi' ? ['Ừ.', 'Ừ, Chief.'] : ['Yes.', 'Yes, Chief.'], cue = tongue === 'vi' ? 'Để xác nhận, nói “ừ, Chief”.' : 'To confirm, say “yes, Chief.”'
     it('is so once the judge says that it was to Chief', async () => {
       odds = 4
       expect([await say(words), modes.get(), judged]).toEqual([said(to, tongue), to, [words]])
@@ -73,39 +72,31 @@ describe('where others are about', () => {
       await say(words)
       expect([modes.get(), judged]).toEqual([was, [words]])
     })
-    it('is asked where no verdict came, and is so with a yes that has the name', async () => {
+    it('stays silent without a verdict and a later yes does not change the mode', async () => {
       odds = undefined
-      expect([await say(words), modes.get()]).toEqual([question, was])
-      expect([await say(yes[0]!), modes.get()]).toEqual([cue, was])
-      expect([await say(yes[1]!), modes.get()]).toEqual([said(to, tongue), to])
+      expect([await say(words), modes.get()]).toEqual(['', was])
+      await say(tongue === 'vi' ? 'Ừ, Chief.' : 'Yes, Chief.')
+      expect([modes.get(), devices.sends]).toEqual([was, []])
     })
   })
-  it('a no leaves it as it is', async () => {
-    odds = undefined
-    expect(await say('Go to auto.')).toBe('Switch to Auto?')
-    await say('No, Chief.')
-    expect(modes.get()).toBe('advice')
-  })
-  it('with a question of an agent before them: it is asked all the same, and their yes is to that and goes to no agent', async () => {
+  it('a doubtful request with an agent waiting does not change the mode or send anything', async () => {
     await asks()
     odds = undefined
-    expect([await say('Go to auto.'), modes.get()]).toEqual(['Switch to Auto?', 'advice'])
-    await say('Yes, Chief.')
-    expect([modes.get(), devices.sends]).toEqual(['auto', []])
+    expect([await say('Go to auto.'), modes.get(), devices.sends]).toEqual(['', 'advice', []])
   })
   it('in the middle of a talk too', async () => {
     odds = 4
     await say('how is Site')
     odds = undefined
-    expect([await say('Go to auto.'), modes.get()]).toEqual(['Switch to Auto?', 'advice'])
+    expect([await say('Go to auto.'), modes.get()]).toEqual(['', 'advice'])
   })
   it('which one it is, is told with no verdict', async () => {
     odds = undefined
     expect([await say('Which mode are you in?'), modes.get()]).toEqual([said('advice', 'en'), 'advice'])
   })
-  it('the one it is in already is no change, and nothing is asked', async () => {
+  it('an unclear request is silent even if it names the current mode', async () => {
     odds = undefined
-    expect([await say('Give me your advice.'), modes.get()]).toEqual([said('advice', 'en'), 'advice'])
+    expect([await say('Give me your advice.'), modes.get()]).toEqual(['', 'advice'])
   })
 })
 
@@ -116,20 +107,10 @@ describe('at home', () => {
     odds = undefined
     expect([await say(words), modes.get(), judged]).toEqual([said(to, tongue), to, []])
   })
-  it('from across the room, with no verdict, it is asked, and a plain yes is enough', async () => {
+  it('from across the room, with no verdict, it says nothing and makes no change', async () => {
     odds = undefined
-    expect([await say('Go to auto.', -45), modes.get()]).toEqual(['Switch to Auto?', 'advice'])
-    expect([await say('Yes.'), modes.get()]).toEqual([said('auto', 'en'), 'auto'])
-  })
-  it.each(['Sounds good.', 'Mm-hm.', 'Go ahead.', 'Sure, why not.', 'Yes, do that.', 'Great.', 'Do it.', 'No.', 'Better not.'])('"%s" to that is no answer to what an agent asked before it', async (words) => {
-    await asks()
-    odds = undefined
-    expect(await say('Go to auto.', -45)).toBe('Switch to Auto?')
-    await say(words)
-    expect(devices.sends).toEqual([])
-    // It still waits for theirs.
-    odds = 4
-    await say('Yes, open it.')
-    expect(devices.sends).toMatchObject([{ agentId: site.id }])
+    expect([await say('Go to auto.', -45), modes.get()]).toEqual(['', 'advice'])
+    await say('Yes.')
+    expect(modes.get()).toBe('advice')
   })
 })

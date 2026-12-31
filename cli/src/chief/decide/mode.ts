@@ -82,10 +82,4 @@ export const MODE_SAID: Record<Mode, Record<Tongue, string>> = {
   advice: { en: "[cheerful] Advice. I ask, and say what I'd do.", vi: '[cheerful] Có hỏi, và nói luôn Chief thấy sao.' },
   ask: { en: '[cheerful] Just the question, then.', vi: '[cheerful] Vậy chỉ hỏi thôi.' },
 }
-/** Said where nobody can tell that it was theirs: only their yes changes it. */
-export const MODE_ASKED: Record<Mode, Record<Tongue, string>> = {
-  auto: { en: '[curious] Switch to Auto?', vi: '[curious] Chuyển sang Auto nhé?' },
-  advice: { en: '[curious] Switch to Advice?', vi: '[curious] Chuyển sang Advice nhé?' },
-  ask: { en: '[curious] Switch to Ask?', vi: '[curious] Chuyển sang Ask nhé?' },
-}
-const IS_SAID = [MODE_SAID, MODE_ASKED].flatMap((all) => Object.values(all)).flatMap((one) => Object.values(one)).map((said) => plain(said.replace(/\[\w+\] /, '')))
+const IS_SAID = Object.values(MODE_SAID).flatMap((one) => Object.values(one)).map((said) => plain(said.replace(/\[\w+\] /, '')))

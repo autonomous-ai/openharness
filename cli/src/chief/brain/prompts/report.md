@@ -4,7 +4,7 @@ Write only this JSON:
 
 {"done": "yes" or "part" or "cannot" or "no", "said": "the news, or empty", "isPrivate": true or false}
 
-Set isPrivate to true for anything about a person other than an agent, even a routine update without a name. A pronoun or role is enough: "his form arrived", "they signed", "cô ấy đã gửi", "chị kia nhận rồi", "the client replied". If you cannot tell whether it refers to a person, use true. A particular deal, money, pay, personal health, credentials and addresses are private too. Use false only for ordinary work, such as counts of files, rows or tests, page labels, or a system check. "The forms are sorted" is ordinary. "Her forms are sorted" is private.
+Set isPrivate to true for names of people, customers or deals, sums of money, pay, health, passwords, addresses or anything uncertain. Otherwise use false. What came for one person or is about them is private too, though nobody is named and it does not say what ("his answer from the bank came"). Counts of files, rows or tests are ordinary even in the thousands. A delivery address or what anybody earns is private, even without a sum. A page label or a test of a system is ordinary.
 
 # done
 
@@ -42,8 +42,11 @@ They said "ask Porch how many letters bounced". It wrote: "Of 2,310 letters 41 b
 They said "tell Kettle to move the prices to euros". It wrote: "Prices are in euros in the shop. The invoices still use dollars: their template is locked."
 {"done": "part", "isPrivate": false, "said": "the shop has euros, but the invoices are still in dollars"}
 
-They said "tell Fern to go on with the garden pages". It wrote: "The letter to the neighbours is written."
-{"done": "yes", "isPrivate": false, "said": "the letter to the neighbours is written"}
+They said "tell Fern to go on with the garden pages". It wrote: "The path is drawn in."
+{"done": "yes", "isPrivate": false, "said": "the path is drawn in"}
+
+They said "tell Fern to go on with the letters". It wrote: "A letter from the school about him is in your folder."
+{"done": "yes", "isPrivate": true, "said": "a letter from the school about him is in your folder"}
 
 They said "tell Fern to go on with the garden pages". It wrote: "Three of the eight pictures are in."
 {"done": "no", "isPrivate": false, "said": ""}

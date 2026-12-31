@@ -112,6 +112,7 @@ describe('Chief says who it is, once', () => {
       ...(kind === 'planned' && { due: new Date(2026, 11, 30, 11, 45).toISOString() }),
     })
     await pass(25_000)
+    expect(devices.clips[0]?.about).toBe(d.id)
     expect(devices.clips.at(-1)?.about).toBe(d.id)
     talk.line({ over: 'silence' })
     await talk.close()
@@ -167,12 +168,19 @@ describe('Chief says who it is, once', () => {
       kind: 'ship', topic: 'Gift cards live', question: 'Switch them on?', spoken: 'Switch gift cards on?', options: ['Yes', 'No'],
       facts: [], pick: 1, why: 'Wait for review.', warning: { against, plan: 'I will switch gift cards on at 11:45.' }, due: new Date(2026, 11, 30, 11, 45).toISOString(),
     })
-    waits('Disk space', 1)
+    const disk = waits('Disk space', 1)
     await pass(21_000)
-    expect(last()).toContain('Should I tell Shop to wait?')
+    expect(last()).toContain('Shop')
+    expect(last()).not.toContain('Should I tell Shop to wait?')
     expect(last()).toContain('11:45')
     expect(last()).toContain(against)
     expect(devices.clips.at(-1)?.about).toBe(d.id)
+    talk.line({ over: 'silence' })
+    // The unanswered warning gives them the usual ten minutes before the next opening.
+    await pass(10 * 60_000 + 100)
+    expect(devices.clips.at(-1)?.about).toBe(disk.id)
+    expect(last()).toMatch(/disk space/i)
+    expect(devices.sends).toEqual([])
   })
 
   it('one thing without its name', async () => {

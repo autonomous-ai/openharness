@@ -1,0 +1,43 @@
+{
+  "columns": 120,
+  "rows": [
+    "",
+    "♦ The notes are tidy.",
+    "",
+    "",
+    "> do: subagent_spawn {\"command_id\": \"one\", \"role\": \"worker\", \"objective\": \"held please one\"}",
+    "",
+    "",
+    "♦ Done. The change is in.",
+    "",
+    "♦ Spawned subagent · worker",
+    "",
+    "  (↓ to view subagents)",
+    "",
+    "♦ Finished · worker √",
+    "",
+    "♦ Done. The change is in.",
+    "",
+    "",
+    "> one more again",
+    "",
+    "",
+    "♦ The notes are tidy.",
+    "",
+    "",
+    "",
+    "",
+    "── Voice input (Alt+V to start) ────────────────────────────────────────────────────────────────────────────────────────",
+    ">",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  stand-in · high · D:\\a\\_temp\\look\\w2 · Launch overrides"
+  ],
+  "cursor": {
+    "row": 27,
+    "column": 2,
+    "shown": true
+  },
+  "box": {
+    "text": ""
+  }
+}
