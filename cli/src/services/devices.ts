@@ -2119,7 +2119,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
     outside: (agentId, text, ended, rests) => !cableHost.runsOutside(asListed(agentId)) ? undefined : rests ? { ok: false, message: REASONS.busy } : (async () => {
-      const listed = asListed(agentId), sent = await cableHost.sendTurn(listed, text, undefined, { device: 'chief', say: (line) => {
+      const listed = asListed(agentId), sent = await cableHost.sendChiefs(listed, text, { device: 'chief', say: (line) => {
         const end = endOf(line)
         if (!end) return
         if (end.ok) chiefTold.set(listed, agentId)

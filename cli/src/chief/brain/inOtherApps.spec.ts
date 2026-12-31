@@ -63,6 +63,24 @@ describe('one in another app that is at rest or at work', () => {
   })
 })
 
+describe('one in another app that no words get to', () => {
+  const none = () => { devices.taking = async () => ({ ok: false, reason: "I can't reach Docs in iTerm, so tell it there." }) }
+  it('is told so at once, and nobody asks whether to send it again', async () => {
+    none()
+    order = { to: docs, message: 'add the courtyard as the venue' }
+    expect(await say('Tell Docs to add the courtyard as the venue.')).toBe("Nothing sent. I can't reach Docs in iTerm, so tell it there.")
+    order = { to: docs, message: 'thêm sân trong làm chỗ tổ chức' }
+    expect(await say('Bảo Docs thêm sân trong làm chỗ tổ chức nhé.')).toBe('Chưa gửi gì cả. Không gửi được tới Docs trong iTerm, nói trực tiếp ở đó nhé.')
+  })
+  it('is not said to be asked', async () => {
+    none()
+    says = "Docs hasn't said how many pages it has."
+    const said = await say('How many pages does Docs have?')
+    expect(said).toContain("I can't reach Docs in iTerm, so tell it there.")
+    expect(said).not.toMatch(/I'm asking Docs|again\?/)
+  })
+})
+
 describe('one in another app that waits for them there', () => {
   it('takes no order: they hear where to answer it, once', async () => {
     waits()

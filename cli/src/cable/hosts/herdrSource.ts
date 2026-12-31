@@ -110,6 +110,7 @@ interface Heard {
 
 export class HerdrSource implements HostSource {
   readonly id = 'herdr'
+  readonly tellsRest = true
   private readonly listeners = new Set<() => void>()
   private rows = new Map<string, Row>()
   /** Each pane and kind that asked for a subscription naming it, by `<pane>/<kind>`, until it is listed or leaves. */
@@ -215,6 +216,11 @@ export class HerdrSource implements HostSource {
     if (!row?.agent.unseenDone) return
     row.agent.unseenDone = false
     this.emit()
+  }
+
+  /** One whose status herdr does not know may be at its prompt, and herdr tells nobody. */
+  async way(agent: HostAgent): Promise<'unsure' | undefined> {
+    return this.find(agent.id)?.status === 'unknown' ? 'unsure' : undefined
   }
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the client reads the pane again

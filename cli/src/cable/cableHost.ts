@@ -67,7 +67,7 @@ import { APP_LIMIT, AppRings, DialRing, appOf, pagesOf, type RingRank } from './
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
-import { waitsInApp } from '../chief/blocked.js'
+import { unreachedInApp, waitsInApp } from '../chief/blocked.js'
 import { dialTakes, isPersonDialog } from './dialogLines.js'
 import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type PaneTell, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
@@ -1645,6 +1645,26 @@ export class DaemonCableHost implements CableHost {
    *  never the router's: without it, followApp's log line would say the dial has no tile for it. */
   knows(agentId: string): boolean {
     return this.outside(agentId) !== undefined || this.viaFleet((r) => r.knows(agentId))
+  }
+
+  /**
+   * An order of the person's by Chief to an agent of another app: as sendTurn, but where its source knows of no way, or of nobody who tells
+   * that it is at its prompt (HostSource.way), it is said at once that nothing gets there. A dial shows that words wait; Chief would have said
+   * "busy" of one at rest, and then nothing. Another list of the same agent whose way sees its prompt for itself takes them first.
+   */
+  async sendChiefs(agentId: string, text: string, tell?: DeviceTell): Promise<SendOutcome> {
+    const on = this.outsideEntry(agentId), way = await on?.source.way?.(on.agent)
+    if (!on || !way) return this.sendTurn(agentId, text, undefined, tell)
+    for (const { agent, source } of this.registry!.copies(on)) {
+      if (!source.tellsRest || !source.send || await source.way?.(agent)) continue
+      // Words held for it already go first, as in sendTurn.
+      if (this.holds.has(agent.id) && agent.state !== 'needs-you') return this.holds.hold({ agent, source }, text, undefined, tell)
+      const answered = this.wordsOut(on)
+      const sent = await source.send(agent, text).finally(answered)
+      return sent.ok ? sent : sent.busy ? this.holds.hold({ agent, source }, text, undefined, tell) : { ok: false, machine: '', reason: sent.reason, message: sent.reason }
+    }
+    const message = unreachedInApp(on.agent.name, agentPlaceName(on.agent))
+    return { ok: false, machine: '', reason: message, message }
   }
 
   /**
