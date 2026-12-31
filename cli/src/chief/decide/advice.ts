@@ -52,6 +52,13 @@ export function rowPick(option: string): string {
   while (end > 3 && HANGS_ON.test(some[end - 1]!)) end--
   return some.slice(0, end < 0 ? undefined : end).join(' ').replace(/[\s,;:–—-]+$/u, '').slice(0, ROW_LETTERS)
 }
+/** What stands behind "Advice:" on its row. Of an idea of its own that is what Chief would have done, in the first words of what goes to the agent: its "Do it"
+ *  says nothing of what (2026-12-31). */
+export function rowAdvice(d: Decision, mode: Mode, now: number): string | undefined {
+  if (isIdea(d)) return mode === 'ask' ? undefined : rowPick(d.order!.split(/[,.:;](?=\s)/u)[0]!)
+  const pick = pickOf(d, mode, now)
+  return pick === undefined ? undefined : rowPick(d.options[pick]!)
+}
 /** Something more has to follow it. */
 const HANGS_ON = /^(?:on|in|at|to|for|of|with|by|from|into|onto|over|under|beside|until|so|that|and|or|but|as|if|when|while|because|than|via|ở|trên|dưới|trong|vào|để|cho|và|với|của|từ|khi|nếu|vì|rồi|hay|hoặc)$/iu
 

@@ -5,7 +5,7 @@
  * Chief's own comes after all that an agent waits for.
  */
 import type { ChiefAgent, ChiefRow, Decision, DecisionKind, Mode, Reader, RowIcon } from '../types.js'
-import { pickOf, rowPick } from '../decide/advice.js'
+import { rowAdvice } from '../decide/advice.js'
 import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
 import { handles } from './names.js'
@@ -91,7 +91,7 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
-    const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = pickOf(d, mode, now), icon = iconOf(d)
-    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(icon && { icon }), ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
+    const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = rowAdvice(d, mode, now), icon = iconOf(d)
+    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(icon && { icon }), ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick && { pick }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

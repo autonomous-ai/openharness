@@ -114,6 +114,10 @@ it("has an idea of Chief's own after all that an agent waits for, never urgent, 
   expect(rowsOf([idea], reader, NOW)[0]).toMatchObject({ topic: 'Reminders', agent: 'Chief', why: expect.stringMatching(/idea of Chief's own: no agent waits/) })
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('urgent')
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('engine')
+  // Its row had a topic and no word of what Chief would do about it (2026-12-31).
+  expect(rowsOf([idea], reader, NOW, 'advice')[0]!.pick).toBe('Make the reminders faster')
+  const long = { ...idea, order: 'Paint both garden gates in the lighter green now, before the rain comes: sand them first, then two coats.' }
+  expect([rowsOf([long], reader, NOW, 'auto')[0]!.pick, rowsOf([long], reader, NOW, 'ask')[0]!.pick]).toEqual(['Paint both garden gates in the lighter green now', undefined])
 })
 
 // A few icons only, so that a row is told apart before it is read (2026-12-31).
