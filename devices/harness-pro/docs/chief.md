@@ -1063,6 +1063,9 @@ Chief to devices:
   order, a no or an agent that is gone ends it.
 - **Who is offered to hear something, and asks for just that, hears it** (`wantsOffered` in `brain/readOut.ts`): "What's going on with Shop?", "Tell me about the bread bags.", and "Go with the second one.", which chooses between what they have not heard yet. It is read out at once, and the offer is not made again.
 - **A change to what was read back is read back in its place** (`amends` in `brain/deliver.ts`): "Make it three tins, not four.", also with a "No," before it. "Make it so." is a yes. One thing more is a change too: "Add a wide brush to that." has both read back in one. "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and goes.
+- **A no that says what they want instead is a yes to that** (`brain/instead.ts`): "No, 60.", straight to "Pay the bill of 80 euros?", has 60 paid, and is as weighty as the bill is: it is read back with the
+  question and goes with their yes, as "60, not 80." does, whether the model takes it as their words, as the no or as an order. "No.", "No, too early." and "No, keep them." are a no and go at
+  once, and so does "No, 60." to what can be taken back ("Print 80 copies?").
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
   one. What cannot be taken back is read back whole after it, as ever.
@@ -1196,7 +1199,7 @@ Chief to devices:
   the judge of `brain/settled.ts`, and a no in which code sees none is asked back,
   short, where that judge sees none either ("That was my phone, sorry." had gone as "No, wait with it"). No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
-  A yes to that with a question behind it ("Yes, are they backed up?") is a question first (`questionBehind` in `brain/talk/byCode.ts`): it is heard by itself, without the yes, and nothing goes. Where Chief answers it, the order is read
+  A yes to that with a question behind it ("Yes, are they backed up?") is a question first (`questionBehind` in `brain/talk/byCode.ts`): it is heard by itself, without the yes, and nothing goes. "Did we not pay that last week?" is one for the agent whose question it is, unless what it wrote tells: that Chief finds nothing of it is no answer (`foundNothing`, `brain/anew.ts`). Where Chief answers it, the order is read
   back behind the answer, without the question, and the next yes sends it. Where nobody has told the answer, the agent that asked is asked just that, and what it asked stays open. A limit, a choice or "ask me later" beside the yes is more
   than a question, and is weighed as before; "yes, why not" and "yes, can you do it now?" are a yes. What can be taken back goes with its yes where the question behind it is surely of something else.
 - **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). "How long do I have?" and "Who changed that deadline?" are of what is being talked of (`matterOf`), never of a question that only lies before them: of an agent with none open the model answers from its notes. `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off

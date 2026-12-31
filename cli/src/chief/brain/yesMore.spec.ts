@@ -84,6 +84,7 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
   it.each([
     ['Yes. How many are there?', 'Nobody has said how many.', 'How many are there?'], ['Yes. Is there a copy?', 'Shall I ask Shop whether there is a copy?', 'Is there a copy?'],
     ["Yes, isn't that already done?", 'I have no answer to that.', "Isn't that already done?"], ["Yes, isn't that already done?", 'Should I ask Shop to delete the old drafts?', "Isn't that already done?"], ['Yes, are they backed up?', 'Nobody has said whether they are backed up.', 'Are they backed up?'],
+    ["Yes, did we not pay that last week?", 'I have no answer to that.', "Did we not pay that last week?"], ["Yes, did we not do that already?", "Nothing I have mentions the drafts, so I can't say.", "Did we not do that already?"], ["Yes, is that not already done?", 'Shop has only said it is on the checkout tests, so nobody has said the drafts are gone.', "Is that not already done?"], ["Yes, is that not already done?", 'Nothing here says it was done, and Shop still has it open.', "Is that not already done?"], ["Yes, did we not pay that last week?", 'Nobody has said so.', "Did we not pay that last week?"], ["Yes, did we not pay that last week?", 'We did not pay that last week.', "Did we not pay that last week?"], ["Yes, did we not pay that last week?", 'Should I ask Shop to delete the old drafts?', "Did we not pay that last week?"], ["Yes, is it not already out?", 'I have no answer to that.', "Is it not already out?"], ["Yes, is it not already out?", 'Nobody has said so.', "Is it not already out?"], ["Yes, is it not already out?", 'It is not out yet.', "Is it not already out?"], ["Yes, is it not already out?", 'Should I ask Shop to delete the old drafts?', "Is it not already out?"], ["Yes, wasn't that sent out on Monday?", 'Nobody has said so.', "Wasn't that sent out on Monday?"], ["Yes, is that not already done?", 'I have no answer to that.', "Is that not already done?"], ["Yes, is that not already done?", 'Nobody has said so.', "Is that not already done?"], ["Yes, is that not already done?", 'That is not done yet.', "Is that not already done?"], ["Yes, is that not already done?", 'Should I ask Shop to delete the old drafts?', "Is that not already done?"], ["Yes, didn't we do that last week?", 'I have no answer to that.', "Didn't we do that last week?"], ["Yes, didn't we do that last week?", 'Nobody has said so.', "Didn't we do that last week?"], ["Yes, didn't we do that last week?", 'Should I ask Shop to delete the old drafts?', "Didn't we do that last week?"]
   ])('"%s" to an order of theirs, and nobody has told it ("%s"): its agent is asked just that, and the order waits', async (words, answer, alone) => {
     isWeighty = true; model = orders(['Shop'])
     await say('Tell Shop to delete the old drafts.'); reply = answer
@@ -96,7 +97,7 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
     await say('Yes.')
     expect(went().slice(1)).toEqual(['Shop: Delete the old drafts.'])
   })
-  it.each(['Yes. What time is it?', 'Yes, what did you say?', 'Yes, did you hear me?', 'Yes. Is anything else waiting?', 'Yes. Mia, are you coming?', 'Yes. Is there coffee?', 'Yes. How many agents are waiting?', 'Yes. Is it raining?', 'Yes. Is it Friday?', 'Yes. Did they win?', 'Yes. Who is that?', 'Ừ. Mấy giờ rồi?'])('"%s" is nothing for any agent', async (words) => {
+  it.each(['Yes. What time is it?', 'Yes, what did you say?', 'Yes, did you hear me?', 'Yes. Is anything else waiting?', 'Yes. Mia, are you coming?', 'Yes. Is there coffee?', 'Yes. How many agents are waiting?', 'Yes. Is it raining?', 'Yes. Is it Friday?', 'Yes. Did they win?', 'Yes. Did she like it?', 'Yes, did we not win that match?', 'Yes. Has Anna seen this?', 'Yes. Who is that?', 'Ừ. Mấy giờ rồi?'])('"%s" is nothing for any agent', async (words) => {
     for (const own of [true, false]) {
       if (own) { isWeighty = true; model = orders(['Shop']); await say('Tell Shop to delete the old drafts.') } else await FORTY()
       reply = 'I have no answer to that.'; await say(words)
@@ -254,6 +255,13 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
   it('and what can be taken back goes with its yes', async () => {
     await say('Shop could use the short title.'); await say('Yes. How is Garden doing?')
     expect(went()).toEqual(['Shop: use the short title'])
+  })
+  it.each(["Didn't we pay that last week?", "Haven't we paid that already?", 'Did somebody pay that already?', 'Did we not pay that last week?'])('a question about what was done orders nothing, whatever the act: "Yes, %s"', async (asked) => {
+    isWeighty = true; await reads(asks(shop, 'The printer bill of 80 euros is due. Pay it?', ['Yes, pay it', 'No, leave it']))
+    takes = 0; sure = 0.9; reply = asked.startsWith('Haven') ? 'Nothing has come from Shop saying it was paid.' : 'Nothing in my notes says it was paid.'; await say(`Yes, ${asked.charAt(0).toLowerCase()}${asked.slice(1)}`)
+    expect(went()).toEqual([expect.stringContaining(asked.slice(3))])
+    expect(went()[0]).toMatch(/^Shop: /)
+    expect(went()[0]).not.toMatch(/yes/i)
   })
 })
 

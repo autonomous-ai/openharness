@@ -45,11 +45,23 @@ export const isYesTo = (waits: Waits, words: string, answer = ''): boolean => {
 /** How a thing of theirs stands: "Isn't that already paid?", and not "Is it raining?". */
 const STANDS = /(?: |^)(?:already|yet|done|still|again|back|backed|safe|needed|undone|rồi|chưa|xong|còn|lại|nữa)(?= |$)/u
 const OF_IT = /(?: |^)(?:it|its|that|this|they|them|their|those|these|one|ones|đó|này|nó|chúng|mấy cái)(?= |$)/u, ITS_COUNT = /^(?:(?:and|so|but|wait|mà|thế|vậy) )*(?:how (?:many|much|long|old|big)(?: (?:is|are|was|were|does|do|did|will|of)(?= )|$)|(?:is|are|was|were) there (?:a |any |still a )?(?:cop(?:y|ies)|back ?ups?)(?= |$)|do we have |có |bao nhiêu)/u
+/** "Did we not pay that last week?" */
+const DONE = /^(?:(?:and|so|but|wait|oh) )*(?:did|didn t|have|haven t|had|hadn t|has|hasn t) (?:we|somebody|someone|anybody|anyone|nobody) (?:.+ )?(?:it|that|this|them|those|these)(?: (?:already|yet|before|yesterday|again|last \p{L}+|(?:in|on) \p{L}+))*$/u
 const NOT_OF_IT = /(?: |^)(?:i|you|your|me|my|chief|anh|chị|em|bạn|what time|what day|weather|mấy giờ|thời tiết)(?= |$)/u
 /** The time, the weather, Chief or they themselves: no agent is asked that behind a yes. */
 export const isOfNone = (question: string): boolean => NOT_OF_IT.test(plain(question))
 /** Whether what they ask behind their yes is of [what] was asked or read back: where Chief has nothing to say to it, only then its agent is the one to know. */
 export const isOfIt = (question: string, what: string): boolean => {
   const said = plain(question)
-  return !isOfNone(question) && ((OF_IT.test(said) && STANDS.test(said)) || ITS_COUNT.test(said) || shares(said, what))
+  return !isOfNone(question) && ((OF_IT.test(said) && STANDS.test(said)) || DONE.test(said) || ITS_COUNT.test(said) || shares(said, what))
 }
+/** "It is not out yet.", of "Is it not already out?": their own doubt said back to them, which tells nothing that anybody wrote. */
+export const isTheirDoubt = (question: string, answer: string): boolean => {
+  const its = new Set(content(question))
+  return NEGATED.test(plain(question)) && NEGATED.test(plain(answer)) && content(answer).every((word) => its.has(word) || STANDS.test(word))
+}
+const NEGATED = /(?: |^)(?:not|\p{L}+n t|never|chưa|không)(?= |$)/u
+/** "Nothing here says that it was paid last week.": Chief looked, and nobody told it. */
+export const foundNothing = (answer: string): boolean => /(?:^| )(?:nothing|nobody|no one|no agent|không ai|chưa ai|không thấy) (?:\S+ ){0,4}?(?:says?|said|saying|mentions?|mentioned|tells?|told|shows?|nói|ghi|nhắc)(?= |$)/u.test(plain(answer))
+/** "Didn't we pay that last week?": it asks what was done, and has nobody do it. */
+export const asksOfPast = (question: string): boolean => /^(?:(?:and|so|but|wait|oh) )*(?:(?:did|has|had|was|were)(?:n t)?|haven t|have (?:we|you|they|i|somebody|someone|anybody|anyone))(?= )/u.test(plain(question))
