@@ -263,8 +263,8 @@ describe('what Chief asks back is what their yes is to', () => {
     expect([(await say(words)).replace(/^\[\w+\] /, ''), sent()]).toEqual([back, []])
     await say(isVi ? 'Ừ.' : 'Yes.'); expect([devices.sends.map(({ agentId }) => reader.agent(agentId)!.name), sent()]).toEqual([['Shop'], [goes]])
     await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toHaveLength(1)
-    // The one that asked has no answer by it.
-    expect(decisions.get(d.id)?.how).toBeUndefined()
+    // The one that asked has no answer by it, and its question is over: brought back later, a yes to it had both do it (2027-01-01).
+    expect(decisions.get(d.id)?.how).toBe('moved_on')
   })
   it('and whatever yes comes after it, it goes there no second time', async () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Okay.'
@@ -288,6 +288,23 @@ describe('what Chief asks back is what their yes is to', () => {
   it.each(["I'll write the summary myself.", 'Push my branch to main.', 'Let Docs open the folder.'])('nor is "%s" for anybody but the one that asks', async (option) => {
     await ask('Docs is through with the summary. Go on?', option, 'Leave it.'); reply = 'I see.'
     expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
+  it('and it stays open after a no', async () => {
+    const d = await ask(...BILLS); await say('Yes, ask Shop.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+    await say('No.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it.each([{ ok: false, why: 'it is gone' }, { ok: false, why: 'no word came back', unknown: true }])('nor where it did not get there, or nobody knows: %j', async (came) => {
+    const d = await ask(...BILLS); await say('Yes, ask Shop.'); devices.taking = async () => came as never
+    await say('Yes.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('an order of their own to another one closes nothing, though it is of the same', async () => {
+    const d = await ask(...BILLS); model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: 'Use only the first two.', words: talk.turn()!.heard }) }
+    await say('Tell Shop to use only the first two.'); model = undefined; expect([sent().length, decisions.get(d.id)?.how]).toEqual([1, undefined])
+  })
+  it('and ten minutes later no yes pays them a second time', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Mail is on the letters.'; await say('How is Mail?'); await say('What else is waiting?'); reply = 'I see.'
+    for (let i = 0; i < 4; i++) await say('Yes.')
+    expect(sent().filter((one) => /pay the two/i.test(one))).toHaveLength(1)
   })
   it('a no to that sends nothing, to nobody', async () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); await say('No.')
