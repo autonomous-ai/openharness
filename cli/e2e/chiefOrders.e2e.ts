@@ -3,7 +3,7 @@
  * said beneath, and the person hears who got it. Code adds no name of its own. Nothing goes that is not what they want (brain/fits.ts), and Chief asks first
  * where many would get it or it cannot be taken back. The world of chief.e2e.ts, with a model that does just what each story says.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, isMine, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -194,6 +194,31 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     if (!isHanded) world.desk.window.send('message', { agentId: price, content: 'No, wait with it' })
     await pro.light(0)
   })
+
+  // "Mia" sounds like the agent "menu", and is no agent. A "No." to "menu?" had lost the order, and the order said again was asked about again, for as long as they said it (2026-12-31).
+  it.each([
+    ['name', 'No.'], ['name', 'No, Mia.'], ['name', 'No, ask Mia about it.'], ['hangs', undefined],
+  ] as const)('goes on as they said it where a name in it is not the agent it sounds like, and that is asked once at most: the model says “%s”, they say “%s”', async (is, no) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, menu = `card ${++banners}`
+    story.brings.push({ when: `The new ${menu}`, open: { kind: 'ship', question: `Print the new ${menu} for the guests tonight?`, options: ['Yes, print it', 'No, wait with it'], spoken: `The new ${menu} has four small fixes. Print it for the guests tonight?` } })
+    await world.says(price, `The new ${menu} has four small fixes. Should I print it for the guests tonight?`)
+    await pro.light(1)
+    // Where it did not go it waits no longer: the next one would hear of it.
+    onTestFinished(async () => { world.relay.nearName = 'word'; pro.hangUp(); if (pro.waiting) { world.desk.window.send('message', { agentId: price, content: 'No, wait with it' }); await pro.light(0) } })
+    world.relay.nearName = is
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toContain(menu)
+    const heard = [await say('Ask Mia about it.')]
+    if (no) {
+      expect(heard, 'asked for the name').toEqual(['menu?'])
+      heard.push(await say(no))
+    }
+    expect((await got(before)).map((line) => line.split('\n')[0]), `heard “${heard.join('”, “')}”`).toEqual(['price page: Ask Mia about it.'])
+    expect(heard.filter((text) => text === 'menu?')).toHaveLength(no ? 1 : 0)
+    await pro.light(0)
+  }, 90_000)
 
   // Chief asked something else since: whether they say it once more (chiefWalk.e2e.ts, seed 42).
   it.each(['Okay.', 'Sure.'])('has to be to what Chief asked last, not to the question before that: %s', async (words) => {
