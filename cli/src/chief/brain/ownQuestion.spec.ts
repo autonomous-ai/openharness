@@ -8,7 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
@@ -449,4 +449,37 @@ describe('an order that only points goes with what Chief had just told them', ()
     const goes = withWhatBefore('Send it to print.', 'The "old" flyer is ready.')
     expect(goes).toBe("About \"The 'old' flyer is ready.\": send it to print."); expect(withoutWhatBefore(goes, 'The "old" flyer is ready.')).toBe('Send it to print.'); expect(withoutWhatBefore('Stop.', 'The flyer is ready.')).toBe('Stop.')
   })
+  // "Should I ask Docs to delete that?": they said yes to a thing that nobody had named (2027-01-01).
+  describe('and what cannot be taken back is read back by the name of the thing', () => {
+    let tells: string[], answers: string[]
+    /** The model writes the order, and once more as it is told why it did not go. */
+    const tell = async (words: string, first: string, then?: string): Promise<string> => {
+      [tells, answers] = [[first, ...(then ? [then] : [])], []]
+      const was = delivery.tell
+      order = 'x'; delivery.tell = async (turn) => { let given = await was(turn, { agents: ['Falcon'], message: tells[0]!, words }); answers.push(given.ok ? 'went' : given.why); if (!given.ok && tells[1]) { given = await was(turn, { agents: ['Falcon'], message: tells[1], words }); answers.push(given.ok ? 'went' : given.why) } return given }
+      try { return await say(words) } finally { delivery.tell = was }
+    }
+    it.each([
+      ['Tell Falcon to delete that.', 'Delete that.', 'Delete the old menu.', 'The old menu is still in the folder.', 'Should I ask Falcon to delete the old menu?'],
+      ['Tell Falcon to publish it.', 'Publish it.', 'Publish the autumn page.', 'The autumn page is ready.', 'Should I ask Falcon to publish the autumn page?'],
+      ['Tell Falcon to delete them all.', 'Delete them all.', 'Delete the old drafts.', 'The old drafts are in the folder.', 'Should I ask Falcon to delete the old drafts?'],
+    ])('"%s"', async (words, bare, whole, told, back) => {
+      says = told; await say('What is left there?'); says = ''
+      expect(await tell(words, bare, whole)).toBe(back)
+      expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([])
+      says = 'Okay.'; await say('Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    it('and where it is not clear nothing is read back, and they are asked what', async () => {
+      // Also where the model says nothing of it: what it is asked by code, and their own "that" is never read back.
+      for (const model of ['Delete what?', '', 'Okay.']) { says = model; expect(await tell('Tell Falcon to delete that.', 'Delete that.')).toBe('Delete what?') }
+      expect(answers[0]).toContain('"Delete what?"')
+      says = ''; expect(await tell('Bảo Falcon xoá cái đó đi.', 'Xoá cái đó đi.')).toBe('Xoá cái gì?')
+      expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([])
+    })
+    it('one that names it is read back as before', async () => {
+      says = ''; expect(await tell('Tell Falcon to delete the old menu.', 'Delete the old menu.')).toBe('Should I ask Falcon to delete the old menu?')
+    })
+  })
+  it.each(['Delete that.', 'Delete it from the site.', 'Publish it today.', 'Delete them all.', 'Xoá cái đó đi.', 'Xoá nó đi.', 'Pay it.'])('"%s" names no thing', (one) => { expect(isUnnamed(one)).toBe(true) })
+  it.each(['Delete the old menu.', 'Take the old menu and delete it.', 'Delete that old menu.', 'Delete it, the old menu.', 'Xoá thực đơn cũ đi.', 'Xoá cái thực đơn đó.', 'Pay the invoice.'])('"%s" does', (one) => { expect(isUnnamed(one)).toBe(false) })
 })
