@@ -502,7 +502,7 @@ export function openSays(talk: Talking): Says {
     }
     const on = turn.clip, became = outcome(turn, first !== undefined)
     // Nor does a question fall that they asked in one breath with an order: "Nobody has said what it is called, Shop would know.", and Shop was not asked (2026-12-31).
-    const untold = isModels && asking === undefined && !isKept ? sentences(said_).find((one) => !one.endsWith('?') && saysUntold(one, agents_.map(({ id }) => talk.nameOf(id)))) : undefined, to = promisedTo ?? (untold === undefined ? undefined : knowsBeside(turn, agents_, untold))
+    const untold = isModels && asking === undefined && !isKept ? sentences(said_).find((one) => !one.endsWith('?') && endsUntold(one, agents_.map(({ id }) => talk.nameOf(id)))) : undefined, to = promisedTo ?? (untold === undefined ? undefined : knowsBeside(turn, agents_, untold))
     if (asking === undefined && !isKept && (promised || to !== undefined)) {
       const isAsked = to !== undefined && !kept.offer && await asksBeside(turn, to)
       if (turn.signal.aborted) return
