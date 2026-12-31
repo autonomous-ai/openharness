@@ -64,6 +64,13 @@ class _Folders extends AppNotifier {
     requests.add((machine: machineId, path: path, reply: reply));
     return reply.future;
   }
+
+  @override
+  Future<Map<String, dynamic>> listRemoteDrives(String machineId) {
+    final reply = Completer<Map<String, dynamic>>();
+    requests.add((machine: machineId, path: 'the drives', reply: reply));
+    return reply.future;
+  }
 }
 
 Map<String, dynamic> _listing(String path, [List<String> names = const []]) => {
@@ -106,6 +113,7 @@ Future<_Folders> _open(
   double scale = 1,
   String? initialPath,
   bool unknownMachine = false,
+  String? machineName,
   bool desktop = true,
   bool addProject = false,
 }) async {
@@ -113,6 +121,15 @@ Future<_Folders> _open(
   final callerFocus = FocusNode(debugLabel: 'remote-folder-caller');
   addTearDown(callerFocus.dispose);
   if (unknownMachine) app.machineStates.clear();
+  if (machineName != null) {
+    app.machineStates['remote'] = MachineState(
+      Machine(
+        machineId: 'remote',
+        name: machineName,
+        authMode: MachineAuthMode.remote,
+      ),
+    );
+  }
   addTearDown(app.dispose);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -274,6 +291,205 @@ void main() {
       expect(find.byType(DesktopDialogSurface), findsNothing);
     });
   }
+
+  testWidgets('a folder on the second drive of a Windows machine is reached by '
+      'its rows, from the home folder', (tester) async {
+    String? result;
+    final app = await _open(
+      tester,
+      platform: TargetPlatform.windows,
+      machineName: 'Office PC',
+      onResult: (value) => result = value,
+    );
+    final up = find.byKey(const Key('remote-folder-up'));
+    Future<void> answers(Map<String, dynamic> reply) async {
+      app.requests.last.reply.complete(reply);
+      await tester.pumpAndSettle();
+    }
+
+    expect(app.requests.single.path, isNull, reason: 'it opens in the home');
+    await answers(_listing(r'C:\Users\dev', ['code']));
+    await tester.tap(up);
+    await tester.pump();
+    await answers(_listing(r'C:\Users', ['dev']));
+    await tester.tap(up);
+    await tester.pump();
+    expect(app.requests.last.path, r'C:\');
+    await answers({
+      ..._listing(r'C:\', ['Users']),
+      'drives': true,
+    });
+
+    await tester.tap(up);
+    await tester.pump();
+    expect(app.requests.last.path, 'the drives');
+    await answers({
+      ..._listing('', [r'C:\', r'D:\']),
+      'drives': true,
+    });
+    await _capture(tester, 'remote-folder-drives');
+    // They are no folder: nothing to select, and nothing above them.
+    expect(_path(tester).controller!.text, isEmpty);
+    expect(_select(tester).onPressed, isNull);
+    expect(tester.widget<DesktopPill>(up).onPressed, isNull);
+    await _key(tester, LogicalKeyboardKey.enter, ctrl: true);
+    expect(result, isNull);
+    // Typing one is as anywhere, and says nothing of a path shown.
+    await tester.enterText(find.byKey(const Key('remote-folder-path')), 'E');
+    await tester.pump();
+    expect(find.textContaining('Showing'), findsNothing);
+
+    await tester.tap(find.text(r'D:\'));
+    await tester.pump();
+    expect(app.requests.last.path, r'D:\');
+    await answers({
+      ..._listing(r'D:\', ['work']),
+      'drives': true,
+    });
+    await tester.tap(find.text('work'));
+    await tester.pump();
+    expect(app.requests.last.path, r'D:\work');
+    await answers(_listing(r'D:\work'));
+    await tester.tap(find.byKey(const Key('remote-folder-select')));
+    await tester.pumpAndSettle();
+    expect(result, r'D:\work');
+  });
+
+  bool marked(WidgetTester tester, String name) =>
+      tester
+          .widget<Semantics>(
+            find
+                .ancestor(
+                  of: find.text(name),
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is Semantics && widget.properties.button == true,
+                  ),
+                )
+                .first,
+          )
+          .properties
+          .selected ==
+      true;
+
+  testWidgets('Up from a drive marks it, and back from one that does not '
+      'answer, whose neighbours stay open to a click', (tester) async {
+    final app = await _open(tester, initialPath: r'D:\');
+    final up = find.byKey(const Key('remote-folder-up'));
+    final drives = {
+      ..._listing('', [r'C:\', r'D:\', r'Z:\']),
+      'drives': true,
+    };
+    app.requests.last.reply.complete({
+      ..._listing(r'D:\', ['work']),
+      'drives': true,
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(up);
+    await tester.pump();
+    app.requests.last.reply.complete(drives);
+    await tester.pumpAndSettle();
+    expect(marked(tester, r'D:\'), isTrue);
+    expect(marked(tester, r'C:\'), isFalse);
+
+    await tester.tap(find.text(r'Z:\'));
+    await tester.pump();
+    app.requests.last.reply.complete({'error': 'UNAVAILABLE'});
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t open this folder. Try again.'), findsOneWidget);
+    expect(find.text(r'D:\'), findsOneWidget);
+    await tester.tap(up);
+    await tester.pump();
+    expect(app.requests.last.path, 'the drives');
+    app.requests.last.reply.complete(drives);
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t open this folder. Try again.'), findsNothing);
+    expect(marked(tester, r'Z:\'), isTrue);
+  });
+
+  testWidgets('one press leaves a refusal: Up goes back to the folder it was '
+      'pressed in, and Home opens the home', (tester) async {
+    String? result;
+    final app = await _open(tester, onResult: (value) => result = value);
+    const refused =
+        'Choose a folder inside your home directory on this machine.';
+    app.requests.last.reply.complete(_listing('/Users/dev', ['code']));
+    await tester.pumpAndSettle();
+    for (final (key, path) in [
+      ('remote-folder-up', '/Users/dev'),
+      ('remote-folder-home', null),
+    ]) {
+      await tester.tap(find.byKey(const Key('remote-folder-up')));
+      await tester.pump();
+      expect(app.requests.last.path, '/Users');
+      app.requests.last.reply.complete({'error': 'FORBIDDEN'});
+      await tester.pumpAndSettle();
+      expect(find.text(refused), findsOneWidget);
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pump();
+      expect(app.requests.last.path, path);
+      app.requests.last.reply.complete(_listing('/Users/dev', ['code']));
+      await tester.pumpAndSettle();
+      expect(find.text(refused), findsNothing);
+    }
+    await tester.tap(find.byKey(const Key('remote-folder-select')));
+    await tester.pumpAndSettle();
+    expect(result, '/Users/dev');
+  });
+
+  testWidgets('drives that could not be listed are said, and asked again', (
+    tester,
+  ) async {
+    final app = await _open(tester, initialPath: r'D:\');
+    app.requests.last.reply.complete({
+      ..._listing(r'D:\', ['work']),
+      'drives': true,
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remote-folder-up')));
+    await tester.pump();
+    app.requests.last.reply.complete({'error': 'UNAVAILABLE'});
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t open this folder. Try again.'), findsOneWidget);
+    expect(_select(tester).onPressed, isNull);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(app.requests.last.path, 'the drives');
+    app.requests.last.reply.complete({
+      ..._listing('', [r'C:\', r'D:\']),
+      'drives': true,
+    });
+    await tester.pumpAndSettle();
+    expect(find.text(r'D:\'), findsOneWidget);
+  });
+
+  // An older Harness there, or somebody else's machine: as it was.
+  testWidgets('a machine that names no drives has none above C, and its '
+      'refusal is said', (tester) async {
+    final app = await _open(tester, initialPath: r'C:\');
+    app.requests.last.reply.complete(_listing(r'C:\', ['Users']));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DesktopPill>(find.byKey(const Key('remote-folder-up')))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(
+      find.byKey(const Key('remote-folder-path')),
+      r'D:\work',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(app.requests.last.path, r'D:\work');
+    app.requests.last.reply.complete({'error': 'FORBIDDEN'});
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose a folder inside your home directory on this machine.'),
+      findsOneWidget,
+    );
+    expect(_select(tester).onPressed, isNull);
+  });
 
   testWidgets('Mac go-to-folder and Back/Home preserve the folder history', (
     tester,
