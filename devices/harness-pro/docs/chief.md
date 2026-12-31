@@ -641,7 +641,8 @@ Chief to devices:
   it already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start again.
   One that names none of these brings nothing, and "they forbade it" counts only with words the person said. With it come the
-  words to say, the reasons, and the facts they would ask for next. A look under way is taken anew when somebody writes to the
+  words to say, the reasons, and the facts they would ask for next. A reason is held to the language of the question it is for, once, and a fact to every message the looks were
+  shown, those behind the one that asks too: code's own sentence stands only where no look gave a reason that can be said. A look under way is taken anew when somebody writes to the
   agent, with those words in it.
 - **How many looks.** Two that agree settle it. Three are asked at once for an agent the person wrote to in the last two hours
   or that asks on its screen, and the third is stopped once two agree; two for any other, and a third where they differ. At a
