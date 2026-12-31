@@ -488,9 +488,9 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends).toHaveLength(1)
   })
 
-  it('reaches only the person\'s own agents that run, twenty at most, or none', async () => {
+  it('reaches only the person\'s own agents that run, or none', async () => {
     const old = reader.add('Old', { state: 'stopped' })
-    for (const agents of [['Nobody'], ['Docs', 'Nobody'], [], Array.from({ length: 21 }, (_, i) => reader.add(`A${i}`).name)]) {
+    for (const agents of [['Nobody'], ['Docs', 'Nobody'], []]) {
       expect(await delivery.tell(turn('tell them to stop'), { agents, message: 'Stop.', words: 'tell them to stop' })).toMatchObject({ ok: false })
     }
     // One that does not run gets nothing, and they are told that.

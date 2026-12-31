@@ -25,14 +25,13 @@ import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
+import { ORDER_WAIT_MS } from '../orders.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
 import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking, type Answering } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
-/** So long what the model is about to state waits, for whether an order is in their words. */
-const ORDER_WAIT_MS = 300
 const DELIVERY_MS = 130_000
 /** They speak themselves of who knows a thing. */
 const OF_TELLING = /\b(?:knows?|tell|told|hears?|heard|aware|informed|let|pass)\b|(?:^|[^\p{L}])(?:biết|báo|nói|nghe|nhắn|kể|dặn)(?=$|[^\p{L}])/iu
@@ -189,7 +188,8 @@ export function openByModel(talk: Talking): ByModel {
     const isNamed = mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
     // None of their words shows an order, and there may be one all the same: "Otter, no more emojis." Another reader (orders.ts) is asked while the model answers, and waited for
     // where that called no tool and is about to state something, and where its tool would send: "Got it, no more emojis." was heard of an order that nobody got.
-    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || (isQuestion(heard) && !(isNamed && !heard.trimEnd().endsWith('?'))) || isForChief(heard) || !(isStated || isNamed), verdict: boolean | undefined
+    // Only its mark makes a question sure: "ai" is "who" and "everybody", and "tất cả" is "tell me all" and "all of you".
+    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || heard.trimEnd().endsWith('?') || isForChief(heard) || (!isNamed && (asksStatus(heard) || asksPicture(heard) || asksBackground(heard))), verdict: boolean | undefined
     const takeFor = (is: boolean | undefined): void => {
       if (isRead) return
       [isRead, verdict] = [true, is]

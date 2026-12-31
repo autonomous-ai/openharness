@@ -29,6 +29,8 @@ import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
 import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, saysItself, wantsIt, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
+import { inTime } from '../orders.js'
+import { saysAllDo } from '../saidWhom.js'
 import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
@@ -157,6 +159,8 @@ const NOT_IT = /^(?:(?:no|oh|actually|please|wait|hold on|ok|okay|thôi|à) )*(?
 const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|drop|forget|scrap|undo) (?:it|that|this)|take (?:it|that|this) back|i (?:(?:ve|have) )?changed my mind|never ?mind(?: (?:it|that|this))?|(?:hủy|huỷ)(?: (?:đi|nó|nhé|nha))*)(?: (?:please|then|thanks|now))*$/u
 
 export function openByCode(talk: Talking): ByCode {
+  /** Whether the judge (orders.ts) says that what they said is an order, in time. */
+  const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.orders?.({ agents: talk.reader.agents().map(({ id }) => talk.nameOf(id)), heard: turn.heard }, turn.signal)) === true
   const askedFor = openAskedFor({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.standing && { reason: talk.standing }), log: talk.log, trace: talk.trace, now: talk.now })
   let pending: Clarification | { said: string; words: string } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
@@ -680,7 +684,8 @@ export function openByCode(talk: Talking): ByCode {
           pending = rule
           return did('they have not said how long it holds', () => talk.finish(turn, rule.question))
         }
-        if (rule) {
+        // "Không ai được đổi tên tệp hôm nay" is for them, and was kept here with none of them told.
+        if (rule && !(!reply && saysAllDo(talk.reader.agents(), words) && await isPlainOrder(turn))) {
           if (!talk.notes.addRule(rule.words, rule.until)) return did('no new rule', () => talk.finish(turn, SAID.ruleSame[tongue]))
           pending = rule
           turn.did = true
@@ -1455,7 +1460,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
     const could = couldDo(heard, talk.reader.agents())
-    if (could && !isTwice(could.agent, could.words)) {
+    // "Harbor can update the packages, except the database one." is an order, and goes as one.
+    const isPlain = could && !shaky && await isPlainOrder(turn)
+    if (turn.signal.aborted) return true
+    if (could && !isPlain && !isTwice(could.agent, could.words)) {
       const { agent, words } = could
       return did('they say what an agent could do: they are asked whether it is told that', () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(asked?.agent === agent && { decision: asked.id }) }, ...(asked && { asks: asked.id }) }))
     }

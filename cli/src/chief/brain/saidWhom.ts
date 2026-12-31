@@ -8,6 +8,12 @@ import { handles, mentioned, NAMED, SURE } from './names.js'
 
 /** All of them, or several that they do not name. "Đừng sửa gì hết" says nothing of whom. */
 const SAYS_ALL = /(?:^| )(?:all|every|each|every(?:one|body)|no ?(?:one|body)|none|the[ym]|the lot|the whole|both|the (?:others?|rest)|agents|you (?:two|three|guys|lot)|tất cả|mọi|cả|toàn bộ|hết (?:tụi|bọn|mấy|cả|các|thảy)|tụi|bọn|chúng|mấy (?:đứa|con|agent|em)|các|đứa nào|agent nào|ai (?:cũng|nấy)|không ai|nhóm|đội)(?= |$)/u
+/** Their agents, all of them, as who is to do it: "nobody touches it", "cả nhóm phải …". "All titles" and "tất cả tiêu đề" are what it is about. */
+const ALL_DO = /^(?:(?:and|so|okay|ok|vậy|thì|nhớ) )?(?:every(?:one|body)|no ?(?:one|body)|none of (?:you|them)|all of (?:you|them)|they (?:should |must |can |may )?all|you (?:guys|lot|all)|mọi (?:người|agent|đứa)|ai (?:cũng|nấy)|không ai|(?:không )?(?:đứa|agent) nào|mấy đứa|(?:tất )?cả (?:nhóm|đội|đám|bọn|tụi|lũ|mấy đứa)|(?:tụi|bọn) (?:nó|em|mày)|chúng nó|tất cả (?=(?:đều |cùng |hãy |phải |nên |đừng |khỏi |được |không |nghỉ |dừng |ngừng |chờ |đợi |làm )))/u
+/** Whether they may give it to all of their agents, and name none. Of "tất cả" at its head only the model can tell whether it is they or what it is about. */
+export const saysAllDo = (agents: ChiefAgent[], heard: string): boolean => (ALL_DO.test(plain(heard)) || plain(heard).startsWith('tất cả ')) && !namesIn(agents, heard).named.length
+/** [message] without who is to do it: "tất cả nghỉ tay đi" does away with nothing. */
+export const withoutAll = (message: string): string => (ALL_DO.test(plain(message)) ? plain(message).replace(ALL_DO, '').trim() : message)
 /** Said right before a name, the order is not for that one: "not Site", "all but Site", "trừ Site". */
 const NOT_IT = /(?:^| )(?:not|except|but|without|trừ|không phải|đâu phải|ngoại trừ)(?: (?:for|to|là|cho|the|con|bên))*$/u
 /** And before whoever is told something. */
@@ -82,5 +88,7 @@ export function mayName(agents: ChiefAgent[], heard: string): string | undefined
   const names = handles(agents), all = mentioned(agents, heard).filter(({ score }) => score >= NAMED), some = all.filter(({ agent, heard: word, score }) => score < SURE || (plain(word) === plain(agent.name) && !heard.includes(agent.name)))
   // Told of one alone, the model took the other for nobody it knew: "Mực và Bống …", "Who is Bống?"
   const others = [...new Set(all.filter((one) => !some.some(({ agent }) => agent.id === one.agent.id)).map(({ agent }) => names.get(agent.id)!))]
+  // "Ai cũng phải …" was asked back with "for whom?".
+  if (saysAllDo(agents, heard) && !heard.trimEnd().endsWith('?')) return 'If this is an order for all of your agents, it goes with tell, to "everyone", and you ask nobody whom it is for.'
   return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.${others.map((one) => ` ${one} is one of them too.`).join('')}` : undefined
 }

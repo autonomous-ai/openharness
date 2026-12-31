@@ -22,11 +22,11 @@ import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
 import { keepsSlip, slipOf } from './slip.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, limitToIdea, withLimit } from './second.js'
-import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { afterYes, isLedByAnswer, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { alsoCalled, leftOut, notWhom, pickedIn } from './saidWhom.js'
+import { alsoCalled, leftOut, notWhom, pickedIn, saysAllDo, withoutAll } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import { figures } from './when.js'
@@ -304,8 +304,6 @@ const heedingOf = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknow
 const isAskedOf = (turn: Turn, agents: string[]): boolean => agents.some((id) => turn.putTo?.has(id))
 const WAITS_FOR_THEM = 'They are being asked about that agent just now, and nothing more goes to it before they answer. Nothing was sent: call no tool for it again.'
 
-/** More than so many at once is said back first, with how many: "them" once reached eight agents (2026-12-29). */
-const A_FEW = 2
 /** So many orders of one breath are asked about ahead: each is two small questions to the model at once. */
 const MOST_AHEAD = 4
 /** All that run, as the tool has it. */
@@ -919,8 +917,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     ahead(turn, input) {
       if (!turn || turn.signal.aborted || turn.isOffered || turn.currentFact) return
       const found = input.agents.map((one) => findAgent(reader.agents(), one)), to = [...new Set(found.flatMap((one) => (one.ok ? one.agent : [])))], message = input.message.trim(), words = quotedIn(turn, input.words)
-      // More than a few are asked first, and what is no order of theirs is refused.
-      if (found.some(({ ok }) => !ok) || !to.length || to.length > A_FEW || !message || words === undefined) return
+      if (found.some(({ ok }) => !ok) || !to.length || !message || words === undefined) return
       const aloud = aloudOf(turn.earlier, turn.heard), key = orderKey(to, message, words, aloud), before = (turn.checks ??= new Map())
       if (before.has(key) || before.size >= MOST_AHEAD) return
       let isLost = false
@@ -962,6 +959,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const border = input.isById || isOffered || input.isSure || (theOther !== undefined && goesTo.length === 1 && goesTo[0] === theOther) ? undefined : notWhom(reader.agents(), { heard, earlier, to: [...to, ...resting].map(({ id }) => id), isAll, who: input.who, before, past: said.turn.talk?.map((one) => one.heard).join(' ') })
       // Something for each of two, and only one gets its own: the model hears of the other, once.
       if (!input.isById && !isOffered && !input.isSure && !border && !hadAlso.has(said.turn)) {
+        if (to.length < running.length && !isAll && running.length > 1 && !earlier && saysAllDo(reader.agents(), heard)) {
+          hadAlso.add(said.turn)
+          return no(`"${heard}" may give it to all of your agents, not to ${to.map(nameOf).join(' and ')} alone. Nothing was sent yet. Call tell once more, with "everyone". If they do mean only that one, call this one again as it was.`)
+        }
         const told = [...to, ...resting, ...said.turn.sent.flatMap(({ agent }) => reader.agents().find(({ id }) => id === agent) ?? []), ...(input.beside ?? []).flatMap((one) => { const its = findAgent(reader.agents(), one); return its.ok ? its.agent : [] })].map(({ id }) => id)
         const also = alsoCalled(reader.agents(), heard, [...told, ...picked?.out ?? []]).map((id) => names.get(id) ?? id).join(' and ')
         if (also) {
@@ -1014,7 +1015,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         // A yes lets go whoever waits for one, so it is theirs, and to this: "They did a great job." had gone as "Yes, go ahead." (chiefWalk.e2e.ts, seed 2041), and what they
         // said yes to a moment before was another's.
-        if ((isBare(message) && isYes(message)) || (afterYes(message) !== message && !beginsNo(message))) {
+        if ((isBare(message) && isYes(message)) || (isLedByAnswer(message) && !beginsNo(message))) {
           if (!LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
           if (saysWhom.length && !saysNot(heard) && !ids.every((id) => saysWhom.includes(id))) return no(`"${message}" lets that agent go on, and they named ${saysWhom.map((id) => names.get(id) ?? id).join(' and ')}: "${heard}". Nothing was sent to it.`)
         }
@@ -1058,11 +1059,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!input.isSure && !isOffered && (isShaky(heard, said.turn.unsure) || said.turn.isEarlierDoubted)) {
         return no(`One of these words may have been heard wrong: "${aloud}". Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
-      const isEnding = !input.isSure && !isOffered && endsUnasked(message, undefined, named)
+      const isEnding = !input.isSure && !isOffered && endsUnasked(withoutAll(message), undefined, named)
       if (isEnding && to.length === 1) {
         return no(`"${message}" ends a whole project. Nothing was sent: ${said.turn.onEnding?.({ agent: to[0]!.id, words: message }) === false ? AGAIN : 'they are asked first.'}`)
       }
-      if (!input.isSure && (isEnding || to.length > A_FEW)) {
+      if (isEnding) {
         said.turn.onCrowd?.({ agents: ids, message, words: aloud })
         return no(`That is for ${to.length} agents. Nothing was sent: they are asked first whether all of them should have it.`)
       }

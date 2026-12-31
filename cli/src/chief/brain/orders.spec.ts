@@ -125,6 +125,28 @@ describe('in the talk', () => {
     await say(heard)
     expect(judged).toEqual([])
   })
+  // "Ai" is "who" and "everybody", "tất cả" is "tell me all" as well: neither was asked about, and an order to all was only said back.
+  it.each(['Ai cũng phải dùng khung mới.', 'Tất cả nghỉ tay đi.', 'Mấy đứa đều phải lưu trước trưa.', 'Who draws the gates keeps them small.'])('what only looks like a question is asked about as well: "%s"', async (heard) => {
+    says = ['Got it, all of that.', 'Shall I tell all of them?']
+    expect(await say(heard)).not.toContain('Got it')
+    expect(judged.map((one) => one.heard)).toEqual([heard])
+  })
+  // "Không ai được đổi tên tệp hôm nay" was kept as a rule for Chief alone, and none of them heard of it.
+  it.each([['No one deploys today.', 'No one deploys today.'], ['Không ai được deploy hôm nay.', 'Không ai deploy hôm nay.']])('an order to all of them is no rule for Chief alone, and goes: "%s"', async (heard, message) => {
+    says = ['Got it, noted.']; tells = { agents: ['everyone'], message }
+    await say(heard)
+    expect(devices.sends).toHaveLength(3)
+  })
+  it('and what the judge takes for none stays the rule it was', async () => {
+    verdict = async () => false; tells = { agents: ['everyone'], message: 'No one deploys today.' }
+    expect(await say('No one deploys today.')).toMatch(/midnight/)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Ai vẽ cái cổng?', 'How are the gates?', 'Yes.'])('and what is one, or a plain yes, is not: "%s"', async (heard) => {
+    says = ['Nobody has said.']
+    await say(heard)
+    expect(judged).toEqual([])
+  })
   // "The planner says the total is wrong" was met with "The planner checks the total now.", and nobody had been sent anything.
   it('told something of an agent, it says nothing that sounds as if that one was at it now: it is asked again', async () => {
     verdict = async () => false

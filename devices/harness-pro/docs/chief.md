@@ -939,9 +939,10 @@ Chief to devices:
   no other: it is read back with the one they named. "Tell it to check the lamp" is for "it", though one is called Lamp, as they say so before the name. "Everyone" is only for words that
   say all of them, without those they leave out ("all but Lamp"). A name that stands there as any other word may, in small letters or at the head of a sentence, is told to the model
   with what they said. Where they have something for each of two and it tells only one of them, it hears of the other, once, before anything goes.
+  So it does where they give it to all ("nobody touches the price list", "ai cũng phải …") and it tells one alone.
 - **An order that the model did nothing with is found** (`brain/orders.ts`). "Every agent writes its tests first." shows none by its words, and "Got it, tests first." would be
   heard of an order that nobody got. So a one-word question is asked while the model answers: whether an order for an agent is in it. Only a sentence that states something waits for
-  that, 0.3 s at most, and only where no tool was called; a question, a yes or a no and words for Chief itself ask nobody. Where there is one, the model is asked once more, with its
+  that, 0.3 s at most, and only where no tool was called; what an agent "can" do is an order by the same word, and what it "could" do is asked about; a question, a yes or a no and words for Chief itself ask nobody. Where there is one, the model is asked once more, with its
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model would send of words that this reader finds no order in, or could not say of, is read back first: "Mực says the total is wrong" tells of Mực.
@@ -1035,8 +1036,8 @@ Chief to devices:
   that one who heard nothing of the talk can carry out. Whom an order is for is read by the talk's model and by nothing else: it holds
   the talk, and people call an agent by its work, by "him" or by half a name that was misheard. No code picks one by a name (anh Dee,
   2026-12-30). What code holds back is what no reading makes good: words that are not theirs or say
-  nothing to do ("Site", a "yes" to something else), the same twice, one that does not run. More than two are said back with how many, and words that
-  the recognizer doubts first of all. A doubt, a question, how something looks, and words nobody can follow are
+  nothing to do ("Site", a "yes" to something else), the same twice, one that does not run. An order goes at once, to one or to all of them, and is read back first only where
+  nobody can take it back (`brain/effect.ts`), where a word of it may have been heard wrong, or where it may be no order at all. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. Where it had tried to send something, nothing that it states after
   that is heard; only its answer to a question of theirs is, sentence by sentence, as far as what it was told bears it out
   (`brain/borne.ts`, asked with their question, one word back). An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said

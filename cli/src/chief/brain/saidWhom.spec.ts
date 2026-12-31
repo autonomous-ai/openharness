@@ -8,9 +8,9 @@ import { mayName } from './saidWhom.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
-let reader: FakeReader, devices: FakeDevices, delivery: Delivery, back: Array<{ agents: string[]; message: string }>, crowds: number[]
+let reader: FakeReader, devices: FakeDevices, delivery: Delivery, back: Array<{ agents: string[]; message: string }>, crowds: number[], seconds: number[], lasting: boolean
 const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({
-  heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', onShaky: ({ agents, message }) => { back.push({ agents: agents.map(nameOf), message }) }, onCrowd: ({ agents }) => { crowds.push(agents.length) }, ...more,
+  heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', onShaky: ({ agents, message }) => { back.push({ agents: agents.map(nameOf), message }) }, onCrowd: ({ agents }) => { crowds.push(agents.length) }, onSecond: ({ agents }) => { seconds.push(agents.length) }, ...more,
 })
 const nameOf = (id: string): string => reader.agents().find((one) => one.id === id)!.name
 const tell = async (heard: string, agents: string[], message: string, more: { who?: string; turn?: Partial<Turn> } = {}) => await delivery.tell(turn(heard, more.turn), { agents, message, words: heard, ...(more.who !== undefined && { who: more.who }) })
@@ -18,9 +18,9 @@ const went = (): string[] => devices.sends.map(({ agentId }) => nameOf(agentId))
 
 beforeEach(async () => {
   judged = []; picks = async () => true
-  reader = new FakeReader(); devices = new FakeDevices(); back = []; crowds = []
+  reader = new FakeReader(); devices = new FakeDevices(); back = []; crowds = []; seconds = []; lasting = false
   for (const name of ['Mây', 'Ốc', 'Sương', 'Lamp', 'Ribbon', 'Otter']) reader.add(name)
-  delivery = openDelivery({ reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices, picks: async (asked) => { judged.push(asked); return await picks(asked) } })
+  delivery = openDelivery({ reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices, lasts: async () => lasting, picks: async (asked) => { judged.push(asked); return await picks(asked) } })
 })
 
 describe('an order that names an agent goes to no other', () => {
@@ -73,11 +73,30 @@ describe('it goes at once as before', () => {
 
 describe('everyone is for words that say all of them', () => {
   it.each<[string, string, number?]>([
-    ['All of you save your work.', 'Save your work.', 6], ['Nobody touches the map.', 'Nobody touches the map.'], ['tell them to save the work', 'Save the work.'], ['Tụi nó nghỉ tay đi.', 'Nghỉ tay đi.'], ['Đứa nào cũng lưu lại nha.', 'Lưu lại nha.'],
+    ['All of you save your work.', 'Save your work.', 6], ['Nobody touches the map.', 'Nobody touches the map.'], ['tell them to save the work', 'Save the work.'], ['Tụi nó nghỉ tay đi.', 'Nghỉ tay đi.'], ['Tất cả nghỉ tay đi.', 'Tất cả nghỉ tay đi.'], ['No one touches the map.', 'No one touches the map.'], ['No more emojis, all of you.', 'No more emojis.'], ['Đứa nào cũng lưu lại nha.', 'Lưu lại nha.'],
     ['kêu hết tụi nó lưu lại', 'Lưu lại.'], ['Mọi agent lưu lại.', 'Lưu lại.'], ['Everyone but Lamp saves the work.', 'Save the work.', 5],
-  ])('"%s": they are asked once, with how many', async (heard, message, n = 6) => {
-    expect(await tell(heard, ['everyone'], message)).toMatchObject({ ok: false })
-    expect([crowds, back, went()]).toEqual([[n], [], []])
+  ])('"%s": it goes to each of them at once, and nobody is asked', async (heard, message, n = 6) => {
+    expect(await tell(heard, ['everyone'], message)).toMatchObject({ ok: true })
+    expect([crowds, back, seconds, went().length]).toEqual([[], [], [], n])
+  })
+  it('what cannot be taken back is read back once, to all of them', async () => {
+    lasting = true
+    expect(await tell('Everyone deletes the old maps.', ['everyone'], 'Delete the old maps.')).toMatchObject({ ok: false })
+    expect([crowds, seconds, went()]).toEqual([[], [6], []])
+  })
+  it('the end of a whole project is still read back, with how many', async () => {
+    expect(await tell('Everyone deletes everything.', ['everyone'], 'Delete everything.')).toMatchObject({ ok: false })
+    expect([[...crowds, ...seconds], went()]).toEqual([[6], []])
+  })
+  // "Nobody touches the map" had gone to the one that draws maps, and to nobody else.
+  it.each([['Nobody touches the map.', 'Do not touch the map.'], ['Cả nhóm phải chạy thử trước khi xong.', 'Chạy thử trước khi xong.'], ['Ai cũng phải lưu lại.', 'Lưu lại.'], ['Everybody needs to save first.', 'Save first.'], ['Tất cả xoá mấy bản nháp cũ đi.', 'Xoá mấy bản nháp cũ đi.']])('"%s" to one alone waits, and the model hears that it may be for all, once', async (heard, message) => {
+    const its = turn(heard), input = { agents: ['Otter'], message, words: heard }
+    expect(await delivery.tell(its, input)).toMatchObject({ ok: false, why: expect.stringContaining('"everyone"') })
+    expect([crowds, back, went()]).toEqual([[], [], []])
+    expect(await delivery.tell(its, input)).toMatchObject({ ok: true })
+  })
+  it.each([['All titles should be shorter.', 'All titles should be shorter.'], ['Make them all smaller.', 'Make them all smaller.']])('"%s" to one goes: that is what it is about', async (heard, message) => {
+    expect(await tell(heard, ['Otter'], message)).toMatchObject({ ok: true })
   })
   it.each([['dò lại bản đồ thôi khoan vẽ gì hết', 'Dò lại bản đồ thôi, khoan vẽ gì hết.'], ['paint the door green', 'Paint the door green.'], ['Để lề vừa nha.', 'Để lề vừa nha.']])('"%s" does not: nobody gets it, and nobody is asked whether all shall', async (heard, message) => {
     for (const agents of [['everyone'], reader.agents().map(({ name }) => name)]) expect(await tell(heard, agents, message)).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
@@ -87,6 +106,8 @@ describe('everyone is for words that say all of them', () => {
 
 describe('a name that stands there as any other word may', () => {
   it.each([['ốc dò lại bản đồ đi', '"ốc" is Ốc'], ['Mây bắt đầu lúc tám giờ.', '"mây" is Mây'], ['lamp take the smaller size', '"lamp" is Lamp'], ['bảo ốc dò lại bản đồ đi', '"ốc" is Ốc']])('of "%s" the model is told whom it may be', (heard, says) => { expect(mayName(reader.agents(), heard)).toContain(says) })
+  it.each(['Ai cũng phải lưu lại.', 'Everyone has to save.', 'Nobody touches the map.'])('of "%s" the model is told that it may be for all', (heard) => { expect(mayName(reader.agents(), heard)).toBe('If this is an order for all of your agents, it goes with tell, to "everyone", and you ask nobody whom it is for.') })
+  it.each(['Ai vẽ cái cổng?', 'All titles should be shorter.', 'Everyone loved it?'])('and of "%s" not', (heard) => { expect(mayName(reader.agents(), heard)).toBeUndefined() })
   // Told of the first alone, it asked who the second was, in 4 of 26 plays.
   it('one named for sure beside it is told as well', () => { expect(mayName(reader.agents(), 'Mây với Sương dùng bộ màu mới nhé.')).toBe('One of your agents may be meant by a word here: "mây" is Mây. Sương is one of them too.') })
   it.each(['Tell Ribbon to cut the intro.', 'Make the title shorter, please.', 'dò lại bản đồ đi'])('and of "%s" nothing', (heard) => { expect(mayName(reader.agents(), heard)).toBeUndefined() })

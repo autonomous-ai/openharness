@@ -38,9 +38,9 @@ beforeEach(async () => {
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, ...unsure: string[]): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends + devices.missed
-  talk.line({ heard: { id: `v${++voices}`, text } })
+  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure.length && { unsure }) } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/^\[\w+\] /, '')).join(' ')
@@ -59,7 +59,7 @@ const LETTER = 'Should I ask Docs to send the letter to all guests?'
 describe('a question of Chief\'s own, answered in words code does not know', () => {
   it.each([
     ['tell Docs to send the letter to all guests', LETTER, ['Docs: Send the letter to all guests.']],
-    ['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', ['Docs: Use the short title.', 'Shop: Use the short title.', 'Mail: Use the short title.']],
+    ['tell Docs, Shop and Mail to delete the old title', 'Should I ask Docs, Shop and Mail to delete the old title?', ['Docs: Delete the old title.', 'Shop: Delete the old title.', 'Mail: Delete the old title.']],
   ])('after "%s" the same question comes once more, unchanged, and their plain yes to it sends just that', async (order, question, went) => {
     expect(await say(order)).toBe(question)
     asked = []
@@ -530,8 +530,8 @@ it('in Vietnamese too', () => {
   expect(wholeSaid('Mây', { heard: 'Bảo Mây đăng cả mười hai trang.' }, 'vi')).toBe('Bảo Mây đăng cả mười hai trang, đúng không?')
 })
 
-it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.']])('"%s": a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message) => {
-  expect(await say(order)).toBe(question)
+it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.', 'short'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.', 'ngắn']])('"%s", with a word that may be wrong: a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message, unsure) => {
+  expect(await say(order, unsure)).toBe(question)
   mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs', 'Shop', 'Mail'], message, words: talk.turn()!.heard }); return '<say></say>' }
   expect(await say(words)).toBe(question)
   await say(yes)

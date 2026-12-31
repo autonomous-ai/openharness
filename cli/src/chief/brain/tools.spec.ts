@@ -77,12 +77,12 @@ describe('an order for several, with one call for each of them', () => {
     expect((await second!).refused).toBe(false)
     expect(goes()).toHaveLength(2)
   })
-  it('is asked first where that is more than two', async () => {
+  it('goes to more than two as well, once to each, and nobody is asked', async () => {
     for (const name of ['Shop', 'Van']) reader.add(name)
     const asked: string[][] = [], words = 'tell everyone to stop', all = calling(words, ['Site', 'Docs', 'Shop', 'Van'].map((name) => call(name, 'Stop.', words)), { onCrowd: ({ agents }) => { asked.push(agents.map((id) => reader.agent(id)!.name)) } })
-    for (const one of all) expect((await one).refused).toBe(true)
-    expect(asked[0]).toEqual(['Site', 'Docs', 'Shop', 'Van'])
-    expect(goes()).toEqual([])
+    await Promise.all(all)
+    expect(asked).toEqual([])
+    expect(goes().sort()).toEqual(['Docs: Stop.', 'Shop: Stop.', 'Site: Stop.', 'Van: Stop.'])
   })
   it('and two orders stay two', async () => {
     const words = 'tell Site to use euros, and tell Docs to use dollars'
