@@ -15,6 +15,7 @@ import type { Decision } from '../types.js'
 import { prompt } from '../brain/prompts.js'
 import { redact } from '../listen/redact.js'
 import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
+import { isHandedOver } from './handedOver.js'
 
 const NEAREST = 16
 /** About 2,500 tokens. */
@@ -77,10 +78,12 @@ function day(t: string, zone: string): string {
 
 /** They took none of the options, and said what they want. With no `call` at all nobody has said yet which option it was: Think is asked that (brain/think.ts). */
 const isOwnWay = ({ call, how, words }: Decision): boolean => call === null && (how === 'said' || how === 'typed') && !!words?.trim()
+/** They gave an agent a password or a key that it asked for. */
+const isGiven = ({ question, options, words, reason }: Decision): boolean => [words, reason].some((said) => said && !options.includes(said) && isHandedOver(question, said))
 /** What the person had answered when [asked] was opened, with one of its options or in a way of their own, the oldest first. */
 export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
   const isOption = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options[d.call!] !== undefined
-  const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.options.length > 1 && d.options.length <= MOST_OPTIONS && (isOption(d) || isOwnWay(d))
+  const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.options.length > 1 && d.options.length <= MOST_OPTIONS && (isOption(d) || isOwnWay(d)) && !isGiven(d)
   return all.filter(isTheirs).map((d) => ({ d, at: answeredAt(d) })).filter(({ at }) => at < opened).sort((a, b) => a.at - b.at || (a.d.id < b.d.id ? -1 : 1)).map(({ d }) => d)
 }
 

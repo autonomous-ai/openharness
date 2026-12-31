@@ -16,6 +16,7 @@ import type { Book } from '../shared/book.js'
 import type { Log, PastAnswer, Reader, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
+import { isHandedOver, isSecretAlone } from './handedOver.js'
 import { flat, isOlder, LOOK, type None, PASS, pastId, read as readOne } from './read.js'
 
 /** Read at once while the model is as fast as ever, and one while nobody can tell. */
@@ -45,6 +46,13 @@ export interface Past {
 
 /** What a computer has that was not looked at yet, the newest first, a page at a time. */
 interface Shelf { id: string; answers: PastAnswer[]; before?: string; more: boolean }
+
+/** Without what they handed over: as one of these, or as what they had said before it, of which nobody knows any more what it answered. */
+const readable = (answer: PastAnswer): PastAnswer[] => {
+  const { said, words, began, form } = answer
+  if (!form?.options.some(({ label }) => label === words) && isHandedOver(`${said}\n${form?.question ?? ''}`, words)) return []
+  return [isSecretAlone(began) ? { ...answer, began: '' } : answer]
+}
 
 /** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. [told]: of each it kept, and of the end. */
 export function openPast({ book, reader, decisions, access, checks = access, log, trace, pace, told, read = readOne, now = Date.now, againMs = AGAIN_MS, soonMs = SOON_MS, slowMs = SLOW_MS }: {
@@ -124,9 +132,10 @@ export function openPast({ book, reader, decisions, access, checks = access, log
             continue
           }
           silent.delete(shelf.id)
-          shelf.answers = page.answers.filter(({ at }) => !book.forgot || at > book.forgot.w)
+          const since = page.answers.filter(({ at }) => !book.forgot || at > book.forgot.w)
+          shelf.answers = since.flatMap(readable)
           shelf.before = page.answers.at(-1)?.at
-          shelf.more = page.more && shelf.answers.length === page.answers.length
+          shelf.more = page.more && since.length === page.answers.length
         }
       }))
       const next = shelves.filter(({ answers }) => answers.length).sort((a, b) => b.answers[0]!.at.localeCompare(a.answers[0]!.at))[0]

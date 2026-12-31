@@ -11,7 +11,10 @@
 
 // Volumes as the codec has them, half a dB each. From 60 to 45 the amplifier's peaks fall to a fifth, and to 30 once more.
 // At 4.68 V a voice at 60 held that evening, and at 4.65 and less it did not.
-enum { SPEECH_MOST = 60, SPEECH_LEAST = 30, SUPPLY_GOOD_MV = 4680 };
+#ifndef SPEECH_MOST   // the round dial's is its own (chief_build.h)
+#define SPEECH_MOST 60
+#endif
+enum { SPEECH_LEAST = 30, SUPPLY_GOOD_MV = 4680 };
 
 typedef struct {
     uint8_t tries, most, lost;   // the volume of the clip that plays, 0 none; no more than this, 0 not a word; how often one took the power, up to 3
