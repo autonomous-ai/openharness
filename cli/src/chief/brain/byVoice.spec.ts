@@ -24,6 +24,8 @@ function textsOf(file: string): string[] {
 const STILL: string[] = [
   // A form that is open on an agent's own screen, told on its line of LIVE: it can be answered nowhere else.
   'says.ts: What I ask on my screen is answered at the computer.', 'says.ts: Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.',
+  // One in another app that waits for them there: it can be answered nowhere else either, so they hear where.
+  'blocked.ts: Open it to answer.', 'speech.ts: Open Shop to answer.',
 ]
 
 describe('nothing that Chief says asks for a hand', () => {
