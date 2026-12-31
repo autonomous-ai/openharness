@@ -39,7 +39,7 @@ function start(): void {
     folder, data: join(work, 'data'), machine: 'computer-1', source: outside.source, log: (line) => { logged.push(line) }, now: () => now, forgotten: () => forgotten,
     stores: ({ told }) => { tellStore = (one) => told({ key: followed.at(-1)!.key, ...one }); return { follow: (one) => { followed.push(one) }, async caughtUp() {}, leave() {}, async close() {} } },
   }, { after: (ms, act) => { const one = { ms, act, isOver: false }; waits.push(one); return () => { one.isOver = true } } })
-  states = outside.states({ rows: () => stand, met: async () => {}, follow: (told) => { standChanged.add(told); return () => { standChanged.delete(told) } }, runs: async () => 7, close() {} }, own)
+  states = outside.states({ rows: () => stand, accounts: () => [], met: async () => {}, follow: (told) => { standChanged.add(told); return () => { standChanged.delete(told) } }, runs: async () => 7, close() {} }, own)
   own.follow((one) => words.push(one))
   states.follow((one) => news.push(one))
 }
