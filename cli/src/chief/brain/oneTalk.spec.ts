@@ -3352,6 +3352,17 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     await say('Yes.')
     expect(devices.sends).toEqual([])
   })
+  // That something waits hid it: the voice came 4.2 s after they had asked (2026-12-31).
+  it('what an agent was told is known at their pause also where Chief had just come for something', async () => {
+    waits('Rose page background', { question: 'Make the background pale?', options: ['Make it pale', 'Leave it'], spoken: 'This is the background. Make it pale?' })
+    await pass(60_000)
+    expect(devices.clips.at(-1)?.text).toMatch(/ask|minute|question/iu)
+    expect(devices.clips.at(-1)?.text).not.toContain('pale')
+    devices.made.length = devices.readies.length = 0
+    talk.line({ perhaps: { id: 'v1', text: 'What did you just tell Docs?' } })
+    await pass(50)
+    expect([devices.made, devices.readies]).toEqual([['Nothing was sent lately.'], [['v1', false]]])
+  })
   it('at another computer neither, and a tap on the light of another Pro breaks nothing', async () => {
     const [phone] = await there('Phone prices')
     for (const [over, sends] of [['lost', 0], ['elsewhere', 1]] as const) {

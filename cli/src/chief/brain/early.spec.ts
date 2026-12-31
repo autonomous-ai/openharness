@@ -119,6 +119,37 @@ it('a question is asked of the model at once, and its answer is said once it was
   expect([...steps.values()].map((one) => one.title)).toContain('They said: How is Site?')
 })
 
+// The microphone waited for the model, whose answer nobody needed, and the voice was made once it had shut: 4.5 to 5.8 s to the first sound in four of 33 (2026-12-31).
+it.each([
+  ['how long they have', 'How long do I have to decide?'], ['who moved that', 'Who changed that deadline?'], ['what was told', 'What did you just tell Docs?'],
+])('what code knows itself is known at their pause, and its voice is made: %s', async (_, words) => {
+  await tap(beta())
+  const { made, readies } = devices
+  made.length = readies.length = 0
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(readies).toEqual([['v1', false]])
+  const [voice] = made
+  answers = undefined
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  const { text } = await devices.says()
+  expect(voice).toBeTruthy()
+  expect(text.startsWith(voice!)).toBe(true)
+})
+it.each([
+  ["I'm leaning towards closed, but don't tell Site yet.", ["I won't tell Site yet."]],
+  // Of another than the one that asks, or with an answer beside it, code says something else.
+  ["Don't tell Docs yet.", []], ["Yes, open it, but don't tell Site yet.", []], ["Don't tell Site yet, tell Docs to wait.", []],
+])('and that something is not to be told yet: "%s"', async (words, voices) => {
+  await tap(beta())
+  devices.made.length = devices.readies.length = 0
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(devices.made).toEqual(voices)
+  if (voices.length) expect(devices.readies).toEqual([['v1', false]])
+})
+
 it.each(['What did I decide about the price list?', 'How far is Site?', 'What does Site need from me?'])('"%s" is asked as early, as code finds nothing on it', async (words) => {
   talk.line({ perhaps: { id: 'v1', text: words } })
   await settle()

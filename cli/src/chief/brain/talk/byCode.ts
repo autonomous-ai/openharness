@@ -116,6 +116,8 @@ const TAKEN_MS = 60_000
 const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
 
 /** "Don't tell Docs.", with its name left out, and nothing that is kept from it: "… about the party" is not of what went. */
+/** "But don't tell Shop yet." */
+const NOT_YET = /(?:^| )(?:yet|now|just now|chưa|vội|bây giờ)(?= |$)/u
 const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:don t|do not|never|đừng)(?: (?:tell|send|ask|say|bảo|nhắn|gửi|nói))?(?: (?:it|that|this|to|cho|với|nữa|nhé|nha|please|anyone|anybody|ai))*$/u
 export interface ByCode {
   /** What of Chief's last words they point at (thatOne.ts). */
@@ -2191,12 +2193,16 @@ export function openByCode(talk: Talking): ByCode {
   const likely: ByCode['likely'] = (turn) => {
     const { heard, asked, stands } = turn, [came] = talk.openOf(stands.opens ?? [])
     if (talk.isQuiet()) return undefined
-    if (came) {
-      const isRead = wantsRead(heard, talk.reader.agents(), true) !== undefined
-      if (isUntold(came) || came.warning || !(isYes(heard) || wantsIt(heard) || isRead)) return undefined
-      return { text: talk.asPut(came, heard, isRead) }
+    const isRead = came !== undefined && wantsRead(heard, talk.reader.agents(), true) !== undefined
+    if (came && (isYes(heard) || wantsIt(heard) || isRead)) return isUntold(came) || came.warning ? undefined : { text: talk.asPut(came, heard, isRead) }
+    const of = ofItselfIn(turn, heard, asked), isAny = !turn.forRoom && !turn.isWhose
+    /** "But don't tell Shop yet.", of the one that asks, and with no answer and no order beside it. */
+    const isNotYet = (): boolean => {
+      const bar = asked && !isIdea(asked) && NOT_YET.test(plain(heard)) ? forbidden(heard) : undefined
+      return bar !== undefined && !mentioned(talk.reader.agents(), heard).some(({ agent, score }) => score >= NAMED && agent.id !== asked!.agent) && !isYes(bar.rest) && !leadsWithYes(bar.rest) && !isOrder(bar.rest)
     }
-    const of = ofItselfIn(turn, heard, asked), text = toldIn(turn.whole ?? heard)?.says() ?? (saysOfItself(of, turn, asked) && !(of === 'hearsMe' && asked) ? itselfSaid(of) : undefined)
+    const text = (isAny ? ofDeadline(turn)?.said : undefined) ?? toldIn(turn.whole ?? heard)?.says() ?? (saysOfItself(of, turn, asked) && !(of === 'hearsMe' && asked) ? itselfSaid(of) : undefined)
+      ?? (isNotYet() ? notToldSaid([talk.nameOf(asked!.agent)], talk.tongue) : undefined)
     return text === undefined ? undefined : { text }
   }
 
