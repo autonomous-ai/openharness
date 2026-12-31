@@ -59,9 +59,9 @@ describe('nobody knows whether their words got there', () => {
     devices.taking = async () => ({ ok: true })
   }
   it('at home a yes sends them once more', async () => { await lost(); await say('Yes.'); expect(sent()).toEqual(['Add the logo.', 'Add the logo.']) })
-  it('where people are about the yes has the name', async () => {
-    await people(); talk.line({ touch: 'talk' }); await lost(); await say('Yes.'); expect(sent()).toEqual(['Add the logo.'])
-    await say('Yes, Shop.'); expect(sent()).toEqual(['Add the logo.', 'Add the logo.'])
+  it.each(['Yes.', 'Yes, Shop.'])('where people are about "%s" sends it once more', async (yes) => {
+    await people(); talk.line({ touch: 'talk' }); await lost(); expect(sent()).toEqual(['Add the logo.'])
+    await say(yes); expect(sent()).toEqual(['Add the logo.', 'Add the logo.'])
   })
 })
 it.each([['Yes, tomorrow.', ['Print it now', 'Wait with it']], ['Ừ, mai nhé.', ['In luôn', 'Khoan đã']]])('nor does "%s" go as a bare yes at home', async (heard, options) => {

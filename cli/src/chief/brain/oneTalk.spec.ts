@@ -5821,7 +5821,8 @@ describe('a recording that was answered is not answered again', () => {
     expect(went()).toHaveLength(1)
   })
   it.each([-3.7, undefined])('alone, right behind their order, it needs no judge, who takes a bare stop for the room\'s: %s', async (odds) => {
-    await sure(odds)
+    let n = 0
+    await talk.close(); whom = async () => (n++ ? odds : 6) as number; await start()
     expect(await apart('Tell Site to run the tests.', 'No, stop.')).toMatch(/I told Site to stop\.$/)
   })
   it.each(['Stop.', 'No, stop.'])('further from an order, "%s" is to what Chief said last, and no agent hears it', async (then) => {

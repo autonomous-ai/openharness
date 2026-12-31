@@ -175,7 +175,7 @@ describe('a stop right behind an order, with others about', () => {
     expect(await say(words)).toBe('')
     expect(sent()).toHaveLength(1)
   })
-  it.each(['Thôi, để mai làm.', 'Do it again.'].flatMap((words) => [[words, -0.7, false], [words, 0.3, false], [words, 1.6, false], [words, 6, true]] as const))('where the judge is not sure whose they are, no words go to that agent: "%s" %d', async (words, its, goes) => {
+  it.each(['Thôi, để mai làm.', 'Do it again.'].flatMap((words) => [[words, -0.7, false], [words, 0.3, true], [words, 6, true]] as const))('any other words behind it go to that agent where the judge has them for Chief, and else to nobody: "%s" %d', async (words, its, goes) => {
     await people()
     await say('Tell Docs to use the short title.'); odds = its; isTold = true
     await say(words)

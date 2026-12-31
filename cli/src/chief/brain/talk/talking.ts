@@ -136,7 +136,7 @@ export interface Answering extends Turn {
   isNamed?: boolean
   /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
   vague?: 'little' | 'much'
-  /** With others about, a stop in any words right behind an order: they are asked, whoever said it. */
+  /** A stop right behind their own order: alone it goes to that agent, and with others about, in any words, they are asked, whoever said it. */
   isStop?: true
   /** They said it with the name. */
   isByName?: true
