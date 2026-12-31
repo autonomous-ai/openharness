@@ -333,6 +333,24 @@ describe('Chief’s own engine', () => {
     } finally { await engine.close() }
   })
 
+  it('takes the others away where one of them is held', async () => {
+    const root = join(folder, 'engine')
+    for (const version of ['2.1.100', '2.1.200']) mkdirSync(join(root, version), { recursive: true, mode: 0o700 })
+    const remove = fsp.rm
+    vi.spyOn(fsp, 'rm').mockImplementation(async (path, options) => {
+      if (String(path).endsWith('2.1.100')) throw Object.assign(new Error('held'), { code: 'EBUSY' })
+      return remove(path, options)
+    })
+    const said: string[] = [], engine = openEngine({ folder, log: (line) => said.push(line), package: pkg })
+    try {
+      engine.start()
+      await vi.waitFor(() => expect(engine.status()).toBe('ready'))
+      engine.using(engine.file()!).answered()
+      await vi.waitFor(() => expect(said.join()).toContain('could not be removed'))
+      expect(readdirSync(root).sort()).toEqual(['2.1.100', '2.1.358'])
+    } finally { await engine.close() }
+  })
+
   it('fetches a package once, however often what comes after it fails', async () => {
     const spawn = tied.spawnTied
     const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))

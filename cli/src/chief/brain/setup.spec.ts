@@ -151,6 +151,17 @@ it('is answered where the program is there while they still hear that it is not'
   expect(said()).toEqual([SOON, 'You asked: why did the demo take so long? Two pages are live.'])
 })
 
+it('is answered also where the room speaks before it is', async () => {
+  await say(ASKS)
+  mind = () => new Promise((done) => { setTimeout(() => done('Two pages are live.'), 2_000) })
+  ready()
+  await pass(10)
+  await say('uh', 500)
+  over()
+  await pass(3 * 60_000)
+  expect(said().at(-1)).toBe('You asked: why did the demo take so long? Two pages are live.')
+})
+
 it.each([['with a try to come', 10], ['as it is asked', 30_010]])('leaves no timer as Chief ends %s', async (_, ms) => {
   await say(ASKS)
   over()

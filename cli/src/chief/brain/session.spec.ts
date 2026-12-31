@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EngineStatus } from '../engine.js'
 import { type Calls, openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
 import { strays } from './speech.js'
 import { folder } from './testing/fakes.js'
@@ -42,6 +43,29 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     file = CLAUDE
     expect((await session.ask('count')).text).toBe('1')
     expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is there', (): string | undefined => CLAUDE, '1'],
+    ['has to be fetched', (): string | undefined => undefined, 'missing: preparing'],
+  ])('has a turn wait while it is looked for: the program %s', async (_, found, gives) => {
+    let file: string | undefined, status: EngineStatus = 'checking', ready!: () => void, absent!: () => void
+    open({ engine: { file: () => file, status: () => status, ready: new Promise((done) => { ready = done }), absent: new Promise((done) => { absent = done }) } })
+    const asked = session.ask('count').then(({ text }) => text, ({ kind, setup }: SessionFailed) => `${kind}: ${setup}`)
+    await Promise.resolve()
+    file = found()
+    status = file ? 'ready' : 'preparing'
+    if (file) ready()
+    else absent()
+    expect(await asked).toBe(gives)
+  })
+
+  it('ends as the look for its program does, and keeps no turn', async () => {
+    let ready!: () => void
+    open({ engine: { file: () => undefined, status: () => 'checking', ready: new Promise((done) => { ready = done }), absent: new Promise(() => {}) } })
+    const asked = [failure(session.ask('one')), failure(session.ask('two'))]
+    ready()
+    expect((await Promise.all(asked)).map(({ kind }) => kind)).toEqual(['missing', 'missing'])
   })
 
   it('uses only the supplied private program even with another on PATH', async () => {
