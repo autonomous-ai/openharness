@@ -42,19 +42,19 @@ describe('whether an order is in it', () => {
 })
 
 describe('in the talk', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number, offers: string | undefined
   beforeEach(async () => {
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     const delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
-    ;[judged, verdict, fits, tells, asks] = [[], async () => true, async () => 'so', undefined, 0]
+    ;[judged, verdict, fits, tells, asks, offers] = [[], async () => true, async () => 'so', undefined, 0, undefined]
     const session = {
       ask: async (words: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
         // Asked again it calls its tool, where it has one to call.
         if (++asks > 1 && tells) { await delivery.tell(talk.turn(), { words: talk.turn()!.heard, ...tells }); return { text: '<say></say>', tokens: 1 } }
-        const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`.replace('CODE', /([0-9a-f]{8})(?=[^0-9a-f]*$)/.exec(words)?.[1] ?? '')
+        const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>${offers && asks > 1 ? `<offer to="Otter" code="CODE">${offers}</offer>` : ''}`.replace('CODE', /([0-9a-f]{8})(?=[^0-9a-f]*$)/.exec(words)?.[1] ?? '')
         onText?.(`${text.slice(0, -6)} `, false)
         return { text, tokens: 1 }
       }, close: async () => {},
@@ -217,10 +217,10 @@ describe('in the talk', () => {
     expect(devices.sends).toEqual([])
   })
   // "Noted." was heard then of what had been an order all the same, and nobody had it.
-  it('and where it says that again they hear that nothing went', async () => {
+  it('and of a wish, where it says that again, they hear that nothing went', async () => {
     verdict = async () => false
     says = ['Got it, Otter counts them again now.']
-    const said = await say('Otter says the count is off.')
+    const said = await say('Otter should count them again.')
     expect(said).toMatch(/Otter/)
     expect(said).not.toMatch(/^(?:Okay|Noted|Got it)/)
     expect(devices.sends).toEqual([])
@@ -235,6 +235,20 @@ describe('in the talk', () => {
     verdict = async () => false; asks = 1; says = ['']; tells = { agents: ['Otter'], message: heard }
     await say(heard)
     expect(devices.sends).toHaveLength(1)
+  })
+  // "I didn't send that. Could you say the whole message again?" was the answer to it, and nobody had wanted anything sent (2026-12-31).
+  it.each(['Otter says the count is off.', 'Otter nói tổng bị sai.'])('and nothing is said to be unsent where only a claim is left: "%s"', async (heard) => {
+    verdict = async () => false
+    says = ['Got it, that is on its way.']
+    talk.line({ heard: { id: 'v1', text: heard } })
+    await devices.until(() => asks > 1); while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect([devices.clips.map((one) => one.text).filter(Boolean), devices.sends]).toEqual([[], []])
+  })
+  it('and what it offers then is all they hear', async () => {
+    verdict = async () => false; offers = 'Where is the count off?'
+    says = ['Got it, that is on its way.']
+    expect(await say('Otter says the count is off.')).toMatch(/^Should I ask Otter, .where is the count off\??.\?$/iu)
+    expect(devices.sends).toEqual([])
   })
   // "We bought a clover green sofa": that word is no agent there, and "I didn't send that" is no answer to it.
   it('of a thing that has the name of one, nothing is said where only a claim would be', async () => {

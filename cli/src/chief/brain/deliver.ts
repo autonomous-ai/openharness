@@ -318,7 +318,7 @@ const MOST_AHEAD = 4
 /** What the model hears of a message that is not what they want now (fits.ts). */
 const NOT_SO: Record<Exclude<Fit, 'so'>, { is: string; then: string }> = {
   more: { is: 'says more than they did, or something else. They said:', then: 'Write the order again with what they said, no more and no less, or ask them.' },
-  against: { is: 'is the opposite of what they want. They said:', then: 'Write the order again with what they said, no more and no less, or ask them.' },
+  against: { is: 'is the opposite of what they want, or gives that agent back what they only told of it. They said:', then: 'If they ordered something, write it again with what they said, no more and no less, or ask them. If they only told you something, answer that in one short sentence of your own, and offer to send nothing.' },
   before: { is: 'is an order from before, and nothing that they bring up now:', then: 'Answer what they say now.' },
   empty: { is: 'says no more than to whom:', then: 'Write what they want it to do, or ask them that.' },
 }

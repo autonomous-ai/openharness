@@ -239,7 +239,12 @@ export function openByModel(talk: Talking): ByModel {
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     /** "We bought a clover green sofa": the only name in it is a word for a thing, and they wanted nothing. */
     const isOfAThing = (): boolean => { const names = mentioned(talk.reader.agents(), heard); return names.length > 0 && isStated && !isOrder(heard) && names.every((one) => namesAThing(heard, one.heard)) }
-    const passesOver = (): Promise<void> => { code.push('the name in it is a word for a thing, and nothing was wanted: nothing is said'); turn.spoken = true; return talk.listenOn() }
+    const passesOver = (mark?: Marked): Promise<void> => {
+      code.push(`they only told that, and wanted nothing sent: ${mark ? 'what it offers is asked' : 'nothing is said'}`)
+      if (mark) return talk.finish(turn, '', { heardBySession: true, isModels: true, mark })
+      turn.spoken = true
+      return talk.listenOn()
+    }
     /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
@@ -589,7 +594,9 @@ export function openByModel(talk: Talking): ByModel {
         if (!did()) {
           // Of an order they would never hear that it did not go, behind the answer to their question.
           if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
-          if (!reply.text && !verdict && !asked && isOfAThing()) return await passesOver()
+          // "Docs says the total is wrong.": the reader finds no order in it, so nothing is there that did not go.
+          const isOnlyTold = verdict === false && isNamed && isStated && !isOwnWish && !isSo && !turn.words
+          if (!reply.text && !verdict && !asked && (isOnlyTold || isOfAThing())) return await passesOver(reply.mark)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // Who wanted nothing sent hears what was so of its first answer. What is neither an order nor an answer, and names no agent, is something that Chief cannot do;
           // of a yes to nothing, after which the model said that something went, they are asked who is to hear what.
