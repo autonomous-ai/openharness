@@ -1031,6 +1031,29 @@ describe('whether a person is at it, where only its process tells', () => {
     expect([1, 2, 6].map((n) => row(n)!.path)).toEqual([undefined, '/homes/talk.jsonl', undefined])
   })
 
+  it.runIf(process.platform === 'darwin')('begun in an app, and a script in no terminal goes on with it: what is typed counts from when the app has it again', async () => {
+    processes = [SHELL, APP, inApp(1), runs(5, 'claude', { tty: null }), inApp(6)]
+    world.ask = async (one) => { asked.push(one); return { told: { folder: 'garden', path: '/homes/talk.jsonl' }, isInApp: true } }
+    listed = [agent(1)]
+    const list = await begun()
+    expect(row(1)).toMatchObject({ path: '/homes/talk.jsonl' })
+    expect(row(1)!.from).toBeUndefined()
+    await soon(MINUTE)
+    listed = [agent(1, { callerPid: 5, lastActivityAt: Date.now() })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    expect(row(1)!.path).toBeUndefined()
+    const typed = Date.now()
+    listed = [agent(1, { callerPid: 5, lastActivityAt: typed })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    listed = [agent(1, { callerPid: 6, lastActivityAt: typed })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    expect(row(1)).toMatchObject({ path: '/homes/talk.jsonl' })
+    expect(Date.parse(row(1)!.from!)).toBeGreaterThanOrEqual(typed)
+  })
+
   it('a terminal that nothing here knows is counted in the log, once, and named nowhere', async () => {
     world.unknown.push(77, 77, 78)
     const list = await begun()
