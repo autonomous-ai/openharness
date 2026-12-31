@@ -879,6 +879,11 @@ describe('as they come back', () => {
 
 describe('the words it begins with', () => {
   const [one, two, three] = [1, 2, 3].map((n) => ['a', 'b', 'c'].slice(0, n).map((id) => ({ id, topic: topics[id], agent: id })))
+  it('names an untitled question in Vietnamese on the first and the next opening', () => {
+    const rows = [{ id: 'a', topic: "Nhãn's question", agent: 'Nhãn' }]
+    expect(openingSaid(rows, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về câu hỏi của Nhãn.')
+    expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Vẫn còn câu hỏi của Nhãn. Rảnh chưa?')
+  })
   it('are warm and short, name what it is about, and are never the same twice in a row', () => {
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')

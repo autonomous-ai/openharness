@@ -14,23 +14,25 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: De
 /** How the reader reads these words, and how sure it is; what is not in it is no answer. What only led up to them is off by then (lead.ts). */
 let table: Record<string, number | Way | [number | Way, number] | undefined>
 let mind: (text: string) => Promise<string>
+/** What these words do to a question, and which were asked about. */
+let gone: Record<string, 'gone' | 'back' | 'open' | undefined>, judged: string[]
 const YES = ['Yeah. Sure. Go on.', 'Just do it.', 'Do it. Now, please.', 'Sounds lovely. Build that.', 'Yes. Build it.', 'So go, send it off.'], NO = 'Nah, not worth it.', ASKS = ['What do you mean by that?', 'Hm, so how does it work, explain it to me.', 'Who would use it?']
 const reading = (one: Heard): Reading | undefined => {
-  const its = one.heard in table ? table[one.heard] : YES.some((yes) => yes.toLowerCase().includes(one.heard.toLowerCase().replace(/[.]$/, ''))) ? 0 : one.heard === NO ? 1 : 'else'
+  const known = Object.keys(table).find((words) => words === one.heard || words.toLowerCase().replace(/^well, |, please\.$|\.$/g, '') === one.heard.toLowerCase().replace(/\.$/, '')), its = known !== undefined ? table[known] : YES.some((yes) => yes.toLowerCase().includes(one.heard.toLowerCase().replace(/[.]$/, ''))) ? 0 : one.heard === NO ? 1 : 'else'
   if (its === undefined) return undefined
-  const [is, chance] = Array.isArray(its) ? its : [its, 0.94], rest = (1 - chance) / (one.d.options.length + 3), of = (way: number | Way): number => (way === is ? chance : rest)
+  const [is, chance] = Array.isArray(its) ? its : [its, 0.99], rest = (1 - chance) / (one.d.options.length + 3), of = (way: number | Way): number => (way === is ? chance : rest)
   return { options: one.d.options.map((_, i) => of(i)), ways: { own: of('own'), later: of('later'), over: of('over'), else: of('else') } }
 }
 beforeEach(async () => {
   const book = new Book(folder())
-  ;[reader, devices, voices, asked, table] = [new FakeReader(), new FakeDevices(), 0, [], {}]
+  ;[reader, devices, voices, asked, table, gone, judged] = [new FakeReader(), new FakeDevices(), 0, [], {}, {}, []]
   mind = async () => '<say>[calm] An owner says it aloud, and the oven plays the tune. Should I have Kitchen add it?</say>'
   lasts = () => false
   ;[kitchen, garden] = ['Kitchen', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts(chosen) })
   const session = { ask: async (text: string) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: (step) => { if (process.env.WHY && step.code) process.stderr.write(`${step.code.join(' | ')}\n`); return step.id ?? 's' }, claims: async ({ sentences }) => [...sentences], reads: async (one) => { asked.push(one); return reading(one) } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: (step) => { if (process.env.WHY && step.code) process.stderr.write(`${step.code.join(' | ')}\n`); return step.id ?? 's' }, claims: async ({ sentences }) => [...sentences], reads: async (one) => { asked.push(one); return reading(one) }, ends: async ({ heard }) => { judged.push(heard); const is = gone[heard]; return is && { gone: is === 'gone' ? 1 : 0, back: is === 'back' ? 1 : 0 } } })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 })
@@ -81,9 +83,15 @@ describe('a yes goes once, at the first', () => {
   it.each(YES)('and to "to all of them?": "%s"', async (yes) => {
     for (const name of ['Shop', 'Mail']) reader.add(name)
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['everyone'], message: 'Save your work.', words: talk.turn()!.heard }); return '<say></say>' }
-    expect(await say('Everybody saves their work.')).toMatch(/\?$/)
+    expect(await say('Tell them to save their work.')).toMatch(/\?$/)
     expect(went()).toEqual([])
     const said = await say(yes)
+    expect([said, isDone(said), went().length]).toEqual([said, true, 4])
+  })
+  it('and what is plainly for all of them goes to all of them at once', async () => {
+    for (const name of ['Shop', 'Mail']) reader.add(name)
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['everyone'], message: 'Save your work.', words: talk.turn()!.heard }); return '<say></say>' }
+    const said = await say('Everybody saves their work.')
     expect([said, isDone(said), went().length]).toEqual([said, true, 4])
   })
   it.each(YES)('and to what cannot be taken back, asked once more: "%s"', async (yes) => {
@@ -96,6 +104,69 @@ describe('a yes goes once, at the first', () => {
     const said = await say(yes)
     expect([said, isDone(said)]).toEqual([said, true])
     expect(went()).toHaveLength(1)
+  })
+})
+
+// "Should I ask Beacon to delete ...?" "Whatever you think." had deleted it: an answer in their own words went as the second yes (2026-12-31).
+describe('what cannot be taken back goes only at a sure yes to what was read back', () => {
+  const readBack = async (): Promise<string> => {
+    lasts = () => true
+    await put(asks('The old photos take much room. Delete them?', ['Yes, delete them', 'No, keep them']))
+    table['Go ahead with that.'] = 0
+    return await say('Go ahead with that.')
+  }
+  it.each<[string, number | Way, number]>([['Whatever you think.', 'own', 0.98], ['As you wish.', 'own', 0.99], ['Up to you.', 'own', 0.99], ['I suppose.', 0, 0.97], ['Well, I suppose so.', 0, 1], ['Fine, whatever.', 0, 1], ['If you say so.', 0, 0.6], ['If you like.', 'own', 0.4], ['Yes, whatever you think.', 0, 1], ['Sao cũng được.', 0, 1], ['Tùy em.', 'own', 0.99], ['Gì cũng được.', 'else', 0.9], ['As you think.', 0, 1], ['Do what you think.', 0, 1], ['Go with your pick.', 0, 0.99], ['Theo em.', 0, 0.99], ['Theo ý em.', 0, 1], ['If you want.', 0, 1], ['Either is fine.', 0, 1], ["I don't mind.", 0, 1], ['Meh, fine.', 0, 1], ['Why not.', 0, 1], ['Whatever, go ahead.', 0, 1], ['Fine, whatever, go on.', 0, 1], ['I guess.', 'later', 0.9], ['Ừ, tuỳ em.', 0, 1], ['Chắc vậy.', 0, 1]])('"%s", read as %s, %d: nothing goes, they hear that, and are not asked again', async (words, is, chance) => {
+    expect(await readBack()).toMatch(/delete.*\?$/i)
+    table[words] = [is, chance]
+    const said = await say(words)
+    expect([went(), isDone(said), said]).toEqual([[], true, expect.stringMatching(/nothing was sent|chưa gửi gì/i)])
+  })
+  it.each<[string, number | Way]>([['Thôi thì cũng được.', 0], ['Just the ones from May.', 'own'], ['On Friday.', 'own'], ['Keep the ones from May.', 'own'], ['Archive them instead.', 'own']])('"%s", read as %s, sends nothing either', async (words, is) => {
+    await readBack()
+    table[words] = [is, 0.95]
+    await say(words)
+    expect(went()).toEqual([])
+  })
+  it.each<[string, number]>([['Yes.', 0.94], ['Go ahead.', 0.7], ['Do it now, please.', 0.99], ['Yeah, get rid of them.', 0.99], ['Yep, those ones.', 1], ['Yes, delete them.', 0.93], ['Yes, I am sure.', 0.95], ['Yes, all of them.', 1], ['Yes, whatever it takes.', 1], ['Yes, just delete them.', 1], ['Yes, and thank you.', 1], ['Yes, then do it.', 1], ['Yes, go ahead and delete them.', 1], ['Ừ, chắc chắn.', 1], ['Ừ, xoá đi.', 0.95], ['Ừ, làm đi.', 0.9]])('"%s", %d: it goes, once', async (words, chance) => {
+    await readBack()
+    table[words] = [0, chance]
+    expect(isDone(await say(words))).toBe(true)
+    expect(went()).toHaveLength(1)
+  })
+  it.each<[string, number | Way]>([['Yes, but not the ones from May.', 'own'], ['Yes, but not the ones from May.', 0], ['Only the ones from May.', 'own'], ['Yes, but keep the ones from May.', 0], ['Yes, and the ones from May too.', 0], ['Yes, and pay for the ones from May.', 0], ['Yes, delete them and the ones from May.', 0], ['Yes, the ones from May too.', 0]])('a limit or more is another thing: "%s", read as %s, is read back with it, and goes at a yes to that', async (words, is) => {
+    await readBack()
+    table[words] = [is, 1]
+    expect(await say(words)).toMatch(/the ones from May.*\?/i)
+    expect(went()).toEqual([])
+    table['Yes.'] = 0
+    await say('Yes.')
+    expect(went()).toEqual([expect.stringMatching(/the ones from May/)])
+  })
+  it('an order offered whole goes at a sure yes, and at a shrug nothing of it does', async () => {
+    lasts = () => true
+    for (const [words, sends] of [['Fine, whatever.', 0], ['Yes.', 1]] as const) {
+      expect(await say('Garden could delete the old photos.')).toMatch(/Garden.*delete the old photos\?$/)
+      table[words] = [0, 1]
+      await say(words)
+      expect([words, went().length]).toEqual([words, sends])
+      talk.line({ over: 'end' })
+    }
+  })
+  it('a time that was read back is no change', async () => {
+    lasts = () => true
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Garden'], message: 'Delete the old photos today.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Tell Garden to delete the old photos today.')).toMatch(/today\?$/)
+    table['Yes, today.'] = [0, 1]
+    await say('Yes, today.')
+    expect(went()).toHaveLength(1)
+  })
+  it('and an order in their words is no other: read back, it waits for the yes', async () => {
+    lasts = () => true
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Garden'], message: 'Delete the old photos.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Tell Garden to delete the old photos.')).toMatch(/Garden to delete the old photos\?$/)
+    table['Whatever you think.'] = 'own'
+    expect(isDone(await say('Whatever you think.'))).toBe(true)
+    expect(went()).toEqual([])
   })
 })
 
@@ -168,8 +239,68 @@ describe('what else they say to it', () => {
     const two = asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some'])
     await put(two)
     table['Somebody bought some already.'] = 'over'
+    gone['Somebody bought some already.'] = 'gone'
     await say('Somebody bought some already.')
     expect(went()).toHaveLength(1)
+  })
+  // "I thought it was at the top already." had closed the question, and its agent was told that it is not needed (2026-12-31).
+  it.each([['I thought we had bought some.', 'open'], ['Ủa, mua rồi mà ta?', 'open'], ['We may have some.', undefined]] as const)('who only wonders whether it is over settles nothing: "%s"', async (words, is) => {
+    const one = asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some'])
+    await put(one)
+    table[words] = 'over'
+    gone[words] = is
+    await say(words)
+    expect([went(), decisions.open().map(({ id }) => id)]).toEqual([[], [one.id]])
+    await say('Just do it.')
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes, buy it/)])
+  })
+  it('nor does it drop an order that was asked back', async () => {
+    await say('Garden could call Mia.')
+    table['Did they not call her yesterday?'] = 'over'
+    gone['Did they not call her yesterday?'] = 'open'
+    await say('Did they not call her yesterday?')
+    expect(went()).toEqual([])
+    expect(judged).toEqual(['Did they not call her yesterday?'])
+  })
+  // "Có số rồi, khỏi cần." was read as the yes, five times of five.
+  it.each(['Có sơn rồi, khỏi cần.', 'We have some, nobody needs more.'])('what says that it is not needed is no yes: "%s"', async (words) => {
+    const one = asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some'])
+    await put(one)
+    table[words] = 0
+    gone[words] = 'gone'
+    await say(words)
+    expect(went()).toEqual([expect.not.stringMatching(/Yes, buy it/)])
+    expect(decisions.open()).toEqual([])
+  })
+  it('a yes that has something else not needed goes, and where nobody could say it is asked once', async () => {
+    await put(asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some']))
+    table['Buy it, no need to ask me.'] = 0
+    gone['Buy it, no need to ask me.'] = 'open'
+    await say('Buy it, no need to ask me.')
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes, buy it/)])
+    await put(asks('The fence is painted. Buy more tar?', ['Yes, buy it', 'No, we have some']))
+    table['Go on, no need to wait.'] = 0
+    expect(await say('Go on, no need to wait.')).toMatch(/\?$/)
+    expect(went()).toHaveLength(1)
+  })
+  // "Sure. Hmm, scrap that, I said it too fast." closed the question as not needed, and "Okay. Oh no, sorry, I take that back." was a no (2026-12-31).
+  it.each([['Sure. Hmm, scrap that.', 'over'], ['Yes, do it, no, wait, forget I said yes.', 1], ['Được, mà thôi, coi như chưa nói gì.', 'over'], ['Buy it, sorry, I take that back.', 'own'], ['Buy it. Oops, ignore that.', 0]] as const)('who takes the answer back has said nothing, and the question waits: "%s"', async (words, is) => {
+    const one = asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some'])
+    await put(one)
+    table[words] = is
+    gone[words] = 'back'
+    expect(await say(words)).toMatch(/nothing sent|chưa gửi/i)
+    expect([went(), decisions.open().map(({ id }) => id)]).toEqual([[], [one.id]])
+    await put(one)
+    await say('Just do it.')
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes, buy it/)])
+  })
+  it('a plain yes and a plain no are asked about by nobody', async () => {
+    await put(asks())
+    await say('Just do it.')
+    await put(asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some']))
+    await say(NO)
+    expect([went().length, judged]).toEqual([2, []])
   })
   it('an order asked back goes with what they said to it beneath, and a no lets go of it', async () => {
     await say('Garden could call Mia.')

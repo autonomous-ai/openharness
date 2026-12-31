@@ -1,0 +1,43 @@
+{
+  "columns": 120,
+  "rows": [
+    "",
+    "",
+    "> one more again",
+    "",
+    "",
+    "♦ The notes are tidy.",
+    "",
+    "",
+    "> do: subagent_spawn {\"command_id\": \"two\", \"role\": \"worker\", \"objective\": \"held please two\"}",
+    "",
+    "",
+    "♦ Done. The change is in.",
+    "",
+    "♦ Spawned subagent · worker ·2",
+    "",
+    "",
+    "> do: subagent_spawn {\"command_id\": \"three\", \"role\": \"worker\", \"objective\": \"held please three\"}",
+    "",
+    "",
+    "♦ Done. The change is in.",
+    "",
+    "♦ Spawned subagent · worker ·3",
+    "",
+    "── Voice input (Alt+V to start) ────────────────────────────────────────────────────────────────────────────────────────",
+    ">",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "main · ↓ to select",
+    "├ ◊ worker ·2  shared · held please two                                                                               6s",
+    "└ ◊ worker ·3  shared · held please three                                                                             1s",
+    "  stand-in · high · D:\\a\\_temp\\look\\w2 · Launch overrides"
+  ],
+  "cursor": {
+    "row": 24,
+    "column": 2,
+    "shown": true
+  },
+  "box": {
+    "text": ""
+  }
+}

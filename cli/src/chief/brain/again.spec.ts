@@ -1,4 +1,5 @@
 /** An order that takes more than one try: what was said a moment before the light was tapped again counts, and what is refused is not tried for ever. Made-up words only. */
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -26,7 +27,7 @@ afterEach(async () => { await talk.close(); decisions.stop() })
 const say = async (text: string): Promise<string> => {
   const from = devices.clips.length
   talk.line({ touch: 'talk' })
-  talk.line({ heard: { id: 'v1', text } })
+  talk.line({ heard: { id: randomUUID(), text } })
   await devices.until(() => devices.clips.length > from)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map(({ text }) => text).join(' ')

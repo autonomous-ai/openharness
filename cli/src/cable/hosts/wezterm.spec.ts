@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Place } from './adapter.js'
 import { MAX_TEXT, type OrcaDeps } from './orca.js'
+import inTerminals from './__fixtures__/museInTerminals.json' with { type: 'json' }
 import { RECORDED_WEZTERM } from '../../testing/recordedWezterm.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
+import { museBox } from './museBox.js'
 import { cutScreen, type DialogFound, SCREEN_BOUNDS } from './screenRead.js'
 import { screenFor } from '../../engines/screens.js'
 import { createWeztermAdapter, createWeztermTabAdapter, FOCUS_CLIENTS_MAX, LISTED_PANES_MAX } from './wezterm.js'
@@ -550,5 +552,58 @@ describe("a startup dialog in WezTerm's pane outside Harness (#5624)", () => {
     const none = focusRecorder([], { onPath: () => null })
     expect(await none.adapter.readScreen!(pane('1'), SCREEN_BOUNDS)).toBeNull()
     expect(none.calls).toEqual([])
+  })
+})
+
+/** Muse Code 1.5.5 in WezTerm 20240203 (Ubuntu 24.04, 110x36), as `get-text` and `list` gave it. */
+describe("Muse's box in a WezTerm pane (museTerminal.ts)", () => {
+  const said = ({ text, list }: { text: string; list: unknown }) => [{ code: 0, stdout: text }, { code: 0, stdout: JSON.stringify(list) }]
+  const recorded = inTerminals.wezterm
+
+  it('reads the screen, its size and its cursor, and the box off it', async () => {
+    const { calls, adapter } = focusRecorder(said(recorded.pasted))
+    const shown = (await adapter.boxScreen(pane('0')))!
+    expect(calls).toEqual([['get-text', '--pane-id', '0'], ['list', '--format', 'json']]
+      .map((args) => ({ file: FAKE_PATH_WEZTERM, args: ['cli', '--no-auto-start', ...args], timeoutMs: 2_000 })))
+    expect([shown.columns, shown.rows.length, shown.cursor]).toEqual([110, 36, { row: 13, column: 40, shown: true }])
+    expect(museBox(shown)).toEqual({ text: 'ghi chú tiếp, path C:\\new\\table, yes 1' })
+    expect(museBox((await focusRecorder(said(recorded.permission)).adapter.boxScreen(pane('0')))!)).toEqual({ refused: 'unread' })
+  })
+
+  // A row that fills the width is taken for one wrapped onto the next: 38 rows for a window of 36.
+  it('takes the last rows alone where get-text starts above the screen', async () => {
+    expect(recorded.scrolled.text.split('\n')).toHaveLength(39)
+    const shown = (await focusRecorder(said(recorded.scrolled)).adapter.boxScreen(pane('0')))!
+    expect(shown.rows).toHaveLength(36)
+    expect(museBox(shown)).toEqual({ text: '' })
+  })
+
+  it('is not read where a command fails, the pane is not listed, or anything is out of form', async () => {
+    const [text, list] = said(recorded.pasted)
+    const [entry] = recorded.pasted.list
+    const other = (entries: unknown) => [text, { code: 0, stdout: JSON.stringify(entries) }]
+    for (const answers of [[{ code: 1, stdout: '' }, list], [text, { code: 1, stdout: '' }], [text, { code: 0, stdout: 'x' }], other({}),
+      other([null]), other([{ ...entry, pane_id: 7 }]), other([{ ...entry, size: undefined }]), other([{ ...entry, cursor_y: 'x' }]),
+      other(Array.from({ length: LISTED_PANES_MAX + 1 }, () => entry)), [{ code: 0, stdout: 'one row' }, list]]) {
+      expect(await focusRecorder(answers).adapter.boxScreen(pane('0'))).toBeNull()
+    }
+    for (const [{ calls, adapter }, at] of [[focusRecorder([], { onPath: () => null }), pane('0')], [focusRecorder([]), pane('held:0')]] as const) {
+      expect([await adapter.boxScreen(at), await adapter.paste(at, 'x', () => true), await adapter.enter(at, () => true)]).toEqual([null, false, false])
+      expect(calls).toEqual([])
+    }
+  })
+
+  it('pastes the words as one paste of our own marks, whatever mode the pane is in, and Enter alone', async () => {
+    const { calls, adapter } = focusRecorder([{ code: 0, stdout: '' }, { code: 0, stdout: '' }])
+    expect(await adapter.paste(pane('0'), 'y, C:\\new\nline', () => true)).toBe(true)
+    expect(await adapter.enter(pane('0'), () => true)).toBe(true)
+    expect(calls.map(({ args }) => args.slice(2))).toEqual([
+      ['send-text', '--pane-id', '0', '--no-paste', '--', '\u001b[200~y, C:\\new line\u001b[201~'],
+      ['send-text', '--pane-id', '0', '--no-paste', '--', '\r'],
+    ])
+    // What a slow start sends late may answer what opened meanwhile.
+    expect(calls.map(({ timeoutMs }) => timeoutMs)).toEqual([10_000, 100])
+    expect([await adapter.paste(pane('0'), 'x', () => false), await adapter.enter(pane('0'), () => false)]).toEqual([false, false])
+    expect(calls).toHaveLength(2)
   })
 })

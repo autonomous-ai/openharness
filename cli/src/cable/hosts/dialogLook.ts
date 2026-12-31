@@ -17,12 +17,22 @@ import type { Pane } from './adapter.js'
 import { type DialogCandidate, dialogCandidates, listedHold } from './dialogCandidates.js'
 import { UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId } from './observed.js'
-import { parentChain, type ProcessName, readMadeBy } from './scannedApp.js'
+import { type MadeBy, parentChain, type ProcessName, readMadeBy } from './scannedApp.js'
 import type { DialogFound, DialogHost, DialogMiss } from './screenRead.js'
 import type { Caps, HostAgent, HostSource } from './types.js'
 
 /** The hosts whose terminal the look finds a process's pane in by its tty or its window. herdr lists its own agents. */
 export type DialogHostId = 'tmux' | 'wezterm' | 'kitty'
+
+/** The process [pid] as its terminal's host finds its pane by it, in the [table] its maker was read from. */
+export function dialogFound(pid: number, made: MadeBy, table: ReadonlyMap<number, ProcessName>): DialogFound {
+  // The maker is one of the process's parents in the same table, so the window below it is in the chain.
+  const chain = parentChain(pid, table)
+  const at = chain.findIndex((p) => p.pid === made.maker)
+  const program = basename(chain[at].executable)
+  const makers = chain.slice(at, at + MAKERS).filter((p) => basename(p.executable) === program).map((p) => p.pid)
+  return { pid, tty: made.tty, window: chain[at - 1].pid, makers }
+}
 
 /** An agent herdr lists with no session (herdrSource.ts): herdr's own id and pane, and whether herdr says it works. */
 export interface HerdrCandidate { agentId: string; engine: 'claude' | 'codex'; pane: string; working: boolean }
@@ -337,12 +347,7 @@ export class DialogLook implements HostSource {
         if (!unanswered) this.forget(r)
         continue
       }
-      // The maker is one of the process's parents in the same table, so the window below it is in the chain.
-      const chain = parentChain(r.pid, table)
-      const at = chain.findIndex((p) => p.pid === made.maker)
-      const program = basename(chain[at].executable)
-      const makers = chain.slice(at, at + MAKERS).filter((p) => basename(p.executable) === program).map((p) => p.pid)
-      r.terminal = { host: made.host as DialogHostId, found: { pid: r.pid, tty: made.tty, window: chain[at - 1].pid, makers } }
+      r.terminal = { host: made.host as DialogHostId, found: dialogFound(r.pid, made, table) }
     }
   }
 

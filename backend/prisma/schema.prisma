@@ -187,6 +187,9 @@ model User {
   // Both are internal: `UserService.toPublic` leaves them out of every user-describing response.
   googleSub          String?
   googleSubCheckedAt DateTime?
+  // The GPU server that learns how this person decides, by its name in CHIEF_DECIDE_SERVERS (lib/decideServer.ts), set as it takes their first calls. Internal,
+  // as the two above.
+  decideServer       String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 

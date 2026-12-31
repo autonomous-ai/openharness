@@ -1,0 +1,42 @@
+{
+  "columns": 120,
+  "rows": [
+    "",
+    "  Muse Code 1.5.5",
+    "",
+    "  Including your 1 Codex personal skill — manage with /settings.",
+    "",
+    "── Voice input (Alt+V to start) ────────────────────────────────────────────────────────────────────────────────────────",
+    ">",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  echo · D:\\a\\_temp\\way\\work · Auto-review",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+  ],
+  "cursor": {"row": 6, "column": 2, "shown": true},
+  "box": {"text": ""},
+  "fresh": {"text": ""},
+  "changed": [
+    {"why": "Another row where Muse names the skills it found, not seen on a screen of ours.", "rows": {"3": "  Including your 1 Codex personal skill — press Enter to review."}, "fresh": {"refused": "working"}},
+    {"why": "A notice in its place.", "rows": {"3": "  Terminal background not detected"}, "fresh": {"refused": "working"}}
+  ]
+}

@@ -846,7 +846,7 @@ describe('a decision', () => {
     // Nor to one whose reason they do not hear.
     ['Sixty recordings have no consent, and a child is heard. What should happen to them?', 'Sixty recordings have no consent, and a child is heard. What should happen to them?'],
     ['The photos are sorted. Two show guests who never agreed. Post them?', 'Two show guests who never agreed. Post them?'], ["The app is built. You've said no ads. Put them in?", "You've said no ads. Put them in?"], ["The app is built. You didn't want ads. Put them in?", "You didn't want ads. Put them in?"],
-    ["The app is built. You don't want ads. Put them in?", "You don't want ads. Put them in?"], ['The menu is done. One guest is allergic to nuts. Print it?', 'One guest is allergic to nuts. Print it?'], ["The list is done. It holds customers' home addresses. Publish it?", "It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Anh dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
+    ["The app is built. You don't want ads. Put them in?", "You don't want ads. Put them in?"], ['The menu is done. One guest is allergic to nuts. Print it?', 'One guest is allergic to nuts. Print it?'], ["The list is done. It holds customers' home addresses. Publish it?", "The list is done. It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Anh dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
     ['The app is built. You said no ads before the fair. Put the ads in?', 'You said no ads before the fair. Put the ads in?'],
     ['Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?', 'Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?'],
   ])('on a tap keeps what says it cannot be taken back, or why they are asked: "%s"', async (spoken, said) => {
@@ -892,6 +892,13 @@ describe('a decision', () => {
     ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
     ['Site can have the old video for the fair.', 'Good to know.', false],
     ['The old video was made for the fair, Docs did it well.', 'Good to know.', true],
+    // Two that they had just named were "both", and the model was handed two others: their last words had one of these in them.
+    ['Tell both to start on the new one now.', '', false],
+    ['Tell them to keep the old video.', '', false],
+    ['Bảo tụi nó giữ cái video.', '', false],
+    ['Tell it to keep the old video.', '', false],
+    ['We start at nine these days.', 'Good to know.', false],
+    ['They cut the old video for the fair.', 'Good to know.', true],
   ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
     reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
     mind = () => answer
@@ -1468,7 +1475,7 @@ describe('the questions a chief of staff is asked', () => {
     // In Vietnamese it is the same question, and not one about the agent of the turn before.
     await say('có gì mới không')
     expect(asked[1]).toContain('They ask for the whole picture')
-    expect(devices.clips.at(-1)!.text).toBe("Có hai việc cần quyết: Site's question và Docs's question. Shop stopped: its key is missing.")
+    expect(devices.clips.at(-1)!.text).toBe("Có hai việc cần quyết: câu hỏi của Site và câu hỏi của Docs. Shop stopped: its key is missing.")
   })
 
   it('"who\'s stuck" is answered from the agents that cannot go on', async () => {

@@ -42,9 +42,9 @@ beforeEach(async () => {
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, ...unsure: string[]): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends + devices.missed
-  talk.line({ heard: { id: `v${++voices}`, text } })
+  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure.length && { unsure }) } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/^\[\w+\] /, '')).join(' ')
@@ -68,10 +68,10 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([])
   })
-  it('something of their own: they are asked for all of it, and no yes sends the old one', async () => {
+  it('something of their own is no yes: nothing goes, and no yes behind it sends the old one', async () => {
     await say('tell Docs to send the letter to all guests')
     takes['the Saturday people had theirs'] = 'own'
-    expect(await say('the Saturday people had theirs')).toMatch(/^I only got part of that\./)
+    expect(await say('the Saturday people had theirs')).toBe("That wasn't a clear yes, so nothing was sent.")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
@@ -411,8 +411,8 @@ it('in Vietnamese too', () => {
   expect(wholeSaid('Mây', { heard: 'Bảo Mây đăng cả mười hai trang.' }, 'vi')).toBe('Bảo Mây đăng cả mười hai trang, đúng không?')
 })
 
-it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.']])('"%s": a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message) => {
-  expect(await say(order)).toBe(question)
+it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.', 'short'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.', 'ngắn']])('"%s", with a word that may be wrong: a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message, unsure) => {
+  expect(await say(order, unsure)).toBe(question)
   mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs', 'Shop', 'Mail'], message, words: talk.turn()!.heard }); return '<say></say>' }
   expect(await say(words)).toBe(question)
   await say(yes)
@@ -422,7 +422,7 @@ it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the
 describe('a limit they gave, asked back in the model\'s own words', () => {
   // [Chief's question, its options, what they said, how the model put it, what of it has to go]
   const LIMITED: Array<[string, string[], string, string, RegExp]> = [
-    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, nhưng mà giấu cái dòng giảm giá giùm anh.', 'Ý anh là có, đưa lên, nhưng giấu dòng giảm giá đi, đúng không?', /giấu cái dòng giảm giá/],
+    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, nhưng mà giấu cái dòng giảm giá giùm anh.', 'Ý là có, đưa lên, nhưng giấu dòng giảm giá đi, đúng không?', /giấu cái dòng giảm giá/],
     ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, but hide the discount line for me.', 'So up it goes, but with the discount line hidden, right?', /hide the discount line/],
     ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, not before six though.', 'So up it goes, but not before six, right?', /not before six/],
     ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, đừng trước sáu giờ là được.', 'Vậy là đưa lên, nhưng không trước sáu giờ, đúng không?', /đừng trước sáu giờ/],

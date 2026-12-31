@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runChiefCommand } from './command.js'
-import { keptSends, sendsSaid } from './sends.js'
+import { keptSends } from './sends.js'
 
 let folder: string
 const now = Date.parse('2026-12-30T18:00:00.000Z')
@@ -209,14 +209,12 @@ describe('what only the person can judge', () => {
       line(2, 2, { heard: 'Private', said: 'Sent.', isDoubted: true, sent: [{ agent: 'agent-two', ok: true, text: 'Private' }] }),
     ])
     expect(await run()).toMatchObject({ wrongSends: 'unknown', keptSends: { kept: 2, doubtful: 1, unjudged: 1 } })
-    const listed = await sends()
-    expect(listed.code).toBe(0)
-    expect(listed.out.join('\n')).toMatch(/^aaaaaaaa:2:0 .* to agent-two {2}taken {2}look at: misheard\n {2}Chief had said: "Sent\."\n {2}Heard: "Private"\n {2}Sent: "Private"$/)
-    expect(await sends('wrong', 'aaaaaaaa:2:0')).toEqual({ code: 0, out: ['Kept: wrong.'] })
+    for (const words of [[], ['all'], ['wrong', 'aaaaaaaa:2:0'], ['right', 'aaaaaaaa:1:0']]) {
+      expect(await sends(...words)).toEqual({ code: 2, out: ['unknown'] })
+    }
+    expect(existsSync(join(folder, 'marks.jsonl'))).toBe(false)
+    write('marks.jsonl', [{ t: at(3), step: 'send:aaaaaaaa:2:0', right: false }])
     expect(await run()).toMatchObject({ wrongSends: 1, keptSends: { unjudged: 0, wrong: 1 } })
-    expect(await sends()).toEqual({ code: 0, out: ['No send to look at.'] })
-    expect((await sends('all')).out.filter((one) => /^aaaaaaaa:/.test(one))).toHaveLength(2)
-    expect(await sends('right', 'nothing:1:0')).toEqual({ code: 1, out: ['No send this week is called that.'] })
   })
 
   it('marks a send whose words are what Chief had said, where they said no yes to it, or more than a yes', () => {
@@ -231,15 +229,6 @@ describe('what only the person can judge', () => {
       ...to(5, 'Yes.', 'Should I ask Shop to delete the old branch?'),
     ], new Map(), new Map())
     expect(kept.map((one) => one.doubts)).toEqual([['from what Chief said'], ['from what Chief said'], []])
-  })
-
-  it('prints nothing that a terminal obeys, in their words or in an agent\'s name', () => {
-    const lines = sendsSaid([{ id: 'aaaaaaaa:1:0', at: at(1), agent: 'shop\u001b[2J', heard: 'go\u009b2J', before: 'ok\u202e', text: 'it\u007f\u2066', came: 'taken', doubts: [] }]).join('\n')
-    expect(lines).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
-    expect(lines).toContain('\\u009b2J')
-    expect(lines).toContain('\\u202e')
-    expect(lines).toContain('\\u007f\\u2066')
-    expect(lines).toContain('shop\\u001b[2J')
   })
 
   it('marks a send to look at: words it was not told, a question not before them, others in the room, a taking back, an end not known', () => {
