@@ -97,6 +97,12 @@ const HAVE_THEY = new RegExp(`${HAVE}(?:we|they|you|i)(?= )`, 'u'), HAVE_DONE = 
 const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}(?:passed|arrived|answered|gone|come|failed|finished|stopped|started|called|replied)$|${HAVE}.* (?:yet|already)$`, 'u')
 /** "Have the tests passed?", "have Docs run yet": they ask how it stands, and it begins as "have Docs stop" does. Whoever asked that heard "That is not sent yet." */
 const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
+/** "phần đó đọc mất mấy giây": the word that asks stands in the middle, and nobody wrote a question mark. Behind "chỉ" it tells, and so it may with a full stop. */
+export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) && /(?:^| )(?<!(?:chỉ|không|chẳng|chưa|cũng|đâu có) )(?:mất|hết|tốn|cần) (?:mấy|bao nhiêu|bao lâu)(?= |$)(?!.* (?:cũng|đâu)(?: |$))/u.test(plain(text))
+/** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
+ *  it is a question, and "I wonder if the page is up." is one without. */
+const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu
+export const thinksAloud = (text: string): boolean => /[.…]\s*$/.test(text) && !(ASKS.test(plain(text)) || SAID_NO.test(plain(text)) || /^(?:not|no|yes|không|có|ừ) /u.test(plain(text))) && (MUSES.test(plain(text)) || MUSES_VI.test(text.trim().normalize('NFC')))
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
