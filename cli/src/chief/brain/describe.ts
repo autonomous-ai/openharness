@@ -100,6 +100,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')
   if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([withoutOrders(agent.question.text), ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
   // Behind its words as well: said before them alone, "please run it as well", written to that one, was the person's to most looks (2026-12-31).
-  if (other && judge !== undefined) parts.push(`It wrote that to "${other}": its "you" is that agent, and so is whoever it asks without a name to run, check or answer something. Only what nobody but the person can give is asked of them.`)
+  if (other && judge !== undefined && !agent.question) parts.push(`#${judge} was written after "${other}" wrote to it, and the person has said nothing since: its "you" is that agent or a teammate, and so is whoever it asks, by no name, to run, read, check, count or send something, also where its work waits for that. `
+    + 'A choice in what the person gave it to do stays theirs, and so does what nobody else can give, and what it says they have to decide.')
   return [...head, ...parts].join('\n')
 }

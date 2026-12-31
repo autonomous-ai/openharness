@@ -40,8 +40,14 @@ describe('whom an agent speaks to', () => {
     expect(look([12, 'person', 'Get the labels right.'], [1, 'other', PM])).toContain('\nThe person last wrote to it 12 h ago. Since then it hears from other agents, last from warehouse // PM-1a2b.\n')
     expect(look([1, 'other', PM])).toContain('\nThe person never wrote to it. Since then it hears from other agents, last from warehouse // PM-1a2b.\n')
     // The last thing it is told, too: it took "please run it as well", written to that one, for the person's (2026-12-31).
-    expect(look([1, 'other', PM]).split('\n').at(-1)).toBe('It wrote that to "warehouse // PM-1a2b": its "you" is that agent, and so is whoever it asks without a name to run, check or answer something. Only what nobody but the person can give is asked of them.')
+    expect(look([1, 'other', PM]).split('\n').at(-1)).toMatch(/^#2 was written after "warehouse \/\/ PM-1a2b" wrote to it, .* its "you" is that agent or a teammate, .*\. A choice in what the person gave it to do stays theirs/)
     expect(look([1, 'other', `[Harness] Agent Messages are on in your account. Teammates in tab "warehouse":\n  PM · Mac 2\n\n${PM}`])).toContain('last from warehouse // PM-1a2b.')
+  })
+  it('and it is not said behind a question that is open on its screen, which waits there for the person', () => {
+    const agent = { id: 'a', name: 'Labels', machineName: 'Mac 2', engine: 'Claude Code', folder: '/work/labels', state: 'asking', at: at(0), last: 2, personAt: '', question: { text: 'Blue or green?', options: ['Blue', 'Green'] } } as unknown as Parameters<typeof told>[0]
+    const text = told(agent, 'Labels', { news: [{ n: 2, at: at(0), from: 'agent', text: 'The door is ready.' }], told: [{ n: 1, at: at(1), from: 'other', text: PM }], judge: 2, now: Date.parse(at(0)) })
+    expect(text).toContain('Green')
+    expect(text).not.toContain('was written after')
   })
   it('and not where the person wrote to it since, or a program did', () => {
     expect(look([2, 'other', PM], [1, 'person', 'Go on.'])).not.toContain('hears from')
