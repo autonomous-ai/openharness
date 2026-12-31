@@ -491,3 +491,15 @@ describe('"them" is the one just spoken of, though another one was spoken of bef
   it('and nobody else is missed', () => { expect(missed('Ask them if the last page is done.', 'Docs')).toEqual([]) })
   it.each(['Ask both of them if they are done.', 'Tell both to wait.'])('"%s" is still for the two', (heard) => { expect(missed(heard, 'Docs')).toEqual(['Shop']) })
 })
+
+// "Told Docs in iTerm: add a line about the garden. What should I tell Docs in Cursor?", to "Tell Docs to add a line about the garden." (2027-01-01).
+describe('one name that two have, said once', () => {
+  const agents = [['a', 'Docs', 'iTerm'], ['b', 'Docs', 'Cursor'], ['c', 'Shop', undefined]].map(([id, name, app]) => ({ id, name, app, state: 'idle', engine: 'Claude Code', machineName: 'Mac 1', folder: '/w/shop', last: 3 })) as unknown as ChiefAgent[]
+  const missed = (heard: string, got: string[]): string[] => missedIn(agents, { heard, before: '', talk: [] }, 'x', new Set(got)).map(({ name }) => name)
+  it.each(['Tell Docs to add a line about the garden.', 'Ask Docs to make the title bigger.', 'Docs should use the new logo.'])('is for the one that got it, and the other is missed by nobody: "%s"', (heard) => { expect([missed(heard, ['a']), missed(heard, ['b'])]).toEqual([[], []]) })
+  it('but one of another name is', () => { expect(missed('Tell Docs and Shop to use the new logo.', ['a'])).toEqual(['Shop']) })
+  it('and so is the other, where they say both, or call each by its app', () => {
+    expect(missed('Tell both Docs to use the new logo.', ['a'])).toEqual(['Docs in Cursor'])
+    expect(missed('Tell Docs in iTerm to wait, and Docs in Cursor to go on.', ['a'])).toEqual(['Docs in Cursor'])
+  })
+})

@@ -294,7 +294,7 @@ describe('in which app it is', () => {
     expect(told).toMatch(/Docs · Claude Code on /)
   })
   it('tells two of one name apart, and is said once', async () => {
-    const other = reader.add('Docs')
+    const other = reader.add('Docs', { id: 'docs-2-0000-4000' })
     reader.write(other, 'agent', 'The price table is done.', { state: 'idle', app: 'Cursor' })
     waits(); decisions.add({ kind: 'access', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
     decisions.follow(() => talk.changed()); talk.changed()
