@@ -94,14 +94,15 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     expect(its(topic)).toMatchObject({ pick: OWN, by: 'own', recalled: RECALLING, proposed: 0 })
     expect(its(topic).sure).toBeGreaterThan(0.8)
     expect(its(topic).how).toBeUndefined()
-    // Every order of the options at once, in the words that it learned from.
+    // Every order of the options at once, in the words that it learned from, and the same past calls in front of each.
     expect(own.asked).toHaveLength(1)
     const [{ texts }] = own.asked as [typeof own.asked[number]]
     expect(texts.map((text) => /^A\. (.*)$/m.exec(text)![1]).sort()).toEqual([...OPTIONS, OWN_WAY].sort())
     for (const text of texts) {
       expect(text).toContain(`The agent itself proposes: ${OPTIONS[0]}`)
-      expect(text).not.toContain('What they chose before')
+      expect(text).toMatch(/^What they chose before:\n\n- Print Card 1\? .*They took: /)
     }
+    expect(new Set(texts.map((text) => text.split('What they are asked now:')[0])).size).toBe(1)
     await sleep(2_000)
     expect(world.pro.heard.map(({ text }) => text).join(' ')).not.toMatch(/matte|I'd/i)
     // They have it before them first: a tap on it, and its question.
