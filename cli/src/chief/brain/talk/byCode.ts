@@ -214,6 +214,8 @@ export function openByCode(talk: Talking): ByCode {
   }
   const itselfSaid = (of: OfItself): string => ofItselfSaid(of === 'kept' && talk.isElsewhere ? 'out' : of, talk.tongue)
   let pending: Clarification | { said: string; words: string } | undefined
+  /** The option they pointed at in the last exchange: behind an answer that compares the two, "and the other one?" is still the other of that one (2026-12-31). */
+  let pointed: { heard: string; talking: unknown; of: string; option: number } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string, isWhat = false, isAsk = false, isJust = false): string => {
     const last = talk.past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && talk.now() - Date.parse(one.t) < LATELY_MS)
@@ -877,7 +879,11 @@ export function openByCode(talk: Talking): ByCode {
   /** "Why that one?" "And the other one?" "Why?": what of Chief's last words they point at (thatOne.ts). 'which': it may be either. 'went': an order of theirs. */
   const pointsOf = (turn: Answering): number[] | 'last' | 'which' | 'went' | undefined => {
     if (whyTheirs(turn)) return 'went'
-    const { heard, before, stands } = turn, asked = turn.asked && isAt(turn, turn.asked) !== undefined ? turn.asked : undefined, last = talk.past.at(-1)
+    const { heard, before, stands } = turn, last = talk.past.at(-1)
+    // Known since their pause: this turn's own is no exchange before it.
+    if (typeof turn.points === 'object') return turn.points
+    const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
+    const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined) ? turn.asked : undefined
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // Of what Chief took for them it knows itself why (tooks.ts).
@@ -894,7 +900,9 @@ export function openByCode(talk: Talking): ByCode {
     if (!asked) return isMore ? undefined : 'last'
     // Asked which they mean, they only point again: they hear of each.
     if (stands.means) return asked.options.map((_, i) => i)
-    const one = pointedAt(asked, points, { said: before, heard: last?.heard ?? '' }, talk.nameOf(asked.agent), asked.advice)
+    const then = chain?.of === asked.id && asked.options.length === 2 ? chain.option : undefined
+    if (then !== undefined && points === 'other') return [1 - then]
+    const told = pointedAt(asked, points, { said: before, heard: last?.heard ?? '' }, talk.nameOf(asked.agent), asked.advice), one = typeof told === 'number' ? told : then ?? told
     // Behind "Shall we take them?" there is no other choice: the other is what else waits.
     return typeof one === 'number' ? [one] : one ?? (isMore || (points === 'other' && before.endsWith('?')) ? undefined : 'last')
   }
@@ -906,6 +914,7 @@ export function openByCode(talk: Talking): ByCode {
     if (theirs) return await did('they ask why they wanted that themselves: no agent knows it, and none is asked', () => talk.finish(turn, theirReasonSaid(theirs, talk.tongue)))
     if (points === 'went') { const { agent } = talk.past.at(-1)!.sent!.find((one) => one.ok)!; return await did('they ask why that went: they had asked for it', () => talk.finish(turn, askedForSaid(talk.nameOf(agent), talk.tongue))) }
     if (points === 'which') return await did('it may be either of what Chief has just spoken of: they are asked which, and nothing is chosen by that', () => talk.finish(turn, whichOneSaid(asked!.options, talk.tongue), { asks: asked!.id, means: true, isBack: true }))
+    pointed = asked && typeof points === 'object' && points.length === 1 ? { heard: turn.whole ?? turn.heard, talking: talk.talking, of: asked.id, option: points[0]! } : undefined
     Object.assign(turn, { points, acting: false, maybe: false })
     turn.code.push(points === 'last' ? 'they point at what Chief said last: the model is told that, and of no other question' : `they point at ${points.map((one) => `"${asked!.options[one]}"`).join(' and ')}, of which Chief has just spoken: they hear of that, and nothing is chosen`)
     return false
