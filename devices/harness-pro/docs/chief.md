@@ -45,7 +45,7 @@ The owner's design (2026-12-30): three minds that work on one shared set of note
 |---|---|---|---|---|
 | **Think** | reads along and keeps the notes: the page, the decisions, what came of them | all that every agent writes and the person says | as it happens, every 30 s at most | Qwen4, on our own GPUs |
 | **Talk** | speaks with the person, and sends what they decide | the notes, and what it looks up for an answer | when either side speaks | DeepSeek V4.1 Flash |
-| **Ideas** | thinks up what nobody asked for, and brings the best | the notes, and 14 looks at most | every two hours while they are about, and when they ask | DeepSeek V4 Pro |
+| **Ideas** | thinks up what nobody asked for, and brings the best | the notes, and 14 looks at most | once a day, as they are about, and when they ask | DeepSeek V4 Pro |
 
 Each is a Claude Code of its own. None speaks to another: what one has found out stands in the notes, and the others read it there.
 One that is down stops none of the others. Reading everything costs nothing on our own GPUs, so Think alone does that; the two on
@@ -765,8 +765,8 @@ Chief to devices:
 - **Ideas** (`brain/ideas.ts`). Where nobody asked anything, the third mind thinks for itself: what is new and worth beginning (for those
   who use the product, for the person's own day, or as two things that are worth more together), and what has slipped through (they asked
   for it and never heard what came of it; it is broken and in nobody's hands; the same trouble for the third time; two agents at the same
-  work). It does so every two hours while they are about and a Pro is plugged in at any of their computers, asleep or awake (each round is paid for,
-  and without one there is nobody to tell it to), in a Claude Code that is there for that round alone. It is given the notes: what
+  work). It does so once a day: the first time they are about after five in the morning, on the clock of the computer that thinks, with a Pro plugged in
+  at any of their computers, asleep or awake (each round is paid for, and without one there is nobody to tell it to). It does so in a Claude Code that is there for that round alone. It is given the notes: what
   the person wrote themselves in two days, the page, their rules, one line for each agent, what waits, what they decided, and what it
   proposed before with what they said: about 10,000 tokens. It is asked in two steps. First it writes down ten, freely, with no tool; then
   it makes sure of the best, with `search` and `read_agent` and 14 looks at most, and writes down up to four. The tools hold it to that:
@@ -776,12 +776,14 @@ Chief to devices:
   these, what its own agent wrote), three times, by Qwen4, which costs nothing: one voice that it is not so, that somebody has it in hand,
   or that its agent would be asked for more than the person hears, and it is dropped. What was dropped is told to the next round, and does not come again.
   The best is opened as a decision of kind `idea`, with the `order` that its agent gets on a yes. One waits at a time, behind all that an
-  agent waits for, and never urgent. The next comes two hours later at the earliest, after each no in a row after twice as long, up to
-  a day; "any ideas?" brings the next one at once where one is ready, and has it think where none is: at once, or as soon as a quarter of
-  an hour has gone by since the last round, half an hour where that had no answer. While it waits, or is ready, it is
+  agent waits for, and never urgent. One a day comes by itself: that is the most, and no quota. Where a round finds nothing worth bringing nobody hears of
+  it, and the others that are ready wait for the next day, or for them to ask. What an agent waits for never waits for this: that is Think's, at once.
+  "Any ideas?" brings the next one at once where one is ready, and has it think where none is: at once, or as soon as a quarter of
+  an hour has gone by since the last round, half an hour where that had no answer. A round they asked for is not the day's, nor is what it
+  brings (`brought` `asked`). While one waits, or is ready, it is
   held against what was written since each half hour, and closed once somebody took it up. After a day it is over.
   A round is paid for: its time is kept before it begins, and what it wrote down before any of that is held. So one that a restart cuts
-  off is not begun again before the next is due, or where they had asked for it a quarter of an hour after it began, and what it had written
+  off is not begun again before the next day, or where they had asked for it a quarter of an hour after it began, and what it had written
   down is held before that.
 - **Talk.** Code answers what needs no model, at once: an option, a yes or no, their own words for the open question ("only for
   the US"), a row or a topic, picking and putting off (`brain/picking.ts`, `brain/when.ts`), whether an order was done
@@ -1317,7 +1319,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `page.json`: what matters now, a time on every line; of each project what is said aloud, when it was last written and which agents it is of; how far each agent was read. All in one write | by Think | 8 KB of lines, 16 KB with what is said aloud; 40 bytes an agent | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
-| `ideas.json`: when Chief last thought for itself, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, every two hours at most, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
+| `ideas.json`: when Chief last thought for itself, and when it last did so unasked, three ideas that are ready at most, those that are still to be held, and forty it dropped, each with why | before each round, and with what comes of it | under 40 KB | replaced; a dropped one after seven days |
 | `journal.jsonl`: each line that left the page, as it stood there, with its project and the time of its fact ([What left the page](#what-left-the-page)) | as Think writes the page | about 300 bytes each; how many a week is not measured yet | a year, and the oldest first past 64 MB; of each computer's last line its number stays |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |

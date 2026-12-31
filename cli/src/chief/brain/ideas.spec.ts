@@ -347,6 +347,7 @@ describe('what Chief thinks up by itself', () => {
       const ideas = await open()
       expect(await about(ideas, 1)).toEqual(['Blue door'])
       const gone = Date.now()
+      reader.is = { there: false, since: '', lastWord: new Date(gone).toISOString() } as Presence
       for (let hours = 3; hours < 70; hours++) {
         vi.setSystemTime(gone + hours * HOUR)
         ideas.look()
