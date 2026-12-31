@@ -10,7 +10,7 @@ import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { REST } from './self.js'
-import { callsChief } from '../lead.js'
+import { callsChief, withJoin } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, mayLeave, needless, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
@@ -819,7 +819,7 @@ export function openByCode(talk: Talking): ByCode {
       // What was read back to them cannot be taken back: only a sure yes sends it, and they are not asked a third time.
       if (turn.second && !isSure && !namesAnother(talk, heard, own.agents) && (is === 0 || is === 'own' || (!says && isUnsure(all_) && !isQuestion(heard) && !asksLater(heard)))) {
         // A limit, or another order, is another thing: that is read back, as any is.
-        if (!isUnsure(all_) && (beginsNo(heard) ? is === 'own' : changesIt(heard, turn.before) || (is === 'own' && (limitOf(heard) !== undefined || lastingOf(heard) !== undefined || NARROWS.test(plain(heard)) || /^(?:keep|leave|giữ|để)(?= )/u.test(plain(heard)))))) { turn.read = undefined; return undefined }
+        if (!isUnsure(all_) && (beginsNo(heard) ? is === 'own' : changesIt(heard, turn.before) || (is === 'own' && (limitOf(heard) !== undefined || lastingOf(heard) !== undefined || NARROWS.test(plain(heard)) || /^(?:and|also|plus|và|keep|leave|giữ|để)(?= )/u.test(plain(withJoin(turn))))))) { turn.read = undefined; return undefined }
         return did('that is no sure yes to what cannot be taken back: nothing goes', () => talk.finish(turn, SAID.unsure[talk.tongue], {}))
       }
       if (asks) return did('they are asked that once more, short', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...turn.stands, second: turn.second, ...(turn.put && { put: turn.put }), ...(asked && { asks: asked.id }) }))

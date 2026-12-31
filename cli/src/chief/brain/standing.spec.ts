@@ -199,7 +199,7 @@ describe('what the second reader has said already', () => {
   })
   it('its yes to words that code takes for a question, as "tonight, when else"', async () => {
     await put({ question: 'Tối nay đăng bảng giá không?', options: ['Có, đăng đi', 'Không, khoan'], spoken: 'Tối nay đăng bảng giá nhé?' })
-    takes['tối nay chứ còn tối nào nữa'] = 0
+    takes['thì tối nay chứ còn tối nào nữa'] = 0
     mind = () => '<say>[calm] Vậy là tối nay đăng bảng giá.</say>'
     expect(await say('thì tối nay chứ còn tối nào nữa')).toMatch(/^Bảo Docs .*\?$/)
     expect(sent()).toEqual([])
