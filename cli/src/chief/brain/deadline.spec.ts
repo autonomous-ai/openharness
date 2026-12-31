@@ -122,6 +122,13 @@ describe('when Chief asks again is no time of the agent\'s', () => {
     expect(await say('Who changed that deadline?')).toBe("Only the reminder changed. I'll ask again at 5 pm. Florist's deadline is still 8 pm.")
     expect(await say('So who moved it?')).toBe("Only the reminder changed. I'll ask again at 5 pm. Florist's deadline is still 8 pm.")
   })
+  it.each<[string, true | undefined]>([['Remind me at 5.', true], ['Ask me again in two hours.', true], ['This evening.', true], ['Can we do this tomorrow morning?', true], ['Nhắc lại lúc 5 giờ chiều.', true], ['Ask me again later.', undefined], ['Not now.', undefined], ['Let me think about it.', undefined],
+    ['Some other time.', undefined], ['Hold on a second.', undefined], ['Để lát nữa đi.', undefined], ['Ask me again in a bit.', undefined]])('whose time it is stays with it: "%s"', async (heard, isSet) => {
+    const id = await put(asks(undefined, /[ăâđêôơưàảãáạ]/iu.test(heard))); await say(heard)
+    expect([decisions.get(id)!.how, decisions.get(id)!.isSet]).toEqual(['later', isSet])
+    decisions.close(id, 'later'); expect(decisions.get(id)!.isSet).toBeUndefined()
+  })
+  it('one that Chief moved before the deadline is its own', async () => { const id = await put(asks(at(14, 30))); await say('Remind me at 4.'); expect([decisions.get(id)!.how, decisions.get(id)!.isSet]).toEqual(['later', undefined]) })
   it('nobody is told that they changed what nobody changed', async () => {
     await put(asks(at(14, 30)))
     expect(await say('Who moved the deadline?')).toBe("I don't see a change. Florist still needs your answer by 2:30 pm.")
