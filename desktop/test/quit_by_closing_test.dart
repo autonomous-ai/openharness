@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/desktop_window.dart';
 import 'package:harness/stats/harness_stats.dart';
 import 'package:harness/stats/stats_lifecycle.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:harness/core/snapshot_store.dart';
 
 const _window = MethodChannel('window_manager');
@@ -15,11 +16,9 @@ void main() {
   final messenger =
       TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   final asked = <String>[];
-  Future<Object?> Function(MethodCall)? onExit;
 
   setUp(() {
     asked.clear();
-    onExit = null;
     messenger.setMockMethodCallHandler(_window, (call) async {
       asked.add(
         call.method == 'setPreventClose'
@@ -28,15 +27,12 @@ void main() {
       );
       return null;
     });
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method != 'System.exitApplication') return null;
-      asked.add('exit ${(call.arguments as Map)['type']}');
-      return onExit == null ? {'response': 'exit'} : await onExit!(call);
-    });
   });
   tearDown(() {
     messenger.setMockMethodCallHandler(_window, null);
-    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    for (final listener in windowManager.listeners) {
+      windowManager.removeListener(listener);
+    }
   });
 
   /// As the window tells it: its X, a Quit row, the desktop's own Close.
@@ -54,26 +50,34 @@ void main() {
   }
 
   testWidgets('closing the window asks the app to exit, once', (tester) async {
-    final answered = Completer<Object?>();
-    onExit = (_) => answered.future;
-    await quitByClosing();
+    final answered = Completer<void>();
+    await quitByClosing(
+      exit: () {
+        asked.add('exit');
+        return answered.future;
+      },
+    );
     expect(asked, ['setPreventClose true']);
     asked.clear();
     await close(tester);
     await close(tester);
-    expect(asked, ['exit cancelable']);
-    answered.complete({'response': 'cancel'});
+    expect(asked, ['exit']);
+    answered.complete();
     await tester.pump();
     await close(tester);
-    expect(asked, ['exit cancelable', 'exit cancelable']);
+    expect(asked, ['exit', 'exit']);
   });
 
   testWidgets('a window whose app cannot exit still closes', (tester) async {
-    onExit = (_) => throw PlatformException(code: 'NO');
-    await quitByClosing();
+    await quitByClosing(
+      exit: () async {
+        asked.add('exit');
+        throw PlatformException(code: 'NO');
+      },
+    );
     asked.clear();
     await close(tester);
-    expect(asked, ['exit cancelable', 'destroy']);
+    expect(asked, ['exit', 'destroy']);
   });
 
   testWidgets('the app\'s own window does so on Linux', (tester) async {

@@ -861,9 +861,11 @@ add a kind there, not at the call site.
   256 entries or 64 Ki characters. INFO/WARN and admitted ERROR records flush their preceding context;
   export, backgrounding, normal quit and updater handoff also flush. **The app's thread does not
   write these files**: `LogWriter` (`logging/log_writer_native.dart`) does it in order on a thread
-  of its own, started before the first line (in place only if it cannot start), since a write there held the window for as long as the disk took (up to 4.2 s, #6256).
-  A flush or immediate record is still with the kernel when the call returns; only a disk slower
-  than 4 ms is not waited for. Normal quit and updater handoff wait for everything. Only those and
+  of its own, started before the first line (in place only if it cannot start), since a write there
+  held the window for as long as the disk took (up to 4.2 s, #6256). A flush or immediate record is
+  still with the kernel when the call returns; a disk slower than 4 ms is not waited for, and then
+  no line waits until the thread has caught up. Normal quit and updater handoff wait for all of it,
+  3 s at most; on Linux a close of the window quits the same way (`quitByClosing`). Only those and
   admitted ERROR records (crashes included) fsync (`flushAppLog(durable: true)`): on Linux ext4 that
   waits for a journal commit (10–500+ ms under I/O). An abrupt process kill can lose the pending
   DEBUG batch and what a slow disk has not taken yet; a power loss can also lose written lines not

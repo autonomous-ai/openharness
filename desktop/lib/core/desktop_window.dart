@@ -1,9 +1,13 @@
+import 'dart:ui' show AppExitType;
+
 import 'package:window_manager/window_manager.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'runtime_platform.dart';
 import '../shared/theme/color_palette.dart';
 import 'build_identity.dart';
+import '../logging/app_log.dart';
 import '../measurement/speed_marks.dart';
 
 /// Whether this build runs inside a window the app is allowed to manage.
@@ -32,6 +36,7 @@ Future<void> configureDesktopWindow({
 }) async {
   if (!hasManagedWindow) return;
   await windowManager.ensureInitialized();
+  if (RuntimePlatform.isLinux) await quitByClosing();
   speedMarks.launch('window manager ready');
   final options = WindowOptions(
     size: const Size(1280, 800),
@@ -74,7 +79,48 @@ Future<void> configureDesktopWindow({
   await windowManager.focus();
 }
 
-Future<void> quitByClosing() async {}
+/// Has a close of the window ask the app to exit, so that every way out saves
+/// what quitting saves (`didRequestAppExit`): the window's X, a Quit row, the
+/// desktop's own Close.
+///
+/// For Linux: window_manager there takes the engine's own handler off the
+/// window. On Windows and macOS the engine asks by itself.
+///
+/// [exit] stands in for the app's exit in a test, where there is none.
+Future<void> quitByClosing({
+  @visibleForTesting Future<void> Function()? exit,
+}) async {
+  windowManager.addListener(
+    _QuitByClosing(
+      exit ??
+          () =>
+              ServicesBinding.instance.exitApplication(AppExitType.cancelable),
+    ),
+  );
+  await windowManager.setPreventClose(true);
+}
+
+class _QuitByClosing with WindowListener {
+  _QuitByClosing(this._exit);
+
+  final Future<void> Function() _exit;
+  bool _asked = false;
+
+  @override
+  Future<void> onWindowClose() async {
+    if (_asked) return;
+    _asked = true;
+    try {
+      await _exit();
+    } catch (e) {
+      appLog.warn('app', 'could not ask to exit: $e');
+      // Never a window that cannot be closed.
+      await windowManager.destroy();
+    } finally {
+      _asked = false;
+    }
+  }
+}
 
 int _nativePickers = 0;
 
