@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { GuestHelperError } from '../guestAccounts.js'
+import { GuestSetupError } from './guestSetupClient.js'
 import { createWindowsGuestAccounts } from './windowsGuestAccounts.js'
 
 // The guests' accounts on Windows: the setup task does the privileged work, so this only speaks its contract
@@ -27,5 +29,15 @@ describe('a Windows guest\'s account, as a launch reads it', () => {
       client: { ensureGuest: vi.fn(), setFolders: vi.fn(), removeGuest: vi.fn() }, hosts: () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }) } })
     // A tree that is not there yet is no guest, not an error: sharing may not be on.
     expect(none.guests()).toEqual([])
+  })
+
+  it('hands a setup that failed on in its own words, as the macOS helper does', async () => {
+    const accounts = createWindowsGuestAccounts({ ownerHome: 'C:\\Users\\owner', client: {
+      ensureGuest: async () => { throw new GuestSetupError('TIMEOUT', 'Another guest setup is still running. Try again when it is done.') },
+      setFolders: async () => {}, removeGuest: async () => {},
+    } })
+    const failed = await accounts.ensureGuest('member@example.com').catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(GuestHelperError)
+    expect(failed).toMatchObject({ code: 'GUEST_HELPER_FAILED', message: 'Another guest setup is still running. Try again when it is done.' })
   })
 })

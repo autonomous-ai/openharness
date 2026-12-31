@@ -166,6 +166,17 @@ describe('the guest setup client', () => {
     expect(fs.list(WINDOWS_GUEST_REQUESTS)).toEqual([`${left}.json`])
   })
 
+  it('removes only requests, by their own names: another .json there is left, nothing is asked, and it says so', async () => {
+    const fs = new MemFs()
+    leave(fs, 2)
+    const others = ['package.json', 'A'.repeat(32) + '.json', '1'.repeat(33) + '.json', 'notes.json.tmp', 'readme.txt']
+    for (const name of others) fs.write(`${WINDOWS_GUEST_REQUESTS}\\${name}`, 'theirs')
+    const task = setup(fs)
+    await expect(client(fs, task.startTask).ensureGuest(EMAIL)).rejects.toMatchObject({ code: 'REQUEST_FAILED', message: expect.stringContaining('not a guest setup request') })
+    expect(task.runs()).toBe(0)
+    expect(fs.list(WINDOWS_GUEST_REQUESTS).filter((name) => others.includes(name))).toEqual(others)
+  })
+
   it('removes an earlier request that is held for a moment', async () => {
     const fs = new MemFs()
     const [left] = leave(fs, 1)

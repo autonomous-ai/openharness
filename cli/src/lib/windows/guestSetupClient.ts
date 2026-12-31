@@ -25,8 +25,10 @@ export const WINDOWS_GUEST_TASK = `${WINDOWS_GUEST_TASK_PATH}${WINDOWS_GUEST_TAS
 
 /** In the requests' own folder, which a guest cannot write. */
 const LOCK_FILE = `${WINDOWS_GUEST_REQUESTS}\\setup.lock`
-/** A request, or one a process ended while writing. */
-const REQUEST_NAME = /\.json(\.tmp)?$/i
+/** A request by its own name (`guestRequestFile`), or one a process ended while writing: nothing else is removed. */
+const REQUEST_NAME = /^[0-9a-f]{32}\.json(\.tmp)?$/
+/** What the task counts as a request. */
+const COUNTED_NAME = /\.json$/i
 /** How often a request that cannot be removed is tried: another program (a scanner) holds a file for a moment. */
 const CLEAR_TRIES = 10
 /** Windows ignores a start while the task still carries out what an ended process asked: started again this often. */
@@ -116,6 +118,9 @@ export function createGuestSetupClient(options: GuestSetupClientOptions): GuestS
 
   /** Removes the requests nobody waits for. With one left the task would refuse the next, so that one is not written. */
   const clearLeft = async (): Promise<void> => {
+    if (fs.list(WINDOWS_GUEST_REQUESTS).some((name) => COUNTED_NAME.test(name) && !REQUEST_NAME.test(name))) {
+      throw new GuestSetupError('REQUEST_FAILED', `A file in ${WINDOWS_GUEST_REQUESTS} is not a guest setup request. Move it away and try again.`)
+    }
     const left = () => fs.list(WINDOWS_GUEST_REQUESTS).filter((name) => REQUEST_NAME.test(name))
     const found = left().length
     if (!found) return
