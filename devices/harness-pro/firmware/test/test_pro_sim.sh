@@ -1488,24 +1488,25 @@ sim.cmd({"at": 12400})
 check(mode() == "" and len(rows()) == 2, "until a list tells none")
 ends("mode")
 
-# What they would choose stands under the topic, in the option's words, where Chief may say it. In Ask he may not.
+# What Chief would do stands under the topic, in the option's words behind "Advice:", where Chief may say it. In Ask he may not.
 LONG = "The same price as in the US with tax on top of it"
 def picks(*of): return [dict(r, **({"pick": p} if p else {})) for r, p in zip(rows_of(3), of)]
-def lines(): return [w for w in texts(sim.screen()) if w not in ("Decisions", "Advice", "Auto", "Ask") and w not in TOPICS]
+def lines():
+    runs = sorted((r for r in sim.screen()["runs"] if r.get("text")), key=lambda r: r["y"])   # from the top, as they are read
+    return [r["text"] for r in runs if r["text"] not in ("Decisions", "Advice", "Auto", "Ask") and r["text"] not in TOPICS]
 boot("pick", listing(picks("Open it now", LONG, ""), mode="advice"))
 slide(900, False)
 sim.cmd({"at": 1300})
 line = lines()
-check(line[:3] == ["Agent 0", "Open it now", "Agent 1"] and line[4:] == ["Agent 2"], f"each its own, and none where there is none yet: {line}")
-check(LONG.startswith(line[3] + " ") and len(line[3]) > 15, f"a long one is cut between two words, and no dots say so: {line[3]}")
-long = [r for r in sim.screen()["runs"] if r.get("text") == line[3]][0]
-check(long["x"] + long["w"] <= 672, "before the end of its card")
+check(line[:3] == ["Agent 0", "Advice: Open it now", "Agent 1"] and line[5:] == ["Agent 2"], f"each its own, and none where there is none yet: {line}")
+check(" ".join(line[3:5]) == "Advice: " + LONG, f"a long one is there whole, on two lines: {line[3:5]}")
+check(all(r["x"] + r["w"] <= 672 for r in sim.screen()["runs"] if r.get("text") in line[3:5]), "before the end of its card")
 capture("12-picks")
 corner(1500)
 check(mode() == "Auto" and lines() == line, "in Auto too, of what he still brings")
 sim.rx(1600, [listing(picks("Open it now", LONG, "On Monday"), mode="auto")])
 sim.cmd({"at": 1700})
-check(lines() == line + ["On Monday"], "one that comes later is there with the next list")
+check(lines() == line + ["Advice: On Monday"], "one that comes later is there with the next list")
 corner(2100)
 check(mode() == "Ask" and lines() == [f"Agent {i}" for i in range(3)], "a tap to Ask: they are gone with it, before the computer has said a word")
 sim.rx(2300, [listing(rows_of(3), mode="ask")])
@@ -1513,10 +1514,10 @@ corner(2700)
 check(mode() == "Advice" and lines() == [f"Agent {i}" for i in range(3)], "and back, as the computer tells them")
 sim.rx(2800, [listing(picks("Open it now", LONG, "On Monday"), mode="advice")])
 sim.cmd({"at": 2900})
-check(lines() == line + ["On Monday"], "again")
+check(lines() == line + ["Advice: On Monday"], "again")
 sim.rx(3000, [dict(t="chief.sent", id="d1")])
 sim.cmd({"at": 3100})
-check(lines() == ["Agent 0", "Open it now", "Agent 1", "Agent 2", "On Monday"], "not on one that is decided")
+check(lines() == ["Agent 0", "Advice: Open it now", "Agent 1", "Agent 2", "Advice: On Monday"], "not on one that is decided")
 sim.rx(3200, [dict(t="chief.gone")])
 sim.cmd({"at": 3900})
 check(not {"Open it now", line[3], "On Monday"} & set(lines()), "nor while Chief is gone")
