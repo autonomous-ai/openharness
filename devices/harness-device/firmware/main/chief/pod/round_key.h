@@ -100,8 +100,9 @@ static void lay(ht_scene_t *s, int x, int y, const uint16_t *px, unsigned much)
     r->radius = (uint8_t)(much < 255 ? much : 0);
 }
 
-int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp)
+int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves)
 {
+    (void)moves;   // each is drawn where it is: one on its way to another place is no other
     static const uint8_t DOWN[] = {[POD_KEY_UP] = 0, [POD_KEY_HALF] = 1, [POD_KEY_DOWN] = 3};
     (void)pod_own(s, x - LIVE_SHADE_LEFT, y, LIVE_SHADE_W, LIVE_SHADE_H, &SHADOW);
     lay(s, x, y, depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_art.up, 255);

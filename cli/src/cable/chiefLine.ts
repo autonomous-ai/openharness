@@ -134,7 +134,7 @@ export function createChiefLine(deps: ChiefLineDeps): ChiefLine {
         // It may be in another conversation since it was listed.
         await line.list()
         const row = await line.row(agentId)
-        return row && placeOf(row, read, { ask: (type, payload) => line.ask(type, payload), screen: () => screenOf(line, row) })
+        return row && placeOf(row, read, { ask: (type, payload) => line.ask(type, payload), screen: async () => (await inspect(line, row)).screen })
       })
     },
     async asked(agentId) {
@@ -198,26 +198,27 @@ export function createChiefLine(deps: ChiefLineDeps): ChiefLine {
   }
 }
 
-/** The windows' read of an agent's screen (agentClient/commands.ts `inspect`): it closes nothing. None for one that is not
- *  the one listed any more. */
-async function screenOf(line: Line, { id, sessionId, createdAt, location }: Row): Promise<Screen> {
+/** The windows' read of an agent's screen (agentClient/commands.ts `inspect`): it closes nothing. No screen for one that is
+ *  not the one listed any more. */
+async function inspect(line: Line, { id, sessionId, createdAt, location }: Row): Promise<{ screen: Screen; coming?: boolean }> {
   // It has none.
-  if (location === 'cloud') return undefined
-  return (await line.ask('agent_close', { agentId: id, sessionId: sessionId ?? '', createdAt: createdAt ?? '', mode: 'inspect' })).activity as Screen
+  if (location === 'cloud') return { screen: undefined }
+  const { activity, inputUnderWay } = await line.ask('agent_close', { agentId: id, sessionId: sessionId ?? '', createdAt: createdAt ?? '', mode: 'inspect' })
+  return { screen: activity as Screen, coming: inputUnderWay === true }
 }
 
 async function look(line: Line, agentId: string, since: number): Promise<Seen> {
-  let row = await line.row(agentId), screen = row && await screenOf(line, row)
-  if (!screen) {
+  let row = await line.row(agentId), seen = row && await inspect(line, row)
+  if (!seen?.screen) {
     // In another conversation since it was listed, or gone.
     await line.list()
     row = await line.row(agentId)
-    screen = row && await screenOf(line, row)
+    seen = row && await inspect(line, row)
   }
   const stopped = row ? undefined : await stoppedRow(line, agentId), sessionId = (row ?? stopped)?.sessionId
   const asked = sessionId ? await asksSince(line, sessionId, since) : undefined
-  const state = !row ? (stopped ? 'stopped' : 'gone') : screen === 'needs_input' ? 'waits' : screen === 'idle' ? 'rests' : screen === 'draft' ? 'draft' : 'working'
-  return { state, ...(asked && { asked }) }
+  const screen = seen?.screen, state = !row ? (stopped ? 'stopped' : 'gone') : screen === 'needs_input' ? 'waits' : screen === 'idle' ? 'rests' : screen === 'draft' ? 'draft' : 'working'
+  return { state, ...(seen?.coming && { coming: true }), ...(asked && { asked }) }
 }
 
 /** The prompts of a conversation since then, as its computer's search index has them, each with its time: one taken in the

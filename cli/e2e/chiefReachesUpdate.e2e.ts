@@ -122,8 +122,9 @@ describe.skipIf(!REAL_CLAUDE || !PRO_SIM_OLD || !PRO_SIM_NEW || !PRO_IMAGE)('Chi
       p.tapOn('follow', docs)
       await until('its microphone', () => p.screen.mic || null, 10_000, 10)
       await p.says('Is all of it there?')
-      // Harness from before the open line takes it as a note, which a second press sends.
-      if (p.screen.note) { await wait(300); p.tapOn('follow', docs) }
+      // A second press sends it, whichever way that key records.
+      await wait(500)
+      if (p.screen.mic || p.screen.note) p.tapOn('follow', docs)
       expect(await w.given(docs, 'Is all of it there', w.desk, 20_000)).toContain('Is all of it there')
     } finally { await pro?.close(); await world?.close(); server.close() }
   }, 420_000)
