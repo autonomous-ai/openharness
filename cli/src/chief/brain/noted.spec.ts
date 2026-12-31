@@ -102,7 +102,7 @@ describe.each([
 // Chief has no clock but for a question that waits: "Nine o'clock, I'll remind you." was heard, and nothing came.
 describe.each([
   ['en', "I can't set reminders yet.", "Sure, I'll remind you at nine.", ['Remind me at nine to take my pills.', 'Can you remind me to buy milk?', 'Remind me in ten minutes to call the bank.', 'Wake me at six.', 'Set a timer for ten minutes.']],
-  ['vi', 'Hiện chưa đặt được lời nhắc.', 'Chín giờ nhắc uống thuốc nhé.', ['Chín giờ nhắc anh uống thuốc nhé.', 'Mười phút nữa nhắc mình tắt bếp nha.', 'Nhắc anh mua sữa nhé.', 'Lát nữa nhắc mình gọi cho mẹ.', 'Sáu giờ sáng mai gọi anh dậy nhé.']],
+  ['vi', 'Hiện chưa đặt được lời nhắc.', 'Chín giờ nhắc uống thuốc nhé.', ['Chín giờ nhắc anh uống thuốc nhé.', 'Mười phút nữa nhắc mình tắt bếp nha.', 'Nhắc anh mua sữa nhé.', 'Lát nữa nhắc mình gọi cho mẹ.', 'Lát nữa nhắc anh uống thuốc.', 'Sáu giờ sáng mai gọi anh dậy nhé.']],
 ] as const)('a reminder of something of their own is not promised (%s)', (tongue, cannot, promise, all) => {
   const waits = async (): Promise<string> => {
     const [docs] = reader.agents(), question = tongue === 'en' ? 'Paint the door red?' : 'Sơn cửa màu đỏ nhé?'
@@ -113,6 +113,10 @@ describe.each([
   it.each(all)('"%s"', async (words) => {
     odds = 2; mind = () => `<say>${promise}</say>`
     expect(await say(words)).toBe(cannot)
+  })
+  it.each(tongue === 'en' ? [['Later.', "Fine, I'll bring it back in a couple of hours."], ['Ask me again tonight.', "I'll bring it back up tonight."], ['Later.', "I'll ask you again tonight."]] : [['Để sau nhé.', 'Em sẽ nhắc lại sau.']])('nor that something comes back where nothing waits: "%s", "%s"', async (words, said) => {
+    odds = 2; mind = () => `<say>${said}</say>`
+    expect(await say(words)).not.toMatch(/bring it|ask you again|sẽ nhắc/)
   })
   it.each(all)('"%s" puts off no question that is before them', async (words) => {
     odds = 2; mind = () => `<say>${promise}</say>`

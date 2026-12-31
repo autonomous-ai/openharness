@@ -308,6 +308,9 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   a return. An explicit request to ask again has its own time, provided the deadline has yet to pass.
 - A question that waits is all Chief can bring again at a time. Of something of their own (“remind me at nine to take my pills”) it says “I can't set
   reminders yet.”, promises nothing, and leaves what waits as it is. The log has a line each time one is asked for, with no words of theirs.
+  The model's own promise of it, “I'll bring it back in two hours” too, is struck out where nothing was put off.
+- The examples in `prompts/talk.md` hold no news: {what stands in marks} is taken from what the talk was given (`shapes.spec.ts`). An agent that
+  has written nothing yet is given as that, in its line and where a search by its name finds nothing.
 - “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
   Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.

@@ -318,6 +318,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       ...(agent.personAt ? [`they wrote to it last at ${stamp(agent.personAt)}${theirs ? `: "${theirs.text}"` : ''}`] : []),
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
       ...(agent.state === 'asking' && agent.question ? [`asks: "${itsLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
+      // Else its state alone was told as news: "Harbor says it's finished."
+      ...(agent.last === 0 ? ['has written nothing yet, so nobody knows how it stands'] : []),
     ].join(' · ')
   }
 
@@ -473,7 +475,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (asksPicture(turn.heard)) {
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
-        const news = agents.filter((agent) => Date.parse(agent.at) > from && order[agent.state]).sort((a, b) => order[a.state]![0] - order[b.state]![0]).slice(0, NEWS)
+        // One that was only opened has finished nothing.
+        const news = agents.filter((agent) => agent.last > 0 && Date.parse(agent.at) > from && order[agent.state]).sort((a, b) => order[a.state]![0] - order[b.state]![0]).slice(0, NEWS)
         text += 'They ask for the whole picture, not about one agent. They are told by someone else which decisions wait, so neither count nor name them. '
           + `In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}. ${EVERYDAY}\n`
           + `${news.map((agent) => `- ${nameOf(agent.id)} ${order[agent.state]![1]} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`

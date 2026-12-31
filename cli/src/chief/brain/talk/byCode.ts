@@ -1890,6 +1890,8 @@ export function openByCode(talk: Talking): ByCode {
     const d = off ?? talk.decisions.open()[0]
     // "Ask me about the beta on Friday" is that one: the page order was put off for it, as it was the first that waited.
     if (d && (!off || /(?:^| )(?:about|of|for|về|cho)(?= )/u.test(plain(heard))) && namesElse(heard, `${d.topic ?? ''} ${d.question} ${d.spoken} ${talk.nameOf(d.agent)}`)) return false
+    // Of their pills there is no clock: "Nothing waits. I speak up when something does." sounded as if there were.
+    if (!d && remindsOf(heard)) return did('they want to be reminded of something of their own: there is no clock for that, and nothing is promised', () => talk.finish(turn, SAID.noReminders[talk.tongue]))
     if (!d) return did('they want Chief back then, and nothing waits', () => talk.finish(turn, `${nothingSaid(talk.behind(), talk.tongue)} ${SAID.speaksUp[talk.tongue]}`))
     const rows = talk.waits()
     talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they said when')
