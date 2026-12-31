@@ -196,6 +196,17 @@ describe('what they ordered and nobody did', () => {
     expect(await say('and how is Bakery doing?')).toBe('Bakery has not done this yet: talk to Mia about the prices.')
     expect(sends()).toHaveLength(1)
   })
+  it('and nothing else of the answer goes for it, nor its question', async () => {
+    await ordered()
+    const [rest, question] = ['The menu itself is printed. The proofs hang by the door, and the oven is booked for Friday from six.', 'Should the menu hang there as well?']
+    mind = () => `<say>${rest} Bakery never contacted Mia, though you said to talk to her. ${question}</say>`
+    expect(await say('what are the critical issues at Bakery right now?')).toBe(`${rest} Bakery has not done this yet. I've told it again. ${question}`)
+  })
+  it.each(['Should I tell it again?', 'Want me to remind it?', 'Would you like me to follow up?', 'Do you still want that?', 'Is that still needed?', 'Should Bakery talk to Mia now?'])('but a question about that order goes with it: "%s"', async (question) => {
+    await ordered()
+    mind = () => `<say>The menu itself is printed. Bakery never contacted Mia, though you said to talk to her. ${question}</say>`
+    expect(await say('what are the critical issues at Bakery right now?')).toBe("The menu itself is printed. Bakery has not done this yet. I've told it again.")
+  })
   it.each(['cannot be taken back', 'nobody can say that in time', 'is not taken'])('where it %s, they are asked', async (how) => {
     lasts = async () => false
     await ordered()

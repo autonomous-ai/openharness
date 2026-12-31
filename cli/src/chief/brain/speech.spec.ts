@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -227,4 +227,45 @@ describe('whether a question offers to pass on what they had said', () => {
 describe('a question that has its question word behind a small one is as open', () => {
   it.each(['Until when shall it stay open?', 'For how long do we keep them?', 'At what time do we open?', 'By when do you need it?', 'To whom does it go?'])('"%s" takes no yes', (question) => expect(takesYes(question)).toBe(false))
   it.each(['Shall I wait until they know when?', 'For now, shall we keep them?', 'In the menu too?', 'At noon?'])('"%s" takes one', (question) => expect(takesYes(question)).toBe(true))
+})
+
+// A whole question was cut to the reasons beside it: what was asked, and until when, were gone (2026-12-31).
+describe('what is said shorter keeps the question, what there is to choose and its time', () => {
+  const short = (text: string, said = ''): string => few(text, FEW, said)
+  it.each([
+    'For the harvest fair, clay bowls sell faster and glass bowls look finer. Which should it fire? By 7:40 tonight, or it goes with clay.',
+    'Yes, the build passed. Pottery asks whether to fire clay or glass. It needs your answer by 7:40 tonight.',
+    'Cho hội mùa, bát đất bán chạy hơn còn bát thủy tinh đẹp hơn. Nên nung loại nào? Trước 7 giờ 40 tối nay, không thì nó chọn bát đất.',
+    'Pottery asks two things. Clay, or glass for the harvest fair? And the round label, or the square one?',
+  ])('all of it: %s', (text) => { expect(short(text)).toBe(text) })
+  it.each([
+    ['Pottery asks: clay, or glass bowls for the harvest fair? Clay sells faster. Glass looks a good deal finer on the table. Otherwise it goes with clay at 7:40.', 'Pottery asks: clay, or glass bowls for the harvest fair? Otherwise it goes with clay at 7:40.'],
+    ['Có câu hỏi của Pottery. Bát đất bán chạy hơn nhiều ở hội mùa. Bát thủy tinh thì đẹp hơn khi bày trên bàn. Nung bát đất hay bát thủy tinh? Trước 7 giờ 40 tối nay, không thì nó chọn bát đất.', 'Có câu hỏi của Pottery. Nung bát đất hay bát thủy tinh? Trước 7 giờ 40 tối nay, không thì nó chọn bát đất.'],
+  ])('and the reasons go: %s', (text, said) => { expect(short(text)).toBe(said) })
+  it('also behind what was said already, and where the room is less than what is needed: the question, then its time', () => {
+    const said = 'For the harvest fair at the old mill, clay bowls sell faster and glass bowls look finer than any other.'
+    expect(short('Clay sells faster, and it is cheaper to fire. Clay, or glass? By 7:40 tonight.', said)).toBe('Clay, or glass? By 7:40 tonight.')
+    expect(sayable('Without an answer by 7:40 tonight it fires the clay ones first. Shall it fire the clay bowls, or the glass bowls, for the opening day?', 107)).toBe('Shall it fire the clay bowls, or the glass bowls, for the opening day?')
+    const reasons = Array.from({ length: 6 }, (_, i) => `Reason ${i + 1} is that clay bowls sell faster.`).join(' ')
+    expect(sayable(`${reasons} Clay, or glass? By 7:40 tonight, or it goes with clay. The oven is warm.`)).toMatch(/^Reason 1 .* Clay, or glass\? By 7:40 tonight, or it goes with clay\.$/)
+  })
+  it('and its time behind a question that was said already, in the same sentence with it, or in front of it', () => {
+    expect(short('Clay sells faster at the fair. By 7:40 tonight, or it goes with clay.', 'Pottery asks: clay, or glass bowls?')).toBe('By 7:40 tonight, or it goes with clay.')
+    expect(short('Bát đất bán chạy hơn ở hội mùa. Nó cần câu trả lời trước 7 giờ 40 tối nay.', 'Pottery hỏi nung bát đất hay bát thủy tinh.')).toBe('Nó cần câu trả lời trước 7 giờ 40 tối nay.')
+    expect(short('Yes, the build passed. None was skipped. Pottery needs your answer on clay or glass by 7:40 tonight.')).toBe('Yes, the build passed. Pottery needs your answer on clay or glass by 7:40 tonight.')
+    for (const all of ['Yes, the build passed. Pottery needs your word by 7:40 tonight. Clay, or glass?', 'Yes, the build passed. Pottery asks: clay, or glass? By 7:40 tonight, please. Shall I say clay?']) expect(short(all)).toBe(all)
+  })
+  it('and what answers them stays before a third question, and where less room is given', () => {
+    const four = 'Yes, the build passed and is live. Docs asks: keep the old page up for the people who still have the link? Site asks: which of the two pictures goes on top of the menu page? Pottery asks: clay, or glass bowls for the harvest fair?'
+    expect(short(four)).toMatch(/^Yes, the build passed and is live\. .*Pottery asks: clay, or glass bowls for the harvest fair\?$/)
+    const left = 'Yes, the build passed and all the pictures load. Pottery asks whether to fire clay or glass bowls first for the harvest fair. It needs your answer by 7:40 tonight, or it goes with clay.'
+    expect(few(left, { sentences: 2, letters: 140, clip: 140 }).length).toBeLessThanOrEqual(140)
+  })
+  // A time beside something else is no deadline of a question, and what answers them is not cut for it.
+  it.each([
+    ['All 31 passed. None was skipped. It took an hour. Is that enough?', 'All 31 passed. Is that enough?'], ['All 31 passed. None was skipped. It took an hour. What next?', 'All 31 passed. What next?'],
+    ['Site is live since ten. It sells. The mail goes out by noon tomorrow.', 'Site is live since ten. It sells.'], ['All 31 checks passed. The release goes out by noon tomorrow. Shall I tell Docs?', 'All 31 checks passed. Shall I tell Docs?'],
+    ['Thực đơn mới đã lên rồi. Site cần hai giờ nữa cho phần ảnh. Có báo Docs không?', 'Thực đơn mới đã lên rồi. Có báo Docs không?'], ['Docs đã xong phần mở đầu. Site còn chờ ảnh mới và chữ. Thấy thế nào?', 'Docs đã xong phần mở đầu. Thấy thế nào?'],
+    ['Three wait for you. Docs asks whether to keep the old page for the people who still have the link. Site asks which of the two pictures goes on top of the menu page. Pumps needs your word on the new label.', 'Three wait for you. Docs asks whether to keep the old page for the people who still have the link.'],
+  ])('and else is as short as before: %s', (text, said) => { expect(short(text)).toBe(said) })
 })

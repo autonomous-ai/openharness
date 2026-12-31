@@ -139,7 +139,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     }
     if (!mayAsk) return { text: left || (mine.length ? SAID.noAnswer[talk.tongue] : '') }
     const putTo = (agent: ChiefAgent, words: string, more: Partial<NonNullable<Stands['offer']>> = {}): Awaited<ReturnType<AsksBack['offerOf']>> => {
-      const asks = offerSaid(talk.nameOf(agent.id), words, talk.tongue, words.endsWith('?') || (!more.isChiefs && isQuestion(words))), first = few(left, { sentences: 2, letters: MOST_LETTERS - asks.length }), room = first.length + asks.length < MOST_LETTERS + 10
+      const asks = offerSaid(talk.nameOf(agent.id), words, talk.tongue, words.endsWith('?') || (!more.isChiefs && isQuestion(words))), first = few(left, { sentences: 2, letters: MOST_LETTERS - asks.length, clip: MOST_LETTERS - asks.length }), room = first.length + asks.length < MOST_LETTERS + 10
       return { text: [room && first, asks].filter(Boolean).join(' '), asks, offer: { agent: agent.id, words, isSaid: true, answered: agent.answered, ...(turn.acting && asked && !isIdea(asked) && !asked.how && asked.agent === agent.id && { decision: asked.id }), ...more } }
     }
     const toNobody = (): { text: string } => {

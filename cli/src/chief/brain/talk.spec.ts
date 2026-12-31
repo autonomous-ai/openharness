@@ -1791,15 +1791,15 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(devices.sends).toEqual([])
   })
 
-  it('an answer asked for in plainer words is not waited for long: what is plain of the first is said', async () => {
+  it('an answer asked for in plainer words is not waited for long: the first is said', async () => {
     const stalls = never()
-    mind = (text, options) => (asked.length === 1 ? after(3_000, () => 'Two specs still fail on the branch. The price page is live.') : stalls)(text, options)
+    mind = (text, options) => (asked.length === 1 ? after(3_000, () => 'Two specs still fail on the branch.') : stalls)(text, options)
     hear('Give me an update on the price page that we are doing')
     await pass(6_500)
     expect(asked[1]).toMatch(/^They do not know what "specs", "branch" means?\. Call no tool\. Say it again/)
     expect(devices.pieces.map(({ text }) => text)).toEqual(['Let me look that up.'])
     await pass(1_000)
-    expect(last()!.text).toBe('Let me look that up. The price page is live.')
+    expect(last()!.text).toBe('Let me look that up. Two specs still fail on the branch.')
   })
 
   it('a slow model is waited for, and never asked twice: what it says goes on in the clip of those few words', async () => {
@@ -2302,7 +2302,7 @@ describe('it begins to speak with its first sentence', () => {
       expect(devices.pieces.slice(from).map(({ text }) => text)).toEqual(heard)
     }
     // These are not begun, and asked for again as before.
-    for (const [words, first, again] of [['how is Site', 'Site đang chạy. Nó bán được rồi.', 'Site is live.'], ['give me an update on the beta', 'Three specs fail on the branch. More tonight.', 'You can try it tonight.']] as const) {
+    for (const [words, first, again] of [['how is Site', 'Site đang chạy. Nó bán được rồi.', 'Site is live.'], ['give me an update on the beta', 'Three specs fail on the branch.', 'You can try it tonight.']] as const) {
       const from = devices.pieces.length, answers = [first, again]
       mind = () => answers.shift()!
       expect((await say(words)).text).toBe(again)
@@ -2570,6 +2570,15 @@ describe('an answer is short', () => {
     expect((await say('how is Site')).text).toBe('Site is live since ten. It sells.')
     mind = () => 'All 31 passed. None was skipped. It took an hour. Is that enough?'
     expect((await say('how many checks')).text).toBe('All 31 passed. Is that enough?')
+  })
+
+  // Its first sentence is said while it still writes: the question and its time were cut behind that, as there was no more room (2026-12-31).
+  it('but a question it tells of is told whole, with the time it needs an answer by', async () => {
+    for (const all of ['For the harvest fair at the old mill, clay bowls sell faster and glass bowls look finer. Clay, or glass? By 7:40 tonight, or it goes with clay.',
+      'Cho hội mùa ở cối xay cũ, bát đất bán chạy hơn còn bát thủy tinh đẹp hơn. Nên nung loại nào? Trước 7 giờ 40 tối nay, không thì nó chọn bát đất.']) {
+      mind = () => all
+      expect((await say("read me Site's question")).text).toBe(all)
+    }
   })
 
   it('and longer when they ask for more', async () => {
@@ -2978,12 +2987,12 @@ describe('how a piece of work stands', () => {
     expect(asked[1]).toMatch(/^They do not know what "pushed", "specs", "branch" means?\. Call no tool\. Say it again in one short sentence, two at most/)
   })
 
-  it('is not asked for twice when it is short and plain, and is cut to what is plain when it never is', async () => {
+  it('is not asked for twice when it is short, nor where only one sentence of it is not plain', async () => {
     mind = () => plain
     expect((await say(update)).text).toBe(plain)
     expect(asked).toHaveLength(1)
     mind = () => 'The Pro speaks louder now. Three specs still fail on the branch. The rest comes tonight, once the owner has heard it. Then it ships.'
-    expect((await say(update)).text).toBe('The Pro speaks louder now. The rest comes tonight, once the owner has heard it.')
+    expect((await say(update)).text).toBe('The Pro speaks louder now. Three specs still fail on the branch.')
     expect(asked).toHaveLength(2)
   })
 
