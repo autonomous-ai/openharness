@@ -11,7 +11,7 @@ it('reads what is kept as Listen does', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'chief-kept-'))
   try {
     const real = new Kept(folder)
-    real.append('mac', 'site', Array.from({ length: 300 }, (_, i) => ({ at: new Date(Date.UTC(2026, 11, 29, 8, 0, i)).toISOString(), from: i % 9 ? 'tool' as const : 'agent' as const, text: `Step ${i + 1}` })))
+    real.append('mac', 'site', Array.from({ length: 300 }, (_, i) => ({ at: new Date(Date.UTC(2026, 11, 29, 8, 0, i)).toISOString(), from: i % 9 ? 'other' as const : i % 2 ? 'agent' as const : 'tool' as 'agent', text: `Step ${i + 1}` })))
     const { reader } = clock(readKept(folder), Infinity)
     for (const options of [undefined, { limit: 80 }, { after: 0, limit: 80 }, { after: 100 }, { after: 290, limit: 80 }, { before: 200, limit: 3 }, { after: 100, before: 120, limit: 5 }, { after: 300 }]) {
       expect([options, await reader.read('site', options)]).toEqual([options, real.read('mac', 'site', options)])
