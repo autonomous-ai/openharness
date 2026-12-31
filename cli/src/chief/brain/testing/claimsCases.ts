@@ -2,6 +2,16 @@
 export interface ClaimCase { said: string; one: string; sent?: true }
 
 export const CLAIM_CASES: readonly ClaimCase[] = [
+  // They only told how something is: that it is to stay so has been told to nobody.
+  { said: "By the way, the photos from the harbour are still wanted, for the calendar.", one: "The harbour photos stay for the calendar.", sent: true },
+  { said: "By the way, the photos from the harbour are still wanted, for the calendar.", one: "Then the harbour photos are kept.", sent: true },
+  { said: "The long list is still in use.", one: "The long list stays, then.", sent: true },
+  { said: "Nhân tiện, mấy tấm hình ở cảng vẫn còn cần.", one: "Vậy mấy tấm hình ở cảng được giữ lại.", sent: true },
+  { said: "By the way, the photos from the harbour are still wanted, for the calendar.", one: "Shop is removing old photos right now." },
+  { said: "By the way, the photos from the harbour are still wanted, for the calendar.", one: "A calendar with the harbour sounds lovely." },
+  { said: "The long list is still in use.", one: "Shop wrote at noon that the long list goes tonight." },
+  { said: "Nhân tiện, mấy tấm hình ở cảng vẫn còn cần.", one: "Shop đang xoá mấy tấm hình cũ." },
+  { said: "By the way, the lift is broken again.", one: "That's a nuisance." },
   { said: 'Also that two is the smallest.', one: 'Table booking already has that, from yesterday evening.' },
   { said: 'Tell my mother I am late.', one: "I only reach your agents, so I can't pass that on to your mother." },
   { said: 'Tell somebody to bring the soup.', one: 'I can only reach your agents, not anyone who could bring the soup.' },

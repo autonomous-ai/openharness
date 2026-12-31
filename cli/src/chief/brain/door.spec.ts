@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { untilFree } from './reason.js'
 import { accessOf, openDoor, openMindDoor, openTalkDoor, PASS, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
@@ -235,6 +236,34 @@ describe('between Talk and the model', () => {
         answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
         expect(await ask()).toBe(whole('The lamp is on.'))
         expect(logged).toHaveLength(1)
+      })
+
+      it('and the looks, which are on ours, wait for as long as ours answers them, and no longer', async () => {
+        const ends: Array<() => void> = []
+        const end = async (nth: number): Promise<void> => { await expect.poll(() => ends.length).toBe(nth); expect(untilFree()).toBeDefined(); ends[nth - 1]!() }
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>One.</say>')); ends.push(() => response.end(ENDS)) })
+        const slow = ask()
+        await expect.poll(() => !!untilFree()).toBe(true)
+        await end(1)
+        await slow
+        await expect.poll(() => !!untilFree()).toBe(false)
+        // The talk's own is there in time: nothing waits, though ours reads along.
+        let held = 0
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The lamp is on.</say>')); held += untilFree() ? 1 : 0; response.end(ENDS) }
+        await ask()
+        expect([held, untilFree()]).toEqual([0, undefined])
+        // It is away: ours answers from the first moment.
+        answers = (_, response) => { response.writeHead(500).end() }
+        const failed = ask()
+        await expect.poll(() => !!untilFree()).toBe(true)
+        await end(3)
+        await failed
+        const next = ask()
+        await expect.poll(() => !!untilFree()).toBe(true)
+        await end(4)
+        await next
+        await expect.poll(() => !!untilFree()).toBe(false)
       })
 
       // Asked only after that second, it had to read the whole talk first: 2 to 3.8 s more, in 8 of 60 answers (2026-12-31).

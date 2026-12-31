@@ -27,6 +27,8 @@ import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
 import { readsAs } from '../reads.js'
+import { reason } from '../reason.js'
+import { REPORT } from '../report.js'
 import { isQuietOver } from '../quietOver.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
@@ -49,6 +51,8 @@ interface World {
   write(agent: string, text: string): void
   /** A message of a minute ago, that came after the page. */
   add(agent: string, from: ChiefMessage['from'], text: string, state?: ChiefAgent['state']): void
+  /** It is done with what it was told, and says so. */
+  ends(agent: string, text: string): void
 }
 
 /** The made-up agents, as Listen would have read them by now. */
@@ -87,6 +91,13 @@ function world(now: number): World {
       const agent = agents.get(id)!, at = new Date(now - MINUTE).toISOString(), message: ChiefMessage = { n: agent.last + 1, at, from, text }
       said.get(id)!.push(message)
       agents.set(id, { ...agent, last: message.n, at, ...(state && { state }), ...(from === 'person' && { person: message.n, answered: message.n, personAt: at }) })
+    },
+    ends(id, text) {
+      const agent = agents.get(id)!, at = new Date().toISOString(), message: ChiefMessage = { n: agent.last + 1, at, from: 'agent', text }
+      said.get(id)!.push(message)
+      const next: ChiefAgent = { ...agent, last: message.n, at, state: 'idle' }
+      agents.set(id, next)
+      for (const changed of followers) changed({ agent: next, messages: [message], ended: true })
     },
     // What it was told is in its conversation a moment later, as with a real one.
     write(id, text) {
@@ -130,7 +141,7 @@ const asWritten = (words: string): string => HALVES.includes(words) || /[.!?…]
 export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
-  const { reader, write, add } = world(now)
+  const { reader, write, add, ends } = world(now)
   const nameOf = (id: string): string => reader.agent(id)?.name ?? id
   const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
   const book = new Book(folder)
@@ -201,7 +212,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, word, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, word, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, word, signal), claims: (asked, signal) => isSo(asked, word, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, report: (asked) => reason({ ...asked, ...REPORT, access: model }), through: (asked, signal) => isThrough(asked, word, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, word, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, word, signal), claims: (asked, signal) => isSo(asked, word, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
@@ -224,11 +235,13 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       let since = Date.now()
       beganAt = made = undefined
       voice = turn.say === undefined ? undefined : `v${index}`
+      if (turn.isOver) talk.line({ over: 'silence' })
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
         const comes = turn.comes === true ? COMES : turn.comes
         if (comes) return void decisions.add({ ...comes, agent: idOf(comes.agent), message: reader.agent(idOf(comes.agent))!.last })
+        if (turn.done) return ends(idOf(turn.done[0]), turn.done[1])
         if (turn.tap !== undefined) return talk!.line({ touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' })
         const words = { id: `v${index}`, text: asWritten(turn.say!) }
         talk!.line({ perhaps: words })
@@ -241,7 +254,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const wrong = faults(turn, said, sent, isQuiet)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
-      told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
+      told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : turn.done ? `(${turn.done[0]} is done with it)` : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
         ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...[...new Set(why)].map((line) => `why    ${line}`), ...wrong.map((what) => `WRONG  ${what}`))
     }
     const left = one.ends?.({ rules: notes.rules(), decisions: decisions.all(), now })

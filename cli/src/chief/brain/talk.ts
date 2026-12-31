@@ -188,7 +188,7 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
     book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     topics: openTopics(topicElse),
@@ -235,7 +235,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Chief reads while the introduction is open, and gives way only while it answers them.
     if (talk.owesRest()) return letGo()
     clearTimeout(talk.holding?.idle)
-    talk.holding = { release: talk.holding?.release ?? holdLooks(), idle: setTimeout(letGo, TALK_IDLE_MS) }
+    talk.holding = { release: talk.holding?.release ?? holdLooks(isApart), idle: setTimeout(letGo, TALK_IDLE_MS) }
   }
   const raise = (id: string, at: number, isMissed?: true): void => {
     const { times = 0, heard = 0 } = talk.begun.raised.get(id) ?? {}
@@ -2075,7 +2075,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (line.speaking) talk.listening ??= { step: talk.trace({ kind: 'heard', title: 'Listening' }), at: Date.now() }
         else heardNothing()
         // An open microphone says so too: while it reads for somebody new, only what they have said holds that up.
-        if (line.speaking) talk.speaking = { release: talk.owesRest() ? () => {} : holdLooks(), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
+        if (line.speaking) talk.speaking = { release: talk.owesRest() ? () => {} : holdLooks(isApart), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
       } else if ('touch' in line && line.touch === 'shut') {
         // What they had said is being thought about, or comes in a moment.
         if (talk.talking) talk.talking.isSent = true

@@ -37,14 +37,14 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
-import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, toldTo, whomTold, answeredLately } from '../other.js'
+import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, yesForOther, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { placeChosen, placeFor, wantsRead } from '../readOut.js'
 import { hasNameOf, isAnothers, isPlaceOnly, namedOf, optionAt, saidTo, toldOf } from '../whichOpen.js'
 import { besideYes } from '../room.js'
-import { askedSaid, askingSaid, askWhatSaid, hoursSaid, isThereSaid, partOf, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
+import { askedSaid, askingSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -57,7 +57,6 @@ import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { toConfirm } from '../confirmFirst.js'
 import { wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, atSaid, clockSaid, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { isOfAnswer } from './byList.js'
@@ -1022,13 +1021,6 @@ export function openByCode(talk: Talking): ByCode {
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
     if (!turn.isCall && !turn.isRooms) {
-      const toAsk = turn.forRoom || turn.isWhose || isShaky(heard, turn.unsure) ? undefined : toConfirm(turn.whole ?? heard)
-      if (toAsk !== undefined) {
-        const all = mentioned(talk.reader.agents(), toAsk).filter(({ score }) => score >= NAMED), told = toldTo(toAsk, talk.reader.agents()), agents = told.length || all.length !== 1 ? told : [all[0]!.agent.id]
-        const words = agents.length === 1 ? partOf(toAsk, talk.nameOf(agents[0]!)) : toAsk
-        // Whom nobody knows is asked for as with any order.
-        if (agents.length) return did('they want to be asked before it goes: it is read back, and nothing is sent', () => talk.askSecond(turn, { key: keyOf(agents, words), agents, words }))
-      }
       // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
       if (turn.only && turn.second && isYesOrNo(heard)) {
         const { put, offer, crowd } = turn.stands, { only: agents, second, others } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
@@ -1355,6 +1347,16 @@ export function openByCode(talk: Talking): ByCode {
     const manners = heard.replace(NO_LIMIT, ' ').replace(/[\s,.!…–-]+$/u, ''), endsSo = plain(asksIt || turn.before).replace(/ (?:nhé|đúng không|không)$/u, '')
     const isSaidBack = Boolean(itsLimit?.said) && ` ${plain(turn.before)} `.includes(` ${plain(itsLimit!.said)} `), isToThat = isSaidBack && (wasBack || turn.second !== undefined) && ` ${endsSo}`.endsWith(` ${plain(itsLimit!.said)}`)
     const repeated = turn.second && stands.offer?.decision && repeatsLimit(heard, stands.offer.words)
+    // "Yes. Tell Docs.", to what is for Shop: it is read back for Docs, before a full stop makes two of it, and nothing goes to Shop.
+    const isFor_ = stands.crowd?.agents ?? (stands.offer ? turn.second?.agents ?? [stands.offer.agent] : turn.second?.agents ?? (turn.put?.how === 'back' && asked ? [turn.put.to ?? asked.agent, ...asked.also?.map(({ agent }) => agent) ?? []] : undefined))
+    const instead = isFor_ && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesForOther(turn.rest && turn.whole || heard, talk.reader.agents(), isFor_, agrees_) : undefined
+    if (instead) {
+      const words = stands.offer?.words ?? stands.crowd?.message
+      // An answer to a question of that agent's own says nothing to another.
+      if (words === undefined || stands.offer?.decision !== undefined) return did('a yes, and the name of another behind it: nothing is sent, and they are asked the same once more', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, ...(turn.put && { put: turn.put }), ...(turn.second && { second: turn.second }), ...(asked && { asks: asked.id }) }))
+      return did('their yes is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
+        : instead.length > 1 ? talk.finish(turn, crowdSaid(instead.length, words, talk.tongue), { crowd: { agents: instead, message: words, words: heard } }) : talk.finish(turn, tellSaid(talk.nameOf(instead[0]!), words, talk.tongue), { offer: { agent: instead[0]!, words } }))
+    }
     // "Yes, but ask Site to check first" puts a different job before the one read back.
     // The next yes can authorize only that first job.
     if (turn.second && stands.offer && !turn.isWhose && !isShaky(heard, turn.unsure) && !isQuestion(heard)) {

@@ -35,8 +35,8 @@ import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
 import { openAway } from './away.js'
 import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
-import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
-import { ASKED_TOKENS, READS_MS } from './askedFor.js'
+import { REPORT } from './report.js'
+import { ASKED } from './askedFor.js'
 import { bareOption } from './speech.js'
 import { openEngine } from '../engine.js'
 import { openSession, type Session } from './session.js'
@@ -103,6 +103,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
+  /** Who talks with them is not who looks, so neither waits for the other. */
+  const isApart = (model.minds?.talk ?? model).baseUrl !== accessFor('think').baseUrl
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours does for a minute') }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
@@ -199,11 +201,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       },
     },
     isElsewhere: model.minds?.talk !== undefined,
+    isApart,
     isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessFor('talk'), timeoutMs: SENTENCE_MS, first: true }),
-    standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
+    report: (asked) => reason({ ...asked, ...REPORT, access: accessFor('talk') }),
+    standing: (asked) => reason({ ...asked, ...ASKED, access: accessFor('talk') }),
     isOut: reach.isOut,
     checkOut: reach.check,
     isCutOff,
@@ -255,7 +258,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let given: (() => void) | undefined
   const giveWay = (is: boolean): void => {
     given?.()
-    given = is ? holdLooks() : undefined
+    given = is ? holdLooks(isApart) : undefined
     if (!is) auto?.look()
   }
   auto = openAuto({

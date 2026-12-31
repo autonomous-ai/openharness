@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { adviceSaid } from '../decide/advice.js'
 import { prompt } from './prompts.js'
 import { dueBy } from './when.js'
-import { amounts, asSaid, clocksIn, inItsLine, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou, unheard } from './sound.js'
+import { amounts, asSaid, clocksIn, inItsLine, lastTimesIn, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou, unheard } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -201,6 +201,22 @@ describe('a time today', () => {
     ]
     it.each(ROWS)('is read from "%s"', (said, due) => expect(read(said)).toBe(due))
     it.each(['by 5 pm tomorrow', 'by 12:41 am on January 2', '12:41 am Saturday', 'trước 0:41 ngày 1/2', 'by 12:41 am on December 31', 'by 12:41 am on Friday, January 2', 'tomorrow', 'next week', 'today at 9 am', '12:41 pm', 'by 5 pm', 'by noon', 'trước 12 giờ trưa'])('is none in "%s"', (said) => expect(read(said)).toBeUndefined())
+    it('and a day, a date or a count beside it is what it is', () => {
+      const from = (hour: number, said: string): string | undefined => dueBy(said, then(hour, 20), Date.parse(then(hour, 21)))
+      expect([14, 6, 22].map((hour) => from(hour, 'within half an hour'))).toEqual([then(14, 50), then(6, 50), then(22, 50)])
+      expect(['18:00 on 2026-12-31', 'by 2026-12-31 18:00', 'by 24:00 today', 'trước 24h ngày 31/12', 'by 12:30 am tonight', '12 shops tonight', 'about 12 shops tonight', '8:00 on 2027-01-04', '9 am next Friday'].map((said) => from(14, said)))
+        .toEqual([then(18), then(18), next(0), next(0), next(0, 30), then(21), then(21), undefined, undefined])
+      expect(lastTimesIn('I need your answer Monday morning by 9 am.').map((one) => from(22, one))).toEqual([undefined])
+      expect(lastTimesIn('I need your answer tomorrow morning by 1:30 am.').map((one) => from(22, one))).toEqual([next(1, 30)])
+    })
+    it('of a clock that is named twice it is the one that is asked for', () => {
+      for (const [said, line] of [['by 2:30 pm', 'The call is at 12:30 pm on Friday, and I need your answer by 2:30 pm.'], ['by 9 pm', 'The mail goes out at 9 pm on Friday, and I need your answer by 9 pm.']] as const) expect(inItsLine(said, line)).toBe(said)
+    })
+    it('takes no longer for a long line of them', () => {
+      const from = performance.now()
+      expect(clocksIn('by 5 pm '.repeat(5_000))).toHaveLength(5_000)
+      expect(performance.now() - from).toBeLessThan(1_000)
+    })
     it('is the same as it is read after midnight', () => {
       expect(['by 12:41 am on January 1', 'by 12:41 am', 'in an hour', 'tonight', 'by 11:55 pm'].map((said) => read(said, new Date(2027, 0, 1, 0, 5).getTime()))).toEqual([next(0, 41), next(0, 41), next(0, 46), undefined, undefined])
     })

@@ -146,6 +146,35 @@ describe('while the person speaks, or waits for an answer', () => {
     expect(untilFree()).toBeUndefined()
   })
 
+  // A question was looked at only once the talk was over, up to 412 s later (2026-12-31).
+  it('looks go on where the talk is on another model, and only what nobody waits for is held', async () => {
+    const [barn, idea] = [look('barn'), look('an idea', { last: true })]
+    await until(() => open.length === 2)
+    const talk = holdLooks(true)
+    release.push(talk)
+    await until(() => open.length === 1)
+    expect([stopped.includes('an idea'), stopped.includes('barn')]).toEqual([true, false])
+    expect(untilFree()).toBeDefined()
+    const mill = look('mill', { first: true })
+    await until(() => open.length === 2)
+    // Ours is to answer them after all: then all of it waits, until it has.
+    const ours = hold()
+    await until(() => open.length === 0)
+    ours()
+    await until(() => open.length === 2)
+    expect(open.map((one) => one.text).sort()).toEqual(['barn', 'mill'])
+    answer('barn')
+    answer('mill')
+    expect(await Promise.all([barn, mill])).toEqual(['about barn', 'about mill'])
+    await settle()
+    expect(open).toEqual([])
+    talk()
+    await until(() => open.length === 1)
+    answer('an idea')
+    expect(await idea).toBe('about an idea')
+    expect(untilFree()).toBeUndefined()
+  })
+
   it('a look given up while it waits is over, and does not come back', async () => {
     const stop = new AbortController()
     const running = look('site', { signal: stop.signal })

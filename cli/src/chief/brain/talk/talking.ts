@@ -335,6 +335,8 @@ export interface TalkOptions {
   ideas?: Ideas
   /** The model that answers them is not on our own servers (model.ts): they are told so when they ask where their words go. */
   isElsewhere?: boolean
+  /** That model is another than the looks', so these go on while they talk (reason.ts `holdLooks`). */
+  isApart?: boolean
   /** The model that talks with them is their own ("Your own model", model.ts): where it fails, they are told it is theirs. */
   isTheirs?: boolean
   /** They touched: it is tried now. */

@@ -1,7 +1,7 @@
 /** An order that they want read back before it goes: it is, at once, and a yes sends just that. Made-up words only. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
-import { toConfirm } from './confirmFirst.js'
+import { withoutWish } from './confirmFirst.js'
 import { wantsOf } from './could.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -9,76 +9,6 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { openTools, type ToolServer } from './tools.js'
-
-describe('the order in their words', () => {
-  it.each([
-    ['Ask me to confirm before telling Bakery to use lemon.', 'Tell Bakery to use lemon.'],
-    ['Tell Bakery to use lemon cookies for the tram, but ask me to confirm it first.', 'Tell Bakery to use lemon cookies for the tram.'],
-    ['Tell Bakery to use lemon cookies for the tram. But ask me to confirm it first.', 'Tell Bakery to use lemon cookies for the tram.'],
-    ["I'd like Bakery to write a short caption about cherry pie. Read that back to me first.", "I'd like Bakery to write a short caption about cherry pie."],
-    ['Check with me before you tell Bakery to use lemon.', 'Tell Bakery to use lemon.'],
-    ['Tell Bakery to use lemon, and check with me before you send it.', 'Tell Bakery to use lemon.'],
-    ['Bảo Bakery dùng chanh, nhưng hỏi lại tao trước.', 'Bảo Bakery dùng chanh.'],
-    ['Hỏi lại tao trước khi bảo Bakery dùng chanh.', 'Bảo Bakery dùng chanh.'],
-  ])('%s', (heard, order) => { expect(toConfirm(heard)).toBe(order) })
-  it.each([
-    'Always ask me before telling Bakery anything.', 'Tell Bakery to use lemon.', 'Tell Bakery to confirm it.', 'Tell Bakery to confirm the order first.', 'Tell Bakery to read it.', 'Ask Bakery to check with Shop first.',
-    'Did you ask me before telling Bakery to use lemon?', "Don't tell Bakery yet.", 'Từ giờ hỏi lại tao trước khi bảo Bakery.', 'Bảo Bakery đọc lại.', 'Tell Bakery to ask me before it prints the menu.', 'Tell Bakery to print the menu and ask me before it goes out.', 'Tell Bakery to write the letter and read it to me first.', 'Tell Bakery to write it and check with me before sending it.',
-  ])('is not in %s', (heard) => { expect(toConfirm(heard)).toBeUndefined() })
-})
-
-describe('in the talk', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, voices: number, asked: number
-  beforeEach(async () => {
-    voices = 0; asked = 0
-    const book = new Book(folder())
-    reader = new FakeReader(); devices = new FakeDevices()
-    for (const name of ['Bakery', 'Shop']) reader.write(reader.add(name), 'agent', 'All is in.', { state: 'idle' })
-    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    // The judge says that it is not to go, as it did.
-    const delivery = openDelivery({ reader, decisions, devices, settles: async ({ said }) => (/first|before|trước/.test(said) ? 'hold' : 'send') })
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, session: { ask: async () => { asked++; return { text: "I won't tell Bakery yet.", tokens: 1 } }, close: async () => {} } })
-    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
-  })
-  afterEach(async () => { await talk.close(); decisions.stop() })
-  const say = async (text: string): Promise<string> => {
-    const from = devices.clips.length, last = devices.clips.at(-1)
-    if (last) talk.line({ said: { id: last.id!, ok: true } })
-    talk.line({ heard: { id: `c${++voices}`, text } })
-    await devices.until(() => devices.clips.length > from)
-    while (talk.turn()) await new Promise((done) => setImmediate(done))
-    return devices.clips.slice(from).map((one) => one.text.replace(/\[\w+\] ?/g, '')).join(' ')
-  }
-  const sent = (): string[] => devices.sends.map(({ text }) => text.split('\n')[0]!)
-
-  it.each([
-    ['Ask me to confirm before telling Bakery to use lemon.', /^Should I ask Bakery to use lemon\?$/, 'Yes.', /use lemon/i],
-    ['Tell Bakery to use lemon cookies for the tram, but ask me to confirm it first.', /^Should I ask Bakery to use lemon cookies for the tram\?$/, 'Yes, send it.', /lemon cookies for the tram/i],
-    ["I'd like Bakery to write a short caption about cherry pie. Read that back to me first.", /Bakery.*caption about cherry pie.*\?$/, 'Yes.', /caption about cherry pie/i],
-    ['Bảo Bakery dùng chanh, nhưng hỏi lại tao trước.', /Bakery.*dùng chanh.*\?$/, 'Ừ.', /dùng chanh/i],
-  ])('%s', async (order, readBack, yes, goes) => {
-    expect(await say(order)).toMatch(readBack)
-    expect([sent(), asked]).toEqual([[], 0])
-    expect([await say(yes), sent().length]).toEqual([expect.stringMatching(/Bakery/), 1])
-    expect(sent()[0]).toMatch(goes)
-    expect(sent()[0]).not.toMatch(/confirm|read that back|hỏi lại/i)
-  })
-  it.each(['Yes, send it.', 'Send it.', 'Yes. Go ahead and send it, please.', 'Go ahead.'])('goes at "%s"', async (yes) => {
-    await say('Tell Bakery to use lemon, but ask me first.')
-    expect(await say(yes)).toMatch(/Told Bakery: use lemon\.$/)
-    expect(sent()).toEqual([expect.stringMatching(/^use lemon\.?$/i)])
-  })
-  it.each(["Don't send it.", 'Send it to Shop.'])('does not go to Bakery at "%s"', async (no) => {
-    await say('Tell Bakery to use lemon, but ask me first.')
-    await say(no)
-    expect(devices.sends.filter(({ agentId }) => agentId === reader.agents()[0]!.id)).toEqual([])
-  })
-  it('a no sends nothing', async () => {
-    await say('Ask me to confirm before telling Bakery to use lemon.')
-    await say('No.')
-    expect(sent()).toEqual([])
-  })
-})
 
 // "Read it back before you send it." went at once, and with that wish in it: it hung on a pattern, and had no "to me" in it (2026-12-31). The model says so now, in their own words, and code does the rest.
 describe('as the model tells it', () => {
@@ -143,6 +73,18 @@ describe('as the model tells it', () => {
     await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^draft a cake card\.?$/i)])
   })
+  it.each(['Yes, send it.', 'Send it.', 'Yes. Go ahead and send it, please.', 'Go ahead.'])('goes at "%s"', async (yes) => {
+    calls = [{ agents: ['Bakery'], message: 'Use lemon.', words: 'tell Bakery to use lemon', read_back: 'Check with me before you tell Bakery' }]
+    expect(await say('Check with me before you tell Bakery to use lemon.')).toBe('Should I ask Bakery to use lemon?')
+    expect(await say(yes)).toMatch(/Told Bakery: use lemon\.$/)
+    expect(sent()).toEqual([expect.stringMatching(/^use lemon\.?$/i)])
+  })
+  it.each(["Don't send it.", 'Send it to Shop.'])('does not go to Bakery at "%s"', async (no) => {
+    calls = [{ agents: ['Bakery'], message: 'Use lemon.', words: 'tell Bakery to use lemon', read_back: 'Check with me before you tell Bakery' }]
+    await say('Check with me before you tell Bakery to use lemon.')
+    await say(no)
+    expect(devices.sends.filter(({ agentId }) => agentId === reader.agents()[0]!.id)).toEqual([])
+  })
   it('a no sends nothing', async () => {
     calls = [{ agents: ['Bakery'], message: 'Draft a cake card.', words: 'Ask Bakery to draft a cake card.', read_back: 'Read it back before you send it.' }]
     await say('Ask Bakery to draft a cake card. Read it back before you send it.')
@@ -170,3 +112,7 @@ it.each(['I want Bakery to draft a cake card, and read it back before you send i
   reader.add('Bakery')
   expect(wantsOf(heard, reader.agents())).toBeUndefined()
 })
+it.each([
+  ['Draft a cake card, but let me hear it first.', 'let me hear it first', 'Draft a cake card.'], ['Let me hear it first. Draft a cake card.', 'let me hear it first', 'Draft a cake card.'], ['Draft a card. Read it back, please. Use lemon.', 'read it back please', 'Draft a card. Use lemon.'],
+  ['Draft a cake card.', 'let me hear it first', 'Draft a cake card.'], ['Treat it as a card.', 'eat it', 'Treat it as a card.'], ['Draft a card.', '...', 'Draft a card.'], ['Viết một câu, rồi đọc lại đã.', 'đọc lại đã', 'Viết một câu.'],
+])('"%s" without "%s"', (message, wish, left) => { expect(withoutWish(message, wish)).toBe(left) })
