@@ -157,6 +157,17 @@ describe('Chief’s own engine', () => {
     expect(readFileSync(await install())).toEqual(shipped)
   })
 
+  it('takes no rest from elsewhere, and starts anew after it', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = (response) => response.writeHead(206, { 'content-range': `bytes 2-${packed.length - 1}/${packed.length}` }).end(packed.subarray(2))
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect(files()).toEqual([])
+    reply = sendRest
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(ranges).toEqual(['bytes=20-', undefined])
+  })
+
   it('does not count the look at the part as a line that stands still', async () => {
     mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
     writeFileSync(part(), packed.subarray(0, 20))

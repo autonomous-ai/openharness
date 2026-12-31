@@ -83,7 +83,7 @@ async function hashed(file: string, how: 'sha256' | 'sha512', signal: AbortSigna
 /** The archive into [part], from where an earlier fetch of it stopped. What is there after a cut stays, for the next one. */
 async function download(pkg: EnginePackage, part: string, signal: AbortSignal, got: (bytes: number) => void): Promise<void> {
   const stop = new AbortController(), until = AbortSignal.any([signal, stop.signal])
-  const idle = setTimeout(() => stop.abort(), IDLE_MS)
+  let idle: NodeJS.Timeout | undefined
   const isWhole = (hash: Hash): boolean => 'sha512-' + hash.copy().digest('base64') === pkg.integrity
   const none = () => rm(part, { force: true, maxRetries: 3, retryDelay: 50 })
   try {
@@ -91,9 +91,16 @@ async function download(pkg: EnginePackage, part: string, signal: AbortSignal, g
     if (await lstat(part).then((info) => info.isFile(), () => false)) {
       for await (const chunk of createReadStream(part, { signal }) as AsyncIterable<Buffer>) { hash.update(chunk); bytes += chunk.length }
       if (isWhole(hash)) return
+    } else await none() // a link in its place would be written through
+    // Only now: a slow disk is no line that stands still.
+    const waits = idle = setTimeout(() => stop.abort(), IDLE_MS)
+    const ask = (from: number) => fetch(pkg.url, { redirect: 'error', signal: until, headers: { 'accept-encoding': 'identity', ...(from > 0 && { range: `bytes=${from}-` }) } })
+    let response = await ask(bytes)
+    // It may be only the rest that is refused. The part stays until the whole one comes.
+    if (bytes > 0 && response.status >= 400) {
+      await response.body?.cancel()
+      response = await ask(0)
     }
-    idle.refresh()
-    const response = await fetch(pkg.url, { redirect: 'error', signal: until, headers: { 'accept-encoding': 'identity', ...(bytes > 0 && { range: `bytes=${bytes}-` }) } })
     const goesOn = response.status === 206 && response.headers.get('content-range')?.startsWith(`bytes ${bytes}-`) === true
     if ((response.status !== 200 && !goesOn) || !response.body) {
       // What is there is no part of it.
@@ -107,7 +114,7 @@ async function download(pkg: EnginePackage, part: string, signal: AbortSignal, g
     const out = createWriteStream(part, { flags: goesOn ? 'a' : 'w', mode: 0o600 })
     await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
       for await (const chunk of chunks) {
-        idle.refresh()
+        waits.refresh()
         bytes += chunk.length
         got(chunk.length)
         if (bytes > MAX_ARCHIVE) throw new InstallFailed('integrity')
@@ -187,10 +194,12 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
   const forget = async (): Promise<void> => { for (const file of [archive, part]) await rm(file, { force: true, maxRetries: 3, retryDelay: 50 }) }
   const dest = join(root, pkg.version), file = join(dest, pkg.binary)
   const clear = () => rm(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  let isLocked = false
   try {
     signal.throwIfAborted()
     secureStateDirectory(root)
     return await withFileLock(join(root, 'install.lock'), async () => {
+      isLocked = true
       signal.throwIfAborted()
       await clear()
       for (const name of await readdir(root)) if (name.endsWith('.part') && join(root, name) !== part) await rm(join(root, name), { force: true, maxRetries: 3, retryDelay: 50 })
@@ -238,13 +247,18 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
         throw error
       } finally { await clear() }
     }, { waitMs: LOCK_MS, stepMs: 250 })
-  } catch (error) { throw failure(error, signal) }
+  } catch (error) {
+    const failed = failure(error, signal)
+    // Too full for the lock itself, which nobody else has then.
+    if (failed.kind === 'disk' && !isLocked) await forget()
+    throw failed
+  }
 }
 
 /** `checking`: whether it is here is not known yet. `resting`: three packages were not the pinned one, or 600 MB came to nothing, and it is tried again in a day. */
 export type EngineStatus = 'checking' | 'preparing' | 'ready' | 'resting' | Failure
 
-/** One owner for all three minds. A local Pro starts it, never a remote one.
+/** One owner for all three minds. A Pro here starts it, and one at another computer where this one thinks.
  *  The caller may keep listening while an attempt is in flight. */
 export function openEngine({ folder, log, package: pinned, install }: {
   folder: string

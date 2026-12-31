@@ -1002,7 +1002,7 @@ Chief to devices:
   word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
   the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
 - <a id="its-own-program"></a>**Its own program** (`engine.ts`, `enginePackage.ts`). Chief runs on a Claude Code of its own, never the person's. It comes from npm
-  the first time a Pro is on this computer, by a fixed address, and runs only where the archive's sha512 and the program's sha256 are
+  the first time a Pro is on this computer, or on another while this one thinks, by a fixed address, and runs only where the archive's sha512 and the program's sha256 are
   the ones in the code. A fetch that moves is never cut, however slow; one that is goes on where it stopped, after 5 s, then ever later,
   up to 10 minutes. Three packages that are not the pinned one, or 600 MB for nothing, rest it for a day, and who asks hears "I can't finish setting up today. I'll try again tomorrow." Until it is there Chief says so once, "I'm still getting ready. Give me a few minutes.", listens on, and
   answers what they asked meanwhile once it can think (12 questions at most, for an hour, `brain/talk/self.ts`). An order is told as not
@@ -1403,7 +1403,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `own-model-state.json`: how each mind's own model did at its last call on this computer, `down` or `key` ([Your own model](#your-own-model)) | as that changes, and emptied as Chief starts | under 100 bytes | replaced |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the three minds' own files, and their home: Claude Code writes nothing in the person's | by Claude Code | 100 MB | 7 days |
-| `engine/<version>/`: Chief's own Claude Code ([its program](#its-own-program)); `engine/package.tgz`: the archive, until it is unpacked, and `engine/<version>.part` until all of it is there | the first time a Pro is on this computer, and with a release that names a newer one | 350 MB; the archive 160 MB | the version before it until the new one has answered and nothing runs on the old |
+| `engine/<version>/`: Chief's own Claude Code ([its program](#its-own-program)); `engine/package.tgz`: the archive, until it is unpacked, and `engine/<version>.part` until all of it is there | the first time a Pro is on this computer, or on another while this one thinks, and with a release that names a newer one | 350 MB; the archive 160 MB | the version before it until the new one has answered and nothing runs on the old |
 
 Beside it, in `<data folder>/chief-voice/`, a 0700 folder of 0600 files, is the sound of the few sentences Chief says with no voice
 service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 250 KB each at most, made anew once a week. One
