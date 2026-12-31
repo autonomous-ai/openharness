@@ -26,14 +26,14 @@ import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
-import { asksToLeave, tappedSaid, unheard } from '../sound.js'
+import { asksToLeave, namesTwoWays, tappedSaid, unheard } from '../sound.js'
 import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
+import { bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -454,12 +454,17 @@ export function openSays(talk: Talking): Says {
   /** What of [turn] did not reach its agent, to be sent again as it is. */
   const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text || isInApp(one.reason) ? [] : [{ agent: one.agent, text: one.text, ...(one.mayAgain && { mayAgain: true as const }), ...(one.decision && { decision: waitingOf(one) }) }]))
   const withName = (d: Decision, text: string): string => {
-    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], who = talk.nameOf(d.agent)
-    return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
+    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], all = [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].map((id) => talk.nameOf(id)), isVi = tongueOf(d.spoken) === 'vi', who = all.join(isVi ? ' và ' : ' and ')
+    return `${feeling}${isVi ? `${who} hỏi:` : `${who} ${all.length > 1 ? 'ask' : 'asks'}:`} ${its}`
   }
   /** What [d] asks, with all that they can choose from. */
   const withChoices = ({ question, options, spoken }: Decision): string =>
     options.length < 2 || takesYes(question) || options.every((option) => hasAll(question, option)) ? question : `${question} ${optionsSaid(options, tongueOf(spoken))}`
+  /** The same past its deadline. A yes was to Chief's own words of it: where the question names two ways, it is asked for the one that a yes means. */
+  const asAsked = (d: Decision): string => {
+    const asks = withChoices(d), text = d.yes !== undefined && namesTwoWays(asks) ? `${asks} ${bareOption(d.options[d.yes]!)}?` : asks
+    return isIdea(d) ? text : withName(d, text)
+  }
   /** [text] of [d], with whose it is first where they speak of another agent, or of none: a yes was to a question whose agent they had not heard. */
   const ofAgent = (d: Decision, text: string, before: string | undefined, heard: string): string => {
     const who = talk.nameOf(d.agent)
@@ -468,7 +473,7 @@ export function openSays(talk: Talking): Says {
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
   const words = (d: Decision, isTapped = false, isRead = false): string => {
     // Past its deadline it is the question as it was asked, for Chief's own words of it may promise what has passed.
-    if (talk.late.expired(d)) return (isRead ? undefined : talk.late.say(d)) ?? (isIdea(d) ? withChoices(d) : withName(d, withChoices(d)))
+    if (talk.late.expired(d)) return (isRead ? undefined : talk.late.say(d)) ?? asAsked(d)
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.
     if (isTapped && !d.also?.length) { const asks = tappedSaid(d.spoken, d.topic, d.options[d.yes ?? 0]); return d.tone ? `[${d.tone}] ${asks}` : asks }
     const all = sentences(d.spoken), works = !isIdea(d) && talk.reader.agent(d.agent)?.state === 'working' ? SAID.worksOn[tongueOf(d.spoken)] : ''

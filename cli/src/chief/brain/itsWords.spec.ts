@@ -317,17 +317,40 @@ it.each(['yes', 'okay'])('a bare yes behind that answer sends nothing: at most t
   expect(devices.sends).toEqual([])
 })
 // "What is Shop still waiting for?" was answered rightly and whole, and they heard "The deadline was Thursday. I don't know if Shop has decided." (2027-01-01).
-it.each([[true, 'one that is not on the list yet'], [false, 'its only one']])('what an agent waits for is heard as the model tells it, past a deadline as well: %s', async (isTwo) => {
-  const d = waits('Otter', 'The badge is drawn. Heron or badger? I take the heron on Thursday.', { options: ['Heron', 'Badger'], topic: 'Badge', due: new Date(Date.now() - 30 * 60 * 60_000).toISOString() })
-  const answer = isTwo ? 'Heron or badger for the badge, and linen or wool for the coat.' : 'Your pick for the badge: heron or badger.'
+const PIN = { options: ['Crane', 'Lynx'], topic: 'Pin', due: new Date(Date.now() - 30 * 60 * 60_000).toISOString() }, YES = 'Send the crates tonight'
+const wentNow = (): string[] => devices.sends.map(({ text }) => text.split('\n')[0]!)
+it.each([
+  ['Your pick for the pin: crane or lynx.', 'Lynx'], ['Crane or lynx for the pin, and linen or wool for the coat.', ''], ['Crane or lynx for the pin, and the coat colour, navy first, ivory second.', ''],
+])('what an agent waits for is heard as the model tells it, past a deadline as well, and "the second one" is of it only where nothing else was told: "%s"', async (answer, then) => {
+  waits('Otter', 'The pin is drawn. Crane or lynx? I take the crane on Thursday.', PIN)
   says = [answer]
   expect(await say('What is Otter still waiting for?')).toBe(answer)
-  expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  says = ['Which one?']
+  await say('The second one.')
+  expect(wentNow()).toEqual(then ? [expect.stringContaining(then)] : [])
+})
+it.each([
+  'It can send the crates tonight or hold the crates until Monday. Shall I tell it to hold them?', 'Send the crates tonight or hold the crates until Monday. Should they wait until Monday?', 'Whether to send the crates tonight or hold them until Monday, and whether to paint the gate.',
+])('no yes goes to a question that was not the one they heard: "%s"', async (answer) => {
+  waits('Otter', 'The crates are packed. Send the crates tonight?', { options: [YES, 'Hold the crates until Monday'], topic: 'Crates', yes: 0, no: 1 })
+  says = [answer]
+  const text = await say('What is Otter still waiting for?')
+  says = ['Which one?']
+  talk.line({ heard: { id: randomUUID(), text: 'yes' } })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect(wentNow()).toEqual(text.endsWith('Send the crates tonight?') ? [expect.stringContaining(YES)] : [])
+})
+it('"an hour or two" is no choice, and what waits is put to them', async () => {
+  waits('Otter', 'The crates are packed. Send the crates tonight?', { options: [YES, 'Hold the crates until Monday'], topic: 'Crates', yes: 0, no: 1 })
+  says = ['The crates are packed, and to send them tonight takes an hour or two.']
+  expect(await say('How is Otter doing with the crates?')).toContain('Send the crates tonight?')
 })
 it.each(['What waits?', 'Read me the question.', 'Got anything for me?'])('nor does code say that it knows nothing of a question that is open: "%s"', async (heard) => {
-  waits('Otter', 'The badge is drawn. Heron or badger? I take the heron on Thursday.', { question: 'Heron or badger for the badge?', options: ['Heron', 'Badger'], topic: 'Badge', due: new Date(Date.now() - 30 * 60 * 60_000).toISOString() })
+  waits('Otter', 'The pin is drawn. I take the crane on Thursday, okay?', { ...PIN, question: 'Crane or lynx for the pin?', yes: 0, no: 1 })
   says = ['']
-  const text = await say(heard)
-  expect(text).not.toMatch(/deadline|I don't know|Thursday/)
-  expect(text).toContain('Heron or badger for the badge?')
+  // A yes was to "okay?", and is to the crane still.
+  expect(await say(heard)).toBe('Otter asks: Crane or lynx for the pin? Crane?')
+  await say('Yes.')
+  expect(wentNow()).toEqual([expect.stringContaining('Crane')])
 })

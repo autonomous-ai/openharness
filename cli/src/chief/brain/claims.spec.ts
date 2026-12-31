@@ -235,6 +235,8 @@ describe('what it says went, and did not', () => {
   it.each([
     ['Did Kite get the new time?', "I've told Kite the new time."], ['Did Kite get the new time?', 'Kite has it.'], ['Did Kite get the new time?', 'Kite got your message about the new time.'], ['Is Kite done with the sign?', 'Kite stops with the sign now.'],
     ['Is Kite done with the sign?', 'Kite was asked about the sign an hour ago.'], ['Did you tell Kite the new time?', 'Kite has the new time.'], ['Did Site get the new time?', 'Site already has the new time.'],
+    ['Did Kite get the new time?', 'Kite received the new time.'], ['Did Kite get the new time?', 'Kite has your new time.'], ['Did Kite get the new time?', 'Kite moves lunch to one now.'], ['Did Kite get the new time?', 'Kite has been updated on the new time.'],
+    ['Could Kite move lunch to one?', 'Kite moved lunch to one.'], ['Is Kite able to paint the gate green?', 'Kite painted the gate green.'], ['Should Kite drop the old logo?', 'Kite dropped the old logo.'],
   ])('but to "%s" what says that word went there is read as before: "%s"', async (heard, answer) => {
     mind = [tells('Kite', 'Move lunch to one in the afternoon.')]
     await say('Tell Kite to move lunch to one in the afternoon.')
@@ -243,6 +245,14 @@ describe('what it says went, and did not', () => {
     mind = [says(answer), says('Nobody has said.')]
     await say(heard)
     expect(read).toContain(answer)
+  })
+  it('nor is it said that an agent has what still waits for it', async () => {
+    mind = [tells('Kite', 'Move lunch to one in the afternoon.')]
+    devices.taking = async () => ({ ok: true, held: true, id: 'h1' })
+    await say('Tell Kite to move lunch to one in the afternoon.')
+    reads = async () => false
+    mind = [says('Kite already has the new time.'), says('Nobody has said.')]
+    expect(await say('Did Kite get the new time?')).not.toContain('already has')
   })
   it('nor where something went to somebody else before', async () => {
     mind = [tells('Site', 'Stop.')]
