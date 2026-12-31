@@ -115,10 +115,10 @@ export async function askedBy(reader: Reader, id: string, { nameOf }: { nameOf: 
   const isAsked = (message: ChiefMessage): boolean => message.from === 'agent' && asksIn(message.text), since = all.slice(Math.max(0, all.findIndex(isAsked)))
   if (!agent || !since.some(isAsked)) return []
   // What it asked and what they answered is never what is left out. A second "Yes." is the answer to the second question, so each is told.
-  const asked = since.filter(isAsked).slice(-ASKED), told = new Set([...asked, ...since.filter(({ from }) => from === 'person').slice(-ASKED), ...since.slice(-ASKED)])
+  const asked = since.filter(isAsked).slice(-ASKED), answers = asked.flatMap((one) => since.find((message) => message.n > one.n && message.from !== 'agent') ?? []), told = new Set([...asked, ...answers, ...since.filter(({ from }) => from === 'person').slice(-ASKED), ...since.slice(-ASKED)])
   return since.filter((message) => told.has(message) && message.n >= asked[0]!.n).map((message) => {
     const isTheirs = message.from === 'person', text = outward(isTheirs ? message.text : withoutOrders(message.text), isAsked(message) ? { asks: true, flat: true } : { near: '' })
-    return `${stamp(message.at)} · ${isTheirs ? `they wrote to ${nameOf(agent)}` : message.from === 'agent' ? `${nameOf(agent)} wrote` : `another agent or a program wrote to ${nameOf(agent)}`}: "${text}"`
+    return `${stamp(message.at)} · ${isTheirs ? `they wrote to ${nameOf(agent)}` : message.from === 'agent' ? `${nameOf(agent)} wrote to them` : `another agent or a program wrote to ${nameOf(agent)}`}: "${text}"`
   })
 }
 

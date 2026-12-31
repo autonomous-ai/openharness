@@ -358,7 +358,7 @@ export function openByModel(talk: Talking): ByModel {
     const [written, last, asks] = await Promise.all([
       stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? ([] as string[]) : beside(talk.reader, heard, { nameOf: nameOf_, now: talk.now(), before: turn.before }),
       lastOf(talk.reader, ofWhom, heard, { nameOf: nameOf_, shown: LAST_WORDS }),
-      whose === undefined || isCarded ? [] : askedBy(talk.reader, whose, { nameOf: nameOf_ }),
+      whose === undefined || isCarded ? ([] as string[]) : askedBy(talk.reader, whose, { nameOf: nameOf_ }),
     ])
     const wrote = last.filter((line) => !written.includes(line) && !asks.includes(line))
     if (wrote.length || asks.length) (turn.found ??= []).push(...wrote, ...asks)

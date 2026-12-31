@@ -134,13 +134,16 @@ describe('beside a question', () => {
     const all = await asked(site)
     expect(all).toHaveLength(4)
     expect(all[0]).toMatch(/Which cookie should it name, walnut or lemon\? And plum or teal behind it\?"$/)
-    expect(all.slice(1)).toEqual(['another agent or a program wrote to Site: "Is the sign done?"', 'they wrote to Site: "Plum behind it."', 'Site wrote: "Plum is set behind the sign."'])
+    expect(all.slice(1)).toEqual(['another agent or a program wrote to Site: "Is the sign done?"', 'they wrote to Site: "Plum behind it."', 'Site wrote to them: "Plum is set behind the sign."'])
     // The same word answers two questions, and what it asked stands there after any number of steps.
     const two = async (): Promise<string[]> => (await asked(docs)).map((line) => line.replace(/^.*?: /, ''))
     for (const text of ['Shall I paint the gate?', 'Yes.', 'Painted. Shall I delete the old photos too?', 'Yes.']) ago(1, docs, text === 'Yes.' ? 'person' : 'agent', text)
     expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."'])
+    for (let i = 0; i < 4; i++) { ago(0.8, docs, 'person', `Do step ${i}.`); ago(0.7, docs, 'agent', `Did ${i}.`) }
+    // The answer stands there as long as the question does.
+    expect((await two()).slice(0, 4)).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."'])
     for (let i = 0; i < 9; i++) ago(0.5, docs, 'agent', `Step ${i} is done.`)
-    expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."', '"Step 6 is done."', '"Step 7 is done."', '"Step 8 is done."'])
+    expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."', '"Do step 1."', '"Do step 2."', '"Do step 3."', '"Step 6 is done."', '"Step 7 is done."', '"Step 8 is done."'])
   })
 
   describe('looked up further, where none of that tells it', () => {
