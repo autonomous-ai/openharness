@@ -177,9 +177,9 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
-  // "Ask Mia" and "I'll leave it to Mia" answer a question. In an office much is said that begins like them and is about something else.
+  // "Ask Rosa" and "I'll leave it to Rosa" answer a question. In an office much is said that begins like them and is about something else.
   it.each([
-    ['Ask Tom if he wants a coffee.', false], ['Talk to Sam about lunch.', false], ['Let Tom take the car.', false], ['Leave it to cool.', false], ["I'll leave it to Mia.", true], ['Ask Mia about it.', true],
+    ['Ask Tom if he wants a coffee.', false], ['Talk to Sam about lunch.', false], ['Let Tom take the car.', false], ['Leave it to cool.', false], ["I'll leave it to Rosa.", true], ['Ask Rosa about it.', true],
   ] as const)('goes to who asks when they hand it to somebody, and not when they only speak of somebody: %s', async (words, isHanded) => {
     failure()
     const { pro } = world, price = ids.get('price page')!, menu = `card ${++banners}`
@@ -195,6 +195,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // No story before this one speaks of Mia: whom they spoke of before is known for no agent, and is not asked about.
   // "Mia" sounds like the agent "menu", and is no agent. A "No." to "menu?" had lost the order, and the order said again was asked about again, for as long as they said it (2026-12-31).
   it.each([
     ['name', 'No.'], ['name', 'No, Mia.'], ['name', 'Not menu.'], ['name', 'No, ask Mia about it.'], ['hangs', undefined],
