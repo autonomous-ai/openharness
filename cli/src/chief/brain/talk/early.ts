@@ -6,9 +6,8 @@
  */
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
-import { asksApproval, asksChanged } from '../change.js'
 import { couldDo } from '../could.js'
-import { asksDecided, asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
+import { asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
@@ -16,7 +15,7 @@ import { asksLimits } from '../limits.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksOfItself, asksWhatsNew, isGreeting, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
-import { asksWhether } from '../askedFor.js'
+import { asksOfWork } from '../askedFor.js'
 import { asksDone, asksReady } from '../plain.js'
 import { saysAllDo } from '../saidWhom.js'
 import { SessionFailed } from '../session.js'
@@ -73,13 +72,15 @@ export function openEarly(talk: Talking): Early {
   const asksModel = (heard: string, asked: Decision | undefined, { acting, maybe, isOurs, forRoom, mayBeCall }: Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'mayBeCall'>): boolean => {
     if (forRoom || mayBeCall || talk.isOut() || !(acting || maybe || isOurs || wantsAnswer(heard, asked !== undefined)) || stopsShort(heard) || isYesOrNo(heard) || isHum(heard) || isNoise(heard)) return false
     const names = talk.reader.agents(), named = mentioned(names, heard)
-    if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || asksDecided(heard) || asksChanged(heard) || asksApproval(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksWhether(heard) !== undefined) return false
+    if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || talk.whatDecided(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksOfWork(heard, names) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false
+    // "Tell Docs to use the smaller logo." says nothing to the one that asks.
+    const isForOther = named.some(({ agent, score }) => score >= NAMED && agent.id !== asked?.agent)
     // What has its answer from code alone, whatever stands before the model.
     const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
-    if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || passedOn(plain(heard)) !== undefined || talk.thenElse(heard, asked))) return false
+    if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || (passedOn(plain(heard)) !== undefined && !isForOther) || talk.thenElse(heard, asked))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
   }
   const hasOrder: Early['hasOrder'] = (turn) => {
@@ -153,6 +154,9 @@ export function openEarly(talk: Talking): Early {
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
     if (couldDo(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
     void forPerson(turn)
+    // Whether it answers what stands before them is asked of a question too, before code does anything: asked only once they were through, it took 0.4 s more (2026-12-31).
+    const stands = talk.putTo(turn)
+    if (stands && talk.isToRead(turn, stands)) void talk.readingOf(turn, stands.q)
     // What they want in their own words goes as it is, once a second reader has said that it answers.
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
     if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(comes)

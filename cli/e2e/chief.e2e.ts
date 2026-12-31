@@ -18,7 +18,7 @@ it('is the Chief that this checkout\'s firmware says it has: a Pro that says ano
   const read = (path: string, version: RegExp) => version.exec(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8'))?.[1]
   const firmware = read('devices/harness-pro/firmware/main/cable/pro_cable.c', /msg_string\(&root, "chief", "(v\d+)"\)/)
   expect(firmware).toMatch(/^v\d+$/)
-  expect(firmware).toBe(read('cli/src/cable/cableSession.ts', /msg\.chief === '(v\d+)'/))
+  expect(firmware).toBe(read('cli/src/cable/cableSession.ts', /CHIEF_V5 = '(v\d+)'/))
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {

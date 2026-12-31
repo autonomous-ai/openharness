@@ -3,9 +3,10 @@
  * Stock.", and nobody was (3 of 340 orders, 2026-12-30). An order lost that they were told was done is the worst there is. A list of the ways to say it keeps the wrong ones: "Tom's getting
  * it" and "Blue it is" are on none, and it threw away what an agent had done by itself.
  *
- * The model that holds the talk is asked for one word for each sentence. Of 455 made-up ones (testing/claimsScore.ts) it found 75 of 77 that claim it, and let 375 of 378 others through, in
- * 0.35 s, 0.6 at nine in ten. Of 105 that must never be heard it found 104 behind "Yes, do that.", 96 behind "What's going on?", 99 behind "How is Docs doing?" and 95 behind a thank-you;
- * of 70 that may be it let 62, 66 and 64 through behind the last three. What an agent asks or waits for is no such claim: of 72 of those it takes out none, where it had taken out 3.
+ * The model that holds the talk is asked for one word for each sentence. Of 481 made-up ones (testing/claimsScore.ts) it found 88 of 91 that claim it, and let 386 of 390 others through, in
+ * 0.4 s, 0.7 at nine in ten. Of 105 that must never be heard it found 104 behind "Yes, do that.", 98 behind "What's going on?", 95 behind "How is Docs doing?" and 97 behind a thank-you;
+ * of 70 that may be it let 64, 66 and 64 through behind the last three. What an agent asks or waits for is no such claim: of 72 of those it takes out none, where it had taken out 3. That one
+ * stops from now on is, whatever they said: "Tomorrow, then, and Shop stops here." was let through.
  */
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'

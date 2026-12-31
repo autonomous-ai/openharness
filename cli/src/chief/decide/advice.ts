@@ -5,6 +5,7 @@
  */
 import { isIdea } from '../brain/check.js'
 import { offers, plain, tongueOf, understood, type Advice, type Tongue } from '../brain/heard.js'
+import { lastingIn } from '../brain/lasting.js'
 import { bareOption, inSentence, startsDoing } from '../brain/speech.js'
 import type { Decision, Mode } from '../types.js'
 
@@ -22,10 +23,21 @@ export const asHeard = (said: string, advice: Advice | undefined): { text: strin
 
 type Asked = Pick<Decision, 'options' | 'spoken' | 'yes' | 'no' | 'pick' | 'why'>
 
+/** Nothing brings it back: "there is no copy", "the only copy", "it can't be undone", "không có bản sao". */
+const NO_WAY_BACK = /(?:^| )(?:(?:no|never|not|without|isn t|hasn t|aren t|haven t)(?: \S+){0,3}? (?:cop(?:y|ies)|backups?|backed up)|(?:only|last) (?:copy|copies)|(?:can t|cannot|can not|won t|never) (?:be |get |bring )?(?:\S+ )?(?:undone|restored|recovered|brought back|back)|(?:exists?|lives?) only here|(?:không|chưa|chẳng|chả)(?: hề)?(?: có| còn)?(?: \S+)? (?:bản sao|sao lưu|bản lưu|backup)|(?:không|chẳng)(?: thể)? (?:lấy|khôi phục|phục hồi|hoàn tác)(?: lại)?(?: được)?|bản (?:sao )?duy nhất|mất (?:luôn|hẳn|vĩnh viễn))(?= |$)/u
+const GONE: Record<Tongue, string> = { en: 'There is no copy, so it would be gone for good.', vi: 'Không có bản sao, xóa là mất luôn.' }
+/** [d] with a pick that Chief may stand behind: that nobody uses a thing with no copy was its reason to delete it (2026-12-31), and what is gone for good is
+ *  theirs to say. It would keep it then, and that is why. What was picked stays on record. */
+export function heedful<D extends Decision>(d: D): D {
+  if (!NO_WAY_BACK.test(plain([d.question, d.spoken, ...d.facts].join(' . '))) || lastingIn(d, d.pick) !== 'delete') return d
+  const keeps = d.options.findIndex((_, at) => lastingIn(d, at) !== 'delete')
+  return keeps < 0 ? d : { ...d, pick: keeps, why: GONE[tongueOf(d.spoken)] }
+}
+
 /** Which option Chief would take of [d], once that is known. Undefined in `ask`, and for an idea of its own: that is what it would do. */
 export function pickOf(d: Decision, mode: Mode, now: number): number | undefined {
   if (mode === 'ask' || isIdea(d) || d.options.length < 2 || d.options[d.pick] === undefined) return undefined
-  return d.by === 'own' || d.beside !== undefined || pickedIn(d, now) <= 0 ? d.pick : undefined
+  return d.by === 'own' || d.beside !== undefined || pickedIn(d, now) <= 0 ? heedful(d).pick : undefined
 }
 /** So many ms until the look's pick is Chief's. */
 export const pickedIn = (d: Pick<Decision, 't'>, now: number): number => Date.parse(d.t) + PICKED_MS - now

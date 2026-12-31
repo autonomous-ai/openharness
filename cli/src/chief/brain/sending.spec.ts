@@ -223,6 +223,18 @@ describe.each([
   })
 })
 
+it.each([
+  ['Site said the total is wrong.', 'Noted.'], ['Site just told me the total is wrong.', 'Noted.'], ['Site nói tổng tiền bị sai.', 'Ghi nhận rồi.'], ['Site vừa báo là tổng tiền bị sai.', 'Ghi nhận rồi.'],
+])('what an agent has said is told to Chief, and no word for that agent: "%s"', async (words, noted) => {
+  mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Site'], message: `${words} Paint the fence.`, words: 'Paint the fence.' }); return '<say></say>' }
+  expect(await say(words)).toBe(noted)
+  expect(devices.sends).toEqual([])
+})
+it.each(['Site nói với Docs đóng trang shop nhé.', 'Bảo Site là tổng tiền bị sai.'])('and an order that did not go is still named: "%s"', async (words) => {
+  mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Mail'], message: 'Look at the total again.', words }); return '<say></say>' }
+  expect(await say(words)).not.toBe('Ghi nhận rồi.')
+})
+
 it.each([['en', 'did you send it?', "I can't tell whether Docs got it."], ['vi', 'gửi chưa?', 'Không rõ Docs đã nhận được chưa.']] as const)('asked later whether it arrived, what nobody knows is not said as "it did not" (%s)', async (tongue, asks, is) => {
   devices.taking = async () => ({ ok: false, unknown: true, id: 'h1' })
   await say(ORDER[tongue])

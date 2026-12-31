@@ -23,7 +23,7 @@ export interface KeptVoiceDeps {
   voice(): Promise<VoiceAccess | null>
   /** Which voice that is, to its last setting: another has sounds of its own. */
   voiceId(): Promise<string>
-  /** Those sentences in the language they have, each exactly as it is said. */
+  /** Those sentences, first in the language they have, each exactly as it is said. */
   texts(): Promise<readonly string[]>
   log(line: string): void
 }
