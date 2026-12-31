@@ -99,9 +99,10 @@ what they answer each day  --------------------------------------> guessed befor
    of their own** (`call: null`), which is a decision with no option; or nothing, as they only ask back or write about something else, and then it is none. What they
    pasted out of the agent's message is marked as its words. Last comes which option the agent itself proposed. A form of the agent's that was answered with one
    of its options is taken as it stands, and of one that was answered in other words it is thought about what these settle.
-   A person read by hand 105 questions whose answer was something else than the agent wanted: this finds 89 of them and has what was chosen right in 80. Until
-   2026-12-31 one question was written for each message, and a word said first whether the answer settles anything: that found 52 and had 37 right, with as
-   many wrong ones. No word says any more how sure a decision is: older ones have that (`read`, 0 to 1).
+   What settles a question is thought about three times, and is a decision only where the same comes out each time; what the first thought finds open is left at that.
+   Held against 161 questions that a stronger model had read one by one, and on which no wording was tried before: three thoughts that agree settled 39 of them, 35
+   as they really were, one thought alone 49 and 36, and the one word that said it until 2026-12-31 43 and 33. A question takes 1.6 thoughts so.
+   No word says any more how sure a decision is: older ones have that (`read`, 0 to 1).
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
    said that there is nothing older. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is

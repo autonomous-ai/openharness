@@ -4,11 +4,12 @@
  *
  * What is wrong here teaches both something wrong, so each step may end it. One word says whether the person wrote it, and one, asked of the agent's message alone,
  * whether that waits for them at all. Then its questions are written, up to four, by one who is not shown the answer: the pick would learn from it what it can never
- * know in time. Of each it is then thought about what their words settle: an option, a way of their own (`OWN_WAY` in recall.ts), or nothing.
+ * know in time. Of each it is then thought about what their words settle: an option, a way of their own (`OWN_WAY` in recall.ts), or nothing. What settles it counts
+ * where three such thoughts come to the same.
  *
- * Until 2026-12-31 a word said first whether the answer settles anything, one question was written for each message, and words said which option was taken. Of 105
- * questions whose answer was something else than the agent wanted, read by a person, that found 52 and had 37 right: a message may leave three, and "not yet, first
- * show me" is an answer. This way found 89 and had 80 right, with as few wrong ones.
+ * Until 2026-12-31 one question was written for each message, though it may leave three, and one word said which option their answer took. Held against 161 questions
+ * that a stronger model had read one by one, and on which no wording was tried before: such a word settled 43 and had 33 right, one thought 49 and 36, and three that
+ * agree 39 and 35. There are more old answers than their model needs, so it learns from the clean ones.
  *
  * A form of the agent's that was answered with one of its options needs none of this, as all of it is written down there; of one that was answered in other words it
  * is thought about what these settle.
@@ -32,6 +33,8 @@ const QUESTIONS = 4, OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
 const SAID_CHARS = 2_500, TOLD_CHARS = 900
 const WORDS_CHARS = 300, FACT_CHARS = 200
 const ASKS_TOKENS = 1_100, THINKING = 2_600, TAKES_TOKENS = 3_000
+/** So often it is thought about what their words settle before that counts. */
+const READINGS = 3
 /** A line of theirs with so many letters that stands in the agent's message was pasted out of it. */
 const PASTED = 25
 
@@ -80,16 +83,19 @@ function marked(words: string, said: string): string {
   return words.split(/\r?\n| \/\/ /).map((line) => { const plain = flat(line); return plain.length >= PASTED && its.includes(plain) ? `(the agent's words) ${line}` : line }).join('\n')
 }
 
-/** What [words] say about one question of [said]. Undefined: that could not be read, twice. */
+/** What [words] say about one question of [said]. An answer that settles it is thought about three times and counts where the same comes out each time: what one reading
+ *  settled was wrong for one in four, what three agree on for one in ten. Undefined: another thing came out, or it could not be read, twice. */
 async function takesOf(said: string, words: string, { question, options, agent }: Left, { access, signal }: Asks): Promise<Takes | undefined> {
   const told = `The end of the agent's message:\n${quoted(said.slice(-SAID_CHARS))}\n\nThe question it left: ${question}\nOptions:\n${laid(options)}\nThe agent leans to ${agent === undefined ? 'none' : letterOf(agent)}.\n\nThe person wrote:\n${quoted(words.slice(0, TOLD_CHARS))}`
-  for (let left = 2; left > 0; left--) {
+  const think = async (): Promise<Takes | undefined> => {
     const its = jsonIn((await reason({ system: prompt('past-takes'), text: told, access, thinking: THINKING, maxTokens: TAKES_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text)
     const takes = text(its?.takes).toLowerCase(), option = options.findIndex((_, i) => letterOf(i).toLowerCase() === takes)
-    if (option >= 0) return option
-    if (takes === 'own' || takes === 'back' || takes === 'none') return takes
+    return option >= 0 ? option : takes === 'own' || takes === 'back' || takes === 'none' ? takes : undefined
   }
-  return undefined
+  const first = await think() ?? await think()
+  if (first === undefined || first === 'back' || first === 'none') return first
+  for (let n = 1; n < READINGS; n++) if ((await think() ?? await think()) !== first) return undefined
+  return first
 }
 
 /** A form of the agent's: what it asked and offered is written down, and what they took where they chose one of its options. */

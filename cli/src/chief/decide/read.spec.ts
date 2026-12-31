@@ -13,6 +13,8 @@ const FENCE = { question: 'Paint the fence white or blue?', options: ['Paint it 
 const POSTS = { question: 'Order new posts now?', options: ['Order them', 'Wait for spring'], agent: null, facts: [], kind: 'order' }
 const asks = (...questions: unknown[]): object => ({ questions })
 const takes = (its: string): object => ({ says: 'what they say', takes: its })
+/** What settles a question is thought about three times. */
+const thrice = <T>(it: T): T[] => [it, it, it]
 type Word = Record<string, number> | number
 const PATHS = { word: '/v1/chat/completions', written: '/v1/messages' }
 
@@ -45,7 +47,7 @@ const reads = (more: Partial<PastAnswer> = {}) => read({ ...TYPED, ...more }, ac
 const names = (): string[] => asked.map(({ name }) => name)
 
 const texts = (name: string): string[] => asked.filter((one) => one.name === name).map(({ text }) => text)
-const ORDER = ['past-who', 'past-waits', 'past-asks', 'past-takes', 'think-proposes']
+const ORDER = ['past-who', 'past-waits', 'past-asks', ...thrice('past-takes'), 'think-proposes']
 
 describe('what they typed', () => {
   it('is a decision: the question that was left to them, what they could have said, and what they took', async () => {
@@ -65,10 +67,10 @@ describe('what they typed', () => {
     written['past-asks'] = [asks(FENCE, POSTS)]
     await reads()
     expect(texts('past-takes')).toEqual([
-      `The end of the agent's message:\n| ${SAID}\n\nThe question it left: Paint the fence white or blue?\nOptions:\nA. Paint it blue\nB. Paint it white\nC. Wait with it\nThe agent leans to B.\n\nThe person wrote:\n| ${TYPED.words}`,
-      `The end of the agent's message:\n| ${SAID}\n\nThe question it left: Order new posts now?\nOptions:\nA. Order them\nB. Wait for spring\nThe agent leans to none.\n\nThe person wrote:\n| ${TYPED.words}`,
+      ...thrice(`The end of the agent's message:\n| ${SAID}\n\nThe question it left: Paint the fence white or blue?\nOptions:\nA. Paint it blue\nB. Paint it white\nC. Wait with it\nThe agent leans to B.\n\nThe person wrote:\n| ${TYPED.words}`),
+      ...thrice(`The end of the agent's message:\n| ${SAID}\n\nThe question it left: Order new posts now?\nOptions:\nA. Order them\nB. Wait for spring\nThe agent leans to none.\n\nThe person wrote:\n| ${TYPED.words}`),
     ])
-    expect(asked.filter(({ tokens }) => tokens).map(({ name, tokens, thinks }) => [name, tokens, thinks])).toEqual([['past-asks', 1_100, undefined], ['past-takes', 3_000, 2_600], ['past-takes', 3_000, 2_600]])
+    expect(asked.filter(({ tokens }) => tokens).map(({ name, tokens, thinks }) => [name, tokens, thinks])).toEqual([['past-asks', 1_100, undefined], ...[...ORDER, ...ORDER].filter((name) => name === 'past-takes').map((name) => [name, 3_000, 2_600])])
   })
   it('is shown the end of a long message, and the beginning of long words', async () => {
     await reads({ said: `${'a'.repeat(3_000)}${'b'.repeat(2_500)}`, words: `${'c'.repeat(900)}${'d'.repeat(900)}` })
@@ -99,13 +101,13 @@ describe('what they typed', () => {
 
   it('settles two questions of one message, one with an option and one in a way of their own', async () => {
     written['past-asks'] = [asks(FENCE, POSTS)]
-    written['past-takes'] = [takes('b'), takes('own')]
+    written['past-takes'] = [...thrice(takes('b')), takes('own')]
     words['think-proposes'] = [{ B: 0.9, A: 0.1 }, { 0: 0.9, A: 0.1 }]
     expect(await reads()).toEqual([
       expect.objectContaining({ id: pastId(TYPED, 0), question: FENCE.question, call: 1, proposed: 1 }),
       expect.objectContaining({ id: pastId(TYPED, 1), question: POSTS.question, call: null, proposed: -1, kind: 'order' }),
     ])
-    expect(names()).toEqual(['past-who', 'past-waits', 'past-asks', 'past-takes', 'past-takes', 'think-proposes', 'think-proposes'])
+    expect(names()).toEqual(['past-who', 'past-waits', 'past-asks', ...thrice('past-takes'), ...thrice('past-takes'), 'think-proposes', 'think-proposes'])
   })
   it('keeps the place of a question behind one that it leaves open, which nobody is asked more about', async () => {
     written['past-asks'] = [asks({ ...FENCE, options: ['Paint it'] }, POSTS, FENCE)]
@@ -113,13 +115,18 @@ describe('what they typed', () => {
     expect(await reads()).toEqual([expect.objectContaining({ id: pastId(TYPED, 1), question: FENCE.question })])
     expect(texts('think-proposes')).toHaveLength(1)
   })
+  it.each([['the second time', ['A', 'B'], 5], ['the third time', ['A', 'A', 'own'], 6], ['the third time, where nothing is settled then', ['own', 'own', 'none'], 6], ['the second time, where they ask back then', ['B', 'back'], 5]])('settles nothing where another thing comes out %s', async (_, its, count) => {
+    written['past-takes'] = its.map(takes)
+    expect(await reads()).toBe('settles nothing')
+    expect(asked).toHaveLength(count)
+  })
   it('settles four of them at most', async () => {
     written['past-asks'] = [asks(...Array.from({ length: 6 }, (_, n) => ({ ...FENCE, question: `Question ${n}?` })))]
     expect((await reads() as Decision[]).map(({ id, question }) => [id, question])).toEqual([0, 1, 2, 3].map((n) => [pastId(TYPED, n), `Question ${n}?`]))
   })
   it('is asked once more where it could not be read, and where it stays so the other question of that message is kept', async () => {
     written['past-asks'] = [asks(FENCE, POSTS)]
-    written['past-takes'] = ['{"says": "blue', takes('A'), takes('B')]
+    written['past-takes'] = ['{"says": "blue', ...thrice(takes('A')), takes('B')]
     expect(await reads()).toMatchObject([{ question: FENCE.question, call: 0 }, { question: POSTS.question, call: 1 }])
     written['past-takes'] = ['{"says": "blue', takes('perhaps'), takes('B')]
     expect(await reads()).toMatchObject([{ id: pastId(TYPED, 1), question: POSTS.question, call: 1 }])
@@ -163,7 +170,7 @@ describe('a form of the agent\'s', () => {
   it.each([['the second one', 'B', 1], ['neither, leave it as it is', 'own', null]])('answered in other words is what these settle: %s', async (words, its, call) => {
     written['past-takes'] = [takes(its)]
     expect(await reads({ words, form })).toMatchObject([{ question: 'Which colour?', options: ['White', 'Blue'], facts: ['White: As the gate is, and the door'], kind: 'other', call, proposed: 0, words, how: 'typed' }])
-    expect(asked.map(({ name, text }) => [name, text])).toEqual([['past-takes', `The end of the agent's message:\n| ${SAID}\n| \n| It asked: Which colour?\n| - White: As the gate is, and the door\n| - Blue\n\nThe question it left: Which colour?\nOptions:\nA. White\nB. Blue\nThe agent leans to A.\n\nThe person wrote:\n| ${words}`]])
+    expect(asked.map(({ name, text }) => [name, text])).toEqual(thrice(['past-takes', `The end of the agent's message:\n| ${SAID}\n| \n| It asked: Which colour?\n| - White: As the gate is, and the door\n| - Blue\n\nThe question it left: Which colour?\nOptions:\nA. White\nB. Blue\nThe agent leans to A.\n\nThe person wrote:\n| ${words}`]))
   })
   it.each([['none'], ['back'], ['perhaps']])('that is not settled by them makes nothing: %s', async (its) => {
     written['past-takes'] = [takes(its)]

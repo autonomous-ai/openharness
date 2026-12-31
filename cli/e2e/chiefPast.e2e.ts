@@ -14,14 +14,14 @@ const ASK = prompt('past-asks'), TAKES = prompt('past-takes')
 const QUESTION = 'Which settings page is built?'
 
 /** The model of [world] reads what they typed: to a message that waits for them ([waits]) the answer settles which page is built, where it begins with "Neither" in a way of
- *  their own. What it was asked for one word is kept in [words], and of whose words it thought about what they settle in [takes]. */
-function reads(world: ChiefWorld, waits: RegExp, words: string[], takes: string[]): void {
+ *  their own. What it was asked for one word is kept in [words], and of whose words it thought about what they settle, three times each, in [takes]. */
+function reads(world: ChiefWorld, waits: RegExp, words: string[], takes: Set<string>): void {
   const story = new StoryMind()
   world.relay.mind = (look) => {
     if (look.request.system === ASK) return [JSON.stringify({ questions: [{ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' }] })]
     if (look.request.system !== TAKES) return story.mind(look)
     const theirs = /\nThe person wrote:\n\| (.*)/.exec(look.asked)![1]!
-    takes.push(theirs)
+    takes.add(theirs)
     return [JSON.stringify({ says: 'which page they want', takes: /^Neither/.test(theirs) ? 'own' : /^Three/.test(theirs) ? 'B' : 'A' })]
   }
   world.relay.says = (system, told) => {
@@ -35,7 +35,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
   let world: ChiefWorld, site: string
   const asked = (): Look[] => world.relay.looks.filter(({ request }) => request.system === ASK)
   /** What was asked for one word, and whose words were thought about. */
-  const words: string[] = [], takes: string[] = []
+  const words: string[] = [], takes = new Set<string>()
   const steps = (): string => world.files().filter(({ path }) => /\/steps\//.test(path)).map(({ text }) => text).join('')
   const thinks = (): number => world.log.split('the Chief of this computer thinks').length - 1
 
@@ -77,7 +77,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
     expect(asked()[1]!.asked).toContain('| I made two versions: one page with everything on it, and three tabs.')
     expect(asked()[1]!.asked).not.toMatch(/print|grey|Anything else/i)
     expect(words.filter((told) => told.startsWith('past-who'))).toHaveLength(3)
-    expect(takes).toEqual(['Neither, leave it out', 'One page, because people print it'])
+    expect([...takes]).toEqual(['Neither, leave it out', 'One page, because people print it'])
     expect(words.join('\n')).not.toMatch(/as the others are/)
     // The person sees one line of it on the page, and nothing on the Pro.
     expect(steps()).toContain('Looked back: 2 calls you made before')
@@ -98,7 +98,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
 
 describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
   it('has what they decided on the other one as well, the newest first', async () => {
-    const world = await ChiefWorld.start({ second: true }), second = world.second!, words: string[] = [], takes: string[] = []
+    const world = await ChiefWorld.start({ second: true }), second = world.second!, words: string[] = [], takes = new Set<string>()
     try {
       reads(world, /two versions/, words, takes)
       const [site, docs] = [await world.agent('site', world.desk), await world.agent('docs', second)]
@@ -111,7 +111,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
       expect(found.map((one) => one.words).sort()).toEqual(['One page, as people print it', 'Three tabs, it is long'])
       expect(new Set(found.map(({ machine }) => machine)).size).toBe(2)
       await until('the end of it', () => /past: looked back, \d+ answers looked at, 2 kept/.test(world.log) || null, 30_000, 250)
-      expect(takes).toEqual(['Three tabs, it is long', 'One page, as people print it'])
+      expect([...takes]).toEqual(['Three tabs, it is long', 'One page, as people print it'])
     } catch (error) {
       console.log([world.desk, second].map(({ daemon }) => daemon.log().split('\n').filter((line) => /\[chief\]|past|notice/.test(line)).slice(-20).join('\n')).join('\n----\n'))
       throw error
