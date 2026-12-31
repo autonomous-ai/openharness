@@ -56,6 +56,9 @@ class LoopbackPort implements CablePort {
 }
 
 const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
+/** What a round dial says today (devices/harness-device, cable_client.c send_hello), and what one that shows Chief adds. */
+const DIAL = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.64', proto: 3, hw: 'cst9217+axp2101', appFilter: 'v1', questionTier: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', needsRows: 'v1' }
+const ROUND = { ...DIAL, chief: 'v5', lines: 'v3' }
 const awake = { pro: true, quiet: false }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
@@ -130,7 +133,11 @@ describe('which boards are told of Chief', () => {
     ['a Pro that does not say it', without(PRO)],
     ['a Pro from before, which takes a clip whole alone', { ...PRO, chief: 'v3' }],
     ['a Max', { ...PRO, board: 'max', hw: 'harness-max' }],
-    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v5' }],
+    ['a board of no name', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v5' }],
+    ['a board not known', { ...ROUND, hw: 'cst1234' }],
+    ['a round dial of today', DIAL],
+    ['a round dial from before all that', { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.0.41', proto: 2, hw: 'cst816s' }],
+    ['a round dial with another Chief', { ...ROUND, chief: 'v3' }],
   ])('%s sees no change at all: every frame and every line is what a computer without Chief gives it', async (_name, hello) => {
     const run = async (chief: ReturnType<typeof deskOf> | null) => {
       const one = await plugged({}, chief)
@@ -149,6 +156,73 @@ describe('which boards are told of Chief', () => {
     expect(has.start).not.toHaveBeenCalled()
     expect(has.states).toEqual([])
     expect(has.lines).toEqual([])
+  })
+
+  describe('a round dial that shows Chief', () => {
+    const sees = { needRows: () => [], playerLibrary: vi.fn(async () => []) } as unknown as Partial<CableHost>
+    const features = (port: LoopbackPort) => port.of('welcome').at(-1)!.features as string[]
+
+    it.each(['cst9217', 'cst9217+axp2101', 'cst816s', 'cst816s+axp2101', 'notouch', 'notouch+axp2101'])('%s is told so in its welcome, and of Chief right after it', async (hw) => {
+      const { port, greet, start, states } = await plugged()
+      await greet({ ...ROUND, hw })
+      expect(features(port)).toContain('chief')
+      const kinds = port.sent.map(({ t }) => t)
+      expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
+      expect(start).toHaveBeenCalledOnce()
+      expect(states.at(-1)).toEqual(awake)
+    })
+
+    it('gets the frames a Pro gets: every app, its library, the tabs with their agents, each with its number', async () => {
+      const run = async (hello: Record<string, unknown>) => {
+        const one = await plugged(sees)
+        await one.greet(hello)
+        one.port.say({ t: 'agents.list' })
+        await settle()
+        const { features: named, ...welcome } = one.port.of('welcome')[0]
+        return { named: named as string[], welcome, rest: one.port.sent.filter(({ t }) => t !== 'welcome'), seqs: one.port.seqs, lists: vi.mocked(one.host.listAgents).mock.calls }
+      }
+      const pro = await run({ ...PRO, recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1', appFilter: 'all', questionTier: 'v1', appCards: 'v1', needs: 'v1', needsPick: 'v1', needsRows: 'v1', needsAge: 'v1', clock: 'v1', lines: 'v3', mac: 'cc:dd' })
+      const round = await run(ROUND)
+      expect(round.named).toEqual(expect.arrayContaining(['player.library', 'resync', 'ask']))
+      expect(round.named.filter((name) => name !== 'chief')).toEqual(pro.named)
+      expect(pro.named).not.toContain('chief')
+      expect(round.welcome).toEqual(pro.welcome)
+      expect(round.rest).toEqual(pro.rest)
+      expect(round.seqs).toEqual(round.seqs.map((_, at) => at))
+      expect(round.lists).toEqual(pro.lists)
+    })
+
+    it('on a computer without Chief sees what a round dial of today sees, to the byte', async () => {
+      const run = async (hello: Record<string, unknown>) => {
+        const one = await plugged(sees, null)
+        await one.greet(hello)
+        one.port.say({ t: 'agents.list' })
+        one.port.say({ t: 'chief.control', op: 'next', id: 0 })
+        await settle()
+        return { sent: one.port.sent, seqs: one.port.seqs, logged: one.logged.map((line) => line.replace(/\d+ms/g, 'ms')) }
+      }
+      const [asks, today] = [await run(ROUND), await run(DIAL)]
+      expect(asks).toEqual(today)
+      expect(asks.seqs.every((seq) => seq === undefined)).toBe(true)
+    })
+
+    it('that goes back to an image of today is a round dial of today again', async () => {
+      const { port, greet, states } = await plugged(sees)
+      await greet(ROUND)
+      await greet({ ...DIAL, fw: '0.1.63' })
+      expect(features(port)).not.toContain('chief')
+      expect(features(port)).not.toContain('resync')
+      expect(port.seqs.at(-1)).toBeUndefined()
+      expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    })
+
+    it('hears what the person says to Chief, and says nothing of it to any agent', async () => {
+      const { greet, note, notes, host } = await plugged()
+      await greet(ROUND)
+      note(sentence())
+      await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
+      expect(host.sendTurn).not.toHaveBeenCalled()
+    })
   })
 
   it('a computer without Chief says nothing of it to a Pro that asks', async () => {
