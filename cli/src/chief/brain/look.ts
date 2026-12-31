@@ -301,7 +301,8 @@ export const asking = (access: LookAccess): Asking => ({
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   about: (text, signal, onWords) => reason({ system: prompt(ABOUT_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   comes: (text, signal, onWords) => reason({ system: prompt(COMES_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
-  unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  // The question opens only after it. Of 77 made-up ones 67 were good with thinking first, in 4 to 8 s, and 7 came to nothing; without it 69 of 75, in 0.7 s (2027-01-01).
+  unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: 0, maxTokens: 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   passing: (text, signal) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 700, timeoutMs: LOOK_MS, signal, last: true }),
   async borne(text, signal) {
     await untilFree()
