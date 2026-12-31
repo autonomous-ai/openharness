@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -61,4 +61,23 @@ it('keeps the agents it had while the file is not whole', async () => {
   await source.list()
   write('[{"agentId":')
   expect(await source.list()).toHaveLength(1)
+})
+
+it('has the cloud agents, whose service writes their words here, and tells when there is another', async () => {
+  const clouds = (...ids: string[]): void => {
+    mkdirSync(join(folder, 'cloud'), { recursive: true })
+    writeFileSync(join(folder, 'cloud', 'harnesses.tmp'), JSON.stringify({ harnesses: [null, ...ids.map((agentId) => ({ harness: { agentId, state: 'working' } }))] }))
+    renameSync(join(folder, 'cloud', 'harnesses.tmp'), join(folder, 'cloud', 'harnesses.json'))
+  }
+  write([row('a')])
+  clouds('cloud_a')
+  const source = harnessAgents(folder), changed = vi.fn(), unfollow = source.follow(changed)
+  try {
+    expect((await source.list())[1]).toEqual({ agent: 'cloud_a', engine: 'cloud', session: 'cloud_a', path: join(folder, 'cloud', 'cloud_a.jsonl') })
+    // What it does is no news of who there is.
+    clouds('cloud_a')
+    clouds('cloud_a', 'cloud_b')
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1), { timeout: 15_000 })
+    expect((await source.list()).map(({ agent }) => agent)).toEqual(['a', 'cloud_a', 'cloud_b'])
+  } finally { unfollow() }
 })

@@ -242,3 +242,11 @@ describe('the lines kept for the calls still open', () => {
     expect(reader.since).toBeUndefined()
   })
 })
+
+it('reads a cloud agent\'s words as its service writes them, with their time', () => {
+  const lines = new Lines('cloud', () => NOW, 'cloud_a'), line = (from: string, text: unknown): string => JSON.stringify({ id: 'm1', from, text, at: '2026-12-30T09:00:00.000Z' })
+  expect(lines.read(line('person', 'Paint the shed.'), 0)).toMatchObject([{ from: 'person', text: 'Paint the shed.' }])
+  expect(lines.read(line('agent', 'It is blue now.'), 90)).toMatchObject([{ from: 'agent', text: 'It is blue now.' }])
+  expect([lines.read(line('agent', 7), 180), lines.read('null', 270), lines.read('{"from":', 280)]).toEqual([[], [], []])
+  expect(timeOf('cloud', line('agent', 'It is blue now.'))).toBe(Date.parse('2026-12-30T09:00:00.000Z'))
+})
