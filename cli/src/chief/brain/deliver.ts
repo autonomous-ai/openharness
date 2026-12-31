@@ -8,6 +8,7 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
+import { withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { withoutWish } from './confirmFirst.js'
@@ -499,6 +500,12 @@ const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
 /** Who had an order so shortly before has it, where they give the same to one more. Later it may be to do once more. */
 const JUST_HAD_MS = 2 * 60_000
+/** What goes to [agent], a half question of theirs with what it is of. Only where the question before them is that agent's own: nobody hears of another's. */
+function ofIts({ asked }: Turn, agent: string, text: string): string {
+  const [first = '', ...more] = text.split('\n\n')
+  if (!asked || isIdea(asked) || !isOpen(asked) || ![asked, ...asked.also ?? []].some((one) => one.agent === agent) || !first.endsWith('?') || sentences(first).length > 1) return text
+  return [withWhatOf(first, asked), ...more].join('\n\n')
+}
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs, picks, asWritten = (d) => d, fits = async () => 'so', settles = async () => 'send', isOpen: isOpenTo = async () => false }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** A decision in its agent's own words, where [decisions] has it in the language they talk in (inTheirs.ts). */ asWritten?: (d: Decision) => Decision; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs; /** Asked whether one that they name to "Which one?" is the one they pick. Without it, it is. */ picks?: Picks; /** Whether a message is what they want an agent to get now (fits.ts). Undefined: nobody could say. Left out, each is. */ fits?: (written: Written, signal: AbortSignal) => Promise<Fit | undefined>; /** Whether they want it told now (settled.ts). Left out, they always do. */ settles?: (wanting: Wanting, signal: AbortSignal) => Promise<Settled>; /** Whether they left it open which agent they mean (which.ts). Left out, they never do. */ isOpen?: (picked: Picked, signal: AbortSignal) => Promise<boolean> }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
@@ -1504,7 +1511,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const first = said.turn.corrects?.first.sent.filter((one) => (one.ok || one.unknown) && one.text) ?? []
       const wentAs = (agent: ChiefAgent): Sent | undefined => first.find((one) => one.agent === agent.id && bringsNothing(message, one.text!.split('\n\n')[0]!)) ?? said.turn.sent.find((one) => one.agent === agent.id && (one.ok || one.unknown) && one.text && isSameOrder(message, { went: one.text.split('\n\n')[0]!, words, heard: aloud, names: [agent.name, nameOf(agent)] }))
       isJudged()
-      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, first.some((one) => one.agent === agent.id) ? meantSaid(forYou(text, message, agent, reader.agents()), tongueOf(message)) : forYou(text, message, agent, reader.agents()))] }))))
+      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, first.some((one) => one.agent === agent.id) ? meantSaid(forYou(text, message, agent, reader.agents()), tongueOf(message)) : ofIts(said.turn, agent.id, forYou(text, message, agent, reader.agents())))] }))))
       // Another of theirs that got nothing, and that this message does not speak of: whether they want something of it is the model's to tell.
       // Who has just this order, by the same recording or a turn ago, got it: "Tell Docs to wait.", and then "Tell Docs and Site to wait."
       const last = said.turn.talk?.at(-1), lately = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS ? last : undefined
@@ -1561,7 +1568,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const kept = notForIt(turn, agents, words)
     if (kept) return kept
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
-    const all = await Promise.all(agents.map((agent) => once(turn, `ask ${agent} ${plain(words)}`, async () => ({ ok: true, sent: [await send(turn, agent, words)] }))))
+    const all = await Promise.all(agents.map((agent) => once(turn, `ask ${agent} ${plain(words)}`, async () => ({ ok: true, sent: [await send(turn, agent, ofIts(turn, agent, words))] }))))
     return { ok: true, sent: all.flatMap((one) => (one.ok ? one.sent : [])) }
   }
   /** Marks a turn whose way out was refused, and ends that after a few times. */

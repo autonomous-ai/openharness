@@ -8,6 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import { withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
@@ -329,3 +330,46 @@ it.each(['Do you still want it tonight?', 'Shall we go ahead?', 'So start it ton
   await say('How long does it take?')
   expect(sent()).toEqual(['Falcon: How long does it take?'])
 })
+
+// "The flat one?" was all that its agent got, with no word of what that is of (2026-12-31).
+describe('a half question goes with what it hangs on', () => {
+  const menu = async (isVi = false): Promise<Decision> => {
+    const d = decisions.add(isVi ? { kind: 'design', agent: falcon.id, message: reader.write(falcon, 'agent', 'Gấp đôi hay để phẳng?').n, question: 'Gấp đôi hay để phẳng?', options: ['Gấp đôi', 'Để phẳng'], facts: [], spoken: 'Thực đơn: gấp đôi hay để phẳng?', topic: 'thực đơn', pick: 1, why: '' }
+      : { kind: 'design', agent: falcon.id, message: reader.write(falcon, 'agent', 'Folded or flat?').n, question: 'Folded or flat?', options: ['Folded', 'Flat'], facts: [], spoken: 'Menu card: folded or flat?', topic: 'menu card', pick: 1, why: '' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(500)
+    const { id } = devices.clips.at(-1)!
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(500)
+    return d
+  }
+  it.each([
+    ['And a gold edge too?', 'About the menu card, folded or flat: a gold edge too?'],
+  ])('"%s" goes as "%s"', async (words, goes) => {
+    await menu(); says = 'Nobody has said. Shall I ask Falcon?'
+    // They hear it as short as before.
+    expect(await say(words)).toBe("Nobody has said. I'm asking Falcon.")
+    expect(sent()).toEqual([`Falcon: ${goes}`])
+    // The same once more is not asked twice.
+    await say(words); expect(sent()).toHaveLength(1)
+  })
+  it.each(['What about a gold edge?', 'A bigger one?', 'And the round one?'])('also where they are asked for a yes first: "%s"', async (words) => {
+    await menu(); says = 'Nobody has said. Shall I ask Falcon?'
+    await say(words); if (!sent().length) await say('Yes, ask it.')
+    expect(sent()).toEqual([expect.stringMatching(/^Falcon: About the menu card, folded or flat: /)])
+  })
+  const CARD = { agent: 'a', question: 'Folded or flat?', spoken: 'Menu card: folded or flat?', options: ['Folded', 'Flat'], topic: 'menu card' }
+  it.each(['Can it have a gold edge?', 'How long does it take?', 'When is it due?', 'Is the flat one cheaper?', 'What does the flat one cost?', "What's the flat one made of?", 'Mất bao lâu?', 'Có viền vàng được không?', 'Tấm phẳng làm bằng gì?'])('and one that stands by itself goes as it is: "%s"', (words) => { expect(withWhatOf(words, CARD)).toBe(words) })
+  it.each([
+    ['The flat one?', CARD, 'About the menu card, folded or flat: the flat one?'], ['Which one?', CARD, 'About the menu card, folded or flat: which one?'], ['How much?', CARD, 'About the menu card, folded or flat: how much?'],
+    ['Tấm phẳng thì sao?', { ...CARD, options: ['Gấp đôi', 'Để phẳng'], topic: 'thực đơn' }, 'Về thực đơn, gấp đôi hay để phẳng: tấm phẳng thì sao?'],
+    // With no name for it, or ways too long to say, it is the question itself.
+    ['The flat one?', { ...CARD, topic: undefined }, 'About "Menu card: folded or flat?": the flat one?'],
+    ['The flat one?', { ...CARD, topic: "Friday's menu", options: ['Fold it in the middle and round every corner', 'Leave it flat and print it on thick paper'] }, "About Friday's menu: the flat one?"],
+    ['A second one?', { ...CARD, topic: 'the sign', options: ['Yes', 'No'] }, 'About the sign: a second one?'],
+  ] as const)('"%s"', (words, d, goes) => { expect(withWhatOf(words, d as never)).toBe(goes) })
+  it('in Vietnamese', async () => {
+    await menu(true); says = 'Chưa ai nói. Hỏi Falcon nhé?'
+    await say('Thêm viền vàng nữa?')
+    expect(sent()).toEqual(['Falcon: Về thực đơn, gấp đôi hay để phẳng: thêm viền vàng nữa?'])
+  })
+})
+

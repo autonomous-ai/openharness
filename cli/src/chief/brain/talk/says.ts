@@ -494,7 +494,7 @@ export function openSays(talk: Talking): Says {
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   /** Those of [agents] that took this very question of theirs within the hour. */
   const hadQuestion = (agents: string[], question: string): string[] => {
-    const its = talk.past.filter((one) => talk.now() - Date.parse(one.t) < ASKED_MS).flatMap((one) => (one.sent ?? []).filter(({ ok, went }) => ok && plain(went ?? '') === plain(question.slice(0, 200))).map(({ agent }) => agent))
+    const its = talk.past.filter((one) => talk.now() - Date.parse(one.t) < ASKED_MS).flatMap((one) => (one.sent ?? []).filter(({ ok, went }) => ok && plain(went ?? '').endsWith(plain(question.slice(0, 200)))).map(({ agent }) => agent))
     return agents.filter((id) => its.includes(id))
   }
   /** The last that went to one of [agents] waits behind a question of its own that is open still. */

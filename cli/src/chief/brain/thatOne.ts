@@ -3,8 +3,8 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
-import { bareOption, sentences } from './speech.js'
-import { asksWhy, content, isQuestion, plain, within, type Tongue } from './heard.js'
+import { bareOption, INSIDE, sentences } from './speech.js'
+import { asksWhy, content, isQuestion, isYesOrNo, plain, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
 const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
@@ -62,3 +62,23 @@ export function whichOneSaid(options: readonly string[], tongue: Tongue): string
 }
 /** "Why?", behind an order that went: nobody but they wanted it. */
 export const askedForSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Vì vừa được nhờ nói với ${name} như vậy.` : `[calm] Because you asked me to tell ${name} that.`)
+
+/** What makes a question whole: "does it take", "is it", "bao lâu". */
+const WHOLE_EN = /(?:^| )(?:is|are|was|were|am|do|does|did|can|could|will|would|shall|should|may|might|must|has|have|had|s|re|ll|isn|aren|don|doesn|didn|won|hasn)(?= |$)/u
+const WHOLE_VI = /(?:^| )(?:không|chưa|gì|ai|đâu|nào|mấy|bao|sao)(?= |$)/u
+/** "The flat one?", "A gold edge too?", "What about the flat one?", "How much?": whole only behind what was said before it. */
+function isHalf(question: string): boolean {
+  const said = plain(question)
+  if (tongueOf(question) === 'vi') return !WHOLE_VI.test(said.replace(/ (?:thì )?sao$/u, ''))
+  return /^(?:what|how) about /u.test(said) || (!WHOLE_EN.test(said) && (!/^(?:what|who|whom|whose|which|when|where|why|how)(?= |$)/u.test(said) || content(question).length === 0))
+}
+/** So many letters its ways may take, to be said in front of it. */
+const WAYS_LETTERS = 60
+/** Their question as [d]'s agent gets it: a half one with what it hangs on. Docs got "The flat one?", and nobody there knew of what (2026-12-31). */
+export function withWhatOf(question: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>): string {
+  if (!isHalf(question)) return question
+  const isVi = tongueOf(question) === 'vi', inside = (one: string): string => one.replace(INSIDE, (first) => first.toLowerCase()), { topic } = d
+  const ways = d.options.map((one) => inside(bareOption(one))).join(isVi ? ' hay ' : ' or '), has = d.options.length > 1 && ways.length <= WAYS_LETTERS && !d.options.some(isYesOrNo)
+  const of = topic === undefined ? `"${d.spoken}"` : `${isVi || /^(?:the|a|an|my|our|your) |['’]s /iu.test(topic) ? '' : 'the '}${topic}${has ? `, ${ways}` : ''}`
+  return `${isVi ? 'Về' : 'About'} ${of}: ${inside(question)}`
+}
