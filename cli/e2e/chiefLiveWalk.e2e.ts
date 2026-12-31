@@ -55,8 +55,10 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
     }
     /** Its key records: a green one is heard first. */
     const records = async (id: string): Promise<void> => {
-      for (let i = 0; i < 4 && pro.news.includes(id); i++) await plays(id, true)
-      await press(id)
+      await sleep(450)
+      // What came of a note before may turn it green in this very moment.
+      for (let i = 0; i < 5 && pro.news.includes(id); i++) { await plays(id, true); await sleep(450) }
+      pro.tile(id)
       if (pro.records !== id || !pro.isListening) amiss(`${nameOf(id)} was pressed, and does not record`)
     }
     const sentence = (): string => {
@@ -81,8 +83,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       else if (ends === 'time') await until('it to go by itself', () => pro.records === null || null, 24_000, 20)
       else {
         const next = one(AGENTS.filter((other) => other !== name)), its = ids.get(next)!
+        await sleep(450)
         if (pro.news.includes(its)) return await plays(its, true)
-        await press(its)
+        pro.tile(its)
         if (pro.records !== its) amiss(`${next} was pressed in the middle of a note to ${name}, and does not record`)
         return await notes(next, 'same')
       }

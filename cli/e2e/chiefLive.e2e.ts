@@ -196,7 +196,12 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     for (const isTheirs of [false, true]) {
       const had = live.given(docs).length, turns = world.log.split('voice turn').length
       await live.records(docs)
-      if (isTheirs) await live.speaks('Count the pages, please.')
+      if (isTheirs) {
+        const from = pro.dial.messages.length
+        await live.speaks('Count the pages, please.')
+        // The stand-in for the recognizer reads what is said as its sound arrives: the others speak after that.
+        await until('a word of theirs to be made out', () => pro.dial.messages.slice(from).some(({ t }) => t === 'chief.heard') || null, 15_000, 10)
+      }
       const at = Date.now()
       while (pro.records && Date.now() - at < 40_000) {
         world.tell('Did you see the game last night?', pro, FAR)
