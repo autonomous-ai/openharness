@@ -746,6 +746,11 @@ export function clauses(words: string): string[] {
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** An order that begins with a yes, without it: "Pay the two bills." of "Yes, pay the two bills.". Undefined: it has none, or what comes after it hangs on it ("yes, but only the small ones"), or is a yes as well ("yes, go ahead"). */
+export function withoutYes(words: string): string | undefined {
+  const rest = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|ừ|vâng|dạ|có|được)\s*[,.!…–-]+\s*)+(?!(?:but|and|only|just|if|as|nhưng|mà|và|chỉ|nếu)(?!\p{L}))(\p{L}.*)$/isu.exec(words)?.[1]
+  return rest === undefined || isYes(rest) ? undefined : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`
+}
 /** "Có bản sao không?" asks, and its "có" is no yes. "Có, sao không?" is one, and so may "có sao không" be, "có nhưng chưa" and "có em à". */
 const HAS_IT = /^\s*có\s+(?!(?:chứ|rồi|nhé|nha|sao|nhưng|mà|thì)(?!\p{L}))[^,.;:!?…–]*[^\s,.;:!?…–]\s+(?:(?:không|chưa)(?:\s+(?:ạ|vậy|thế|em|anh|chị)){0,2}\s*[.?]*|(?:à|hả)(?:\s+(?:em|anh|chị))?\s*\?+)\s*$/iu
 const BUT_NOT = /(?:^| )(?:nhưng|mà|thì|còn) (?:không|chưa)(?= |$)/u

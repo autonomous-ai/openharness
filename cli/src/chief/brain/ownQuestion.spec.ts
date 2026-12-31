@@ -5,7 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { thinksAloud } from './heard.js'
+import { withoutYes, thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { isUnnamed, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
@@ -45,6 +45,7 @@ const put = async (question: string, options: string[]): Promise<Decision> => {
 }
 const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', GRAMS = 'Should Falcon write the units in grams?', FILES = 'Falcon muốn viết lại phần đọc tệp cho nhanh hơn. Cho viết lại nhé?'
 
+it.each([['Yes, pay the two bills.', 'Pay the two bills.'], ['Sure. Go on with the tests.', 'Go on with the tests.'], ['Ừ, chạy lại đi.', 'Chạy lại đi.'], ['Có bản sao không?', undefined], ['Ok button is too small.', undefined], ['Được rồi.', undefined], ['Yes, but only the small ones.', undefined], ['Ừ, nhưng chỉ tháng năm thôi.', undefined], ['Pay the two bills.', undefined], ['Yes.', undefined], ['Yes, go ahead.', undefined], ['Ừ, làm đi.', undefined], ['Yes, do it.', undefined]])('"%s" without its yes is %j', (words, goes) => { expect(withoutYes(words)).toBe(goes) })
 describe('what they ask of a question that waits', () => {
   it.each([
     [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking Falcon."],
@@ -470,6 +471,13 @@ describe('an order that only points goes with what Chief had just told them', ()
       expect(await tell(words, bare, whole)).toBe(back)
       expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([])
       says = 'Okay.'; await say('Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    // "Should I ask Harbor to yes, pay the two open bills?" (2027-01-01).
+    it.each([['Yes, delete the old menu.', 'Delete the old menu.'], ['Okay, sure, delete the old menu.', 'Delete the old menu.'], ['Ừ, xoá thực đơn cũ đi.', 'Xoá thực đơn cũ đi.'], ['Được, xoá thực đơn cũ đi.', 'Xoá thực đơn cũ đi.']])('an agent that asked nothing is told no yes: "%s" goes as "%s"', async (message, goes) => {
+      const isVi = goes.startsWith('Xoá')
+      says = isVi ? 'Thực đơn cũ vẫn còn đó.' : 'The old menu is still there.'; await say(isVi ? 'Còn gì trong đó?' : 'What is in there?'); says = ''
+      expect(await tell(isVi ? 'Bảo Falcon xoá thực đơn cũ đi.' : 'Tell Falcon to delete the old menu.', message)).not.toMatch(/to (?:yes|okay)|falcon (?:ừ|được)/i); expect(sent()).toEqual([])
+      says = 'Okay.'; await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([`Falcon: ${goes}`])
     })
     it('and where it is not clear nothing is read back, and they are asked what', async () => {
       // Also where the model says nothing of it: what it is asked by code, and their own "that" is never read back.
