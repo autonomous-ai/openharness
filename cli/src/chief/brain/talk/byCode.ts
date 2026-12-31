@@ -1219,6 +1219,9 @@ export function openByCode(talk: Talking): ByCode {
       // "What should I ask Magnet?" "All but Dana's.": that is all of it, and is read back.
       const toWhole = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) && lastingIn(asked, asked.yes ?? 0, talk.namesIn(heard)) !== undefined ? limitNow(talk.tongue === 'vi' ? 'Có' : 'Yes', heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`) : undefined
       if (toWhole !== undefined) return did('asked for the whole of it they say how it is to be: that is read back', () => talk.asLimited(turn, asked!, toWhole))
+      // "No, June.", with something small in between: May was read back, and June by itself had gone.
+      const was_ = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put ? talk.heldOf(asked)?.stands?.offer?.words : undefined, instead = was_ !== undefined && /, /u.test(was_) ? limitNow(was_, heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, true) : undefined
+      if (instead !== undefined) return did('another limit than the one that was read back before: it takes the place of that one, and is read back', () => talk.asLimited(turn, asked!, instead))
       // They were asked for the whole of it, and say yes: the whole of what was asked is read back, and not the same words once more.
       const isWhole = asked && !turn.question && SAYS_YES.test(plain(heard)) && isYesOrNo(heard) && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) ? readBackOf(turn, asked, understood({ ...asked, advice: undefined }, heard)) : undefined
       if (isWhole) return did('asked for the whole of it they say yes: what was asked is read back', isWhole)
