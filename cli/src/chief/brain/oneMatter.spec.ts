@@ -33,7 +33,7 @@ it('tells a card of two matters from one of one', () => {
 })
 it('leaves a card that is one matter, and bundles that the agent offers as such', () => {
   for (const [options, wrote] of [
-    [['Heron', 'Gull', 'Tern'], WROTE], [['Plum, which costs less', 'Pear, which keeps longer'], 'Plum or pear?'], [['Yes, heron', 'Yes, gull', 'No, heron', 'No, gull'], WROTE], [['Heron, small', 'Gull, large', 'Tern, round'], WROTE],
+    [['Heron', 'Gull', 'Tern'], WROTE], [['Plum, which costs less', 'Pear, which keeps longer'], 'Plum or pear?'], [['Yes, heron', 'Yes, gull', 'No, heron', 'No, gull'], WROTE], [['Heron, small', 'Gull, large', 'Tern, round'], WROTE], [['Merge and deploy', 'Merge and wait', 'Close and wait'], 'How shall this go in?'], [['Small, Paris', 'Small, Tokyo', 'Large, Paris'], 'Which one shall I start?'],
     [['Teal, heron', 'Teal, gull', 'Amber, heron', 'Amber, gull'], 'Four sets are printed: teal, heron; teal, gull; amber, heron; amber, gull. Which one?'],
   ] as const) expect(oneMatter({ ...card, options: [...options] }, wrote).options, options.join('; ')).toEqual(options)
 })
