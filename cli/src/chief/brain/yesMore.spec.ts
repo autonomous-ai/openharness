@@ -7,6 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let model: (() => Promise<unknown>) | undefined, reply: string, takes: number | undefined, ways: { own: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number
 beforeEach(async () => {
@@ -16,7 +17,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async () => isWeighty, picks: async () => undefined })
   const modes = openMode(book); modes.set('advice')
-  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.4 : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: 0 } }), session: { ask: async () => { await model?.(); model = undefined; return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.4 : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: { all: string[]; whole: Promise<unknown[]> }) => void } = {}) => { await asked(how); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -24,12 +25,24 @@ const say = async (text: string): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `v${++voices}`, text } })
+  // As the Pro does it: the words at the pause first, and the same ones when they are surely all.
+  const id = `v${++voices}`
+  talk.line({ perhaps: { id, text } })
+  for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done))
+  talk.line({ heard: { id, text } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
 }
 
+/** The model as it is: thought about since their pause it does nothing before they are through, and one that was dropped is heard no more. */
+const asked = async ({ signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: { all: string[]; whole: Promise<unknown[]> }) => void }): Promise<void> => {
+  onCalls?.({ all: [], whole: Promise.resolve([]) })
+  const off = new Promise<never>((_, no) => { signal?.addEventListener('abort', () => no(new Error('dropped')), { once: true }) })
+  await Promise.race([model?.(), off])
+}
+/** [does] is done once they were through, as a tool of the model is (tools.ts). */
+const acts = (does: (turn: Answering) => Promise<unknown>) => async (): Promise<void> => { const turn = talk.turn() as Answering | undefined; if (!turn || (turn.mayAct && !await turn.mayAct)) return; await does(turn) }
 const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
 const asks = (agent: ChiefAgent, spoken: string, options: string[], more: object = {}): string => decisions.add({ kind: 'other', agent: agent.id, message: reader.write(agent, 'agent', spoken).n, question: spoken, spoken, options, facts: [], pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0]).id
 const reads = async (id: string): Promise<string> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: id }); await devices.until(() => devices.clips.length > from); return devices.clips.slice(from).map(({ text }) => text).join(' ') }
@@ -55,7 +68,7 @@ describe('a yes where the question would have it done, and Chief would not', () 
 })
 
 describe('a yes to what cannot be taken back, and a question behind it', () => {
-  const orders = (to: string[]) => async (): Promise<void> => { const turn = talk.turn(); if (turn && /^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: to, message: 'Delete the old drafts.', words: turn.heard }) }
+  const orders = (to: string[]) => acts(async (turn) => { if (/^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: to, message: 'Delete the old drafts.', words: turn.heard }) })
   const BACK = /Should I ask Shop to delete the old drafts\?$/
   it.each(['Yes. Is there a copy?', 'Yes, is there a copy?', 'Yes. Is there a copy', 'Yes. And is there a copy?', 'Yes. Wait, is there a copy?', 'Yeah. Sure there is no copy?', 'Yes. How long does it take?', 'Okay. How is Garden doing?', 'Yes. How is Garden doing?', 'Yes. What else is there?', 'Yes. Garden uses them, right?', 'Ừ. Có bản sao không?'])('"%s" is answered first, nothing goes, and it is read back once more', async (words) => {
     isWeighty = true; model = orders(['Shop'])
@@ -129,7 +142,7 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
   it('what goes to another in between leaves the order before them', async () => {
     isWeighty = true; model = orders(['Shop'])
     await say('Tell Shop to delete the old drafts.'); isWeighty = false
-    model = async () => { await delivery.tell(talk.turn()!, { agents: ['Garden'], message: 'Stop.', words: talk.turn()!.heard }) }
+    model = acts(async (turn) => { if (/Garden/.test(turn.heard)) await delivery.tell(turn, { agents: ['Garden'], message: 'Stop.', words: turn.heard }) })
     expect(await say('Yes, and can you ask Garden to stop?')).toMatch(/Garden.*Should I ask Shop to delete the old drafts\?$/)
     expect(went()).toEqual(['Garden: Stop.'])
   })
@@ -167,7 +180,7 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
   })
   it('and where that goes to the agent itself, nothing is asked over it', async () => {
     const id = asks(shop, 'Shop found forty doubles. Delete them?', ['Yes, delete them', 'No, keep them']); await reads(id)
-    model = async () => { const turn = talk.turn(); if (turn && /backed up/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop'], message: 'Are the forty doubles backed up?', words: turn.heard }) }
+    model = acts(async (turn) => { if (/backed up/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop'], message: 'Are the forty doubles backed up?', words: turn.heard }) })
     const said = await say('Yes, are they backed up?')
     expect(went()).toEqual(['Shop: Are the forty doubles backed up?']); expect(said).not.toMatch(/Should I/)
     expect(decisions.get(id)?.how).toBeUndefined()
