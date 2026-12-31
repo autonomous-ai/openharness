@@ -1,21 +1,24 @@
 /** A launch resolves once, then keeps that executable through probes and dispatch. */
-import { execFile } from 'node:child_process'
-import { accessSync, closeSync, constants, lstatSync, openSync, readSync, statSync } from 'node:fs'
+import { execFile, type ExecFileException } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { accessSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallPaths, engineInstallRecipe, type EngineInstallRecipe } from '../../lib/engineInstall.js'
 import { engineShellArgv, interactiveEngineShell, npmEngineBins } from '../../lib/engineLaunch.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
-import { hashOf } from '../../lib/log.js'
+import { errorKind, hashOf } from '../../lib/log.js'
 import { storeAppAlias } from '../../lib/windows/storeAppAlias.js'
 import { probeExecFile } from '../../lib/offThreadExec.js'
 import { exitZeroOutput } from '../../lib/patientExec.js'
+import { removeQuietly } from '../../lib/removePath.js'
 import { shellSingleQuote } from '../../lib/shellQuote.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import type { AgentEngine } from '../types.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths } from './nativePaths.js'
 import { executableSnapshot, nativeVersionProbe, type NativeExecutableSnapshot } from './nativeVersion.js'
+import { env } from '../../config/env.js'
 import { pathEntries } from '../../config/localPath.js'
 import { accountHome } from '../../lib/accountHome.js'
 
@@ -65,9 +68,10 @@ export async function launchEnvironment(shell?: string): Promise<NodeJS.ProcessE
   const running = capturing.get(key)
   if (running) return running.then(environment => environment && { ...environment })
   if (probing >= MAX_PROBES) return null
-  const code = `process.stdout.write(${JSON.stringify(ENV_MARKER)}+JSON.stringify(Object.fromEntries(${JSON.stringify(LAUNCH_LOCATION_VARIABLES)}.filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]))))`
-  const argv = engineShellArgv(interactive, [`exec ${shellSingleQuote(managedNodePath())} -e ${shellSingleQuote(code)}`, 'harness-launch-environment'])
-  const capture = captureEnvironment(argv).then(environment => {
+  const capture = captureEnvironment(write => {
+    const code = `const answer=${JSON.stringify(ENV_MARKER)}+JSON.stringify(Object.fromEntries(${JSON.stringify(LAUNCH_LOCATION_VARIABLES)}.filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]])));${write}`
+    return engineShellArgv(interactive, [`exec ${shellSingleQuote(managedNodePath())} -e ${shellSingleQuote(code)}`, 'harness-launch-environment'])
+  }).then(environment => {
     capturing.delete(key)
     if (environment) captured.set(key, { at: Date.now(), environment })
     return environment
@@ -76,28 +80,61 @@ export async function launchEnvironment(shell?: string): Promise<NodeJS.ProcessE
   return capture.then(environment => environment && { ...environment })
 }
 
-function captureEnvironment(argv: string[]): Promise<NodeJS.ProcessEnv | null> {
+/** An answer is no larger, by either way: a larger one is refused as one cut short is. */
+const MOST_BYTES = 64 * 1024
+
+/** What the shell's script ends with when it could not write its answer (sysexits' EX_CANTCREAT). */
+const NOT_WRITTEN = 73
+
+/**
+ * Runs the shell of [argvTo], given the code that writes its `answer`: to a private file, gone once it is read. The shell has
+ * no output of ours, as what its startup files leave running (an ssh-agent, a sync) would hold that open for as long as it
+ * lives, and every launch waited the whole 5 s for it (#6495). `sh` becomes the shell, so that the limit ends the shell alone,
+ * and nothing it started.
+ *
+ * The file is with the launches' own one-time files, named as they are (lib/engineLaunch.ts `launchFile`): a full temporary
+ * folder holds no launch, and their sweep takes one that a daemon ended meanwhile left. Where it can't be written (a full
+ * disk), the shell is asked again for its output, as a launch needs no file either then (`sourcedOnce`).
+ */
+async function captureEnvironment(argvTo: (write: string) => string[]): Promise<NodeJS.ProcessEnv | null> {
   probing++
-  return new Promise(done => {
+  const directory = join(env.ADAPTER_DATA_DIR, 'launch'), file = join(directory, `${randomUUID()}.sh`)
+  try {
+    let why = 'the write failed'
     try {
-      const child = probeExecFile(execFile)(argv[0], argv.slice(1), { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, stdout) => {
-        probing--
-        // A shell that answered and exited 0 while a program its startup file left running holds its output (#5749): what
-        // was read is taken, as it proves it is whole: the marker, then JSON that parses, which one cut short never does.
-        const output = exitZeroOutput(error, stdout)
-        if (output === null) { done(null); return }
-        try {
-          const marker = output.lastIndexOf(ENV_MARKER)
-          if (marker < 0) { done(null); return }
-          const value: unknown = JSON.parse(output.slice(marker + ENV_MARKER.length))
-          if (!value || typeof value !== 'object' || Array.isArray(value)
-            || Object.values(value).some(item => typeof item !== 'string' || item.includes('\0'))) { done(null); return }
-          done(pickLocations(value as NodeJS.ProcessEnv))
-        } catch { done(null) }
-      })
-      child?.stdin?.end()
-    } catch { probing--; done(null) }
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+    } catch (error) { why = errorKind(error) }
+    if (existsSync(directory)) {
+      const { error } = await runShell(['/bin/sh', '-c', 'exec "$@" >/dev/null 2>&1', 'harness-launch-environment',
+        ...argvTo(`try{require('fs').writeFileSync(${JSON.stringify(file)},answer,{mode:0o600})}catch{process.exitCode=${NOT_WRITTEN}}`)])
+      if (error?.code !== NOT_WRITTEN) return error || statSync(file).size > MOST_BYTES ? null : environmentIn(readFileSync(file, 'utf8'))
+    }
+    console.warn("[launch] the shell's answer could not be written to Harness's data folder, so it is read from the shell's output:", why)
+    const { error, stdout } = await runShell(argvTo('process.stdout.write(answer)'))
+    // A held output is taken at the limit: what was read proves it is whole.
+    return environmentIn(exitZeroOutput(error, stdout) ?? '')
+  } catch { return null } finally {
+    removeQuietly(file) // the sweep takes it
+    probing--
+  }
+}
+
+function runShell([program, ...args]: string[]): Promise<{ error: ExecFileException | null; stdout: string }> {
+  return new Promise(done => {
+    const child = probeExecFile(execFile)(program!, args, { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: MOST_BYTES },
+      (error, stdout) => done({ error, stdout }))
+    child?.stdin?.end()
   })
+}
+
+/** The environment in [output], or null for none, or one cut short: the marker, then JSON that parses. */
+function environmentIn(output: string): NodeJS.ProcessEnv | null {
+  const marker = output.lastIndexOf(ENV_MARKER)
+  if (marker < 0) return null
+  const value: unknown = JSON.parse(output.slice(marker + ENV_MARKER.length))
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || Object.values(value).some(item => typeof item !== 'string' || item.includes('\0'))) return null
+  return pickLocations(value as NodeJS.ProcessEnv)
 }
 
 /**

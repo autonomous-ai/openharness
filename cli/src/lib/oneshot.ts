@@ -11,7 +11,8 @@ import { env } from '../config/env.js'
 import { findCursorTranscript } from '../engines/cursor/discovery.js'
 import { cursorConfigDir, cursorDataDir } from '../engines/cursor/home.js'
 import type { ProcessEngine } from '../engines/types.js'
-import { cursorRuntimeBin, ENGINE_CLI_COMMANDS, engineNearby, opencodeBinAsync } from './engineBin.js'
+import { ENGINE_CLI_COMMANDS, engineNearby, installedEngineBin, opencodeBinAsync } from './engineBin.js'
+import { engineEnvironment, engineProgram, isShellUnread, shellPathSoon } from './enginePath.js'
 import {
   DisposableOneShotPool,
   type ActiveEngineCounts,
@@ -34,14 +35,19 @@ import { accountHome } from './accountHome.js'
  * `claude.exe` off PATH, so every one-shot engine failed there with ENOENT and the voice router never had a warm
  * worker: there the engine is found as the daemon finds it (engineNearby) and started through windowsProgram, and
  * [command] is not read. A failure has a kind: ENGINE_NOT_INSTALLED, or WindowsProgramRefused for a batch file Harness
- * does not run. Elsewhere [command] is started as it is.
+ * does not run. Elsewhere [command] is found on the PATH of the person's shell too, and runs with it (lib/enginePath.ts):
+ * one found nowhere is ENGINE_NOT_INSTALLED, or SHELL_NOT_READ while that shell says nothing.
  */
 export function oneShotProgram(engine: ProcessEngine, command: () => string, args: readonly string[],
   options: { platform?: NodeJS.Platform; environment?: NodeJS.ProcessEnv; home?: string } = {}): Program {
   const { platform = process.platform, environment = process.env } = options
-  if (platform !== 'win32') return { file: command(), args: [...args] }
-  const found = engineNearby(engine, options)
-  if (!found) throw Object.assign(new Error(`${engine} is not installed on this computer`), { code: 'ENGINE_NOT_INSTALLED' })
+  const isWindows = platform === 'win32'
+  const found = isWindows ? engineNearby(engine, options) : engineProgram(engine, environment, command())
+  if (!found) {
+    throw !isWindows && isShellUnread() ? Object.assign(new Error(`the shell was not read, and ${engine} not found`), { code: 'SHELL_NOT_READ' })
+      : Object.assign(new Error(`${engine} is not installed on this computer`), { code: 'ENGINE_NOT_INSTALLED' })
+  }
+  if (!isWindows) return { file: found, args: [...args], env: engineEnvironment(found, environment) }
   return windowsProgram(found, args, { platform, environment })
 }
 
@@ -50,7 +56,8 @@ function claudeBin(): string {
 }
 
 function cursorBin(): string {
-  const bin = cursorRuntimeBin()
+  // By its path: another program on the PATH has the name `agent` too.
+  const bin = installedEngineBin('cursor')
   if (bin) return bin
   throw new Error('Cursor CLI command is ambiguous or unavailable; install cursor-agent or set CURSOR_PATH to its absolute path')
 }
@@ -1058,6 +1065,7 @@ async function createOneShotWorker(
   effort?: OneShotOptions['effort'],
   codexHome?: string,
 ): Promise<DisposableWorker<OneShotOptions, OneShotResult>> {
+  await shellPathSoon()
   return engine === 'claude'
     ? new ClaudeWorker(cwd, model, effort).ready()
     : engine === 'codex'
@@ -1111,7 +1119,7 @@ function grokOutputText(stdout: string): string {
 /** Grok takes its print prompt on argv, so it cannot be pre-warmed. Its real CLI always persists a
  * session; isolating GROK_HOME and deleting it afterwards is the no-pollution equivalent. */
 export async function runGrokOneShot(opts: OneShotOptions): Promise<OneShotResult> {
-  if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
+  await shellPathSoon()
   mkdirSync(opts.cwd, { recursive: true })
   const scratchHome = await mkdtemp(join(opts.cwd, '.grok-recap-'))
   try {
@@ -1124,6 +1132,8 @@ export async function runGrokOneShot(opts: OneShotOptions): Promise<OneShotResul
       await copyFile(source, target)
       await chmod(target, 0o600)
     }
+    // Right before its start: a cancel from before then is heard by nothing below.
+    if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
     const { args, env: processEnv } = grokOneShotSpawn(opts, scratchHome)
     const timeoutMs = opts.timeoutMs ?? 60_000
     return await new Promise<OneShotResult>((resolve, reject) => {

@@ -680,6 +680,7 @@ lib/engineLabs.spec.ts
 lib/engineLaunch.noDevtools.spec.ts
 lib/engineLaunch.spec.ts
 lib/engineLaunch.windows.spec.ts
+lib/enginePath.spec.ts
 lib/engineProbe.spec.ts
 lib/engineRuns.spec.ts
 lib/engineShellStartup.spec.ts

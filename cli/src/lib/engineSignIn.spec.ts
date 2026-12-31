@@ -801,13 +801,13 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'done' })
   })
 
-  it('says the engine is not here when its login cannot start', async () => {
+  it('says that the engine cannot start when its login does not', async () => {
     const f = fakeLogin()
     const signIns = signInsOf(() => f.login)
     await signIns.read({ operationId: 'op1', engine: 'codex' })
     f.child.emit('error', new Error('ENOENT'))
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' }))
-      .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex isn\'t installed on this computer.' })
+      .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Harness can\'t start Codex on this computer.' })
   })
 
   // On Windows a login can be refused before it starts: as lib/windows/launch.ts refuses a batch file (its
@@ -1429,7 +1429,7 @@ describe('a sign-in replaced by another', () => {
     it('one that failed: says how, not cancelled', async () => {
       const first = await begins('op1')
       first.child.emit('error', new Error('ENOENT'))
-      expect(await cancel(first)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Claude Code isn\'t installed on this computer.' })
+      expect(await cancel(first)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Harness can\'t start Claude Code on this computer.' })
     })
 
     it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('twice at %s: the same, and nothing starts', async (_, age) => {
@@ -2198,7 +2198,8 @@ describe.skipIf(process.platform === 'win32')("Codex's login into an account's f
     logins = []
     signIns = signInsOn(process.platform)
     // Before any start: what would be started is the stand-in.
-    expect(engineExecutable('codex')).toBe('codex')
+    writeExecutable(join(dir, 'codex'), '#!/bin/sh\n')
+    expect(engineExecutable('codex')).toBe(join(dir, 'codex'))
   })
   afterEach(async () => {
     vi.useRealTimers()
