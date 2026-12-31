@@ -34,7 +34,8 @@ const FAR_MS = 250
 export const LAST_WORD_MS = 1_500
 const NEW_MS = 2_000
 /** So long after the dial's pause, 0.65 s after their last sound, the stream is sure of what they said: it is of a word 0.3 s after its end, and the way here
- *  takes up to 0.25 s. Where it is sure of nothing by then, or of far too little, the fallback is asked at once, while the microphone waits for more of them:
+ *  takes up to 0.25 s. Where it is sure of nothing by then, or of far too little, the fallback is asked at once, while the microphone waits for more of them;
+ *  whose words count is settled at the end, as ever:
  *  English said to a stream for Vietnamese had no word in 4 sentences of 12, and 1.9 s went by behind the end of each (2026-12-31). */
 export const SURE_MS = 200
 /** Each such clip is paid for. */
@@ -206,11 +207,10 @@ export class VoiceStream implements VoiceRecording {
     const finished = new Promise<string>((resolve, reject) => { this.waiting = { resolve, reject } })
     if (this.refusal) this.fail(this.refusal)
     else if (this.batch) this.finishBatch()
-    else if (this.hasAhead()) this.nothing('ahead')
     else if (this.short && this.phase === 'live' && !this.confirmed && !this.tentative) {
       this.meter = this.read()
-      const { speech, heard } = this.meter, trip = this.tripMs ?? 0, isVoiceOrNew = isVoice || heard || this.endAt - this.liveAt < NEW_MS
-      const ms = (isVoiceOrNew ? LAST_WORD_MS : speech ? NO_WORD_MS : 0) + (trip > FAR_MS ? trip : 0)
+      const { speech, heard } = this.meter, isVoiceOrNew = isVoice || heard || this.endAt - this.liveAt < NEW_MS
+      const ms = (isVoiceOrNew ? LAST_WORD_MS : speech ? NO_WORD_MS : 0) + this.farMs()
       if (ms > 0) this.last(ms, () => this.nothing('no_word'))
       else this.nothing('nobody')
     } else {
@@ -220,6 +220,9 @@ export class VoiceStream implements VoiceRecording {
     }
     return finished
   }
+
+  /** What a slow way to the backend and back adds to each wait for it. */
+  private farMs(): number { return this.tripMs !== undefined && this.tripMs > FAR_MS ? this.tripMs : 0 }
 
   abort(): void {
     if (this.aborted) return
@@ -278,11 +281,9 @@ export class VoiceStream implements VoiceRecording {
       this.aheadAt = this.now()
       const ask = this.ask()
       void ask.answer.then(() => {
-        if (this.asked !== ask) return
-        this.aheadMs = this.now() - this.aheadAt
-        if (this.finishing && this.hasAhead()) this.nothing('ahead')
+        if (this.asked === ask) this.aheadMs = this.now() - this.aheadAt
       })
-    }, SURE_MS)
+    }, SURE_MS + this.farMs())
   }
 
   /** The stream is sure of words, and they can be all of what was said. */
@@ -301,15 +302,10 @@ export class VoiceStream implements VoiceRecording {
     this.asked = undefined
   }
 
-  /** What was asked for at a pause, where nobody spoke since and it did not fail. */
+  /** What was asked for at a pause, where all was still since and it did not fail. */
   private ahead(): Ask | undefined {
     const { asked } = this
-    return asked && (!asked.got || asked.got.end === 'answered') && this.spokenFrom(asked.ms) === 0 ? asked : undefined
-  }
-
-  /** It has their words, and the stream is sure of none: there is nothing to wait for. */
-  private hasAhead(): boolean {
-    return this.phase === 'live' && !this.confirmed && !!this.ahead()?.got?.text
+    return asked && (!asked.got || asked.got.end === 'answered') && this.heardIn.isStillFrom(asked.ms) ? asked : undefined
   }
 
   /** The fallback takes a clip so long. */
@@ -504,7 +500,7 @@ export class VoiceStream implements VoiceRecording {
     this.phase = 'done'
     this.end = 'done'
     this.kind = kind
-    this.emptyDone = this.isVoice || this.level().heard
+    this.emptyDone = this.isVoice || this.meter!.heard
     this.leave()
     this.settle('')
   }

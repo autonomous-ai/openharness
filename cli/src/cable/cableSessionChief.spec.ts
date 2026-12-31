@@ -873,7 +873,7 @@ describe('a note to Chief of which the stream has no word', () => {
   }
 
   it('is heard by the second transcriber while the microphone is still open, and Chief has it as that shuts', async () => {
-    const { answers, lines, logged, notes, over, port, transcribe } = await paused()
+    const { answers, lines, logged, notes, over, port, say, transcribe } = await paused()
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     expect([port.of('voice.'), notes()]).toEqual([[], []])
     answers[0]!(words)
@@ -881,6 +881,7 @@ describe('a note to Chief of which the stream has no word', () => {
     // Not before its end: they may go on.
     expect(notes()).toEqual([])
     over()
+    say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(notes()).toEqual([words]))
     expect(lines.flatMap((line) => 'heard' in line ? [line.heard.unsure] : [])).toEqual([undefined])
     expect(transcribe.mock.calls.map(([pcm, , , , options]) => [pcm.equals(whole), options?.fallback])).toEqual([[true, true]])

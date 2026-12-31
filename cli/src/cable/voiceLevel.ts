@@ -131,6 +131,9 @@ export class VoiceLevel {
    *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */
   mayHaveSpoken(): number { return this.over(Math.min(OVER_ROOM * this.room(), Math.max(SPEECH_RMS, SPOKEN_OF_VOICE * this.loudest())), 0) }
 
+  /** Something stood over the room from [fromMs] on, be it ever so low: a voice that has turned away is far below the one before it. */
+  isStillFrom(fromMs: number): boolean { return this.over(OVER_ROOM * this.room(), fromMs) === 0 }
+
   private over(bar: number, fromMs: number, wordMs?: number, toMs = Infinity): number {
     if (wordMs !== undefined) fromMs = Math.max(fromMs, this.wordEndMs(wordMs, bar))
     const end = Math.min(this.frameRms.length, Math.floor(toMs / 20))
