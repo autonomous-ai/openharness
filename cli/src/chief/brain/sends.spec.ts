@@ -978,7 +978,8 @@ describe('words that were all doubted go to nobody before they were said back', 
   it('nor by the model, with a clear name', async () => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until tomorrow.', words: talk.turn()!.heard }) }
     await doubt('tell them to wait until tomorrow')
-    await say('Docs')
+    // The order is from before, and it is said back with whom it is for now.
+    expect(await say('Docs')).toBe('Shall I tell Docs: wait until tomorrow?')
     expect(devices.sends).toEqual([])
   })
   it('the third time is counted in one talk', async () => {
