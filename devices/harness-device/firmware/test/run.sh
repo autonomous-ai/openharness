@@ -204,7 +204,7 @@ bash "$here/chief_sim.sh" "$out" "$here/chief_beside.c" "$here/chief_face_model.
 python3 "$here/test_chief_sim.py" "$out/chief_sim"
 mv "$out"/chief/{chief_beside,chief_face_model}.o "$out"
 python3 "$here/test_chief_names.py" "$out"/chief/*.o
-python3 "$here/test_chief_switch.py" "$out"/chief/*.o "$out/chief_face_model.o"
+python3 "$here/chief_switch_check.py" "$out"/chief/*.o "$out/chief_face_model.o"
 # Today's pictures and Needs you rows, alone and with that copy in the same program: they are the same.
 today=("$here/test_chief_beside.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c"
        "$here"/../main/ui/habitat/{character,character_motion,character_layout,focus,lvgl_fonts,lvgl_icons,focus_marks,focus_faces,pets,needs,terminal,fonts}.c)

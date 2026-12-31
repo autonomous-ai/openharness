@@ -1,4 +1,4 @@
-// The Chief half of test_chief_switch.py: built with chief_build.h. What the wire will tell of Chief, put into the model of the face in `room`.
+// The Chief half of chief_switch_check.py: built with chief_build.h. What the wire will tell of Chief, put into the model of the face in `room`.
 #include "app/pod_glue.h"
 
 void model_chief(void *room, bool there)

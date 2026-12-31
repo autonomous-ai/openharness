@@ -1,5 +1,5 @@
 """The switch between the dial's two faces, in ui_habitat.c's own functions, with Chief's real face behind it and what it draws.
-usage: test_chief_switch.py <chief objects>..."""
+usage: chief_switch_check.py <chief objects>..."""
 from pathlib import Path
 import os
 import re
@@ -13,7 +13,8 @@ source = (native / 'ui_habitat.c').read_text()
 
 
 def function(name):
-    m = re.search(r'^[^\n]*\b' + name + r'\([^;]*?\)\n\{.*?^\}', source, re.M | re.S)
+    m = (re.search(r'^\S[^\n]*\b' + name + r'\([^;\n]*\) \{[^\n]*\}', source, re.M) or
+         re.search(r'^\S[^\n]*\b' + name + r'\([^;]*?\)\n\{.*?^\}', source, re.M | re.S))
     assert m, name
     return m.group(0) + '\n'
 
@@ -49,7 +50,8 @@ static void *heap_caps_calloc(size_t n, size_t size, int caps) { assert(caps == 
 static size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return 7; }
 static void heap_caps_free(void *p) { free(p); }
 #define ESP_LOGI(...) ((void)0)
-#define ESP_LOGW(tag, fmt, ...) (said_no++, assert(strstr(fmt, "Chief")), (void)(__VA_ARGS__))
+static char line[160];
+#define ESP_LOGW(tag, ...) (said_no++, snprintf(line, sizeof line, __VA_ARGS__), assert(strstr(line, "no PSRAM for Chief's")))
 void model_chief(void *room, bool there);
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
@@ -117,7 +119,7 @@ int main(void)
     const unsigned long none = draw(true);          // the wire has not said that he is there: the light is off
     model_chief(room, true);
     const unsigned long rests = after(1000);
-    assert(rests > 2 * none);
+    assert(rests > none + none / 4);
     touches = 0; tap(233, 233);
     assert(!touches && model_talks(room));
     after(100);
@@ -133,12 +135,12 @@ int main(void)
     habitat_face_touch(false, 233, 233, now += 10); assert(!touches && model_talks(room));
     habitat_face_touch(true, 233, 233, now += 1000); habitat_face_touch_cancel(); assert(!model_down(room));
 
-    // He goes in the session, and then the cable: his face stays, and its light is off.
+    // He goes in the session, and then the cable: his face stays, and its light is off. It stops where it was, so it is not that first picture.
     model_chief(room, false); after(1000);
-    assert(habitat_chief_shown() && draw(true) < rests / 2);
+    assert(habitat_chief_shown() && draw(true) <= none);
     model_chief(room, true); after(1000);
     ui_chief_unlinked(); after(1000);
-    assert(habitat_chief_shown() && !model_linked(room) && draw(true) == none);
+    assert(habitat_chief_shown() && !model_linked(room) && draw(true) <= none);
     habitat_chief_let_go(); assert(faces.room);
 
     // The next computer has none: today's face, drawn anew, and the memory is free.

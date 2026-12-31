@@ -20,7 +20,7 @@ assert {'pod_ui_render', 'ph_render'} <= chief
 # What the simulator runs is what the image has: chief_sim.sh and the component's CMakeLists.txt name the same files of the Pro.
 built = {Path(p).stem for p in sys.argv[1:]} - {'pro_fonts'}
 cmake = (main / 'chief/CMakeLists.txt').read_text()
-firmware = {Path(p).stem for p in re.findall(r'^    (\S+\.c)$', cmake, re.M)}
+firmware = {Path(p).stem for p in re.findall(r'^    ([a-z]\S*\.c)$', cmake, re.M)}
 own = {p.stem for p in (main / 'chief').glob('*.c')}
 assert firmware == built - own, f'in one of chief_sim.sh and chief/CMakeLists.txt alone: {sorted(firmware ^ (built - own))}'
 
