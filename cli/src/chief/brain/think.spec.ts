@@ -545,6 +545,14 @@ describe('what two of three looks would bring', () => {
       it_.answer('d2', 0)
       expect(it_.made[0]).toMatchObject({ spoken: 'shop, the monthly plan price: 12 dollars too?', yes: 1 })
     })
+    it('long after that answer it is asked in its own words again', async () => {
+      const it_ = await both(two('')), { spoken, yes: was } = it_.made[1]!
+      it_.answer('d1', 0)
+      await it_.turn(14)
+      expect(it_.made[1]!.yes).toBe(1)
+      await it_.turn(17)
+      expect([it_.made[1]!.spoken, it_.made[1]!.yes]).toEqual([spoken, was])
+    })
     it('also where the check came after it had opened', async () => {
       const it_ = await both(two('', BILL, 0))
       for (let n = 0; n < 20; n++) await new Promise(setImmediate)

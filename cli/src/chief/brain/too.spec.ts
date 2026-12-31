@@ -123,9 +123,12 @@ describe('the second of two that name the same ways, once the first is answered'
     ['a name stays one', { topic: 'Hue opening time', question: 'When do we open in Hue?', spoken: 'Hue opens at 8 or 10?', options: ['8 as on the door', '10 as in the mail'] }, 'Billing, Hue opening time: 8 too?'],
     ['in Vietnamese', { topic: 'Giá thuê bao', question: 'Giá thuê bao nào đúng?', spoken: 'Giá thuê bao là 9 hay 12 đô?', options: ['9 đô', '12 đô'] }, 'Billing, giá thuê bao: cũng 9 đô nhé?'],
     ['not where its matter has no name', { topic: undefined }, undefined],
-    ['not where two ways are short the same', { options: ['Friday, in the hall', 'Friday, on the lawn'] }, undefined],
+    ['not where two ways are short the same', { options: ['9, as in the plan document', '9, as on the old site'] }, undefined],
     ['not where that is no breath', { topic: 'Subscription price of the plan that everybody at the summer fair has asked for' }, undefined],
-  ])('%s', (_, more, says) => expect(askedWith('Billing', { ...price, ...more }, 0)).toBe(says))
+    ['a yes sends the whole of it, so all but whose word it is by is said', { options: ['9, without the setup fee', '12, as on the old site'] }, 'Billing, the subscription price: 9, without the setup fee too?'],
+    ['also what it adds from somewhere that the first did not know', { options: ['9, from the new contract', '12'] }, 'Billing, the subscription price: 9, from the new contract too?'],
+    ['and what turns it round', { options: ['Not 9, take 12', 'It stays as it is'] }, 'Billing, the subscription price: Not 9, take 12 too?'],
+  ])('%s', (_, more, says) => expect(askedWith('Billing', { ...price, ...more }, 0, 'The plan document says 9 dollars, the old site says 12. The mail and the door say so too.')).toBe(says))
 })
 
 describe('two that name the same ways', () => {

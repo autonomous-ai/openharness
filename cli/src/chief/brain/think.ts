@@ -37,7 +37,7 @@ import { leaveSaid } from './speech.js'
 import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { askedToo, askedWith, isNoMore, sameOption, sameWays, wasAnswered } from './too.js'
+import { askedToo, askedWith, isNoMore, LATELY_MS, sameOption, sameWays, wasAnswered } from './too.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import type { ToldChief } from './toldChief.js'
 import { openWaits } from './waits.js'
@@ -867,15 +867,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** Two open ones of two agents that name the same ways, by the check's word and by code: which option of the second each of the first is. Nothing is put together: once they answer one of
    *  the two, the other is asked with that ("Billing, the subscription price: 9 too?"), and only a yes to it, or an answer of its own, goes to its agent. */
-  const near = new Map<string, { with: string; ways: number[] }>()
+  const near = new Map<string, { with: string; ways: number[]; wrote: string }>()
+  /** Those asked so, with their own words: "too" is of what they have just said, and long after it they are asked in those again. */
+  const asWas = new Map<string, Pick<Decision, 'spoken' | 'yes' | 'no'> & { until: number; said: string }>()
   const keepNear = async (d: Decision, first: Decision | undefined): Promise<string | undefined> => {
     if (!first || !isOpen(first) || first.agent === d.agent || d.isAtKeyboard || first.isAtKeyboard) return undefined
     const [message, before] = [await messageOf(d), await messageOf(first)]
     if (!message || !before || lastingOf(message.text) || lastingOf(before.text) || lastingIn(d) || lastingIn(first)) return undefined
     const ways = sameWays(first, { options: d.options, message: message.text }, before.text)
     if (!ways) return undefined
-    near.set(first.id, { with: d.id, ways })
-    near.set(d.id, { with: first.id, ways: first.options.map((_, n) => n).sort((a, b) => ways[a]! - ways[b]!) })
+    near.set(first.id, { with: d.id, ways, wrote: [before.text, ...first.options].join('\n') })
+    near.set(d.id, { with: first.id, ways: first.options.map((_, n) => n).sort((a, b) => ways[a]! - ways[b]!), wrote: [message.text, ...d.options].join('\n') })
     return `It names the same ways as ${first.id}: once they answer one of the two, the other is asked with that answer.`
   }
   const askNear = (): void => {
@@ -884,11 +886,21 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (d && isOpen(d)) continue
       near.delete(id)
       if (!d || !other || !isOpen(other) || !wasAnswered(d, now()) || decisions.busy(other.id)) continue
-      const yes = one.ways[d.call!], who = reader.agent(other.agent), spoken = yes === undefined || !who ? undefined : askedWith(nameOf(who), other, yes)
-      if (spoken && decisions.better(other.id, { spoken, yes, no: undefined })) trace({ kind: 'decision', title: `${other.id} is asked with their answer to ${d.id}`, agent: other.agent, decision: other.id, code: [`They hear: "${spoken}"`, 'Only their yes, or an answer to it, goes there.'] })
+      const yes = one.ways[d.call!], who = reader.agent(other.agent), spoken = yes === undefined || !who ? undefined : askedWith(nameOf(who), other, yes, one.wrote), own = { spoken: other.spoken, yes: other.yes, no: other.no }
+      if (!spoken || decisions.better(other.id, { spoken, yes, no: undefined })?.spoken !== spoken) continue
+      asWas.set(other.id, { ...own, until: now() + LATELY_MS, said: spoken })
+      trace({ kind: 'decision', title: `${other.id} is asked with their answer to ${d.id}`, agent: other.agent, decision: other.id, code: [`They hear: "${spoken}"`, 'Only their yes, or an answer to it, goes there.'] })
     }
   }
   const unfollowNear = decisions.follow(askNear)
+  const askAsWas = (): void => {
+    for (const [id, { until, said, ...own }] of asWas) {
+      const d = decisions.get(id)
+      if (d && isOpen(d) && d.spoken === said && (until > now() || decisions.busy(id))) continue
+      asWas.delete(id)
+      if (d && isOpen(d) && d.spoken === said) decisions.better(id, own)
+    }
+  }
 
   /** What covers a choice that no look could see, by one call to the model, asked only where something could. [but]: what
    *  it was held against before. */
@@ -1190,8 +1202,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     let d = decisions.get(found.as)
     // They are being asked it, or answer it now: what they say goes for both.
     for (const since = now(); timed && d && isOpen(d) && d.id !== own && decisions.busy(d.id) && now() - since < ANSWERING_MS && !stop.signal.aborted; d = decisions.get(found.as)) await rest(SECOND, stop.signal)
-    if (d && d.id !== own && d.agent !== it.agent.id && found.apart) return { code: [`The check says it is the same choice as ${d.id}, but it sees a difference (${flat(found.apart, 200)}), so it stands by itself.`] }
-    if (d && d.id !== own && wasAnswered(d, now())) return sameAgain(it, d)
+    const isApart = d && d.agent !== it.agent.id && found.apart ? { code: [`The check says it is the same choice as ${d.id}, but it sees a difference (${flat(found.apart, 200)}), so it stands by itself.`] } : undefined
+    if (d && d.id !== own && wasAnswered(d, now())) return isApart ?? sameAgain(it, d)
     if (d && d.id !== own && openFor(d, it.agent.id)) {
       if (own) decisions.close(own, 'moved_on', { outcome: `The same question as ${d.id}.` })
       return { title: `${it.name} asks again what the person has as ${d.id}: ${d.question}`, id: d.id, code: [`The check says it is the same question as ${d.id}, which the person has already.`] }
@@ -1206,6 +1218,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       decisions.close(d.id, 'moved_on', { outcome: `${it.name} puts it to them.` })
       return { code: [`The check says it is the same choice as ${d.id}, which ${nameOf(reader.agent(d.agent)!)} asked ${it.name} to put to them: that one goes, and it is asked here, where they are spoken with.`] }
     }
+    if (isApart) return isApart
     const { decision, code } = await join(it, d, desk, own)
     if (decision) log('[chief] think: one more agent waits on an open decision')
     return { ...(decision ? { title: `${it.name} waits on ${d.id} too: ${d.question}`, id: d.id } : found.apart === '' && { near: d.id }), code }
@@ -1558,6 +1571,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   // A talk that ends is told within a minute: the next question may come soon.
   const hearing = timed && toldChief ? setInterval(schedule, NEWS_MS) : undefined
   const again = timed ? setInterval(() => {
+    askAsWas()
     void lookAgain().catch((error: unknown) => log(`[chief] think: a second look could not begin (${errorKind(error)})`))
     // The server may have been down, or they speak another language with Chief by now.
     passing?.look()
@@ -1592,6 +1606,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     },
     isPicking: better.isPicking,
     async turn() {
+      askAsWas()
       await lookAgain()
       const batches: string[] = [], replies: string[] = [], taken: Turned['looks'] = []
       for (;;) {

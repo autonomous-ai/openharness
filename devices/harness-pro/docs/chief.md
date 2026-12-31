@@ -786,7 +786,7 @@ Chief to devices:
   that one alone. What Think opens between two agents names both too, and is never of what cannot be taken back.
 - **The same ways in words of their own** (`brain/too.ts` sameWays, askedWith, `brain/think.ts` askNear). "Is it 9 or 12?" here and "I found 9 in the plan and 12 on the old site. Which is right?" there stay two
   questions: neither code nor a model can be trusted to tell a bowl's price from a cup's (2 of 3 plays took them for one, 2026-12-31). Where the check has both messages whole and says that nothing sets them apart, and
-  code finds each way of the one in the other, the second is asked with the answer to the first, by its own agent and matter: "Billing, the subscription price: 9 too?" A yes sends that way to that agent alone,
+  code finds each way of the one in the other, the second is asked with the answer to the first, by its own agent and matter: "Billing, the subscription price: 9 too?" All that a yes sends is said, but for whose word it is by, and ten minutes later it is asked in its own words again. A yes sends that way to that agent alone,
   and anything else sends nothing. Written after one pattern ("the kitchen wall", "the hall wall"), or not to be taken back, or without a name for its matter, it is asked in its own words.
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
