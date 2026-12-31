@@ -4,10 +4,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Takes the memory for it: 0.9 MB of PSRAM, and 66 KB in one block inside the chip, which is as fast as the light needs. Where there is no such block that lies in PSRAM
-// too, and a picture takes longer. False, and nothing is taken, where even that does not fit.
+enum { LIGHT_PIECES = 4 };
+
+// Takes the memory for it: 0.9 MB of PSRAM, and 68 KB inside the chip, in LIGHT_PIECES pieces, which is as fast as the light needs. A piece that has no
+// block there lies in PSRAM too, and a picture takes longer. False, and nothing is taken, where even that does not fit.
 bool round_light_take(void);
-bool round_light_fast(void);   // it has its block inside the chip
+int round_light_inside(void);   // how many of its pieces are inside the chip: LIGHT_PIECES is all
 // Works out the light's colours and its maps, once, before the first picture: it takes the dial long enough to be seen, so in a task of its own.
 void round_light_make(void);
 bool round_light_ready(void);

@@ -42,5 +42,5 @@ with tempfile.TemporaryDirectory() as tmp:
     # The dial's as Chief is built there (chief_sim.sh).
     subprocess.run([*cc, "-include", main / "chief/chief_build.h", f"-I{main}/chief", f"-I{pro}", f"-I{pro}/display",
                     "-o", tmp / "t", here / "test_round_light.c", main / "chief/pod/round_light.c", tmp / "pro.o", "-lm"], check=True)
-    for env in ({}, {"NO_BLOCK": "1"}):
-        subprocess.run([tmp / "t"], check=True, env={**os.environ, **env})
+    for free in "012":
+        subprocess.run([tmp / "t", free], check=True)
