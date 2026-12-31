@@ -70,6 +70,8 @@ function world(now: number): World {
       agents: () => [...agents.values()],
       accounts: () => [],
       presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
+      // The keyboard is known, and at rest since a minute ago.
+      followHands: (did) => { did({ touched: now - MINUTE, worked: now - MINUTE, keys: 0, mouse: 0 }); return () => {} },
       agent: (id) => agents.get(id),
       runs: async () => 0,
       read: async (id, { before = Infinity, after = 0, limit = 50, by } = {}) => {
@@ -144,7 +146,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   for (const { agent, ...d } of one.settled ?? []) decisions.close(decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last }).id, 'typed', { call: 0, words: d.options[0] })
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
   // They have heard of these a while ago: Chief begins a talk only with the one that comes.
-  new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, began: decisions.all().map(({ id }) => id) })
+  new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, told: decisions.all().map(({ id }) => id) })
 
   let sent: Array<{ name: string; text: string }> = []
   let heard: (said: ChiefClip | 'missed' | 'ended') => void = () => {}

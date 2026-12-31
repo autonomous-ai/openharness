@@ -492,6 +492,8 @@ export class ChiefPro {
   }
   /** So much later, by the clock of the world it is in. */
   passes(ms: number): void { this.seenAt -= Math.max(0, ms) }
+  /** People begin to talk near it while nobody records, or are through. */
+  voices(is: boolean): void { this.dial.send({ t: 'chief.control', op: 'voices', id: 0, by: is ? 'on' : 'off' }) }
   /** They touched it: told once in half a minute. */
   private seen(): void {
     if (!this.isTalker || !this.isThere || Date.now() - this.seenAt < 30_000) return

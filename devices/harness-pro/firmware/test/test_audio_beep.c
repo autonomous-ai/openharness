@@ -882,6 +882,27 @@ int main(void)
     CHECK(audio_capture_start() && !s_log[0] && !audio_capture_overruns());
     audio_capture_stop();
 
+    // The room, while nobody records: what is there and no more. None during a recording, a clip or a chime, and it opens no microphone.
+    int16_t there[DMA_FRAMES];
+    clear();
+    s_stale = 2;
+    CHECK(audio_capture_room(there, DMA_FRAMES) && audio_capture_room(there, DMA_FRAMES) && !audio_capture_room(there, DMA_FRAMES));
+    s_stale = 9;
+    s_open = true;
+    CHECK(!audio_capture_room(there, DMA_FRAMES));
+    s_open = false;
+    atomic_store(&s_speaking, true);
+    CHECK(!audio_capture_room(there, DMA_FRAMES));
+    atomic_store(&s_speaking, false);
+    atomic_store(&s_beep_active, true);
+    CHECK(!audio_capture_room(there, DMA_FRAMES));
+    atomic_store(&s_beep_active, false);
+    s_mic_on = false;
+    CHECK(!audio_capture_room(there, DMA_FRAMES) && !s_mic_on);
+    s_mic_on = true;
+    CHECK(s_stale == 9 && !s_log[0] && audio_capture_room(there, DMA_FRAMES));
+    s_stale = 0;
+
     // One that gives nothing is closed, and opened anew by the next read: a recording may still come of it.
     uint8_t heard[320];
     clear();

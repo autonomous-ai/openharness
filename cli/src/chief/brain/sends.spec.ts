@@ -251,7 +251,7 @@ it('says the fact that matters to one in doubt, and offers to wait, when the mod
   tries = everyWay(d, "hmm I don't know")
   claims = 'Sent. Site opens it now.'
   expect(await say("hmm I don't know")).toBe('31 of 31 checks pass. Shall I bring it up again later?')
-  expect(await say('yes')).toBe("I'll ask again in two hours.")
+  expect(await say('yes')).toBe("I'll ask again in an hour.")
   expect(decisions.get(d.id)!.how).toBe('later')
   expect(devices.sends).toEqual([])
 })
@@ -369,7 +369,7 @@ describe('a yes to a question of Chief\'s own', () => {
   })
 
   it('puts it off when that was offered, and says nothing to the agent', async () => {
-    for (const [question, before, words, said] of [['31 of 31 checks pass. Shall I bring it up again later?', "hmm I don't know", 'yes', "I'll ask again in two hours."], ['Euro chưa thử. Có cần nhắc lại sau không?', 'chưa biết nữa', 'ừ', 'Hai tiếng nữa sẽ hỏi lại.']] as const) {
+    for (const [question, before, words, said] of [['31 of 31 checks pass. Shall I bring it up again later?', "hmm I don't know", 'yes', "I'll ask again in an hour."], ['Euro chưa thử. Có cần nhắc lại sau không?', 'chưa biết nữa', 'ừ', 'Một tiếng nữa sẽ hỏi lại.']] as const) {
       const d = await after(question, before, words)
       expect(devices.sends).toEqual([])
       expect(decisions.get(d.id)!.how).toBe('later')

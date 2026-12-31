@@ -189,8 +189,8 @@ describe('what is before them', () => {
 describe('until when', () => {
   it.each([
     ['the rest tomorrow', at(1, 9)], ['the rest tomorrow at three', at(1, 15)], ['the rest tomorrow at 8 am', at(1, 8)], ['the rest tomorrow evening', at(1, 20)], ['all the others tonight', at(0, 20)], ['the rest tonight at nine', at(0, 21)], ['the rest this afternoon', at(0, 15)], ['the rest at five', at(0, 17)], ['the rest in two hours', at(0, 14)], ['the rest in half an hour', at(0, 12, 30)],
-    ['the rest later', at(0, 14)], ['the rest on Friday', at(3, 9)], ['the rest next week', at(6, 9)], ['the rest the day after tomorrow', at(2, 9)],
-    ['mấy cái còn lại để mai', at(1, 9)], ['mấy cái còn lại chiều mai', at(1, 15)], ['mấy cái còn lại tối nay', at(0, 20)], ['mấy cái còn lại mai lúc 10 giờ', at(1, 10)], ['mấy cái còn lại hai tiếng nữa', at(0, 14)], ['mấy cái còn lại để sau', at(0, 14)], ['mấy cái còn lại thứ sáu', at(3, 9)], ['mấy cái còn lại tuần sau', at(6, 9)],
+    ['the rest later', at(0, 13)], ['the rest on Friday', at(3, 9)], ['the rest next week', at(6, 9)], ['the rest the day after tomorrow', at(2, 9)],
+    ['mấy cái còn lại để mai', at(1, 9)], ['mấy cái còn lại chiều mai', at(1, 15)], ['mấy cái còn lại tối nay', at(0, 20)], ['mấy cái còn lại mai lúc 10 giờ', at(1, 10)], ['mấy cái còn lại hai tiếng nữa', at(0, 14)], ['mấy cái còn lại để sau', at(0, 13)], ['mấy cái còn lại thứ sáu', at(3, 9)], ['mấy cái còn lại tuần sau', at(6, 9)],
   ])('"%s"', (said, time) => { expect(until(said) && new Date(until(said)!).toString()).toBe(new Date(time).toString()) })
 })
 

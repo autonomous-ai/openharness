@@ -790,7 +790,7 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is put off, and no time was named: when it is asked again, as it is. */
 export function hoursSaid(until: number, now: number, tongue: Tongue): string {
   const hours = (until - now) / 3_600_000
-  return Math.abs(hours - 1) < 0.02 ? SHORT.later[tongue] : Math.abs(hours - 2) < 0.02 ? SHORT.laterTwo[tongue] : thenSaid(until, now, tongue)
+  return Math.abs(hours - 1) < 0.02 ? SHORT.later[tongue] : thenSaid(until, now, tongue)
 }
 /** What is said when there is no answer to give. */
 export const SAID = {

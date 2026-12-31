@@ -23,7 +23,8 @@ type Matter = ReturnType<typeof matter>
 const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Use the longer one?'), LAMP = matter('Lamp', 'Hang it up tonight?')
 const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
 
-/** Somebody at a desk, with three agents and a Pro. */
+/** Somebody at a desk, with three agents and a Pro, at a computer where nobody can tell when the keyboard was touched, as on Windows and Linux: what they do is known by their prompts and
+ *  by their touches of the Pro. */
 /** What waits is gathered for twenty seconds, and then he waits for a pause of theirs, for two minutes in all at most. */
 const BEGINS_MS = 140_000
 /** One question that comes back: its topic was heard the first time. */
@@ -205,7 +206,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.asks(desk.site, PHONE)
     expect(await desk.says('And how many orders now?')).toContain('Four')
     await desk.rests()
-    const { text, afterMs } = await desk.reaches(90_000)
+    // With no sign of them after it, two minutes at most.
+    const { text, afterMs } = await desk.reaches(BEGINS_MS)
     expect(afterMs).toBeGreaterThan(55_000)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
@@ -224,12 +226,12 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
 
-  story('and to “Got a minute?” they say nothing, and work on: once more by himself after an hour', async (desk) => {
+  story('and to “Got a minute?” they say nothing, and work on: once more by himself after ten minutes', async (desk) => {
     await desk.asks(desk.site, PHONE)
     await desk.reachesAsTheyLeave(PHONE)
     await desk.rests()
     const n = desk.heard.length
-    await desk.worksOn(55, 'they work on for fifty-five minutes')
+    await desk.worksOn(8, 'they work on for eight minutes')
     expect(desk.heard.slice(n)).toEqual([])
     desk.note('nothing in all that time')
     await desk.worksOn(6, 'and six more')
@@ -238,23 +240,42 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
 
-  for (const [words, early, late] of [['Later.', 50, 62], ['In ten minutes.', 8, 11], ['No.', 50, 62], ["I'm in a meeting.", 50, 62]] as const) {
-    story(`and to “Got a minute?” they say “${words}”: not after ${early} minutes, and by himself after ${late}`, async (desk) => {
+  for (const words of ['Later.', 'No.', "I'm in a meeting."]) {
+    story(`and to “Got a minute?” they say “${words}”: not within ten minutes, and as they come back after that`, async (desk) => {
       await desk.asks(desk.site, PHONE)
       await desk.reachesAsTheyLeave(PHONE)
       expect(await desk.says(words)).not.toBe('')
       await desk.rests()
       expect(desk.given()).toEqual([])
-      desk.later(early, `${early} minutes later`)
+      desk.later(8, 'eight minutes later')
       await desk.isStill(12)
       desk.touches('they touch the Pro')
       await desk.isStill(20)
-      desk.later(late - early, `${late} minutes after it`)
-      const { text } = await desk.reaches(BEGINS_MS)
-      expect(text, 'the second time: who waits').toMatch(COMES_BACK)
+      desk.later(12, 'twelve minutes after that')
+      // The clock jumped, so its cable is opened anew: a touch meanwhile is lost.
+      await desk.isStill(20)
+      desk.touches('they are back, and touch the Pro')
+      const { text } = await desk.reaches(20_000)
+      expect(text).toMatch(/phone prices|still waiting/i)
       await desk.settles(text, PHONE, 'Yes, put them up.')
     })
   }
+
+  story('and to “Got a minute?” they say “In ten minutes.”: not after eight, and by himself after eleven', async (desk) => {
+    await desk.asks(desk.site, PHONE)
+    await desk.reachesAsTheyLeave(PHONE)
+    expect(await desk.says('In ten minutes.')).not.toBe('')
+    await desk.rests()
+    expect(desk.given()).toEqual([])
+    desk.later(8, 'eight minutes later')
+    await desk.isStill(12)
+    desk.touches('they touch the Pro')
+    await desk.isStill(20)
+    desk.later(3, 'eleven minutes after it')
+    const { text } = await desk.reaches(BEGINS_MS)
+    expect(text, 'the second time: who waits').toMatch(COMES_BACK)
+    await desk.settles(text, PHONE, 'Yes, put them up.')
+  })
 
   story('with three at once, in one breath; one that is settled at the keyboard meanwhile is not asked', async (desk) => {
     const all = [[PHONE, desk.site, 'Yes, put them up.'], [BUTTON, desk.shop, 'Yes, use it.'], [LAMP, desk.lamp, 'Yes, hang it up.']] as const

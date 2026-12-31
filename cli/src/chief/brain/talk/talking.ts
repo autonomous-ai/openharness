@@ -14,6 +14,7 @@ import { isRefusedOut, LOOKS, looksNoMore, type Again, type Delivery, type Turn 
 import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
+import type { Moment } from '../moment.js'
 import type { Begun, Opening, Raised } from '../opening.js'
 import type { Reports } from '../report.js'
 import type { Reason } from '../reason.js'
@@ -460,6 +461,8 @@ export interface State {
   /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */
   readonly lost: Map<string, Again>
   readonly opening: Opening
+  /** Which moments suit them (moment.ts). */
+  readonly moment: Moment
   readonly heldSteps: Map<string, string>
   readonly heldWhy: Map<string, string>
   /** They paused, and this may be all they say (early.ts). Nothing is said, sent or kept on it: "yes" may go on "but not Europe". [tongue]: the

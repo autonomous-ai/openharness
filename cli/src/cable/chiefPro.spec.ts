@@ -962,6 +962,115 @@ describe('what the person does', () => {
     expect(lines).toEqual([{ seen: true }, { touch: 'talk' }, { nothing: true }, { touch: 'next', decision: 'd142-k3f' }, { touch: 'stop' }, { over: 'tap' }])
   })
 
+  it('people who begin to talk near it, or are through, are told as that alone: no sign of them', async () => {
+    const { lines, plug } = deskOf(), pro = plug()
+    for (const by of ['on', 'off', 'loud', undefined]) pro.control('voices', { by })
+    await settled()
+    expect(lines).toEqual([{ voices: true }, { voices: false }])
+  })
+
+  it('that they are through is heard behind any number of touches: the Pro says it once', async () => {
+    const { lines, plug } = deskOf(), pro = plug()
+    pro.control('voices', { by: 'on' })
+    for (let i = 0; i < 200; i++) pro.control('mode', { mode: 'auto' })
+    pro.control('voices', { by: 'off' })
+    await settled()
+    expect(lines.filter((line) => 'voices' in line)).toEqual([{ voices: true }, { voices: false }])
+    expect(lines.length).toBeLessThan(200)
+  })
+
+  describe('that people talk near one never holds Chief back once they do not', () => {
+    /** What Chief makes of all it is told, in order: no Pro, and nobody talks near one (brain/talk.ts). Its state is told where it is another alone (services/devicesListener.ts). */
+    const nearOf = () => {
+      const all = deskOf(), { lines } = all.deps, pro = lines.pro.bind(lines), tell = lines.tell.bind(lines)
+      let isNear = false, was = JSON.stringify({ pro: false, quiet: false })
+      lines.pro = (state) => { pro(state); if (JSON.stringify(state) === was) return; was = JSON.stringify(state); if (!state.pro) isNear = false }
+      lines.tell = (line) => { if ('voices' in line) isNear = line.voices; return tell(line) }
+      return { ...all, isNear: () => isNear }
+    }
+    /** The Pro greets every fifteen seconds, is told that Chief is there, and says once more that people talk near it, if they do. */
+    const greets = async (pro: FakePro, times: number, isOn: boolean): Promise<void> => {
+      for (let i = 0; i < times; i++) { await pass(15_000); await pro.pro.ready(); if (isOn) pro.control('voices', { by: 'on' }) }
+    }
+
+    it('it is so for as long as they talk, and no longer', async () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      expect(isNear()).toBe(true)
+      await greets(pro, 40, true)
+      expect(isNear()).toBe(true)
+      pro.control('voices', { by: 'off' })
+      expect(isNear()).toBe(false)
+    })
+
+    it('the word that they are through got lost', async () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      await greets(pro, 4, false)
+      expect(isNear()).toBe(false)
+    })
+
+    it('its cable is pulled', () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      pro.pro.close()
+      expect(isNear()).toBe(false)
+    })
+
+    it('its cable is pulled and another one is there still', () => {
+      const { plug, isNear } = nearOf(), one = plug(), two = plug()
+      one.control('voices', { by: 'on' })
+      one.pro.close()
+      expect([isNear(), two.pro.isAwake]).toEqual([false, true])
+    })
+
+    it('its cable is pulled as its glass is dark, and it comes back', () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.pro.sleep(true)
+      pro.control('voices', { by: 'on' })
+      pro.pro.close()
+      plug()
+      expect(isNear()).toBe(false)
+    })
+
+    it('it starts again, and they are through', async () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      pro.pro.close()
+      const again = plug()
+      await again.pro.ready()
+      expect(isNear()).toBe(false)
+    })
+
+    it('they are through near one, and talk near the other still', () => {
+      const { plug, isNear } = nearOf(), one = plug(), two = plug()
+      one.control('voices', { by: 'on' })
+      two.control('voices', { by: 'on' })
+      two.control('voices', { by: 'off' })
+      expect(isNear()).toBe(true)
+      one.control('voices', { by: 'off' })
+      expect(isNear()).toBe(false)
+    })
+
+    it('its glass goes dark and is lit again while they talk: they do still', () => {
+      const { plug, isNear } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      pro.pro.sleep(true)
+      pro.pro.sleep(false)
+      expect(isNear()).toBe(true)
+    })
+
+    it('Chief starts again while they talk: it knows within the next greeting', async () => {
+      const { plug, isNear, heard, deps } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      heard.open = false
+      deps.lines.pro({ pro: false, quiet: false })
+      heard.open = true
+      await greets(pro, 1, true)
+      expect(isNear()).toBe(true)
+    })
+  })
+
   it('a tap on the mode is the mode they went to, whatever else is on', async () => {
     const { deps, desk, lines, plug } = deskOf()
     const pro = plug()

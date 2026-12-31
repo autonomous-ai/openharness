@@ -351,7 +351,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       description: 'They want a waiting decision brought back later.',
       properties: {
         decision: { type: 'string', description: 'Its id. Left out: the one they were just asked.' },
-        until: { type: 'string', description: 'When, as 2026-12-30T09:00, if they named a time. Left out: in two hours.' },
+        until: { type: 'string', description: 'When, as 2026-12-30T09:00, if they named a time. Left out: in an hour.' },
       },
       required: [],
       async run(input) {

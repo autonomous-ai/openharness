@@ -4,6 +4,9 @@
 // replayed on the host with a fake recorder (test/test_pro_voice_gate.py); the recorder runs on its own threads in
 // test/test_pro_recorder.py.
 //
+// While nobody records, the capture task listens to the room ten times a second, for one thing: whether people talk near the Pro (pro_rec_room). No sound of
+// that is kept or sent, and it opens no microphone.
+//
 // Locking: one spinlock guards the metadata (agent, upload and reply ids, where it stands with the daemon); everything
 // else is an atomic.
 // Nothing here calls pro_app or takes any lock another module can hold across a call into this file.
@@ -42,5 +45,6 @@ unsigned pro_rec_level(void);     // how loud the voice is whose words were made
 void pro_rec_person(unsigned level);   // how loud they are by all that is known, 0 not known
 unsigned pro_rec_near(void);      // how many ms ago a voice as near as theirs was heard last; 500 at the most
 unsigned pro_rec_loudness(void);   // 0..100, how far it is over the room: there at once, and gone within a fifth of a second
+bool pro_rec_room(void);           // people talk near the Pro while nobody records, or did within ten seconds (voice_room_t)
 uint32_t pro_rec_envelope(void);   // the microphone's envelope, peak to peak of 16-bit PCM: the Max's wave (#5448)
                                    // and its Talk's speech count for the silence rule (#5912)

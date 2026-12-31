@@ -172,6 +172,8 @@ void pro_rec_person(unsigned level) { (void)level; }
 unsigned pro_rec_near(void) { return atomic_load(&g_speaking_now) ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 60; }
+static atomic_uint g_room_asked;
+bool pro_rec_room(void) { return atomic_fetch_add(&g_room_asked, 1) / 40 % 2; }   // people come and go near it, through all of it
 bool audio_capture_init(void) { return true; }
 
 static atomic_bool g_stop;

@@ -245,14 +245,14 @@ describe('Chief brings it itself', () => {
     expect(devices.clips).toHaveLength(n + 1)
     expect(last()).toMatch(/idea|came to me/)
   })
-  it('"not now" to being asked for a minute has it once more, an hour later, and not between', async () => {
+  it('"not now" to being asked for a minute has it once more, at their next break, and not between', async () => {
     idea(); await pass(2 * MINUTE)
     expect(await say('Not now.')).not.toBe('')
     talk.line({ over: 'silence' })
     const n = devices.clips.length
-    await pass(40 * MINUTE)
+    await pass(9 * MINUTE)
     expect(devices.clips).toHaveLength(n)
-    await pass(30 * MINUTE)
+    await pass(15 * MINUTE)
     expect(last()).toMatch(/idea|came to me/)
     talk.line({ over: 'silence' })
     await pass(8 * HOUR)

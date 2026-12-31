@@ -36,9 +36,8 @@ export const SHORT = {
   allForNow: { en: "[calm] That's all for now.", vi: '[calm] Tạm thời hết rồi.' },
   otherClosed: { en: '[calm] The other question is closed.', vi: '[calm] Câu hỏi kia đóng rồi.' },
   noMore: { en: '[calm] That was the last one.', vi: '[calm] Danh sách tới đây là hết.' },
-  /** They put it off and named no time: an hour where they had no moment for it, two where they had heard the question (`hoursSaid`). */
+  /** They put it off and named no time: that is an hour (`hoursSaid`). */
   later: { en: "[calm] I'll ask again in an hour.", vi: '[calm] Một tiếng nữa sẽ hỏi lại.' },
-  laterTwo: { en: "[calm] I'll ask again in two hours.", vi: '[calm] Hai tiếng nữa sẽ hỏi lại.' },
   sorry: { en: "[curious] I couldn't make that out. Once more?", vi: '[curious] Chưa nghe ra câu đó. Nói lại giúp nhé?' },
   time: { en: "[calm] Take your time, I'm here.", vi: '[calm] Cứ từ từ nghĩ nhé, không vội.' },
   stays: { en: '[cheerful] It stays on your list.', vi: '[cheerful] Sẽ giữ giúp trong danh sách.' },

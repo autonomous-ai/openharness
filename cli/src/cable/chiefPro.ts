@@ -75,6 +75,8 @@ const ASIDE_MS = 700
 const BEGUN_MS = 300
 /** A voice takes so long to be at its loudest, and the first letters of a word may be made out before: at most 180 ms in 320 answers and orders in seven made-up voices (2026-12-31). */
 const RISES_MS = 200
+/** People talk near a Pro for so long after it said so: it says it again with each greeting, every fifteen seconds, and that they are through may get lost. */
+const NEAR_MS = 40_000
 /** Half as loud, in dB: whoever is that much softer than they were in their last turn is somebody farther off, or they themselves in a low voice, which Chief tells. */
 const FARTHER_DB = 6
 /** Of so many of their last notes, and at that part of them from the softest on. */
@@ -218,6 +220,8 @@ export class ChiefDesk {
   /** What of Chief is out though its process is there, and since when. */
   private readonly outs = new Map<'voice' | 'model', number | undefined>()
   outSince: string | undefined
+  /** That people talk near one here, as Chief was told it last. */
+  private isNear = false
   /** The Pros in a room that is never quiet to their ears: the last sentence there ended by its words. */
   readonly loud = new Set<string>()
   /** The Pro whose cable went in the middle of a talk last, and when. */
@@ -495,6 +499,14 @@ export class ChiefDesk {
     const isMute = !awake.length && this.outSince === undefined && [...this.pros].some((pro) => pro.isOnlyMute)
     const device = awake.at(-1)?.its
     this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }), ...(device && { device }) })
+    this.near()
+  }
+
+  /** Whether people talk near any Pro that is awake here. Told again each time a Pro says so: a Chief who started since does not know it. */
+  near(): void {
+    const is = [...this.pros].some((pro) => pro.isAwake && pro.hasNear)
+    if (is || this.isNear) this.tell({ voices: is })
+    this.isNear = is
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
@@ -570,6 +582,8 @@ export class ChiefPro {
   asleep: boolean
   /** An image goes over to it, or may: it shows that alone and starts again, so what Chief began now nobody would hear. */
   private isUpdating: boolean
+  /** People talk near it, until then. */
+  private nearEnd: NodeJS.Timeout | undefined
   /** The screen it shows, as it says itself, and when they last touched it or spoke to it. */
   private screen: 'light' | 'live' | 'decisions' | undefined
   private touchedAt = -Infinity
@@ -653,6 +667,8 @@ export class ChiefPro {
     this.isMute = port.isMute === true
   }
 
+  /** People talk near it. */
+  get hasNear(): boolean { return this.nearEnd !== undefined }
   /** Chief may begin at it. */
   get isAwake(): boolean { return !this.asleep && !this.isUpdating && !this.isMute }
   get isOnlyMute(): boolean { return this.isMute && !this.asleep && !this.isUpdating }
@@ -858,6 +874,7 @@ export class ChiefPro {
 
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
+    clearTimeout(this.nearEnd)
     this.dropped()
     // Not while its microphone is still to open again: the talk was not taken up yet, and a Pro that goes at each start would be at it for good.
     if (this.talk && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
@@ -1326,7 +1343,16 @@ export class ChiefPro {
       if (typeof msg.offset === 'number') clip?.acked(msg.offset)
     } else if (t === 'chief.played') {
       clip?.played(msg.ok === true)
+    } else if (t === 'chief.control' && msg.op === 'voices') {
+      // People began to talk near it, or are through: no touch, and no sign of whom it is.
+      if (msg.by === 'on' || msg.by === 'off') this.near(msg.by === 'on')
     } else if (t === 'chief.control' && this.paced()) this.touched(msg)
+  }
+
+  private near(is: boolean): void {
+    clearTimeout(this.nearEnd)
+    this.nearEnd = is ? setTimeout(() => this.near(false), NEAR_MS).unref() : undefined
+    this.desk.near()
   }
 
   private touched({ op, decision, mode, by, to, screen }: Frame): void {
