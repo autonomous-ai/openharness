@@ -5,6 +5,7 @@
  */
 import { cpus, loadavg } from 'node:os'
 import { describe, expect, it } from 'vitest'
+import { Book } from '../src/chief/shared/book.js'
 import { BusyEngine } from './harness/busyEngine.js'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Mind } from './harness/chiefRelay.js'
@@ -175,8 +176,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     )
     await it.says(ids[0], 'The new menu page is live.')
     await it.says(ids[1], 'The plant list is in order again.')
-    const isOnPage = (what: string) => it.relay.looks.some(({ asked, request }) => JSON.stringify(request.system ?? '').includes('{\\"en\\":') && asked.includes(what))
-    await until('both to be on the page', () => (isOnPage('menu page') && isOnPage('plant list')) || null, 90_000, 100)
+    // Read from the page itself: here nobody can judge a sentence, so of two projects written in one round only the first is asked about.
+    const page = () => new Book(it.folder).page()?.text ?? ''
+    await until('both to be on the page', () => (page().includes('menu page') && page().includes('plant list')) || null, 90_000, 100)
     await new Promise((done) => setTimeout(done, 2_000))
     it.relay.mind = () => ({ status: 503 })
     const ask = async (words: string): Promise<string> => {
