@@ -69,6 +69,8 @@ const ASIDE_MS = 700
 const BEGUN_MS = 300
 /** Half as loud, in dB: whoever is that much softer than they were in their last turn is somebody farther off, or they themselves in a low voice, which Chief tells. */
 const FARTHER_DB = 6
+/** Of so many of their last notes, and at that part of them from the softest on. */
+const LOUDS = 4, MOSTLY = 0.7
 /** Of a note in which somebody spoke for so long and no word was made out they hear so. */
 const SPOKE_MS = 1_500
 /** The Pro holds ten minutes of one: past this it is that which ended it. */
@@ -824,9 +826,13 @@ export class ChiefPro {
     note.letters = Math.max(note.letters, letters)
     note.lookedMs = listenedMs
   }
-  /** How loud they were in the last note that they ended themselves. */
-  private loud: number | undefined
-  private isFar(loud: number | undefined): boolean { return this.loud !== undefined && loud !== undefined && loud < this.loud - FARTHER_DB }
+  /** How loud they were in the last notes that they ended themselves. Mostly so loud is the louder part of them (as chief/brain/toWhom.ts `nearer` has it): after one soft "Yes."
+   *  a colleague far off was near, and after one shout they themselves would be far. */
+  private louds: number[] = []
+  private isFar(loud: number | undefined): boolean {
+    const theirs = this.louds.toSorted((a, b) => a - b)[Math.floor(this.louds.length * MOSTLY)]
+    return theirs !== undefined && loud !== undefined && loud < theirs - FARTHER_DB
+  }
 
   /** The microphone opened for Chief, or for the agent whose key they pressed: what would slow an answer gives way from here on. */
   begun(to?: string): void {
@@ -1191,7 +1197,7 @@ export class ChiefPro {
     if (text ? isByTime && theirs === undefined && isFar : isFar || !isHeard || spokenMs < SPOKE_MS) return
     // What the room said since, while nobody ended it, is none of theirs.
     if (isByTime && theirs !== undefined) text = wordsOf(text).slice(0, theirs).join(' ')
-    if (!isByTime && text) this.loud = loud ?? this.loud
+    if (!isByTime && text && loud !== undefined) this.louds = [...this.louds, loud].slice(-LOUDS)
     this.desk.talked(to)
     // Its agent sees that the end is missing.
     this.desk.noted({ id: randomUUID(), text: isCut && text ? `${text.replace(/[\s.…]+$/u, '')}…` : text, to, ...loudness(loud), ...(isByTime && { isLeft: true as const }) }, Date.now() - ms)
