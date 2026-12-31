@@ -281,11 +281,12 @@ static void supply_rests(void)
 static const int16_t *s_clip;
 static atomic_uint s_have, s_speech_level;   // the clip's samples so far
 static atomic_bool s_waits;                  // … and it waits for more
-static atomic_bool s_speaking, s_whole, s_silenced, s_played;
+static atomic_bool s_speaking, s_whole, s_silenced, s_played, s_unheard;
 unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
 bool audio_speech_waits(void) { return atomic_load(&s_waits); }
 bool audio_speaking(void) { return atomic_load(&s_speaking); }
 bool audio_played(void) { return !audio_speaking() && atomic_load(&s_played); }
+bool audio_unheard(void) { return !audio_speaking() && atomic_load(&s_unheard); }
 void audio_silence(void) { atomic_store(&s_silenced, true); }
 
 // Only the cable reader offers a clip and adds to it. The end of the last write releases the shared PSRAM buffer.
@@ -294,6 +295,7 @@ bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
     if (!s_beep_task || s_open || !samples || !count || audio_speaking() || audio_beep_active()) return false;
     s_clip = samples;
     atomic_store(&s_played, false);
+    atomic_store(&s_unheard, true);
     atomic_store(&s_silenced, false);
     audio_speak_more(count, whole);
     atomic_store(&s_speaking, true);
@@ -331,7 +333,11 @@ static void sound_heard(sound_t *sound, unsigned have)
 #define VBUS_FALL_MV 250
 #define VSYS_FALL_MV 150
 #define NEW_LOW_MV 25
-typedef struct { unsigned vbus_first, vsys_first, vbus_mv, vsys_mv, limited, reads; bool limited_first, lost; } supply_low_t;
+// The chip measures each of the two once a second (every new low of 16 clips lay on one second's grid, 31 December) and gives the same value until then: whether a step down
+// helped is seen in the one after it. That it holds the current back it says as it is.
+#define SUPPLY_MEASURED_MS 1200
+#define SUPPLY_HELD_MS 200
+typedef struct { unsigned vbus_first, vsys_first, vbus_mv, vsys_mv, limited, reads; bool limited_first, lost, held; } supply_low_t;
 // True when it falls: under where it stood before the amplifier drew, or the chip begins to hold the input current back.
 static bool supply_falls(supply_low_t *low, unsigned ms)
 {
@@ -350,7 +356,8 @@ static bool supply_falls(supply_low_t *low, unsigned ms)
     if (vsys < low->vsys_mv) low->vsys_mv = vsys;
     low->limited += limited;
     if (news) ESP_LOGI(TAG, "chief supply ms=%u vbus_mv=%u vsys_mv=%u limited=%d", ms, vbus, vsys, limited);
-    return (limited && !low->limited_first) || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
+    low->held = limited && !low->limited_first;
+    return low->held || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
 }
 
 // The codec at this volume, then the amplifier on. False: the codec is not open and there is nothing to turn off; `ok` false: it
@@ -433,7 +440,7 @@ static unsigned mic_level(const mic_t *mic) { return mic->n ? (unsigned)(mic->su
 static bool play_words(void)
 {
     const unsigned told = atomic_load(&s_speech_volume), wanted = told < SPEECH_MOST ? told : SPEECH_MOST;
-    unsigned volume = wanted, mv = atomic_load(&s_rest_mv), falling = 0, dry_ms = 0;
+    unsigned volume = wanted, mv = atomic_load(&s_rest_mv), dry_ms = 0;
     supply_low_t low = {0};
     (void)supply_falls(&low, 0);   // where it stands before the amplifier draws
     if (!low.lost && (!mv || low.vbus_first < mv)) mv = low.vbus_first;
@@ -461,6 +468,7 @@ static bool play_words(void)
     last_words_phase(LW_VOICE, crumb);
     const int64_t on_us = esp_timer_get_time();
     size_t offset = 0, faded = 0;   // the sound comes in over 10 ms, at the start and after each time it ran dry
+    int64_t fell_us = -1;   // the last step down in a fall that goes on (-1: it does not fall)
     int64_t dry_us = -1;   // since when it has been dry (-1: it is not)
     bool all = false;
     while (ok && !words_cut()) {
@@ -496,12 +504,14 @@ static bool play_words(void)
         atomic_store(&s_speech_level, level < tail ? tail : level > 100 ? 100 : level);
         if (!(ok = speaker_write(count))) break;
         offset += count;
+        atomic_store(&s_unheard, false);
         mic_hears(&mic);
-        // The words give way before the supply does. The codec's volume acts at once, on what is queued too. Once more where it falls on 200 ms later,
-        // as the chip has measured anew, and with no volume left the clip ends.
+        // The words give way before the supply does. The codec's volume acts at once, on what is queued too. Once more where it is still
+        // as low once the chip has measured anew, and with no volume left the clip ends.
         if (!supply_falls(&low, (unsigned)((now_us - on_us) / 1000))) {
-            falling = 0;
-        } else if (falling++ % 10 == 0) {
+            fell_us = -1;
+        } else if (fell_us < 0 || now_us - fell_us >= (low.held ? SUPPLY_HELD_MS : SUPPLY_MEASURED_MS) * 1000LL) {
+            fell_us = now_us;
             volume = speech_power_falls(&s_power, volume, mv);
             turned = true;
             if (!volume) {

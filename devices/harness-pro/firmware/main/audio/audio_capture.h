@@ -55,6 +55,8 @@ bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power);
 bool audio_speaking(void);
 // After audio_speaking() clears, true only if the last accepted clip finished. Chimes leave it alone.
 bool audio_played(void);
+// … true if not a sample of it left the speaker: no volume was safe, the speaker did not open, or it was silenced before.
+bool audio_unheard(void);
 // It has waited for more of them for SPEECH_GAP_MS: Chief thinks in the middle of what he says.
 bool audio_speech_waits(void);
 unsigned audio_speech_level(void);   // 0..100, from the latest speaker block, no audio retained

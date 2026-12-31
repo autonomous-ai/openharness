@@ -3366,6 +3366,16 @@ static void a_weak_port_is_told(void)
     CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4550,\"volume\":34}"));
     gives(4600, 44, true);
     CHECK(!supply_for(8000) && supply_for(3000) == 1);
+    // A Harness that began anew within the silence greets on a session that is up, and knows nothing: it is told, after its first welcome alone. One that goes on greets every
+    // 15 s, and hears it no more.
+    welcome();
+    feed("{\"t\":\"chief.ready\"}");
+    CHECK(!supply_for(30000));
+    for (int gone = 0; gone < 2; gone++) {
+        welcome();
+        feed(gone ? "{\"t\":\"chief.gone\"}" : "{\"t\":\"chief.over\"}");
+        CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4600,\"volume\":44}") && !supply_for(30000));
+    }
     gives(4790, 60, true);
     CHECK(supply_for(11000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4790,\"volume\":60}"));
     CHECK(!supply_for(30000));
