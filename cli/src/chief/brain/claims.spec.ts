@@ -48,8 +48,9 @@ describe('whether a sentence claims that an order went', () => {
 })
 
 describe('an order that nothing was sent of', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: Claimed[]
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: Claimed[], unread: boolean
   beforeEach(async () => {
+    unread = false
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Harbor map', 'Docs']) reader.add(name)
@@ -60,7 +61,7 @@ describe('an order that nothing was sent of', () => {
     const session = { ask: async () => ({ text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 }), close: async () => {} }
     talk = openTalk({
       book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-      claims: async (asked) => { judged.push(asked); return asked.sentences.filter((one) => !one.startsWith('Blue')) },
+      claims: async (asked) => { judged.push(asked); return unread ? [] : asked.sentences.filter((one) => !one.startsWith('Blue')) },
     })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -84,6 +85,13 @@ describe('an order that nothing was sent of', () => {
     says = ['Blue it is. The title is red so far.']
     expect(await say('tell Docs to make the title green')).toBe('The title is red so far.')
     expect(devices.sends).toEqual([])
+  })
+  // Two readings of three took it for a word that something went, and "I have no answer to that." was all they heard (2026-12-31).
+  it('and that an agent has not told what they ask is no such word, whatever is made of it: that agent is asked', async () => {
+    says = ["Docs hasn't said how many pages it has."]
+    unread = true
+    expect(await say('How many pages does Docs have?')).toBe("Docs hasn't said how many pages it has. I'm asking Docs.")
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['How many pages does Docs have?'])
   })
   it('and who is asked for the order and says it once more has it sent', async () => {
     says = ['Blue it is.']

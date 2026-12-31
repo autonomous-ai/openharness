@@ -294,10 +294,10 @@ describe('how the model is asked', () => {
     expect([await lasts, open.length, bodies[0]!.includes('loosens')]).toEqual([is, 1, true])
   })
   // Asked how many letters went out, they were asked whether that may go (2026-12-31).
-  it.each([['How many letters went out this week?', false], ['Tuần này gửi bao nhiêu lá thư rồi?', false], ['tuần này gửi bao nhiêu lá thư rồi', false], ['How many letters went out this week? Send the rest.', true], ['Gửi mấy lá thư cho khách', true], ['When the letters are ready, send them', true]])('a question for a number changes nothing: "%s"', async (chosen, is) => {
+  it.each([['How many letters went out this week?', false], ['how many letters went out this week', false], ['Which day did you send the invitation?', false], ['When you send the letters, add the map', true], ['Tuần này gửi bao nhiêu lá thư rồi?', false], ['tuần này gửi bao nhiêu lá thư rồi', false], ['How many letters went out this week? Send the rest.', true], ['Gửi mấy lá thư cho khách', true], ['When the letters are ready, send them', true]])('a question for a number changes nothing: "%s"', async (chosen, is) => {
     const lasts = lastsBy(access())({ chosen }, never)
-    await askedFor(is ? 2 : 1); bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? 'plain' : 'never'))
-    expect([await lasts, open.length]).toEqual([is, is ? 2 : 1])
+    if (is) { await askedFor(2); bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? 'plain' : 'never')) }
+    expect([await lasts, open.length]).toEqual([is, is ? 2 : 0])
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
   it.each([
