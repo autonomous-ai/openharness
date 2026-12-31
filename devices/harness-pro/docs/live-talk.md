@@ -6,7 +6,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
 
 ## What it is like
 
-1. **Press a tile and talk.** The key is the light's alone while they are on its line, and the agent's pane comes up on the computer. When they are through, what they said goes to
+1. **Press a tile and talk.** The key is its pet's and the light's alone while they are on its line, and the agent's pane comes up on the computer. When they are through, what they said goes to
    that agent, word for word, as if typed. Nothing thinks there, and nothing says that it was sent.
 2. **The line stays open**, and so does the microphone, for twenty seconds that each turn begins anew, theirs or the agent's. What it answers meanwhile it says at once, in its own
    voice, and they go on: back and forth, as with anybody.
@@ -68,8 +68,10 @@ under the glass. A key is a figure and a name, and nothing else (approved on 202
   The line of apps does the same, and rests anywhere.
 - **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
   sight comes out under the edge on its side, in its column, and calls with the others.
-- **The key whose line is open** is up and black, and is the light's alone: the ring in its middle, with no name and no figure, for as long as the line is open. It moves with whoever
-  speaks, they or the agent, and never thinks. Neither the ring nor its glow reaches the key's edge. As the line ends it goes, and figure and name are back (2026-12-30).
+- **The key whose line is open** is up and black, with no name and no figure, for as long as the line is open. While they talk its agent's own pet listens there, and while the agent
+  speaks there is the ring in its middle, which moves with that voice, and with theirs where the engine has no pet (Claude, Codex, Muse and Fo have one). Nobody thinks there. Neither the
+  pet nor the ring nor its glow reaches the key's edge. As they hang up with something said, by a second press or on another key, the pet sends their words: once, to its end (`ph_live_pet`).
+  Then figure and name are back; nothing says "Sent". Where they said nothing, or the words did not arrive, nothing is sent and the key is as it was at once (2026-12-31).
 - **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
   it is at rest, and green again where it still has something.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
@@ -84,6 +86,7 @@ under the glass. A key is a figure and a name, and nothing else (approved on 202
 | The middle of a key's face | 116 from the left of its place, 95 from its top. What follows is from there |
 | The figure | its feet at +12, 64 to 84 high by engine, so that all are of one size to the eye |
 | The name | Inter semibold 24, white, its rows 176 wide at most, baselines at +43 and +69 |
+| The pet that listens or sends | its middle at -2, 132 x 132, Claude's 176 x 176: it is wide |
 | The ring | its middle at -2, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
 

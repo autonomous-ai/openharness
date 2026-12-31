@@ -115,7 +115,9 @@ static void decisions_keep_to_their_rows(void)
             memset(&list[i], 0, sizeof list[i]);
             snprintf(list[i].id, sizeof list[i].id, "d%d", i);
             snprintf(list[i].topic, sizeof list[i].topic, "%s", words[i % 5]);
-            snprintf(list[i].agent, sizeof list[i].agent, "%s", words[(i + 2) % 5]);
+            snprintf(list[i].agent, sizeof list[i].agent, "%s%s", i % 6 ? "" : "by 18:00 \xc2\xb7 ", words[(i + 2) % 5]);
+            snprintf(list[i].pick, sizeof list[i].pick, "%s", words[(i + 3) % 5]);
+            snprintf(list[i].engine, sizeof list[i].engine, "%s", i % 4 ? pod_marks[i % pod_mark_count].engine : "");
             list[i].urgent = i % 3 == 0;
             list[i].since = 1798000000 - (uint32_t)i * 4000;
         }
@@ -124,6 +126,7 @@ static void decisions_keep_to_their_rows(void)
         N.screen = POD_DECISIONS;
         C->ready = true;
         decisions_t *l = &M.decisions;
+        decisions_mode(l, "advice", NOW);
         decisions_set(l, list, n);
         (void)decisions_step(l, (decisions_eye_t){0}, NOW);
         CHECK(l->rows == n);
@@ -138,11 +141,11 @@ static void decisions_keep_to_their_rows(void)
                 CHECK(F.hits[i].x == 24 && F.hits[i].w == 672 && F.hits[i].y >= DEC_TOP);
                 for (int k = 0; k < i; k++) CHECK(F.hits[k].action != POD_A_DECISION || F.hits[k].y + F.hits[k].h <= F.hits[i].y);
             }
-            CHECK(rows <= DEC_ROWS + 1 && (n < 1 || rows >= 1 || n == 3));
+            CHECK(rows <= DEC_ROWS + 1 && (n < 1 || rows >= 1));
             char more[16];
             const int below = decisions_max(l) - offset;
-            snprintf(more, sizeof more, "%d more", (below + DEC_PITCH / 2) / DEC_PITCH + 1);
-            CHECK(below <= 0 || drawn(more));
+            snprintf(more, sizeof more, "%d more", (below + DEC_PITCH / 2) / DEC_PITCH);
+            CHECK(drawn(more) == (below >= DEC_PITCH / 2));
             for (int i = 0; i < S.count; i++) {
                 const ht_run_t *r = &S.runs[i];
                 if (r->pro_kind == K_TEXT) CHECK(r->x >= 24 + 20 && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 24 - 20);
@@ -169,33 +172,182 @@ static void decisions_say_when_none_waits(void)
     }
 }
 
-// How long ago it opened stands at the right of each row, clear of its topic and its agent however long they are. Nobody guesses
-// it: not without the hour, nor for a row that came without its time.
-static void decisions_say_since_when(void)
+static const ht_run_t *said(const char *t)
 {
-    enum { EPOCH = 1798000000 };
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return &S.runs[i];
+    return NULL;
+}
+static void lists(const decision_t *list, int n, const char *mode)
+{
+    fresh();
+    N.screen = POD_DECISIONS;
+    C->ready = true;
+    decisions_mode(&M.decisions, mode, NOW);
+    decisions_set(&M.decisions, list, n);
+    (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
+}
+
+// Three cards stand on the glass, whole, and what is left under them says how many more there are; at the end of the list nothing is
+// there, and the last card is whole.
+static void three_cards_stand_whole(void)
+{
+    static decision_t list[DEC_MAX];
+    for (int i = 0; i < DEC_MAX; i++) {
+        snprintf(list[i].id, sizeof list[i].id, "d%d", i);
+        snprintf(list[i].topic, sizeof list[i].topic, "Topic %d", i);
+    }
+    for (int n = 1; n <= DEC_MAX; n++) {
+        for (int end = 0; end < 2; end++) {
+            lists(list, n, NULL);
+            if (end) M.decisions.offset = decisions_max(&M.decisions);
+            render(NOW);
+            const int stand = n < 3 ? n : 3, first = end ? n - stand : 0;
+            int seen = 0;
+            for (int i = 0; i < F.hit_count; i++) {
+                const pod_hit_t *h = &F.hits[i];
+                if (h->action != POD_A_DECISION) continue;
+                char id[8];
+                snprintf(id, sizeof id, "d%d", first + seen);
+                CHECK(!strcmp(h->id, id) && h->y == 84 + 192 * seen && h->h == 180);
+                seen++;
+            }
+            CHECK(seen == stand);
+            char more[16];
+            snprintf(more, sizeof more, "%d more", n - 3);
+            CHECK(!!said(more) == (n > 3 && !end) && texts() == stand + 1 + !!said(more));
+            if (said(more)) CHECK(said(more)->y >= 84 + 3 * 192 && said(more)->y + ph_sb_26.height <= POD_W);
+        }
+    }
+}
+
+// From the top: whose it is and how long ago, small and grey; the topic; what they would choose, where there is such a thing to tell. The
+// lines stand in the middle of the card. Nobody guesses how long ago: not without the hour, nor for a row that came without its time.
+static void a_card_says_whose_what_and_their_pick(void)
+{
+    enum { EPOCH = 1798000000, GREY = 0x8794A4, BLUE = 0x8FD9EE };
     static const struct { int ago; const char *says; } ages[] = {{-90, "now"}, {0, "now"}, {59, "now"}, {60, "1m"}, {540, "9m"},
         {3599, "59m"}, {3600, "1h"}, {86399, "23h"}, {172800, "2d"}};
-    decision_t one = {.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"};
+    static const char *const modes[] = {"advice", "auto", "ask", NULL};
     for (size_t i = 0; i < sizeof ages / sizeof ages[0]; i++) {
-        for (int known = 0; known < 3; known++) {
-            fresh();
-            N.screen = POD_DECISIONS;
-            C->ready = true;
+        for (int k = 0; k < 24; k++) {
+            const int known = k % 3;
+            const char *mode = modes[k / 3 % 4];
+            decision_t one = {.id = "d1", .topic = "Price in Europe", .agent = "shop", .since = known == 1 ? 0 : (uint32_t)(EPOCH + 5 - ages[i].ago)};
+            if (k >= 12) strcpy(one.pick, "As in the US");
+            lists(&one, 1, mode);
             if (known) pod_model_wall(&M, EPOCH, NOW - 5000);
-            one.since = known == 1 ? 0 : (uint32_t)(EPOCH + 5 - ages[i].ago);
-            decisions_set(&M.decisions, &one, 1);
-            (void)decisions_step(&M.decisions, (decisions_eye_t){0}, NOW);
             render(NOW);
-            CHECK(drawn(ages[i].says) == (known == 2) && texts() == (known == 2 ? 5 : 4));   // the title, two lines of the topic, its agent
-            for (int k = 0; k < S.count; k++) CHECK(S.runs[k].pro_kind != K_TEXT || (!strstr(S.runs[k].text, "...") && !strstr(S.runs[k].text, "\xe2\x80\xa6")));
-            for (int k = 0; k < S.count && known == 2; k++) {
-                const ht_run_t *r = &S.runs[k];
-                if (r->pro_kind != K_TEXT || !strcmp(r->text, "Decisions")) continue;
-                const int from = r->x, to = r->x + ht_pro_width(r->pro_font, r->text), at = 24 + 672 - 30 - ht_pro_width(&ph_sb_26, ages[i].says);
-                CHECK(!strcmp(r->text, ages[i].says) ? from == at : to < at - 12);
-            }
+            char whose[24];
+            snprintf(whose, sizeof whose, known == 2 ? "shop \xc2\xb7 %s" : "shop", ages[i].says);
+            const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("As in the US");
+            CHECK(who && what && !!pick == (k >= 12 && mode && strcmp(mode, "ask")));
+            CHECK(texts() == 3 + !!pick + !!mode);
+            CHECK(who->pro_font == &ph_rg_24 && who->fg == ht_rgb(GREY) && what->pro_font == &ph_sb_40 && who->x == 54 && what->x == 54 && who->y < what->y);
+            const int top = who->y, bottom = pick ? pick->y + pick->pro_font->height : what->y + what->pro_font->height;
+            CHECK(abs(top - 84 - (84 + 180 - bottom)) <= 12);   // in the middle, by the faces' own heights
+            if (pick) CHECK(pick->pro_font == &ph_rg_30 && pick->fg == ht_rgb(BLUE) && pick->x == 54 && pick->y > what->y);
         }
+    }
+}
+
+// The logo of the agent's engine stands before its name, for every engine there is one of. A row that names none, as an older computer
+// sends it, or one that has no logo, begins with the name; and no line moves for it.
+static void a_card_has_its_engines_logo(void)
+{
+    static const char *const none[] = {"", "nope", "devin-cloud"};
+    for (unsigned k = 0; k < pod_mark_count + 3; k++) {
+        for (int state = 0; state < 8; state++) {
+            const char *engine = k < pod_mark_count ? pod_marks[k].engine : none[k - pod_mark_count];
+            decision_t one = {.id = "d1", .topic = "Open the beta", .agent = "by 18:00 \xc2\xb7 site", .urgent = true};
+            snprintf(one.engine, sizeof one.engine, "%s", engine);
+            if (state & 1) strcpy(one.pick, "Open it now");
+            lists(&one, 1, "advice");
+            C->ready = !(state & 2);
+            if (state & 4) M.decisions.row[0].green_ms = NOW - 100;
+            render(NOW);
+            const pod_logo_t *logo = pod_logo_find(engine, 34);
+            const ht_run_t *who = said("site \xc2\xb7 "), *what = said("Open the beta");
+            CHECK(!!logo == (k < pod_mark_count) && who && what && what->x == 54 && who->x == (logo ? 54 + 34 + 12 : 54));
+            int logos = 0;
+            for (int i = 0; i < S.count; i++) {
+                const ht_run_t *r = &S.runs[i];
+                if (r->pro_kind == K_TEXT || !logo || r->bitmap.pixels != logo->px) continue;
+                logos++;
+                CHECK(r->x == 54 && r->y + 17 == who->y + who->pro_font->height * 15 / 32);
+            }
+            CHECK(logos == !!logo);
+            static int top;
+            if (!k && !state) top = who->y;
+            if (!state) CHECK(who->y == top);
+        }
+    }
+}
+
+// Urgent: the time alone is amber, behind whose it is, and stands for how long ago it is. A computer that says no time leaves the text as
+// it is, in grey. The card itself is as every other.
+static void urgent_is_the_time_alone(void)
+{
+    enum { AMBER = 0xFFBD7C, GREY = 0x8794A4 };
+    static const struct { const char *agent, *whose, *when; } rows[] = {{"by 18:00 \xc2\xb7 site", "site \xc2\xb7 ", "by 18:00"},
+        {"was due 9:30 \xc2\xb7 a \xc2\xb7 b", "a \xc2\xb7 b \xc2\xb7 ", "was due 9:30"}, {"by 9:00 tomorrow \xc2\xb7 ", NULL, "by 9:00 tomorrow"},
+        {"by 18:00 site", "by 18:00 site", NULL}, {"contracts and office supplies of the year 2026", "contracts and office supplies of the year 2026", NULL}};
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        for (int ready = 0; ready < 2; ready++) {
+            decision_t one = {.id = "d1", .topic = "Open the beta", .urgent = true};
+            strcpy(one.agent, rows[i].agent);
+            lists(&one, 1, NULL);
+            C->ready = ready;
+            render(NOW);
+            if (rows[i].when) CHECK(said(rows[i].when) && (said(rows[i].when)->fg == ht_rgb(AMBER)) == ready);
+            if (rows[i].whose) CHECK(said(rows[i].whose) && (said(rows[i].whose)->fg == ht_rgb(GREY)) == ready);
+            if (rows[i].when && rows[i].whose) CHECK(said(rows[i].when)->x == said(rows[i].whose)->x + ht_pro_width(&ph_rg_24, rows[i].whose));
+            for (int k = 0; k < S.count; k++) CHECK(S.runs[k].pro_kind == K_TEXT || S.runs[k].fg != ht_rgb(AMBER));
+        }
+    }
+}
+
+// Whatever does not fit ends with its last whole word, without dots, and never the time: a long topic takes the smaller face first, then two lines.
+static void long_words_leave_the_time(void)
+{
+    static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
+    decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
+        {.id = "d2", .topic = "Send the new price list before Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
+    strcpy(two[0].pick, LONG);
+    lists(two, 2, "advice");
+    pod_model_wall(&M, 1798000000, NOW);
+    render(NOW);
+    CHECK(said("by 18:00"));
+    bool aged = false, cut = false;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_TEXT) continue;
+        const size_t n = strlen(r->text);
+        CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
+        aged |= n > 6 && !strcmp(r->text + n - 5, "\xc2\xb7 2d");
+        if (r->pro_font != &ph_rg_30) continue;
+        cut = n > 20 && n < strlen(LONG) && !strncmp(r->text, LONG, n) && strchr(" ,", LONG[n]);
+    }
+    CHECK(aged && cut);
+    CHECK(said("Send the new price list before Friday")->pro_font == &ph_sb_34);
+}
+
+// A topic that one line does not hold stands whole on two, between whose it is and what they would choose, and clear of both and of the card's edge.
+static void a_long_topic_has_two_lines(void)
+{
+    static const char *const LINES[] = {"9m", "Office printer contract", "for two more years", "Sign it"};
+    for (int pick = 0; pick < 2; pick++) {
+        decision_t one = {.id = "d1", .topic = "Office printer contract for two more years", .since = 1798000000 - 540};
+        if (pick) strcpy(one.pick, LINES[3]);
+        lists(&one, 1, "advice");
+        pod_model_wall(&M, 1798000000, NOW);
+        render(NOW);
+        int low = DEC_TOP;
+        for (int i = 0; i < 3 + pick; i++) {
+            const ht_run_t *r = said(LINES[i]);
+            CHECK(r && r->x == 54 && r->y + 8 >= low && (i == 1 || i == 2) == (r->pro_font == &ph_sb_32));
+            low = r->y + r->pro_font->height;
+        }
+        CHECK(low <= DEC_TOP + 180 && texts() == 5 + pick);
     }
 }
 
@@ -618,6 +770,65 @@ static void a_key_says_what_is_so(void)
     }
 }
 
+// An agent with a pet of its own: that listens in place of the ring while they talk, sends their words once as they hang up, and only then figure and name are back. The ring is
+// there while the agent speaks. No name is on that key, and nothing says "Sent". Whatever it shows, the picture has as many runs, and nothing outside of the key changes.
+static void its_pet_listens_and_sends(void)
+{
+    static const char *const PETS[] = {"claude", "codex", "muse", "fo"}, *const MARKS[] = {"cursor", "pi", "nobody-knows-it"};
+    static uint16_t px[POD_W * POD_W], bare[POD_W * POD_W];
+    for (int e = 0; e < 7; e++) {
+        const bool own = e < 4;
+        fresh();
+        N.screen = POD_LIVE;
+        people(9);
+        snprintf(M.agents[4].engine, sizeof M.agents[4].engine, "%s", own ? PETS[e] : MARKS[e - 4]);
+        C->ready = C->lines = true;
+        for (int i = 0; i < 9; i++) pod_model_turn(&M, IDS[i], "done", "", 0, NOW);
+        settle(NOW);
+        const int runs = S.count, words = words_on("a4");
+        const pod_hit_t at = *hit_of("a4");
+        ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
+        C->talk = C->recording = true;
+        snprintf(C->line, sizeof C->line, "a4");
+        for (uint32_t t = 1000; t < 4000; t += 50) {
+            render(NOW + t);
+            CHECK(S.count == runs && F.moves);
+            if (t < 1300) continue;
+            CHECK(!words_on("a4") && !key_of("a4").figure && !key_of("a4").light == own);
+            CHECK(ph_live_pet(&M, &M.agents[4], NOW + t) == (own ? PH_PET_LISTENS : PH_PET_NONE));
+            ph_light_paint();
+            ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
+            int in = 0, out = 0;
+            for (int i = 0; i < POD_W * POD_W; i++) {
+                const int x = i % POD_W, y = i / POD_W;
+                if (px[i] == bare[i]) continue;
+                if (x >= at.x && x < at.x + at.w && y >= at.y && y < at.y + at.h) in++; else out++;
+            }
+            CHECK(in > 1000 && !out);
+        }
+        C->recording = false;
+        C->speaking = true;   // the agent's turn
+        render(NOW + 4000);
+        CHECK(key_of("a4").light && S.count == runs && ph_live_pet(&M, &M.agents[4], NOW + 4000) == PH_PET_NONE);
+        C->speaking = false;
+        C->recording = true;
+        settle(NOW + 4100);
+        C->talk = C->recording = false;   // they hang up
+        C->line[0] = 0;
+        snprintf(C->sends, sizeof C->sends, "a4");
+        C->sends_at = NOW + 5000;
+        uint32_t step = 0;
+        const uint32_t whole = pod_pet_steps(M.agents[4].engine, POD_SCENE_SEND, &step) * step;
+        CHECK(!own || (whole > 1500 && whole < 3500));
+        for (uint32_t t = 0; t < 6000; t += 20) {
+            render(NOW + 5000 + t);
+            CHECK(S.count == runs && !drawn("Sent"));
+            if (own && t < whole) CHECK(!words_on("a4") && !key_of("a4").figure && !key_of("a4").light && F.moves);
+            if (t > (own ? whole : 0) + 300) CHECK(words_on("a4") == words && key_of("a4").figure && !key_of("a4").light && !F.moves);
+        }
+    }
+}
+
 // All green keys blink together: twice in two seconds, never quite dark, and ph_blink_ms tells when the next picture of it is due.
 static void they_blink_together(void)
 {
@@ -672,7 +883,7 @@ static void a_key_goes_down_and_comes_up(void)
     C->talk = C->recording = true;   // a press to talk: the light comes on the key while that is still down
     snprintf(C->line, sizeof C->line, "a1");
     render(NOW + 90100);
-    CHECK(key_of("a1").depth == POD_KEY_DOWN && key_of("a1").light);
+    CHECK(key_of("a1").depth == POD_KEY_DOWN && (key_of("a1").light || ph_live_pet(&M, pod_model_find(&M, "a1"), NOW + 90100) == PH_PET_LISTENS));
     snprintf(F.finger, sizeof F.finger, "a2");   // and they go on to the next one before the first is up
     render(NOW + 90200);
     CHECK(key_of("a2").depth == POD_KEY_DOWN && key_of("a1").depth == POD_KEY_HALF && F.moves);
@@ -732,7 +943,7 @@ static void what_changed_is_drawn_anew(void)
         const int who = rand() % 23;
         const char *const id = IDS[who];
         now += (uint32_t)(1 + rand() % 90);
-        switch (rand() % 12) {
+        switch (rand() % 13) {
         case 0: snprintf(M.agents[who].name, sizeof M.agents[who].name, "%s %d", NAMES[rand() % 4], step); break;
         case 1: snprintf(M.agents[who].engine, sizeof M.agents[who].engine, "%s", KINDS[rand() % 6]); break;
         case 2: case 3: pod_model_turn(&M, id, rand() % 2 ? "started" : "done", "", 0, now); break;
@@ -750,6 +961,7 @@ static void what_changed_is_drawn_anew(void)
             N.apps_away = rand() % 60 - 30;
             break;
         }
+        case 12: snprintf(C->sends, sizeof C->sends, "%s", IDS[rand() % 9]); C->sends_at = now; break;
         default: break;   // only time goes on
         }
         if (N.away) {   // whoever else moved it
@@ -778,6 +990,7 @@ static void a_note_is_its_keys(void)
     fresh();
     N.screen = POD_LIVE;
     people(9);
+    snprintf(M.agents[6].engine, sizeof M.agents[6].engine, "pi");   // one that has no pet: the ring
     snprintf(C->direct, sizeof C->direct, "a6");
     render(NOW);
     const pod_hit_t was = *hit_of("a6");
@@ -844,7 +1057,12 @@ int main(void)
     the_light_listens_as_long_as_it_hears();
     decisions_keep_to_their_rows();
     decisions_say_when_none_waits();
-    decisions_say_since_when();
+    three_cards_stand_whole();
+    a_card_says_whose_what_and_their_pick();
+    a_card_has_its_engines_logo();
+    urgent_is_the_time_alone();
+    long_words_leave_the_time();
+    a_long_topic_has_two_lines();
     live_keeps_to_its_keys();
     live_names_run_to_the_edge();
     its_edges_throw_a_shadow();
@@ -853,6 +1071,7 @@ int main(void)
     green_is_what_is_new();
     the_light_has_its_key_to_itself();
     a_key_says_what_is_so();
+    its_pet_listens_and_sends();
     they_blink_together();
     a_key_goes_down_and_comes_up();
     what_changed_is_drawn_anew();

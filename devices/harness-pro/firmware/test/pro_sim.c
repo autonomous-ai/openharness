@@ -29,6 +29,7 @@
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pod/pod_apps.h"
+#include "pod/home/ph.h"
 #include "pod/pod_key.h"
 #include "pro_display.h"
 #include "pro_frame.h"
@@ -75,6 +76,7 @@ static void fail(const char *why)
 static struct { uint8_t *frame[256]; size_t len[256]; int n; } g_tx;
 static bool g_drawn;   // pro_app_take_scene drew since the last answer
 static ht_scene_t g_scene;   // the last scene drawn: what `screen` and `png` read
+static uint32_t g_scene_ms;   // when that was
 
 // ---- the hello task: a thread under a strict handoff ---------------------------------------------------------
 
@@ -515,6 +517,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 {
     (void)prev;
     g_scene = *next;
+    g_scene_ms = (uint32_t)g_now_ms;
     g_drawn = true;
     if (pushed_px) *pushed_px = 1;
     return 0;
@@ -762,10 +765,12 @@ static void put_keys(const pod_ui_t *u)
         const pod_hit_t *hit = &u->frame.hits[h];
         if (hit->action != POD_A_FOLLOW) continue;
         const pod_key_t k = pod_key_read(&g_scene, hit->x, hit->y);
+        const pod_agent_t *a = pod_model_find(&u->model, hit->id);
+        static const char *const PET[] = {"", "listens", "sends"};
         if (!first) fputc(',', g_out);
         first = false;
         put_str(hit->id, sizeof hit->id);
-        fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light);
+        fprintf(g_out, ":{\"green\":%u,\"lamp\":%u,\"is\":\"%s\",\"seen\":%u,\"works\":%s,\"light\":%u,\"pet\":\"%s\"}", k.green, k.lamp, DEPTH[k.depth], k.much, k.works ? "true" : "false", k.light, a ? PET[ph_live_pet(&u->model, a, g_scene_ms)] : "");
     }
     fputc('}', g_out);
     // The light that comes out under the plate's edge, in each column, above and below; and the shadow of that edge.

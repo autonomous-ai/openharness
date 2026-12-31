@@ -512,7 +512,7 @@ static void draw_test_rect_aa_stroke(void)
 // ---- Face-aware text: a code point is kept only if the face draws it (the face's extras table) ----
 #define FACES(X) \
     X(ht_pro_24) X(ht_pro_32) X(ht_pro_42) X(ht_pro_56) \
-    X(ph_sb_48) X(ph_sb_40) X(ph_sb_34) X(ph_sb_32) X(ph_sb_26) X(ph_sb_25) X(ph_sb_24) X(ph_rg_36) X(ph_rg_24) X(ph_mono_22)
+    X(ph_sb_48) X(ph_sb_40) X(ph_sb_34) X(ph_sb_32) X(ph_sb_26) X(ph_sb_25) X(ph_sb_24) X(ph_rg_36) X(ph_rg_30) X(ph_rg_24) X(ph_mono_22)
 typedef struct { const char *name; const ht_pro_font_t *face; } named_face_t;
 #define ENTRY(f) {#f, &f},
 static const named_face_t all_faces[] = { FACES(ENTRY) };

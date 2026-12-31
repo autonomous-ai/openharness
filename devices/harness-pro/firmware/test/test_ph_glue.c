@@ -814,6 +814,73 @@ static void full_roster_names_only_the_list_in_progress(void) {
     CHECK(n == POD_AGENTS_MAX && U.model.agent_count == POD_AGENTS_MAX);
 }
 
+// ---- whose pet sends (docs/live-talk.md) ------------------------------------------------------------------------------
+
+static ph_pet_t pet_of(const char *id) { return ph_live_pet(&U.model, pod_model_find(&U.model, id), now); }
+static void with_pets(void)
+{
+    live(6, 1);
+    C->ready = C->lines = true;
+    for (int i = 0; i < U.model.agent_count; i++) snprintf(U.model.agents[i].engine, sizeof U.model.agents[i].engine, "claude");
+    render();
+}
+static void begins_to(const char *id, bool voice)
+{
+    (void)tap_on(POD_A_FOLLOW, id);
+    CHECK(C->recording && !strcmp(C->line, id) && pet_of(id) == PH_PET_LISTENS);
+    now += 1500;
+    C->heard_at = voice ? now : 0;
+}
+
+// A second press hangs up at once. Their words are on the way: its pet sends them, once. Where nobody said a word nothing goes, and nothing is played.
+static void a_pet_sends_as_they_hang_up(void)
+{
+    for (int voice = 0; voice < 2; voice++) {
+        with_pets();
+        begins_to("a01", voice);
+        (void)tap_on(POD_A_FOLLOW, "a01");
+        CHECK(!C->talk && !C->recording && pet_of("a01") == (voice ? PH_PET_SENDS : PH_PET_NONE));
+        now += 500;
+        render();
+        CHECK(pet_of("a01") == (voice ? PH_PET_SENDS : PH_PET_NONE) && U.frame.moves == voice);
+        now += 5000;
+        render();
+        CHECK(pet_of("a01") == PH_PET_NONE);
+        now += 61000;
+        render();
+        CHECK(!C->sends[0]);   // nor weeks later, as the clock begins anew
+    }
+}
+
+// They go on to another: the first sends while that one listens. Back at the first, it listens again.
+static void the_next_key_sends_the_first(void)
+{
+    with_pets();
+    begins_to("a01", true);
+    (void)tap_on(POD_A_FOLLOW, "a02");
+    CHECK(!strcmp(C->line, "a02") && pet_of("a01") == PH_PET_SENDS && pet_of("a02") == PH_PET_LISTENS);
+    C->heard_at = 0;
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(pet_of("a01") == PH_PET_LISTENS && pet_of("a02") == PH_PET_NONE);
+}
+
+// A note to an agent, without lines: the same two. One that is thrown away, or did not arrive, is not sent.
+static void a_note_has_its_pet(void)
+{
+    for (int way = 0; way < 3; way++) {
+        with_pets();
+        C->ready = C->lines = false;
+        CHECK(tap_on(POD_A_FOLLOW, "a04").fx == POD_FX_VOICE_BEGIN && pet_of("a04") == PH_PET_LISTENS);
+        if (way == 2) {
+            CHECK(drag(360, 600, 360, 480).fx == POD_FX_VOICE_ABORT && pet_of("a04") == PH_PET_NONE);
+            continue;
+        }
+        CHECK(tap_on(POD_A_FOLLOW, "a04").fx == POD_FX_VOICE_END && pet_of("a04") == PH_PET_SENDS);
+        pod_ui_note_over(&U, !way, now);
+        CHECK(pet_of("a04") == (way ? PH_PET_NONE : PH_PET_SENDS));
+    }
+}
+
 int main(void)
 {
     pod_key_unpack();
@@ -832,6 +899,9 @@ int main(void)
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();
     a_note_stays_in_sight();
+    a_pet_sends_as_they_hang_up();
+    the_next_key_sends_the_first();
+    a_note_has_its_pet();
     a_contact_is_its_pages();
     what_wakes_the_glass();
     a_still_live_misses_nothing();

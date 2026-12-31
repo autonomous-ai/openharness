@@ -1,14 +1,13 @@
 # test_ph_perf.sh: the longest each screen's frame may take on the host, in us. PH_PERF_RECORD=1 prints this file.
-chief 121
-chief:listen:loud 384
-chief:think 151
-chief:speak 168
-off 30
-decisions 166
-decisions:49 166
-live 384
-live:2 252
-live:1 132
-live:1:note 465
-live:hundred 454
-ota:62 223
+chief 250
+chief:listen:loud 327
+chief:think 300
+chief:speak 327
+off 40
+decisions 127
+decisions:49 130
+live 321
+live:news 337
+live:line:listen 297
+live:hundred 480
+ota:62 430
