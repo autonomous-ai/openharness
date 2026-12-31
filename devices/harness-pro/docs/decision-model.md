@@ -115,7 +115,7 @@ what they answer each day  --------------------------------------> guessed befor
    three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
    that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
    option alone, as no pick can be right about the others: used where it had more of them right than
-   recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
+   recalling. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody. In Advice, where everybody begins,
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
