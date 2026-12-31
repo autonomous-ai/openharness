@@ -379,6 +379,16 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** Something at the desk is touched now, by the clock of the world: with keys, or clicks and scrolls, in so many seconds since the last time; without either the mouse was only moved. */
+  async hands(did: { keys?: number; mouse?: number } = {}): Promise<void> { await this.desk.daemon.desk(-Number(readFileSync(join(this.own, 'clock'), 'utf8')), did) }
+  /** They are at the desk for [ms] of the world's clock, and do that there, or until [isOver]. */
+  async sits(ms: number, did: { keys?: number; mouse?: number } = {}, isOver: () => boolean = () => false): Promise<void> {
+    for (let left = ms; left > 0 && !isOver(); left -= 4 * 60_000) {
+      this.later(Math.min(left, 4 * 60_000))
+      // Its clock moved on, so its cables are opened anew. They are there and at it all the while.
+      for (let n = 0; n < 6 && !isOver(); n++) { await this.hands(did); await new Promise((done) => setTimeout(done, 3_000)) }
+    }
+  }
   /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */
   async wakes(ms: number): Promise<void> {
     this.later(ms)
