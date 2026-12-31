@@ -18,6 +18,7 @@ import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
+import { BESIDE_MS, openAway } from './away.js'
 import { sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
 import { strays, wholeSoFar } from './speech.js'
@@ -42,13 +43,6 @@ const MASKED = 4_000
 
 /** The first piece of an answer is there after one second or two, and each next one of its first sentence at once. */
 const LATE_MS = 5_000
-/** Where not a word of it is there by then ours is asked beside it, and the one that comes first is heard: they had waited all of those five seconds (2026-12-31).
- *  Of 16 requests of a talk its first word was there within 0.8 s for 13 and within 1.05 for one more. */
-const BESIDE_MS = 1_000
-/** So often in a row without a word by then, it is away and no more waited for, for that minute. */
-const SILENT = 2
-/** One that did not answer is asked again after this: until then no turn waits for it. */
-const REST_MS = 60_000
 
 /**
  * An answer that has begun, whole. Their service takes a request at once and then holds it open, a comment now and then, until it has its turn: the
@@ -91,8 +85,7 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). */
 export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, now = Date.now, lateMs = LATE_MS, besideMs = BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
-  /** Since when it does not answer. */
-  let downAt = -Infinity, silent = 0
+  const away = openAway({ now })
   const masked = new Map<string, string>()
   const mask = (text: string): string => {
     const known = masked.get(text) ?? redact(text)
@@ -124,8 +117,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
     const other = instead && body.length ? (signal: AbortSignal) => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
     const first = async (): Promise<Response> => {
       if (!other) return ask(baseUrl, body, over.signal)
-      if (now() - downAt < REST_MS) return other(over.signal)
-      const late = new AbortController(), timer = setTimeout(() => late.abort(), lateMs), needless = new AbortController()
+      if (away.is()) return other(over.signal)
+      const nth = away.asked(), late = new AbortController(), timer = setTimeout(() => late.abort(), lateMs), needless = new AbortController()
       let theirs: Response | undefined, beside: Promise<Response> | undefined, soon: NodeJS.Timeout | undefined, isOver = false, hasWords = false
       // Nothing of what fails there is told: that one may still answer.
       const ours = new Promise<Response>((done) => {
@@ -151,21 +144,19 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
           if (over.signal.aborted || isOver) throw error
           why = late.signal.aborted ? 'no word in time' : errorKind(error)
         } finally { clearTimeout(timer); clearTimeout(soon) }
-        silent = 0
-        downAt = now()
+        away.failed()
         log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
         return beside ? beside.catch(() => other(over.signal)) : other(over.signal)
       }
       const answer = await Promise.race([asks(), ours])
       isOver = true
       // The other one is stopped.
-      if (answer === theirs) { silent = 0; needless.abort() }
+      if (answer === theirs) { away.answered(); needless.abort() }
       else {
         late.abort()
-        if (now() - downAt >= REST_MS) {
-          silent = hasWords ? 0 : silent + 1
-          const isAway = silent >= SILENT
-          if (isAway) { silent = 0; downAt = now() }
+        if (!away.is()) {
+          if (hasWords) away.answered()
+          const isAway = !hasWords && away.silent(nth)
           log(`door: the model of the talk was slow to its first word: ours was sooner${isAway ? ', and answers for a minute' : ''}`)
         }
       }

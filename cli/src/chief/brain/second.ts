@@ -6,7 +6,7 @@ import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, 
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
-import { bareOption, INSIDE, MOST_LETTERS, ORDERS, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
+import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
@@ -144,6 +144,8 @@ function unsaidIn(more: string, known: string[]): string {
 const OF_ALL = /^\S+ (?:(?:it|them|this|that)(?: all)?|all of (?:it|them)|hết|sạch) \S/iu
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|chúng|họ|cái đó|cái này)(?=[ ,]|$)/iu
+/** Whether they hear all of it, and no first part alone. */
+export const isHeardWhole = (text: string): boolean => text.length <= MOST_WHOLE && sayable(text, MOST_WHOLE) === sayable(text)
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
 /** A complete instruction with a boundary of its own replaces the proposed action. */
 function instruction(heard: string): string | undefined {

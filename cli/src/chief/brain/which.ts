@@ -13,7 +13,7 @@ import { chancesOf, type LookAccess } from './reason.js'
 export interface Picked extends Pick<Written, 'past' | 'said' | 'to'> { wrote?: string; told?: string; others: readonly string[] }
 
 /** As long as the other question about the message has. */
-const WHICH_MS = 2_500
+const WHICH_MS = 2_000
 /** So sure that they left it open. */
 export const OPEN = 0.8
 /** So many other agents by name, and so many letters of what was said last. */
