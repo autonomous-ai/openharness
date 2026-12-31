@@ -14,7 +14,8 @@ let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<str
 let micHeld: () => Promise<boolean>, looks: number
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
-const start = (): Opening => opening = openOpening({
+const start = (now = Date.now): Opening => opening = openOpening({
+  now,
   waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun, moment,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
@@ -520,6 +521,20 @@ describe('Chief begins a talk', () => {
       opening.moved()
       await pass(30_000)
       expect(said).toEqual([{ ids: ['a'] }])
+    })
+    // A moment that is there was "not yet" by a millisecond, for as long as anybody waited: a clock goes on while it is asked (2026-12-31).
+    it('though the clock goes on at each look at it', async () => {
+      opening.close()
+      let looked = 0
+      const now = (): number => Date.now() + looked++, stood = vi.fn(async () => true)
+      isStill = stood
+      moment = openMoment(now)
+      moment.hands({ touched: now() - MINUTE, worked: now() - MINUTE, keys: 0, mouse: 0 })
+      start(now)
+      opens('a')
+      await pass(21_000)
+      expect(said).toEqual([{ ids: ['a'] }])
+      expect(stood.mock.calls.length).toBeLessThan(5)
     })
     it('any five seconds do once it has waited for two hours', async () => {
       opens('a')

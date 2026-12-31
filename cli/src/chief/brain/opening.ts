@@ -276,7 +276,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const isAtOnce = (id: string): boolean => isFirst(id) || raised(id)?.isTheirs === true || (pressing(id) && (!raised(id) || promised(id) || warning(id) <= at))
     if (ids.some(isAtOnce)) return undefined
     const next = moment.next(waitings(ids, at), around().didAt)
-    return next.at > at ? next : undefined
+    // By the clock as it is now: it went on since [at], and a moment that is there would be none by a millisecond, each time anew.
+    return next.at > now() ? next : undefined
   }
   // A hold on another row must never replace a deadline's wake-up. Once it comes due, a hard hold
   // still wins: a change of presence or of the Pro will poke us again.
