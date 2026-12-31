@@ -147,6 +147,46 @@ describe('Chief’s own engine', () => {
     expect(readFileSync(await install())).toEqual(shipped)
   })
 
+  it('asks for the whole one where the rest is refused, and keeps the part where that is refused too', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = (response) => response.writeHead(403).end('no')
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect([ranges, readFileSync(part())]).toEqual([['bytes=20-', undefined], packed.subarray(0, 20)])
+    reply = (response) => { if (response.req.headers.range) response.writeHead(403).end('no'); else send(response) }
+    expect(readFileSync(await install())).toEqual(shipped)
+  })
+
+  it('does not count the look at the part as a line that stands still', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = sendRest
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const read = fs.createReadStream
+    vi.spyOn(fs, 'createReadStream').mockImplementationOnce((file, options) => {
+      vi.advanceTimersByTime(61_000)
+      return read(file, options)
+    })
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(ranges).toEqual(['bytes=20-'])
+  })
+
+  it.skipIf(process.platform === 'win32')('writes nothing through a link in the place of the part', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'theirs'), 'theirs')
+    fs.symlinkSync(join(folder, 'theirs'), part())
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(readFileSync(join(folder, 'theirs'), 'utf8')).toBe('theirs')
+  })
+
+  it('leaves no part on a disk so full that not even the lock can be written', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }) })
+    await expect(install()).rejects.toMatchObject({ kind: 'disk' })
+    expect([requests, files()]).toEqual([[], []])
+  })
+
   // 160 MB in a quarter of an hour is 1.4 Mbit/s: on less it began anew for ever, 9 GB a day.
   it('is not cut by the clock while it moves', async () => {
     const timeout = AbortSignal.timeout.bind(AbortSignal)
