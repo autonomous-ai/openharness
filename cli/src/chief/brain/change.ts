@@ -9,6 +9,7 @@ import { wasSaid } from './when.js'
 import { meant, asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { bareOption, SAID, sayable, sentences } from './speech.js'
+import { goesOn } from './behindIt.js'
 import { agrees_ } from './letgo.js'
 import { drops, holdsBack, led } from './words.js'
 
@@ -184,13 +185,23 @@ export const halts = (heard: string): boolean => { const words = plain(heard); r
 /** A no with nothing else before them, right after a sending: "Don't.", "Later.", "Để sau." Of a question it would be the answer. */
 const NONE = /^(?:(?:no|nope|nah|oh|wait|actually|please|ok|okay|sorry|thôi|à|ơ|không|khoan) )*(?:(?:do not|don t|dont)(?: (?:send|do|tell|pass)(?: (?:it|that|this|them|him|her))?(?: on)?)?|later|not now|not yet|hold (?:it|on|off)|(?:cancel|drop|scrap) (?:it|that|this)|đừng(?: (?:gửi|nhắn|làm|báo))?(?: (?:nó|nữa|vội|đi))*|thôi|để sau|khoan(?: đã)?|hủy|huỷ)(?: (?:yet|now|please|then|for now|nhé|nha|đi|đã))*$/u
 export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && ((NONE.test(plain(heard)) && !UNDOES_NOT.test(heard.normalize('NFC'))) || halts(heard) || stopsThat(heard))
-const NEEDLESS = new RegExp(`^${led(['sounds', 'joins', 'okays', 'no', 'stops'])}(?:no need(?: (?:to|for (?:it|that|this)))?|(?:(?:it|that|this) (?:s|is) )?(?:not (?:needed|necessary)|no longer (?:needed|necessary)|unnecessary)|not any ?more|(?:không|khỏi|chẳng) cần(?: (?:làm|gửi|nhắn))?|khỏi(?: (?:làm|gửi|nhắn))?|thôi không(?: (?:làm|cần))?|don t bother(?: (?:him|her|them))?|(?:à )?mà thôi)(?: (?:now|then|after all|any ?more|please|thanks|chief|nữa|đâu|đi|nhé|nha|ạ))*$`, 'u')
-/** Right behind an order: they want it no more. "Actually, no need.", "don't bother", "thôi khỏi". Of a question before them it would be an answer to that. */
-export const needless = (heard: string): boolean => !/\?\s*$/.test(heard) && !UNDOES_NOT.test(heard.normalize('NFC')) && NEEDLESS.test(plain(heard))
-/** What is said to be fine, or of little weight, is wanted still: "it's not that important". */
-const LITTLE = /(?:^| )(?:matter|important|nothing|fine|quan trọng|không có gì)(?= |$)/u
+/** Not "but", which goes on from the order ("but it's not necessary"), nor "mà thôi", which is "and no more" ("chạy test mà thôi"). What need not be sent is what the order makes: "viết báo cáo, không cần gửi". */
+const NEEDLESS = new RegExp(`^${led(['sounds', 'okays', 'no', 'stops'], 'so|then|now|mà|rồi|thì|vậy|thế')}(?:${[
+  '(?:there (?:s|is) )?no need(?: (?:to do|for) (?:it|that|this))?', '(?:(?:it|that|this) )?(?:(?:(?:s|is) )?(?:not|no longer)|isn t|won t be) (?:needed|necessary)', '(?:(?:it|that|this) (?:s|is) )?unnecessary',
+  'you don t (?:need|have) to(?: do (?:it|that|this))?', 'not any ?more', 'don t bother(?: (?:him|her|them))?',
+  '(?:(?:không|khỏi|chẳng) cần|khỏi)(?: (?:thiết|làm|(?:gửi|nhắn)(?= nữa)))?', 'thôi (?:không cần|khỏi) (?:gửi|nhắn)', 'thôi không(?: (?:làm|cần))?', 'à mà thôi',
+].join('|')})(?: (?:now|then|after all|any ?more|please|thanks|chief|nữa|đâu|đi|luôn|em|nhé|nha|ạ))*$`, 'u')
+/** An order that takes something away, or ends it. */
+const AWAY = /(?:^| )(?:remove|delete|drop|disable|close|cancel|stop|clear|clean|hide|undo|throw|get rid|(?:take|turn|switch) (?:\S+ ){0,4}(?:off|out|down)|xoá|xóa|bỏ|gỡ|tắt|đóng|dừng|huỷ|hủy|dọn|ẩn)(?= |$)/u
+/** Of a thing, and with no "no" or "actually" before it. */
+const OF_IT = /^(?:(?:so|then|now) )?(?:it|that|this|isn t|not (?:needed|necessary)|no longer|unnecessary|(?:there (?:s|is) )?no need for|(?:không|chẳng) cần)(?= |$)/u
+/** Right behind an order: they want it no more. "Actually, no need.", "don't bother", "thôi khỏi". Of a question before them it would be an answer to that.
+ *  [order]: "Remove the old banner. It's not needed any more." says why, and takes nothing back. */
+export const needless = (heard: string, order = ''): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && !UNDOES_NOT.test(heard.normalize('NFC')) && NEEDLESS.test(words) && !(OF_IT.test(words) && AWAY.test(plain(order))) }
+/** What is said to be fine, or of little weight, is wanted still: "it's not that important". Nor is "mà thôi" ("and no more") of the order. */
+const LITTLE = /(?:^| )(?:matter|important|nothing|fine|quan trọng|không có gì)(?= |$)|^mà thôi/u
 /** "No, leave it.", "để đó": of the order, or of how the thing is. Only enough to ask by, where other words of theirs are not known for more ("cancel that"). */
-export const mayLeave = (heard: string): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && !UNDOES_NOT.test(heard.normalize('NFC')) && !needless(heard) && !wantsNone(heard) && !neverMinds(heard) && drops(words) && !LITTLE.test(words) }
+export const mayLeave = (heard: string): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && !UNDOES_NOT.test(heard.normalize('NFC')) && !needless(heard) && !wantsNone(heard) && !neverMinds(heard) && !goesOn(heard) && drops(words) && !LITTLE.test(words) }
 /** A no or a wait, and not in so many words that they want it back: nothing goes by it. */
 export const onlyNo = (heard: string): boolean => wantsNone(heard) && !takesBack(heard)
 /** [words] without what is in them twice in a row: "to to", "Yes. Yes.". A figure may be: "1 1". */

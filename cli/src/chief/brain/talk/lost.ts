@@ -1,7 +1,7 @@
 /** Words of theirs that never got to their agent: the very same go once more by themselves, and where those do not arrive either they are asked. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
-import { isChange, wantsNone } from '../change.js'
+import { isChange, mayLeave, needless, wantsNone } from '../change.js'
 import type { Again, Turn } from '../deliver.js'
 import { sentOf } from './says.js'
 import { plain } from '../heard.js'
@@ -17,8 +17,8 @@ export interface Lost {
   /** They want these no more, and nobody knows whether they went: whichever computer holds one drops it. */
   unwant(ids: string[]): void
   lostRows(): Waits[]
-  /** These never got there, of what they said at [at]: they are asked about it. */
-  loses(id: string, one: Again, at: number): void
+  /** These never got there, of what they said at [at]: they are asked about it. [isAsked]: not in this talk, but as Chief may begin one. */
+  loses(id: string, one: Again, at: number, how?: { isAsked?: boolean }): void
   /** What never got there goes once more, as soon as they are not speaking and Chief has answered them. */
   sendsLost(): void
   /** That is not known yet of [id]: nothing is asked about it meanwhile. */
@@ -146,7 +146,7 @@ export function openLost(talk: Talking): Lost {
     // Something of theirs was for that agent since, whatever became of it, the next they said was a no or a wait, or it is a word to stop, that would stop what came after: they are asked.
     const isOver = (): boolean => {
       const next = talk.past.find((line) => line.heard && Date.parse(line.t) > at)
-      return hasNewer(id) || talk.past.some(({ t, sent, again: isAgain }) => !isAgain && Date.parse(t) > at && sent?.some((to) => to.agent === one.agent && order(to.went ?? '') !== order(one.text))) || (next !== undefined && wantsNone(next.heard))
+      return hasNewer(id) || talk.past.some(({ t, sent, again: isAgain }) => !isAgain && Date.parse(t) > at && sent?.some((to) => to.agent === one.agent && order(to.went ?? '') !== order(one.text))) || (next !== undefined && (wantsNone(next.heard) || needless(next.heard) || mayLeave(next.heard)))
     }
     if (!one.mayAgain || isOver() || isChange(one.text.split('\n')[0]!)) return false
     const turn: Turn = { heard: one.text.split('\n')[0]!, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '' }

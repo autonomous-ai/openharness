@@ -1016,8 +1016,10 @@ Chief to devices:
   what they said before it. Where another Pro takes the talk, or its cable goes, before an order went, they are asked as they talk again: "Garden has not got it yet. Send it?" Where that agent has had another order since,
   they hear which one it was. A yes has their own words heard anew, and judged as any order is; a word of them that was doubted is doubted still.
   Something else in the same breath ("Forget it. How is Site?") is answered first, and which one should still go is asked behind it.
+  Where that is not said (they went on, they want quiet, or something else had to be asked) they are asked once that talk is over. What they called off never comes back with what they say next.
 - **What went is taken back by code as well**, where they say so in plain words right behind it, in the same recording or in one of its own: "Actually, no need.", "don't bother", "thôi khỏi" (`needless` in `brain/change.ts`).
-  Its agent is told to stop. "No, leave it." may mean the thing itself, so in a recording of its own Chief asks: "Stop Site?" (`mayLeave`). Other words in the same recording go to the second reader (`brain/behindIt.ts`); where it gives no answer in time nothing is added to the order, and they are asked. "But not in Europe" goes on from it, and needs no reader.
+  Its agent is told to stop. Not where it says why or how: "Remove the old banner. It's not needed any more.", "print it, and leave it there", "chạy test mà thôi". Nor by code where somebody else has just asked them something: "No need." is most likely to that one.
+  "No, leave it." may mean the thing itself, so in a recording of its own Chief asks: "Stop Site?" (`mayLeave`). Other words in the same recording go to the second reader (`brain/behindIt.ts`); where it gives no answer in time nothing is added to the order, and they are asked. "But not in Europe" goes on from it, and needs no reader.
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1

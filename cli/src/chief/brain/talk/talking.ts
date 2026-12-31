@@ -88,7 +88,7 @@ export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
 /** Words of theirs that were cut off by their next ones before anything was said or sent for them. [verdict]: they were found to be theirs. */
-export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
+export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean; /** They called something off with it, and nobody had said yet whose words those were. */ off?: Answering['off'] }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   /** The voice went under the first words to it: what it comes to is kept (self.ts `owes`). */
@@ -434,6 +434,8 @@ export interface State {
   readonly put: Set<string>
   /** Orders of theirs that nobody had done, and that they were asked about already: once is enough. */
   readonly reminded: Set<string>
+  /** The words of [turn], or of what went or goes last, with what those answered. */
+  orderOf(turn?: Answering): string
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */

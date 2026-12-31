@@ -545,7 +545,7 @@ export function openByCode(talk: Talking): ByCode {
       return own.filter(([, { text = '' }]) => { const its = plain(text).split(' '); return rest === undefined || rest.split(' ').every((word) => its.includes(word)) }).map(([id]) => id)
     }
     if (named.length) return NOT_IT.test(bare) ? theirs(latest).map(([id]) => id) : []
-    return LET_GO.test(said) || (!isPart && asked === undefined && wantsNone(heard)) || (!isPart && (shortOf(said) === 'nothing' || takenBack(heard, asked))) ? now : []
+    return LET_GO.test(said) || (!isPart && asked === undefined && (wantsNone(heard) || needless(heard))) || (!isPart && (shortOf(said) === 'nothing' || takenBack(heard, asked))) ? now : []
   }
   /** "Don't tell Docs, tell Site to stop." "Forget it, keep them.": what they take back first, and the rest, which is heard by itself. */
   const unsentFirst = (turn: Answering, heard: string): { ids: string[]; rest: string } | undefined => {
@@ -1087,8 +1087,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     const whole = turn.whole ?? heard, isForUs = !(turn.isGuess || turn.isWhose || turn.spoken || (turn.forRoom && !turn.isDoubt)), { stillSending } = talk
     const isYesAgain = turn.isGiven === true && ((isYes(whole) && isYesOrNo(whole)) || agrees_(whole))
+    // To a question of Chief's own these are its answer.
+    const isNoNeed = !asksIt && (needless(whole, talk.orderOf()) || mayLeave(whole))
     // What they said before that is still on its way: whether it goes, or went, is known at its end alone.
-    if (stillSending && isForUs && !asked && (isYesAgain || wantsNone(whole) || needless(whole) || mayLeave(whole) || asksSent(whole, []) || asksTold(whole, []) || mentioned(talk.reader.agents(), whole).some((one) => asksSent(whole, [one.heard]) || asksTold(whole, [one.heard])))) {
+    if (stillSending && isForUs && !asked && (isYesAgain || wantsNone(whole) || isNoNeed || asksSent(whole, []) || asksTold(whole, []) || mentioned(talk.reader.agents(), whole).some((one) => asksSent(whole, [one.heard]) || asksTold(whole, [one.heard])))) {
       let clock: NodeJS.Timeout | undefined
       // They hear of it as the answer to this.
       const wasLeft = stillSending.isLeftGoing
@@ -1127,7 +1129,7 @@ export function openByCode(talk: Talking): ByCode {
       await talk.finish(turn, talk.talking ? '' : said, { asks: turn.asked?.id, ...its })
     })
     // A no with nothing before them, right after a sending: what became of that one is looked up first, and only then said.
-    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && (turn.isStop || wantsNone(whole) || needless(whole) || mayLeave(whole)) ? sentBefore(turn, whole) ?? lastBut() : undefined
+    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && (turn.isStop || wantsNone(whole) || isNoNeed) ? sentBefore(turn, whole) ?? lastBut() : undefined
     if (after?.heard && after.sent?.some(({ went }) => !isChange(went ?? '')) && turn.since - Date.parse(after.t) < CHANGE_MS) {
       const of = (is: (one: NonNullable<Exchange['sent']>[number]) => boolean | undefined): string[] => [...new Set(after.sent!.filter(is).map(({ agent }) => agent))]
       if (saysWait(whole)) return did('they say wait, right after something went: nothing goes, and Chief listens for what comes', () => talk.leave(turn, { as: 'heard' }))
