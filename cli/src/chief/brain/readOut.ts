@@ -22,16 +22,6 @@ const IT = new RegExp(`${HEAD}(?:${[
   '(?:đọc|nói|kể|nghe)(?: (?:cho|anh|chị|em|tôi|mình|tui|nghe|xem|đi|lên|thử))*', '(?:cái |chuyện |việc |có )?(?:gì|chuyện gì|việc gì)', '@ (?:đang )?(?:cần|muốn(?: hỏi)?|nói)(?: (?:cái )?gì)?', '(?:có )?hỏi gì(?: (?:thì )?hỏi)?',
 ].join('|')})${TAIL}`, 'u')
 
-/** "Read mebakary's question", "the question from Mishak": the voice wrote a name that nobody has. */
-const OF_NOBODY = /(?<=(?:^| )(?:read|tell|give|say|hear|repeat|play|is|was|s)(?: (?:me|us|out))* )(?!(?:the|that|this|its|their|whole) question)(?:\p{L}+ ){1,4}(?=questions?(?: |$))|(?<=(?:^| )questions? (?:from|of|by) )\p{L}+(?: \p{L}+)?(?=$| (?:please|now|then|to me|out))|(?<=(?:^| )(?:câu hỏi|câu) (?:của|bên|từ) )\p{L}+(?: \p{L}+)??(?=$| (?:đi|nhé|nha|nào|xem|với|lại|lên|coi|cho))/u
-/** They want to hear the one of [of] that Chief has just said it has. Whose they say, as it was heard, may be a name that nobody has: it is that one. */
-export function wantsOffered(heard: string, agents: ChiefAgent[], of: ReadonlySet<string>): boolean {
-  const own = wantsRead(heard, agents, true)
-  if (own) return own.of === undefined || of.has(own.of)
-  if (mentioned(agents, heard).some(({ agent, score }) => score >= NAMED && !of.has(agent.id))) return false
-  return QUESTION.test(plain(heard).replace(OF_NOBODY, (words) => (/ $/u.test(words) ? '@ ' : '@')))
-}
-
 /** To read is of the very words of it. */
 export const READS = /(?:^|\s)(?:read|đọc)(?!\p{L})/iu
 
@@ -44,7 +34,3 @@ export function wantsRead(heard: string, agents: ChiefAgent[], isUp: boolean): {
   const said = named.reduce((text, one) => text.replace(` ${plain(one.heard)} `, ' @ '), ` ${words} `).trim()
   return QUESTION.test(said) || (isUp && IT.test(said)) ? { of: [...whose][0] } : undefined
 }
-
-/** They choose one by its place among the options, and say nothing of what it is: "go with the second option", "cái đầu tiên". */
-export const choosesByPlace = (heard: string): boolean => PLACE.test(plain(heard))
-const PLACE = /(?:^| )(?:(?:option|number|choice) (?:one|two|three|four|\d|a|b|c)|(?:first|second|third|fourth|last|other) (?:one|option|choice)|(?:lựa chọn|phương án|cái|số) (?:thứ |số )?(?:một|nhất|hai|ba|tư|bốn|đầu tiên|đầu|cuối|sau|kia|\d))(?: |$)/u

@@ -42,13 +42,13 @@ describe('what they hear, and what goes', () => {
     const book = new Book(folder()); asked = []; voices = 0
     reader = new FakeReader(); devices = new FakeDevices(); shop = reader.add('Shop')
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    theirs = openInTheirs(decisions, { ask: (of) => new Promise((is) => { asked.push({ of, is }) }), tongue: () => talk?.tongue() ?? 'en', isCovered: (d) => talk.covered(d) })
+    theirs = openInTheirs(decisions, { ask: (of) => new Promise((is) => { asked.push({ of, is }) }), tongue: () => talk?.tongue() })
     talk = openTalk({ book, reader, decisions: theirs.decisions, asWritten: theirs.asWritten, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices }), devices, session: { ask: async () => ({ text: '<say></say>', tokens: 0 }), close: async () => {} }, log: () => {} })
     decisions.follow(() => talk.changed())
     talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
   })
   afterEach(async () => { await talk.close(); theirs.close(); decisions.stop(); vi.useRealTimers() })
-  const waits = (of: Said = SIGN, more: object = {}): string => decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', of.spoken).n, question: of.spoken, ...of, facts: [], pick: 0, isPrivate: false, topic: 'Bảng hiệu', ...more }).id
+  const waits = (of: Said = SIGN, more: object = {}): string => decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', of.spoken).n, question: of.spoken, ...of, facts: [], pick: 0, topic: 'Bảng hiệu', ...more }).id
   const last = (): string => devices.clips.at(-1)?.text.replace(/\[\w+\] /g, '') ?? ''
   const say = async (text: string): Promise<string> => { const n = devices.clips.length; talk.line({ heard: { id: `v${++voices}`, text } }); await pass(100); return devices.clips.slice(n).map((one) => one.text).join(' ').replace(/\[\w+\] /g, '') }
   const opens = async (id: string): Promise<string> => { talk.line({ touch: 'next', decision: id }); await pass(100); return last() }

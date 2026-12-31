@@ -69,7 +69,7 @@ export interface WorldOptions {
   /** How Chief goes about what waits (chief/decide/mode.ts). Left out, with the question alone, as most stories are about something else; `null`: as it is
    *  where nobody ever chose. */
   mode?: Mode | null
-  /** Others were heard here this week: what is private is only offered (brain/private.ts). */
+  /** Others were heard here this week: whom words are for is weighed by it (brain/toWhom.ts). */
   isOfMany?: true
 }
 

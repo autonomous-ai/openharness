@@ -88,7 +88,9 @@ export function openStandsOn(talk: Talking): StandsOn {
       if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted; if (one.landed.unknown) to.unknown = true }
       talk.underWay.delete(one.landed.id)
     }
+    // What was finished while they were away is told once, heard or not.
     if (one.began) {
+      for (const id of one.told ?? []) talk.raise(id, at)
       talk.opened = one.began
       for (const id of talk.opened) talk.raise(id, at, true)
       talk.begun.at = Math.max(talk.begun.at, at)
@@ -143,11 +145,9 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.table = { id: d.id, at: talk.now(), ...(d.how === 'later' && { kept: '' }) }
     talk.decisions.put(d.id)
   }
-  // Lists and briefings use the same topic. Only an explicit read can use the original words.
   const row = (d: Decision): Waits => {
     const agent = talk.nameOf(d.agent), own = talk.asWritten(d)
-    const topic = talk.covered(d) ? (talk.tongue === 'vi' ? `câu hỏi của ${agent}` : `${agent}'s question`) : d.topic ?? `${agent}'s question`
-    const said = talk.covered(d) ? undefined : talk.topics.of(own, talk.tongue)
+    const topic = d.topic ?? `${agent}'s question`, said = talk.topics.of(own, talk.tongue)
     return { id: d.id, topic, ...(said !== undefined && { said }), ...(own.question !== d.question && { wrote: own.question }), agent, question: d.question, options: d.options }
   }
   /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */

@@ -29,7 +29,7 @@ export function openStretches(talk: Talking): Stretches {
   const heardOf = () => talk.past.filter((one) => !talk.halfHeard.has(one.t))
   const gather = async (stretch: Stretch): Promise<StretchAsked> => ({
     stretch, page: talk.notes.page(), left: await leftIn((asked) => talk.notes.lookBack(asked), stretch, talk.now()), open: talk.decisions.open().filter((d) => !isIdea(d)),
-    nameOf: talk.nameOf, isCovered: (d) => talk.covered(d), topicOf, before: heardOf(), behind: talk.behind(), now: talk.now(),
+    nameOf: talk.nameOf, topicOf, before: heardOf(), behind: talk.behind(), now: talk.now(),
   })
   const isStretchFresh: Stretches['isStretchFresh'] = ({ from }, fresh) => fresh !== undefined && (fresh.said === true || [...fresh.news, ...fresh.unread].some((agent) => Date.parse(agent.at) >= from))
   return {

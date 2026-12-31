@@ -4,14 +4,14 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import type { Decisions } from './decisions.js'
+import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { effectOf, type Going, guardOf, lastsBy } from './effect.js'
 import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { fake, MIXED } from '../listen/testing/keys.js'
-import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
@@ -20,7 +20,7 @@ beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
-  decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -36,7 +36,7 @@ const say = async (text: string): Promise<string> => {
   return devices.clips.length > from ? devices.clips.at(-1)!.text.replace(/^\[\w+\] /, '') : ''
 }
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'other', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, isPrivate: false, ...more })
+  const d = decisions.add({ kind: 'other', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -171,10 +171,13 @@ describe('what may protect less', () => {
 })
 
 describe('where a word names what cannot be taken back', () => {
-  it.each([[true, 0], [undefined, 0], [false, 1]])('it is asked whether that is only a draft: %s', async (says, goes) => {
-    lasts = async () => says
-    await say('Tell Docs to delete the sentence it just put in its own draft.'); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([goes, [true]])
-    await ask('Shall I delete the draft I just wrote?'); await say('Yes.'); expect([sent().length, asked.length, asked[1]!.isNamed]).toEqual([2 * goes, 2, true])
+  it.each(['delete the drafts at five. No wait. Six', 'delete the draft it just wrote', 'throw away its old drafts', 'xoá mấy bản nháp nó vừa viết', 'delete the lines it just added and the backup', 'delete the lines it just added, and the backup', 'delete the comments it just wrote to the customers', 'delete the code and the database', 'delete the lines, the photos and the backup', 'delete the lines and that folder', 'delete the rows in the customers table', 'delete the paragraph I just wrote', 'delete the lines they just added', 'leave the header, the footer and remove the code and the database', 'xoá dòng nó vừa thêm và bản sao lưu', 'xoá đoạn video nó vừa ghi'])('it is read back, a draft too: %s', async (what) => {
+    lasts = async (going) => going.isNamed === true
+    await say(`Tell Docs to ${what}.`); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  it.each(['delete the sentence it just put in its own draft', 'delete the paragraph you just wrote', 'xoá câu nháp nó vừa viết', 'delete the line it just added, please', 'delete the comments and the imports'])('a piece of what its agent has just written is none: %s', async (what) => {
+    await say(`Tell Docs to ${what}.`); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([1, [undefined]])
   })
   it('a no that would do it is no draft', async () => {
     await ask('Keep the old photos?'); await say('No.'); expect([sent(), asked]).toEqual([[], []])
@@ -272,10 +275,11 @@ describe('how the model is asked', () => {
   })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
   /** The two questions, whichever came first: [first] whether it can be taken back, [guard] whether something protects less. */
-  it.each([['small', 'plain', false], ['grave', 'plain', true], ['small', 'loosens', true]])('what a word names is asked about as a draft: %s and %s', async (draft, guard, is) => {
-    const lasts = lastsBy(access())({ chosen: 'Delete the sentence in your draft', isNamed: true }, never)
-    await askedFor(2); expect(bodies.some((body) => body.includes('never: '))).toBe(false)
-    bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
+  // "Delete the drafts at six" went at once, one time of five: a model took it for a draft of the agent's own (2026-12-31).
+  it.each([['plain', true], ['loosens', true], ['blind', 'blind']] as const)('what a word names is read back, and no model takes that back: %s', async (guard, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Delete the drafts at six', isNamed: true }, never)
+    await askedFor(1); answers(open[0]!, guard)
+    expect([await lasts, open.length, bodies[0]!.includes('loosens')]).toEqual([is, 1, true])
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
   it.each([

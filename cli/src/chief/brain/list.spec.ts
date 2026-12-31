@@ -42,29 +42,6 @@ it.each([
   expect(Buffer.byteLength(row.topic)).toBeLessThanOrEqual(48)
 })
 
-it('a private topic has a cover only where others can hear it', () => {
-  const secret = decision('first', 'idle', at(10), { topic: 'Refund 340 to Mary', isPrivate: true })
-  const ordinary = decision('second', 'idle', at(10), { topic: 'Button colour', isPrivate: false })
-  const [one, two] = rowsOf([secret, ordinary], reader, NOW, 'ask', true)
-  expect(one).toMatchObject({ cover: 'Private', topic: secret.topic })
-  expect(two).not.toHaveProperty('cover')
-  expect(rowsOf([secret], reader, NOW)[0]).not.toHaveProperty('cover')
-})
-
-it.each([
-  ['Refund', 'Pay Mary?', 'Private', 'Private · before 11:45', 'Private · Went against instructions at 11:45'],
-  ['Hoàn tiền', 'Trả tiền cho Hà?', 'Riêng tư', 'Riêng tư · trước 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
-] as const)('covers a question, a plan and a breach for %s within 48 bytes', (topic, spoken, question, plan, breach) => {
-  const d = decision('private', 'working', at(10), { topic, spoken, isPrivate: true, due: at(11, 45) })
-  const cover = (row: Decision, now = Date.parse(at(11))) => rowsOf([row], reader, now, 'ask', true)[0]!.cover
-  expect(cover(d)).toBe(question)
-  expect(cover({ ...d, isPlan: true })).toBe(plan)
-  expect(cover({ ...d, isPlan: true }, Date.parse(at(11, 45)))).toBe(question)
-  expect(cover({ ...d, isPlan: true }, NOW)).toBe(question)
-  expect(cover({ ...d, warning: { against: 'Wait.', did: 'Paid at 11:45.' }, due: at(11, 30) })).toBe(breach)
-  for (const text of [question, plan, breach]) expect(Buffer.byteLength(text)).toBeLessThanOrEqual(48)
-})
-
 it('marks a conditional plan without a conflict, but leaves a question with a deadline alone', () => {
   const timed = decision('first', 'working', at(10), { topic: 'Menu published', due: at(11, 45), isPlan: true })
   const plain = decision('second', 'working', at(10), { topic: 'Menu prices', due: at(11, 45) })
@@ -137,6 +114,10 @@ it("has an idea of Chief's own after all that an agent waits for, never urgent, 
   expect(rowsOf([idea], reader, NOW)[0]).toMatchObject({ topic: 'Reminders', agent: 'Chief', why: expect.stringMatching(/idea of Chief's own: no agent waits/) })
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('urgent')
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('engine')
+  // Its row had a topic and no word of what Chief would do about it (2026-12-31).
+  expect(rowsOf([idea], reader, NOW, 'advice')[0]!.pick).toBe('Make the reminders faster')
+  const long = { ...idea, order: 'Paint both garden gates in the lighter green now, before the rain comes: sand them first, then two coats.' }
+  expect([rowsOf([long], reader, NOW, 'auto')[0]!.pick, rowsOf([long], reader, NOW, 'ask')[0]!.pick]).toEqual(['Paint both garden gates in the lighter green now', undefined])
 })
 
 // A few icons only, so that a row is told apart before it is read (2026-12-31).
@@ -148,10 +129,7 @@ it.each<[string | undefined, string, Partial<Decision>]>([
   ['care', 'something to mend', { kind: 'fix' }],
   ['ship', 'something sent out', { kind: 'ship' }],
   ...(['design', 'scope', 'order', 'access', 'other'] as const).map((kind): [undefined, string, Partial<Decision>] => [undefined, `a question (${kind})`, { kind }]),
-])('its icon is %s for %s, covered too', (icon, _, more) => {
-  const d = decision('d1', 'idle', at(12), more)
-  for (const isCovered of [false, true]) {
-    const [row] = rowsOf([d], reader, NOW, 'ask', false, () => isCovered)
-    expect([row!.icon, 'icon' in row!, row!.cover !== undefined]).toEqual([icon, icon !== undefined, isCovered])
-  }
+])('its icon is %s for %s', (icon, _, more) => {
+  const [row] = rowsOf([decision('d1', 'idle', at(12), more)], reader, NOW)
+  expect([row!.icon, 'icon' in row!]).toEqual([icon, icon !== undefined])
 })

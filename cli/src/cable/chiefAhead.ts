@@ -30,21 +30,39 @@ export class Ahead {
   }
 
   private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal): AsyncGenerator<Buffer> {
-    const isIt = this.made?.text === text, sound = this.take()
+    const { made } = this, sound = this.take(), isIt = made !== undefined && `${text} `.startsWith(`${made.text} `)
     if (!isIt) sound?.stop()
     else if (sound && !sound.hasFailed) {
       const stop = (): void => sound.stop(signal.reason as Error)
       signal.addEventListener('abort', stop, { once: true })
-      let hasBegun = false
+      // Asked for at once, so that it is there as the first of it ends. It is told again what it is said in, as a voice of its own.
+      const behind = text.slice(made.text.length).trim(), [feeling = ''] = behind.startsWith('[') ? [] : made.text.match(/\[\w+\] /gu)?.slice(-1) ?? []
+      const rest = behind ? new Piece(voice, feeling + behind, signal) : undefined
+      let hasBegun = false, isDone = false
       try {
         for await (const part of sound.sound()) {
           hasBegun = true
           yield part
         }
+        if (hasBegun && rest) {
+          let hasMore = false
+          try {
+            for await (const part of rest.sound()) {
+              hasMore = true
+              yield part
+            }
+          } catch (error) {
+            if (hasMore || signal.aborted) throw error
+          }
+          // Once more: they have heard the beginning, and would be left with half an answer.
+          if (!hasMore) yield* voice.speak(feeling + behind, signal)
+        }
+        isDone = hasBegun
       } catch (error) {
         if (hasBegun || signal.aborted) throw error
       } finally {
         signal.removeEventListener('abort', stop)
+        if (!isDone) rest?.stop()
       }
       if (hasBegun) return
     }

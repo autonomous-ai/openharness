@@ -49,7 +49,7 @@ export type Line = Pick<Exchange, 't' | 'heard' | 'sent' | 'landed'>
 /** How it ended, and what came of it, as it stands after that. Whether something is done only the model says: code knows that a turn
  *  is over, and has the agent's own sentence for it, `says`, which is true whatever stands there. It once said "is done" to "I did
  *  not touch the photo" (chief-review). */
-export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string; isPrivate?: boolean }
+export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string }
 export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
   says: { en: 'says', vi: 'báo' },
@@ -126,7 +126,7 @@ export function readReport(written: string, { order, words, all: every = words, 
   // In another language than the agent's no program can hold them side by side.
   if (!wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
   if (how === 'done' && LEFT.test(words) && !NOT.test(what)) return no('it hides that something was left undone')
-  return { how, what, ...(typeof found.isPrivate === 'boolean' && { isPrivate: found.isPrivate }) }
+  return { how, what }
 }
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
@@ -141,11 +141,11 @@ export function ownReport({ order, words, tongue }: { order: string; words: stri
 const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"]+\?/g) ?? []).map((one) => one.trim()).filter((one) => one.includes(' ')).reduce((left, one) => left.split(one).join(''), text)
 
 /** An order, and what its agent wrote since, the newest last. [given]: the order as the agent got it. */
-export interface Ended { who: string; heard: string; given: string; since: string[]; tongue: Tongue }
+export interface Ended { who: string; heard: string; given: string; since: string[]; tongue: Tongue; /** The other agents that the same words went to: each is judged by its own part. */ others?: string[] }
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
-export async function writeReport({ who, heard, given, since, tongue }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
+export async function writeReport({ who, heard, given, since, tongue, others = [] }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
   const last = since.at(-1) ?? '', about = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], words: last, ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
-  const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
+  const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, ...(others.length ? [`It went to ${others.join(', ')} too, which ${others.length > 1 ? 'do their' : 'does its'} own part. Only what ${who} was given is judged here.`] : []), `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
   if (!reason) return { news: ownReport(about) }
   const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: name, in: text })
   /** Its end, for whoever watches. */
@@ -184,7 +184,7 @@ export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, 
 }
 
 /** Words of theirs that went to an agent. */
-interface Order { id: string; t: number; heard: string; text?: string; held?: string; tongue: Tongue }
+interface Order { id: string; t: number; heard: string; text?: string; held?: string; tongue: Tongue; /** The other agents that the same words went to. */ others: string[] }
 
 export function openReports({ reader, waits, reason, log, now = Date.now, trace, changed }: {
   reader: Reader
@@ -196,7 +196,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
   now?: () => number
   trace?: Trace
   /** There is one more. */
-  changed: (news: News, source: string, signal: AbortSignal) => void
+  changed: () => void
 }): Reports {
   /** By agent, oldest first. */
   const orders = new Map<string, Order[]>()
@@ -249,12 +249,12 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (isNew && (helps(agent) || await reader.runs(id) !== 0)) return again(LOOK_MS)
     if (signal.aborted) return
     const given = asked.text.split('\n')[0]
-    const { news, step, isLater } = await writeReport({ who: handles(reader.agents()).get(id) ?? 'It', heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), tongue: order.tongue }, { reason, signal, log, agent: id, trace })
+    const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), tongue: order.tongue }, { reason, signal, log, agent: id, trace })
     if (signal.aborted) return
     if (!news) return isLater && ++mine.tries < TRIES ? again(LOOK_MS) : undefined
     // "Yes" is no order: what it stood for is.
     mine.row = { id: order.id, agent: id, order: isBare(order.heard) ? given : order.heard, news, since: last.at, ...(step && { step }) }
-    changed(news, words.slice(-WORDS_LETTERS), signal)
+    changed()
   }
 
   const run = (id: string, mine: Known): Promise<void> => look(id, mine).then(() => { if (!mine.row && !mine.isWaiting) mine.isOver = true }, (error) => {
@@ -286,9 +286,10 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
       if (heard) tongue = tongueOf(heard, tongue)
       if (now() - at > LATELY_MS) return
       if (landed && !landed.ok) for (const [id, all] of orders) orders.set(id, all.filter(({ held }) => held !== landed.id))
+      const went = [...new Set((sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : [])))]
       for (const { agent, ok, id: held, text } of sent ?? []) {
         if (!ok) continue
-        orders.set(agent, [...(orders.get(agent) ?? []).filter((one) => now() - one.t <= LATELY_MS), { id: `${t} ${agent}`, t: at, heard, tongue, ...(text !== undefined && { text }), ...(held && { held }) }])
+        orders.set(agent, [...(orders.get(agent) ?? []).filter((one) => now() - one.t <= LATELY_MS), { id: `${t} ${agent}`, t: at, heard, tongue, others: went.filter((one) => one !== agent), ...(text !== undefined && { text }), ...(held && { held }) }])
         watch(agent)
       }
     },

@@ -28,7 +28,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 /** A decision that waits, called [topic]. */
 const waits = (topic: string, more: Partial<Decision> = {}): Decision => {
   const agent = agents[decisions.all().length % agents.length]
-  return decisions.add({ isPrivate: false,
+  return decisions.add({
     kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, ...more,
   })
 }

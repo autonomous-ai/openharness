@@ -1,7 +1,5 @@
 import { expect, it } from 'vitest'
-import { moreWaits, whatWaits } from './picking.js'
-import { hasNumber, hushSaid, isPrivate, quietWish } from './quiet.js'
-import { backSaid_, countSaid } from './speech.js'
+import { hushSaid, quietWish } from './quiet.js'
 
 const now = new Date(2026, 11, 30, 15, 26).getTime(), HOUR = 60
 const minutes = (heard: string): number | undefined => { const wish = quietWish(heard, now); return wish && Math.round((wish.until - now) / 60_000) }
@@ -59,23 +57,6 @@ it.each<[string, string]>([
   ['Yes, but not on the first page. I have a client here.', 'Yes, but not on the first page.'], ['Tell Docs to add the logo, but not on the first page, and be quiet for an hour.', 'Tell Docs to add the logo, but not on the first page'], ['Three pixels, and be quiet for an hour.', 'Three pixels'],
   ['Yes, and tell Docs to stop, there is a client here.', 'Yes, and tell Docs to stop'], ['Be quiet for an hour, I have a client here.', ''],
 ])('"%s" says beside it: "%s", as they said it', (heard, rest) => { expect(quietWish(heard, now)!.rest).toBe(rest) })
-
-it.each(['They charged you 480 dollars.', 'They took four hundred and eighty from your Visa twice.', 'That comes to twelve thousand.', 'Mail nói bị trừ 480 đô.', 'Khách chuyển ba triệu rồi.', 'Anna is leaving the company.', 'Your mother is in hospital.', 'They want to buy the company.'])('"%s" is not for aloud', (text) => {
-  expect(isPrivate(text)).toBe(true)
-})
-it.each<[string, string[]]>([['They charged you twice.', ['Ed']], ['The salary is due.', ['Al']], ['The doctor called.', ['Doc']], ['Two: refund of 480 dollars and menu words.', ['Refund of 480 dollars']]])('"%s" is private beside %j', (text, names) => { expect(isPrivate(text, names)).toBe(true) })
-it.each<[string, string[], string]>([['The pin on the map is done.', [], ''], ['The token colours are done.', [], ''], ['Cái thẻ ở trang đầu xong rồi.', [], ''], ['Sent to Billing!', ['Billing'], ''], ['Two: phone prices and menu words. Which one first?', ['Phone prices'], ''],
-  ['Shall I tell Docs: delete the old receipts?', [], 'Tell Docs to delete the old receipts.']])('"%s" is, beside the names %j and their own words "%s"', (text, names, theirs) => { expect(isPrivate(text, names, theirs)).toBe(false) })
-
-// "Eighteen wait for you, Radio price first." is a count, and "Radio price: 18" may be a sum.
-it.each<[string, boolean]>([
-  ...(['en', 'vi'] as const).flatMap((tongue) => [2, 3, 4, 12, 18, 21, 60].flatMap((n) => {
-    const topics = ['Radio price', ...Array.from({ length: n - 1 }, (_, i) => `Page ${String.fromCharCode(97 + (i % 26))}`)], rows = topics.map((topic, i) => ({ id: `d${i}`, topic, agent: 'Site' }))
-    return [whatWaits(rows, tongue), moreWaits(rows, tongue), countSaid(topics, { agents: 0, starting: false }, tongue), backSaid_(undefined, topics, tongue)].map((text): [string, boolean] => [text, false])
-  })),
-  ['Eighteen wait for you, Radio price first. Raise it to nineteen?', true], ['The radio price is eighteen now.', true], ['Eighteen. The radio price went up.', true], ['Eighteen people wait for the radio price.', true], ['Three wait for you: Radio price 480, Page order and Menu words.', true],
-  ['Có mười tám việc cần quyết, gấp nhất là giá radio. Tăng lên mười chín nhé?', true], ['Giá radio là mười tám.', true],
-])('"%s" has a number beside the count of what waits: %s', (text, is) => { expect(hasNumber(text)).toBe(is) })
 
 // A song sang "whisper" behind what they asked: "Quiet for an hour.", and no answer (2026-12-31).
 it.each(['How many boats came in this morning? whisper', 'How many boats came in this morning? Whisper.', 'Whisper. How many boats came in this morning?', 'How many boats came in this morning, quiet', 'Tell Docs to stop. Silence.', 'Yes. Quiet.', 'No noise, how is Docs?', 'Be quiet, how is Docs?', 'Say nothing. How is Docs?', 'Sáng nay có mấy chuyến? Im lặng.', 'Im lặng, sáng nay có mấy chuyến?', 'Docs sao rồi, yên lặng'])('"%s": one bare word beside something else is no wish', (heard) => {

@@ -76,6 +76,17 @@ const SAME_AGAIN = 0.7
 interface Read { isSo?: boolean; word: Promise<boolean> }
 /** A question that asks one thing and no more. "I've told Shop, anything else?" says something as well. */
 const ONLY_ASKS = /^(?:(?![,;:] | [–—-] ).)*\?$/u
+/** So many letters take a second and a half to say, and the voice of what comes behind them is there by then. */
+const BEGINS_LETTERS = 24
+/** The first of [text] that is long enough to begin with: what is offered or asked at its end may still be left out. */
+const beginningOf = (text: string): string => {
+  let first = ''
+  for (const one of sentences(text)) {
+    first = [first, one].filter(Boolean).join(' ')
+    if (first.length >= BEGINS_LETTERS) break
+  }
+  return first
+}
 const IS_SO: Read = { isSo: true, word: Promise.resolve(true) }
 /** What one answer of its has written by now. */
 interface Written { soFar: string; besideTool: boolean; /** The sentence that would begin it, and is read. */ waitsFor?: Read; waitsForOrder?: true; waitsForWho?: true; isOver?: true }
@@ -94,6 +105,8 @@ export interface ByModel {
 
 /** Of each agent with news since the page, its newest messages: they ask how it stands, not for its whole day. */
 const SINCE_MESSAGES = 3
+/** "How many are red? Also, tell Site …": what joins the two is none of the question. "How many are red? Since when?" is. */
+const JOINS = /\?[\s\p{P}]+(?:(?:oh|ok|okay|and|also|then|but|plus|so|well|one more thing|another thing|với lại|và|rồi|còn|à|ờ|mà|thêm nữa|ngoài ra|tiện thể|sẵn)[\s\p{P}]*)+$/iu
 
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
@@ -138,7 +151,8 @@ export function openByModel(talk: Talking): ByModel {
         const report = turn.stands.replyTo ? talk.decisions.get(turn.stands.replyTo) : undefined
         if (report && isBreach(report) && turn.sent.some((one) => one.ok && one.agent === report.agent)) talk.decisions.close(report.id, 'typed', { words: heard })
         // "…, and is the price page live": what they said beside it, when that is a question, or an order for another.
-        const other = besideIt(words)
+        // "How many are red? Also, tell Site …": the word that joins the two is none of the question.
+        const other = besideIt(words).replace(JOINS, '?')
         besideWho = other ? talk.forPerson(turn, other) : undefined
         if (isQuestion(other) || isForChief(other)) turn.left = other
         else turn.left ??= asksWith()
@@ -366,13 +380,13 @@ export function openByModel(talk: Talking): ByModel {
     const begins = (written: Written): void => {
       const { soFar, besideTool } = written
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
-      // While it is quiet it is read to its end first: a part of it may not be for aloud.
-      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || turn.stands.reads?.length || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      // While it is quiet it is read to its end first: what it offers behind it is left out.
+      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
-      if (made !== first && !(its.isSo && isTheirs)) {
+      if (made !== first && turn.likely === undefined && !(its.isSo && isTheirs)) {
         made = first
         talk.voice.make(first, turn.clip)
       }
@@ -525,6 +539,14 @@ export function openByModel(talk: Talking): ByModel {
     }
     // What is not for Chief, or has its answer from code, has none here.
     early?.comes()
+    // What is said only once it is whole has its voice made as well: they wait for the microphone, and not for that behind it.
+    if (early && !isTheirs && made === undefined && turn.likely === undefined && turn.hush === undefined && !talk.isQuiet()) {
+      const first = beginningOf(reply.text)
+      if (first && !isOfOpen(first)) {
+        made = first
+        talk.voice.make(first)
+      }
+    }
     if (early && !await early.isTheirs) return
     if (called && isBare()) {
       await read()
@@ -750,11 +772,6 @@ export function openByModel(talk: Talking): ByModel {
     if (put) {
       reply.text = reply.text.replace(questionsIn(reply.text), '').trim() || reply.text
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
-    }
-    // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
-    if (turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
-      talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
-      return await talk.leave(turn, { as: 'nothing', why: 'the answer repeats a private question that was only offered: it stays covered' })
     }
     // The model never puts a decision in its own words: one that its answer comes near is put whole, by code, and is before them
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met

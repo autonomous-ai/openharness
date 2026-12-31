@@ -466,26 +466,19 @@ describe('a Pro that greets a Harness that has just started', () => {
 })
 
 describe('what Chief shows', () => {
-  it.each([
-    ['end', 'Refund 340 to Mary', 'Private'],
-    ['timeout', 'Refund 340 to Mary', 'Private'],
-    ['end', 'Mary · Went against instructions at 11:45', 'Private · Went against instructions at 11:45'],
-    ['timeout', 'Hà · Đã làm trái lời dặn, 11:45', 'Riêng tư · Đã làm trái lời dặn, 11:45'],
-  ])('a covered topic opens only here and is covered again at %s (%s)', async (how, subject, cover) => {
+  // Beside others each row was one word, "Private", until it was tapped, and had no pick (2026-12-31).
+  it('a row about money or a person has its topic and what Chief would do on every Pro, tapped or not', async () => {
     const { desk, plug } = deskOf()
-    const one = plug(), other = plug()
-    const covered = { id: 'd1', topic: subject, agent: 'Shop', cover }
-    const topic = (pro: FakePro) => (pro.sentOf('chief.list').at(-1)?.items as ChiefRow[])[0].topic
-    desk.list([covered])
+    const pros = [plug(), plug()], open: ChiefRow[] = [{ id: 'd1', topic: 'Refund 340 to Mary', agent: 'Shop', pick: 'Pay it' }, { id: 'd2', topic: 'Lương của Hà', agent: 'Shop', pick: 'Giữ như cũ' }]
+    const shows = (): unknown[] => pros.map((pro) => pro.sentOf('chief.list').at(-1)?.items)
+    desk.list(open, 'advice')
     await settled()
-    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
-    one.control('next')
+    expect(shows()).toEqual([open, open])
+    pros[0]!.control('next')
     await settled()
-    expect([topic(one), topic(other)]).toEqual([covered.topic, covered.cover])
-    if (how === 'end') one.control('over', { by: 'end' })
-    else await pass(60_000)
+    pros[0]!.control('over', { by: 'end' })
     await settled()
-    expect([topic(one), topic(other)]).toEqual([covered.cover, covered.cover])
+    expect(shows()).toEqual([open, open])
   })
   it('the decisions and Live\'s order go to every Pro, within what one holds, and as a frame does', async () => {
     const { desk, plug } = deskOf()
@@ -514,10 +507,10 @@ describe('what Chief shows', () => {
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
-  it('the icon of a row goes with it, covered or not', async () => {
+  it('the icon of a row goes with it', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()
-    desk.list([{ id: 'd1', topic: 'Old photos', agent: 'desk plants', icon: 'care' }, { id: 'd2', topic: 'Shop page', agent: 'desk plants', icon: 'ship', cover: 'Private' }, { id: 'd3', topic: 'Phone prices', agent: 'desk plants' }])
+    desk.list([{ id: 'd1', topic: 'Old photos', agent: 'desk plants', icon: 'care' }, { id: 'd2', topic: 'Shop page', agent: 'desk plants', icon: 'ship' }, { id: 'd3', topic: 'Phone prices', agent: 'desk plants' }])
     await settled()
     expect((pro.sentOf('chief.list')[0]!.items as ChiefRow[]).map((row) => row.icon)).toEqual(['care', 'ship', undefined])
   })
@@ -1685,6 +1678,44 @@ describe('what Chief may say in a moment', () => {
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
     expect(voiceMs(lines)[0]).toBeLessThan(50)
     expect([asked, stopped]).toEqual([['Yes, it is.'], []])
+  })
+
+  it('is the beginning of a longer one too: only what comes behind it is asked for, at once and in the same feeling', async () => {
+    const { asked, desk, make, pro, says, stopped } = byHand()
+    desk.makes('[calm] Yes, it is.')
+    await settled()
+    await make('[calm] Yes, it is.')
+    expect(says('[calm] Yes, it is. Docs has it too.')).toBe(true)
+    await settled()
+    expect(asked).toEqual(['[calm] Yes, it is.', '[calm] Docs has it too.'])
+    await make('[calm] Docs has it too.')
+    await pass(4_000)
+    expect(pro.spoken!.equals(loud(Buffer.concat([soundOf(1), soundOf(1)])))).toBe(true)
+    expect(stopped).toEqual([])
+  })
+
+  it('and what comes behind it is asked for once more where that failed: they do not hear half an answer', async () => {
+    const { asked, desk, make, pro, says } = byHand()
+    desk.makes('Yes, it is.')
+    await settled()
+    expect(says('Yes, it is. Docs has it too.')).toBe(true)
+    await settled()
+    await make('Docs has it too.', new Error('gone'))
+    await make('Yes, it is.')
+    await settled()
+    expect(asked).toEqual(['Yes, it is.', 'Docs has it too.', 'Docs has it too.'])
+    await make('Docs has it too.')
+    await pass(4_000)
+    expect(pro.spoken!.equals(loud(Buffer.concat([soundOf(1), soundOf(1)])))).toBe(true)
+  })
+
+  it('but not the beginning of another sentence', async () => {
+    const { asked, desk, says, stopped } = byHand()
+    desk.makes('Yes, it')
+    await settled()
+    expect(says('Yes, items are in.')).toBe(true)
+    await settled()
+    expect([asked, stopped]).toEqual([['Yes, it', 'Yes, items are in.'], ['Yes, it']])
   })
 
   it('goes on as the rest of it comes, where it is said before it is made', async () => {

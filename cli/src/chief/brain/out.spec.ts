@@ -2,13 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import type { Decisions } from './decisions.js'
+import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { ofItselfSaid } from './opening.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -23,7 +23,7 @@ beforeEach(async () => {
   reader = new FakeReader()
   devices = new FakeDevices()
   ;[site, docs] = ['Site', 'Docs'].map((name) => reader.add(name))
-  decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   isOut = false
   refuses = undefined
   asked = []

@@ -2,30 +2,28 @@
  * A yes that has its agent's name in it, or names whom it is for: "Yes, Shop.", "Yep, that one is for Shop.", "Yes, only for Garden." It needs none (2026-12-31), but nothing
  * that they say beside their yes goes to the agent as a message.
  */
-import type { ChiefAgent, Decision } from '../types.js'
+import type { ChiefAgent } from '../types.js'
 import type { Stands } from './brief.js'
-import { afterYes, beginsNo, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
+import { afterYes, beginsNo, isNo, isQuestion, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { questionsIn } from './speech.js'
-import { asksToHear, isWayOfYes, WAY_WORDS } from './wayOfYes.js'
+import { isWayOfYes, WAY_WORDS } from './wayOfYes.js'
 
 /** More than so many are called all of them. */
 const EACH = 2
 
 /** Chief has asked something in what stands before them, also where it went on after its question: "Got a minute? It's about Poster 10.". */
-export const hasAsked = (before: string, stands: Pick<Stands, 'opens' | 'reads'>): boolean =>
-  questionsIn(before) !== '' || [stands.opens, stands.reads].some((one) => one !== undefined)
+export const hasAsked = (before: string, stands: Pick<Stands, 'opens'>): boolean =>
+  questionsIn(before) !== '' || stands.opens !== undefined
 
 const WHEN = /(?:^| )(?:tomorrow|tonight|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|once|twice|half|slowly|quietly|mai|mốt|tối nay|chiều nay|sáng mai|một nửa|từ từ)(?= |$)/u
 const TELLS = /^(?:(?:please|just|ok|okay|hãy) )?(?:tell|bảo|nói với|nói|nhắn) (.+)$/u, MANNERS = /(?:^| )(?:please|thanks|thank you|nhé|nha|ạ|đi|luôn|the|agent|to|cho|với|and|và)(?= |$)/gu
-/** They want a private one read aloud. */
-const READ_OUT = /(?:(?:please )?read (?:it|that)(?: (?:out|aloud|out loud|to me))?|đọc (?:đi|lên|cho nghe|lên đi))$|^(?:read it(?: (?:aloud|to me|out loud))?|đọc (?:đi|cho nghe))(?= )/u
 const ALL = /^(.*?) ?(?:all of them|both of them|all|both|tất cả|cả hai)$/u
 /** "Yes, Shop.", "Tell Shop yes.", "Shop, yes.", "Ừ, Shop.": the yes or the no in it, where all else of it is the names of just [whom]. A sentence that goes on
- *  about something, or asks, is none. [isToRead]: to a private one "Shop, read it to me" is a yes too: "Yes, Shop is open till six.", "Shop? Yeah, I'll call them." */
-export function answerByName(heard: string, whom: string[], agents: ChiefAgent[], isToRead = false): string | undefined {
+ *  about something, or asks, is none: "Yes, Shop is open till six.", "Shop? Yeah, I'll call them." */
+export function answerByName(heard: string, whom: string[], agents: ChiefAgent[]): string | undefined {
   if (!whom.length || heard.includes('?') || /[.!…]\s+\S/u.test(heard.trim().replace(/^[^.!…]+[.!…]\s+(?=\S+\s*[.!…]*$)/u, ''))) return undefined
-  const all = plain(heard), said = isToRead ? all.replace(READ_OUT, 'yes').replace(/^((?:yes|yeah|ừ|có) .+) yes$/u, '$1') : all, names = handles(agents), is = (rest: string): string | undefined => { const one = rest.replace(MANNERS, ' ').replace(/\s+/gu, ' ').trim(); return one !== '' && (isYes(one) || isNo(one)) ? one : undefined }
+  const said = plain(heard), names = handles(agents), is = (rest: string): string | undefined => { const one = rest.replace(MANNERS, ' ').replace(/\s+/gu, ' ').trim(); return one !== '' && (isYes(one) || isNo(one)) ? one : undefined }
   if (whom.length > EACH) { const lead = ALL.exec(said)?.[1]; return lead ? is(lead) : undefined }
   // As it would stand where somebody is told something: "yes, sharp" is heard for one called Shop there.
   const told = TELLS.exec(said)?.[1]
@@ -43,13 +41,12 @@ export function answerByName(heard: string, whom: string[], agents: ChiefAgent[]
 const EVERYBODY = /(?:^| )(?:all of them|both of them|all|both|tất cả|cả hai)(?= |$)/u
 const nameless = (text: string, ways: string[]): string => ways.reduce((all, way) => all.replaceAll(` ${way} `, ' @ '), ` ${text} `).trim().replace(/@(?: (?:(?:and|with|và|với) )?@)+/gu, '@')
 /** "Yep, that one is for Shop.": a yes with the name anywhere in it, and nothing else asked (wayOfYes.ts). It takes the names of all of them. */
-function yesAround(heard: string, { whom, text, does, isToRead }: Asked, agents: ChiefAgent[]): boolean {
-  // To a private one "what does Shop say?" asks for just that.
-  if (!whom.length || ((heard.includes('?') || isQuestion(heard)) && !(isToRead && asksToHear(plain(heard))))) return false
+function yesAround(heard: string, { whom, text, does }: Asked, agents: ChiefAgent[]): boolean {
+  if (!whom.length || heard.includes('?') || isQuestion(heard)) return false
   const said = plain(heard), names = handles(agents), own = whom.map((id) => plain(names.get(id) ?? ''))
   // Its name is made of the very words that a yes is.
   if (own.some((name) => !name || name.split(' ').every((word) => WAY_WORDS.has(word)))) return false
-  const isWay = (ways: string[], theirs = said): boolean => isWayOfYes(nameless(theirs, ways), { asked: nameless(plain(text), own), ...(does && { does: nameless(plain(does), own) }), ...(isToRead && { isToRead }) })
+  const isWay = (ways: string[], theirs = said): boolean => isWayOfYes(nameless(theirs, ways), { asked: nameless(plain(text), own), ...(does && { does: nameless(plain(does), own) }) })
   if (whom.length > EACH) return isWay(own, said.replace(EVERYBODY, ' @'))
   const others = new Set([...names].filter(([id]) => !whom.includes(id)).map(([, name]) => plain(name)))
   const ways = whom.map((id, at) => {
@@ -110,15 +107,6 @@ function fewerOf(heard: string, { whom, text, does, about = '', isBack }: Asked,
   return named.length < whom.length && isWayOfYes(said, { asked: nameless(plain(text), own), ...(does && { does: nameless(plain(does), own) }) }) ? { only: whom.filter((id) => named.includes(id)), rest: '', ...(isBack && !HANDS.test(all.map(({ word }) => word).join(' ')) && { isBare: true as const }) } : undefined
 }
 
-/** They want to hear something: "read me the one about …", "…, đọc đi em". "He asked what it was" tells of it. */
-export const HEARS_THAT = /^(?:(?:please|ok|okay|yes|yeah|sure|chief|ừ|ờ|vâng|rồi) )*(?:(?:let me|let s|i want to|i d like to|i would like to) hear|read|tell me about|đọc|nghe|mở|cho (?:anh|chị|em|tôi|mình) nghe)(?= )| (?:đọc|nghe)(?: (?:đi|lên|luôn|thử|với|cho|anh|chị|em|tôi|mình|nghe|nhé|nha|ạ))*$/u
-/** They name what [d] is about, all of it: "Mina's pay", of "Pay for Mina". One word of it may be of anything, and so may a topic that another of
- *  [open] has in its own. */
-export function namesTopic(words: string, d: Decision, open: Decision[]): boolean {
-  const topic = content(d.topic ?? ''), said = new Set(content(words)), hasAll = (all: Set<string>): boolean => topic.every((word) => all.has(word))
-  return new Set(topic).size > 1 && hasAll(said) && !saysNot(words) && !open.some((one) => one.id !== d.id && hasAll(new Set(content(one.topic ?? ''))))
-}
-
 export interface Asked {
   /** Whom a yes would go to. */
   whom: string[]
@@ -130,17 +118,15 @@ export interface Asked {
   about?: string
   /** What a yes does, in its own words: who repeats them says yes. */
   does?: string
-  /** It is a private one, and a yes reads it aloud. */
-  isToRead?: boolean
 }
 /** A yes or a no that has its agent's name in it, or whom it is for: [heard] is that yes or no. [only]: it is for these alone. [isBare]: with others about they gave the bare names of these to what was
  *  read back for more, and it goes to them at once. */
 export interface Taken { heard: string; only?: string[]; isBare?: true }
 export function takeByName(heard: string, asked: Asked | undefined, agents: ChiefAgent[]): Taken | undefined {
   if (!asked) return undefined
-  const fewer = asked.isToRead ? undefined : fewerOf(heard, asked, agents)
+  const fewer = fewerOf(heard, asked, agents)
   if (fewer === 'thing') return undefined
-  const named = fewer ? 'yes' : answerByName(heard, asked.whom, agents, asked.isToRead) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined)
+  const named = fewer ? 'yes' : answerByName(heard, asked.whom, agents) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined)
   // "No, Docs." is of another one.
   if (named === undefined || isNo(named)) return undefined
   return { heard: `${tongueOf(heard) === 'vi' ? 'Ừ' : 'Yes'}${fewer?.rest ? `, ${fewer.rest}` : '.'}`, ...(fewer && { only: fewer.only, ...(fewer.isBare && { isBare: true as const }) }) }

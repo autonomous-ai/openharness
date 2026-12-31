@@ -17,7 +17,7 @@ const START = new Date(2026, 11, 29, 14, 0).getTime(), MINUTE = 60_000
 type Said = [minute: number, from: ChiefMessage['from'], text: string]
 const paint: Answer = {
   asks: 'whether to buy paint', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: 'it costs money', question: 'Buy the white paint for the kitchen?', options: ['Yes, buy it', 'No, not yet'], pick: 0, pick_why: 'the walls are ready',
-  kind: 'spend', spoken: 'The kitchen walls are ready. Buy the white paint?', facts: [], isPrivate: false,
+  kind: 'spend', spoken: 'The kitchen walls are ready. Buy the white paint?', facts: [],
 }
 const other: Answer = { ...paint, bring: false, why: 'a report' }
 const NOTHING = '{"same": "", "settled": null, "why": "nothing"}'

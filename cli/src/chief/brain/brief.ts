@@ -86,7 +86,7 @@ export interface Exchange {
   warned?: true
   /** Chief broke in by itself with it: where their own last words to agents were before it (whereWas.ts). */
   was?: Was
-  /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
+  /** What came of these orders was in it, as they had asked about the agent, or what was finished while they were away: it is not told by itself any more. */
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
@@ -128,8 +128,6 @@ export interface Stands {
   redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
-  /** What is private and was only offered aloud, by the ids of the decisions and reports: a yes hears it. */
-  reads?: string[]
   /** The report they were just asked about. It has no order to approve. */
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */

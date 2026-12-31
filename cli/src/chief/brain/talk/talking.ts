@@ -189,6 +189,8 @@ export interface Answering extends Turn {
   odds?: Promise<number | undefined>
   /** What the model was asked for it before all else was known. */
   early?: AskedEarly
+  /** What code will most likely say to it: its voice is made since their pause, and none of the model's in its place. */
+  likely?: string
   /** The language of the talk before it. */
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
@@ -245,11 +247,11 @@ export interface Answering extends Turn {
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
 export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
-export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
+export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -262,8 +264,6 @@ export interface TalkOptions {
   session: Session
   /** A call with room to think, for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
-  /** The existing privacy judge for a row whose look is missing or ambiguous. */
-  ordinary?: (text: string, signal: AbortSignal) => Promise<string>
   /** The same with no room to think, for whoever waits to hear how it stands (askedFor.ts). */
   standing?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */
@@ -286,8 +286,6 @@ export interface TalkOptions {
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
   /** Whether they state that what they were asked is done or not needed, or take their answer back (gone.ts). Left out, the reader's word is enough. */
   ends?: (asked: MaybeGone, signal: AbortSignal) => Promise<Ends | undefined>
-  /** Whether these words of an agent tell only of its work, so that others may hear them (aloud.ts). Left out, nobody could say. */
-  isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>
   /** Whether the quiet they asked for is over with what they say (quietOver.ts). Left out, nobody could say. */
   isQuietOver?: (said: OnQuiet, signal: AbortSignal) => Promise<boolean>
   /** Those of its sentences that have nobody think that something went, where nothing did (claims.ts). Left out, all are. */
@@ -483,13 +481,8 @@ export interface Turns {
   passesOver(turn: Answering): void
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
-  /** A new Pro, or a place where others may hear. */
+  /** Others were heard here in the last seven days (toWhom.ts): it weighs whom words are for, and nothing else. */
   mayBeHeard(): boolean
-  /** Private by a look, by its words or by a name, whoever is about. */
-  isPrivate(d: Decision): boolean
-  covered(d: Decision): boolean
-  /** What is said of a private one before they want to hear it: that its agent has a question, or, where it asked nothing, something for them. */
-  offerSaid(d: Decision, tongue?: Tongue): string
   /** So a talk here had it that ended [at]: others work beside this desk. */
   wasOfMany(at: number): void
   /** Others were heard in this talk: written with each line of it, as Chief may stop before its end. */

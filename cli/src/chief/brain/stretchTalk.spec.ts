@@ -51,7 +51,7 @@ const write = (project: string, ...points: Array<[string, number]>): void => {
   notes.writePage(page.page, takenIn(reader, page.page))
 }
 const open = (agent: ChiefAgent, topic: string, question: string): Decision => decisions.add({
-  kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options: ['Yes', 'Not yet'], facts: [], spoken: question, pick: 0, why: 'It is ready.', topic, isPrivate: false,
+  kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options: ['Yes', 'Not yet'], facts: [], spoken: question, pick: 0, why: 'It is ready.', topic,
 })
 
 it('a thing done and gone from the page within the hour is told, and one from before it is not', async () => {

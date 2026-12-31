@@ -1,5 +1,5 @@
 // The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each its icon, one of four, and beside
-// that from the top: whose it is and how long ago it opened, small; its topic, large, on two lines where one does not hold it; what they would choose. Nothing ends in dots. At the top right one word: what Chief does with them. Amber is the time
+// that from the top: whose it is and how long ago it opened, small; its topic, large, on two lines where one does not hold it; "Advice:" and what they would choose, on two lines too. Nothing ends in dots. At the top right one word: what Chief does with them. Amber is the time
 // of an urgent one; the one that is talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone
 // they are grey: they wait, and nobody can talk about them.
 #include <stdio.h>
@@ -12,13 +12,15 @@
 #include "pro_canvas.h"
 
 enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, ICON = 72, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
+static const char ADVICE[] = "Advice: ";   // the colour alone does not say what that line is (owner, 2026-12-31)
+enum { WORDS_MAX = sizeof ADVICE - 1 + DEC_PICK_MAX };
 
 static bool sign(char c) { return c && strchr(" -./_", c); }
 static bool breaks(const char *t, size_t i) { return !t[i] || t[i] == ' ' || (sign(t[i - 1]) && !sign(t[i])); }   // a line may end before i
 
 static int wide(const ht_pro_font_t *face, const char *t, size_t n)
 {
-    char line[DEC_PICK_MAX];
+    char line[WORDS_MAX];
     memcpy(line, t, n);
     line[n] = 0;
     return ht_pro_width(face, line);
@@ -43,7 +45,7 @@ size_t ph_fit_words(char *out, const char *t, const ht_pro_font_t *face, int w)
 }
 
 // In two lines, the longer one as short as can be; what two do not hold ends with its last whole word.
-void ph_two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, const ht_pro_font_t *face, int w)
+void ph_two_lines(char *up, char *low, const char *t, const ht_pro_font_t *face, int w)
 {
     const size_t all = strlen(t);
     size_t best = 0, from = 0;
@@ -98,15 +100,16 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     ht_pro_rect_aa(s, x + border, y + border, WIDTH - 2 * border, HEIGHT - 2 * border, 28 - border, ht_rgb(fill));
     const bool pick = d->pick[0] && there && advice && !green;
     const ht_pro_font_t *face = ht_pro_width(&ph_sb_40, d->topic) <= w ? &ph_sb_40 : &ph_sb_34;
-    const bool two = ht_pro_width(face, d->topic) > w;
+    char when[DEC_TEXT_MAX], line[WORDS_MAX], low[WORDS_MAX], theirs[WORDS_MAX];
+    snprintf(theirs, sizeof theirs, "%s%s", ADVICE, d->pick);
+    const bool two = ht_pro_width(face, d->topic) > w, more = pick && !two && ht_pro_width(&ph_rg_30, theirs) > w;
     // Whose it is and how long ago. An urgent one has its time before the name (chief.list): that stands for how long ago, in amber.
     const unsigned grey = green ? rim : there ? 0x8794A4 : 0x55606C;
     const char *dot = d->urgent ? strstr(d->agent, DOT) : NULL, *whose = dot ? dot + strlen(DOT) : d->agent;
-    char when[DEC_TEXT_MAX], line[DEC_TEXT_MAX + 32];
     if (dot) snprintf(when, sizeof when, "%.*s", (int)(dot - d->agent), d->agent);
     else snprintf(when, sizeof when, "%s", ago);
     const char *between = whose[0] && when[0] ? DOT : "";
-    const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (two ? pick ? 32 : 47 : pick ? 43 : 64);
+    const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (more ? 28 : two ? pick ? 32 : 47 : pick ? 43 : 64);
     (void)ph_fit_words(line, whose, &ph_rg_24, w - behind);
     strcat(line, between);
     if (dot) ph_text(s, left + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
@@ -115,15 +118,17 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
     draw_icon(s, d->icon, x + PAD, y + HEIGHT / 2, green ? rim : there ? 0xC9D6E8 : ink);
     if (two) {
-        char low[DEC_TEXT_MAX];
         ph_two_lines(line, low, d->topic, &ph_sb_32, w);
         ph_text(s, left, cy + 40, w + 2, &ph_sb_32, ink, line);
         ph_text(s, left, cy + 76, w + 2, &ph_sb_32, ink, low);
-    } else ph_text(s, left, cy + 46, w + 2, face, ink, d->topic);
+    } else ph_text(s, left, cy + (more ? 43 : 46), w + 2, face, ink, d->topic);
     if (!pick) return;
-    char theirs[DEC_PICK_MAX];
-    (void)ph_fit_words(theirs, d->pick, &ph_rg_30, w);
-    ph_text(s, left, cy + (two ? 118 : 93), w + 2, &ph_rg_30, 0x8FD9EE, theirs);
+    enum { BLUE = 0x8FD9EE };
+    if (more) {
+        ph_two_lines(line, low, theirs, &ph_rg_30, w);
+        ph_text(s, left, cy + 121, w + 2, &ph_rg_30, BLUE, low);
+    } else (void)ph_fit_words(line, theirs, &ph_rg_30, w);
+    ph_text(s, left, cy + (more ? 86 : two ? 118 : 93), w + 2, &ph_rg_30, BLUE, line);
 }
 
 // "9m", "1h", "2d"; nothing while the Pro knows no time.

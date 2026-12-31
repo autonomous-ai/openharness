@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -72,6 +72,10 @@ export interface AsksBack {
   notSent(turn: Answering, isCutOff?: boolean): string
 }
 
+/** That nobody has said it, or that Chief has not seen it. */
+const KNOWS_NOT = /(?:^| )(?:nobody|no one|none|nothing|not|never|isn t|hasn t|haven t|hadn t|don t|doesn t|didn t|chưa|không)(?= |$)/u
+const LEANS = /^(?:if|when|once|unless|since|as|because|before|until|nếu|khi|hễ|vì|trước|trong|để)(?= |$)/u
+
 /** So many letters of an act are enough to know it by. */
 const MOST_ACT = 90
 
@@ -111,7 +115,18 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isLoose = (one: string): boolean => names.some((name) => passesOn(one, name)) || (offersToAsk(one) && !hasThemDo(one) && tellAsked(one, names) === undefined)
     const mine = sentences(text).filter((one) => one.endsWith('?') && (offersToAsk(one) || isLoose(one) || tellAsked(one, names) !== undefined) && !(asked && (isItsQuestion(asked, one) || putIn(asked, one))))
     const left = mine.reduce((all, one) => all.replace(one, ' '), text).replace(/\s+/gu, ' ').trim()
-    if (!mayAsk || turn.sent.length > 0) return { text: left || (mine.length ? SAID.noAnswer[talk.tongue] : '') }
+    // Behind what went nothing is held for a yes: "Nobody has said its name, shall Wren repeat it?" "Yes." got "Who should I tell, and what?" (2026-12-31). Who has the
+    // order has all that they said. One about anybody else is asked, as is what no yes answers, and an offer to tell that one is held as any.
+    const whose = mark === undefined ? mine.map((one) => namedIn(agents, one)) : mark === 'broken' ? [] : [agents.filter(({ id, name }) => [talk.nameOf(id), name].some((one) => plain(one) === plain(mark.to)))]
+    const isToOther = whose.length > 0 && whose.every((of) => of.length > 0 && !of.some(({ id }) => turn.sent.some(({ agent }) => agent === id)))
+    if (turn.sent.length > 0 && !isToOther) {
+      const isOffer = (one: string): boolean => { const of = namedIn(agents, one); return mine.includes(one) || (takesYes(one) && of.length > 0 && of.every(({ id }) => turn.sent.some((its) => its.agent === id)) && !(asked && (isItsQuestion(asked, one) || putIn(asked, one)))) }
+      // Of what it says before that only that nobody knows stays: "Wren called it the round one, right?" and "In that case, …" say nothing true by themselves.
+      const before = (one: string): string => { const [, says = '', asks = ''] = /^(.*)(?:[,;]|\s[—–-])\s(.*)$/u.exec(one) ?? []; return namedIn(agents, asks).length && says.split(/\s+/).length > 2 && !namedIn(agents, says).length && KNOWS_NOT.test(plain(says)) && !LEANS.test(plain(says)) ? `${says}.` : '' }
+      const all = sentences(text), kept = all.map((one) => (one.endsWith('?') && isOffer(one) ? before(one) : one)).filter(Boolean).join(' ')
+      return { text: kept || (mine.length || (all.length && !turn.words && turn.left && isQuestion(turn.left)) ? SAID.noAnswer[talk.tongue] : '') }
+    }
+    if (!mayAsk) return { text: left || (mine.length ? SAID.noAnswer[talk.tongue] : '') }
     const putTo = (agent: ChiefAgent, words: string, more: Partial<NonNullable<Stands['offer']>> = {}): Awaited<ReturnType<AsksBack['offerOf']>> => {
       const asks = offerSaid(talk.nameOf(agent.id), words, talk.tongue, words.endsWith('?') || (!more.isChiefs && isQuestion(words))), first = few(left, { sentences: 2, letters: MOST_LETTERS - asks.length }), room = first.length + asks.length < MOST_LETTERS + 10
       return { text: [room && first, asks].filter(Boolean).join(' '), asks, offer: { agent: agent.id, words, isSaid: true, answered: agent.answered, ...(turn.acting && asked && !isIdea(asked) && !asked.how && asked.agent === agent.id && { decision: asked.id }), ...more } }
@@ -128,7 +143,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     // They only thought aloud about what they were asked, and its reader found no answer in it: that is no message to anybody, and nobody asks them for one.
     if (asked && turn.read?.of === turn.heard && turn.read.is === 'else' && !turn.isFound && !isQuestion(turn.heard) && shares(turn.heard, wordsOf(asked))) return { text: left }
     // "Shall I pass that on to Docs?": what they said themselves is what goes, and they hear it whole.
-    const own = to && isLoose(question) ? ownWords(turn.heard) : undefined
+    // Of what they said to another in the same breath it gets nothing: only what they asked last beside it is for it.
+    const asked_ = turn.sent.length ? sentences(turn.left ?? '').findLast((one) => one.endsWith('?')) : undefined
+    const own = to && isLoose(question) ? (turn.sent.length ? (asked_ !== undefined && !isOrder(asked_) ? asked_ : undefined) : ownWords(turn.heard)) : undefined
     if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, own)
     // What an agent asks is told by code, with its name.
     const about = mentioned(agents, turn.heard).map(({ agent }) => agent), of = new Map((about.length ? about : namedIn(agents, text).filter(({ id }) => id !== to?.id)).map((agent) => [agent.id, agent]))
@@ -314,6 +331,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   const notSent = (turn: Answering, isCutOff = false): string => {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
+    // It is no order, whatever order stands open before it: nobody says a "No." again to have it sent.
+    if (isNo(words) && !isCutOff) return SAID.okay[talk.tongue]
     // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
     if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
     return !isOne && (hasGone || reportsOf(words, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
