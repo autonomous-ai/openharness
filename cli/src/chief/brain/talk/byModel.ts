@@ -1,4 +1,6 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
+import { isUntold } from '../speech.js'
+import { isAllTold } from '../thatOne.js'
 import { mayNotBeAlone } from '../quiet.js'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, type Marked } from '../offerMark.js'
 import { leaving } from '../letgo.js'
@@ -532,7 +534,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     let reply: Awaited<ReturnType<typeof ask>>
     // Who wants to know something is answered from what stands before the model, with no tool: the first sentence is there within a second.
-    turn.isPlain = wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier && !pastQuestion
+    turn.isPlain = turn.points !== undefined || wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier && !pastQuestion
     try {
       reply = await ask(told.text)
     } catch (error) {
@@ -761,7 +763,7 @@ export function openByModel(talk: Talking): ByModel {
       return await talk.finish(turn, [rest, undoneSaid(undone, how, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(how === 'asks' ? { offer: { agent: undone.agent, words: undone.words } } : { tells: true }) })
     }
     // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
-    if (asked && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
+    if (asked && turn.points === undefined && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
       // What they only thought aloud is no message to its agent: "Shall I tell Docs: the attic, who even goes up there?".
       const isNone = turn.read?.of === heard && turn.read.is === 'else', own = !isNone && (acting || turn.unclear !== undefined) && !isIdea(asked) && !asked.how ? talk.askOwn(turn, asked, reply.text) : undefined
       if (own) return await own
@@ -810,6 +812,15 @@ export function openByModel(talk: Talking): ByModel {
           reply = await askMore(`Answer only what they asked: "${heard}" Nothing of what waits for them. Answer ${inSay(talk.tongue)}`)
           reply.text = sentences(reply.text).filter((one) => !nearTo(open, one, 2).length).join(' ')
         }
+      }
+    }
+    // It answered of another one that waits, and told all there is to choose: that is before them now, and "why that one?" is of it (2026-12-31).
+    if (asked && !did() && !turn.spoken && !acting && !maybe && !reply.mark && reply.text && isQuestion(heard)) {
+      const others = nearTo(talk.decisions.open().filter((d) => d.id !== asked.id && !isUntold(d)), reply.text, 3).filter((d) => isAllTold(d, reply.text, talk.nameOf(d.agent)) && shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
+      if (others.length === 1 && !nearTo([asked], reply.text, 2).length && await talk.still(others[0]!.id, STILL_MS)) {
+        code.push(`it told them of "${others[0]!.topic ?? others[0]!.question}": that is before them now`)
+        talk.table = { id: others[0]!.id, at: talk.now() }
+        return await talk.finish(turn, reply.text, { heardBySession: true, isModels: true, asks: others[0]!.id })
       }
     }
     // Nor does the model read all of it again behind an answer.
