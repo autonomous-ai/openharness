@@ -736,6 +736,15 @@ export function openByCode(talk: Talking): ByCode {
     if (place) {
       // "The first one" is of the two questions there, and no option of either.
       const all = talk.openOf(place.ids), d = toldOf(all, said), says = d && namedOf(all, rest).length ? understood(d, rest) : undefined
+      // What they had said to the question before them, with another agent's name in it, was to that one all the same: it has it in their words.
+      if (d && d.id === place.asked && !isPlaceOnly(saidTo(talk.reader.agents(), place.words)) && !(typeof says === 'object' && says.sure)) {
+        Object.assign(turn, { asked: d, table: d.id, isOf: d.id, whole: `${place.words.replace(/[\s.!…]+$/u, '')}. ${heard}`, heard: place.words, read: { of: place.words, is: 'own' } })
+        const given = await talk.delivery.handOver(turn, d.id)
+        if (turn.asking) { await turn.asking; return true }
+        if (given.ok) return sentThen(turn, 'it is to the one that asked, in their own words', undefined, did)
+        if (given.over) return isOver(given.over)
+        return did('it could not go: it is put to them', () => talk.finish(turn, d.spoken, { asks: d.id }))
+      }
       if (d) return goes(d, typeof says === 'object' && says.sure ? says.option : optionAt(d, place.rest), `${place.words.replace(/[\s.!…]+$/u, '')}. ${heard}`)
       if (isNo(rest)) return did('they mean none of them: nothing goes', () => talk.finish(turn, SAID.okay[talk.tongue], {}))
     }

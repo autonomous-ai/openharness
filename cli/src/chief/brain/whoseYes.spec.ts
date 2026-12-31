@@ -8,6 +8,8 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
+/** The reader finds an answer in their own words. */
+const OWN = -1
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, mill: ChiefAgent, oven: ChiefAgent, model: (() => Promise<unknown>) | undefined, takes: ((d: { question: string }) => number | undefined) | undefined, voices: number, clock: number, reply: string, silent: boolean
 beforeEach(async () => {
   clock = Date.now(); voices = 0; model = undefined; takes = undefined; reply = 'I see.'; silent = false
@@ -18,7 +20,7 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, now, whom: async () => (silent ? -4 : 4), session: { ask: async () => { const does = model; model = undefined; await does?.(); return { text: does || silent ? '<say></say>' : `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} },
-    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: 0, later: 0, over: 0, else: 0 } } },
+    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: is === OWN ? 0.95 : 0, later: 0, over: 0, else: 0 } } },
   })
   talk.line({ touch: 'talk' })
 })
@@ -96,9 +98,36 @@ describe('words that name one agent, with the question of another before them', 
   })
   it('"Yes. Mill." is asked, and the name of the thing sends it', async () => {
     add({ ...SHELF, spoken: 'Window shelf: shall I put the jug there?', options: ['Yes, the jug', 'No, leave it empty'] }, mill); await read(add(CAKE, oven)); takes = () => 0
-    expect(await say('Yes. Mill.')).toBe('For the window shelf or the cake?')
+    expect(await say('Yes. Mill.')).toBe('For Oven, or for Mill?')
     await say('The window shelf.')
     expect(went()).toEqual(['Mill: Yes, the jug'])
+  })
+  // "For the old video or the beta?" was asked there: two matters, and they had spoken of two agents (2026-12-31).
+  describe('of two agents it is asked by their names, whoever had asked first', () => {
+    const asks = async (heard: string): Promise<string> => { add(SHELF, mill); await read(add(ONE, oven)); takes = () => OWN; const said = await say(heard); takes = undefined; return said }
+    it.each([['okay, Mill can do that', 'For Oven, or for Mill?'], ['Mill can decide that', 'For Oven, or for Mill?'], ['Ừ, Mill làm được đó.', 'Cho Oven, hay cho Mill?']])('"%s"', async (heard, question) => {
+      expect([await asks(heard), went()]).toEqual([question, []])
+    })
+    it.each(['Oven.', 'For Oven.', 'I meant Oven.', 'The first one.', 'For the cake.'])('"%s" to that: the one that asked gets what they had said', async (which) => {
+      await asks('okay, Mill can do that'); await say(which)
+      expect(went()).toEqual(['Oven: okay, Mill can do that'])
+    })
+    it.each(['Mill.', 'For Mill.', 'The second one.', 'The window shelf.'])('"%s": what Mill asks is put to them, and nothing goes by that', async (which) => {
+      await asks('okay, Mill can do that')
+      expect([await say(which), went()]).toEqual([SHELF.spoken, []])
+    })
+    it.each(['Yes.', 'Neither.', 'Mill, and Oven too.', 'Is Oven done?', 'Docs.'])('"%s" sends neither anything', async (then) => {
+      await asks('okay, Mill can do that'); await say(then)
+      expect(went()).toEqual([])
+    })
+    it('what cannot be taken back is read back all the same', async () => {
+      await asks('okay, Mill can delete the old photos')
+      expect([await say('Oven.'), went()]).toEqual([expect.stringMatching(/delete the old photos/), []])
+    })
+    it('one of them that asks two things is still asked by what they are', async () => {
+      add(GATE, mill)
+      expect([await asks('okay, Mill can do that'), went()]).toEqual(['For the fair gate, the window shelf or the cake?', []])
+    })
   })
   it('a name that is one of its options is an answer to it', async () => {
     await read(add({ topic: 'Tray', spoken: 'Tray: does it go to Mill or to Docs?', options: ['Mill', 'Docs'] }, oven)); takes = () => 0; await say('Mill.')

@@ -161,8 +161,9 @@ export interface Stands {
   things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
-  /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name. */
-  place?: { ids: string[]; words: string; rest: string }
+  /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name.
+   *  [asked]: they had named another agent than the one whose question this was, and were asked which of the two. */
+  place?: { ids: string[]; words: string; rest: string; asked?: string }
   /** One agent asks all of these, and they wanted to hear of more than one: a place in a list, or a yes, is to none of them alone (whichOpen.ts). */
   several?: string[]
   /** They said something else since, and Chief nothing: a yes is to none of it, and has it asked once more. */
