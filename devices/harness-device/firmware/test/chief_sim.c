@@ -186,7 +186,7 @@ static void keys(void)   // of LIVE, on the page that is at rest
 
 static void tell(void)
 {
-    static const char *const FX[] = {[POD_FX_VOICE_BEGIN] = "voice.begin", [POD_FX_VOICE_NEXT] = "voice.next", [POD_FX_VOICE_END] = "voice.end",
+    static const char *const FX[] = {[POD_FX_VOICE_BEGIN] = "voice.begin", [POD_FX_VOICE_END] = "voice.end",
         [POD_FX_VOICE_ABORT] = "voice.abort", [POD_FX_AGENT_OPEN] = "agent.open", [POD_FX_CHIEF] = "chief", [POD_FX_LINE] = "line"};
     const uint8_t *corner = (const uint8_t *)glass;   // as the panel gets them
     printf("{\"now\":%u,\"screen\":\"%s\",\"app\":\"%s\",\"page\":%d,\"decisions\":%u,\"decision\":%d,\"news\":%d,\"corner\":\"%02x%02x\",\"outside\":%d,\"hits\":[", (unsigned)now, pod_ui_screen_name(&ui),
@@ -254,7 +254,6 @@ int main(void)
             c->heard_at = now;
         } else if (!strcmp(what, "said")) pod_ui_said(&ui, now);
         else if (!strcmp(what, "speaks")) {
-            pod_ui_gives_way(&ui, now);   // the microphone shuts before a word of it
             ui.frame.speech_level = atoi(field(&rest, " "));
             c->talk = c->speaking = true;
             c->thinking = false;

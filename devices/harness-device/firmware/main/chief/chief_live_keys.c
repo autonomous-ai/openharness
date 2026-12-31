@@ -1,5 +1,5 @@
-// The agents of an app round it, six a page: a stroke up or down is the next page. Each is a key as on the Pro, black, or green with news, and the one on whose line
-// they are has its pet or the ring (ph_overview.c). A page further, their news is the green of its dot.
+// The agents of an app round it, six a page: a stroke up or down is the next page. Each is a key as on the Pro, black, or green with news, and the one that
+// records or plays has its pet or the ring (ph_overview.c). A page further, their news is the green of its dot.
 #include <math.h>
 #include <string.h>
 
@@ -56,7 +56,7 @@ void chief_live_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t
         for (int k = 0; k < of; k++) {
             const int i = order[k];
             const pod_agent_t *a = list[p * PAGE + i];
-            ph_live_key(f, m, a, x[i] - POD_KEY_W / 2, top + y[i] - POD_KEY_H / 2, now, pets);
+            ph_live_key(f, m, a, x[i] - POD_KEY_W / 2, top + y[i] - POD_KEY_H / 2, false, now, pets);
             if (still && p == rests / POD_LIVE_STEP) hit(f, m, a, x[i], y[i]);
         }
     }
