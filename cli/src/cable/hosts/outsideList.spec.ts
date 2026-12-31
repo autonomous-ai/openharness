@@ -289,6 +289,39 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(of(1)!.store).toBeUndefined()
   })
 
+  it('first seen as we run, in a process of before: its words from the look before on', async () => {
+    world.ask = async () => ({ told: { folder: 'garden', store: '/homes/talk.db' } })
+    const list = await begun()
+    await soon(MINUTE)
+    list.scanned()
+    await soon()
+    const looked = Date.now()
+    await soon(MINUTE)
+    listed = [pi(1), pi(2)]
+    list.changed()
+    await soon()
+    expect(of(1)!.from).toBe(from(1))
+    expect(Date.parse(of(2)!.from!)).toBeGreaterThanOrEqual(looked - 1_000)
+  })
+
+  it('where they can leave it, its words until they were last seen there', async () => {
+    world.ask = async (one) => ({ told: { folder: 'garden', ...(one.hasTerminal && { store: '/homes/talk.db' }) } })
+    world.before.set(1, { from: 0, came: STARTED, canLeave: true, isInFront: true })
+    listed = [pi(1, { state: 'working' })]
+    const list = await begun(), there = Date.now()
+    await soon(20_000)
+    // Still at work, and over, before the next scan.
+    listed = [pi(1, { state: 'working', lastActivityAt: Date.now() })]
+    world.before.set(1, null)
+    list.changed()
+    await soon(20_000)
+    listed = [pi(1, { resting: true, callerPid: undefined })]
+    list.changed()
+    await soon()
+    expect(of(1)!.store).toBe('/homes/talk.db')
+    expect(Date.parse(of(1)!.until!)).toBeLessThanOrEqual(there)
+  })
+
   it('at rest until a process has it: its words from when it was last written to', async () => {
     world.ask = async () => ({ told: { folder: 'garden', store: '/homes/talk.db' } })
     const last = STARTED - MINUTE
@@ -508,6 +541,51 @@ describe('whether a person is at it, where only its process tells', () => {
         expect(Date.parse(of(1)!.until!)).toBeLessThan(Date.now() - 2 * MINUTE)
       })
 
+      it('away as we stopped, and back at it since: theirs from now on, as nobody saw who typed until they came', async () => {
+        world.before.set(1, shows(STARTED))
+        const first = await begun()
+        await soon(MINUTE)
+        world.before.set(1, shows(STARTED, false))
+        await scan(first)
+        expect(of(1)!.until).toBeDefined()
+        await first.close()
+        await soon(MINUTE)
+        const typed = Date.now()
+        await soon(MINUTE)
+        world.before.set(1, shows(STARTED))
+        await begun()
+        expect(times()).toMatchObject({ path: WORDS.path, until: undefined })
+        expect(Date.parse(of(1)!.from!)).toBeGreaterThan(typed)
+      })
+
+      it('nobody looked for long, and they can leave it: theirs from now on', async () => {
+        await stopped()
+        await soon(10 * MINUTE)
+        const typed = Date.now()
+        await soon(MINUTE)
+        await begun()
+        expect(times()).toMatchObject({ path: WORDS.path, until: undefined })
+        expect(Date.parse(of(1)!.from!)).toBeGreaterThan(typed)
+      })
+
+      it('a script had it first and went before anybody looked: not as before', async () => {
+        await stopped()
+        let release = (): void => {}
+        world.ask = async () => { await new Promise<void>((done) => { release = done }); return { told: { folder: 'garden' } } }
+        processes = null
+        listed = [pi(1, { callerPid: 3 })]
+        const list = await begun(), typed = Date.now()
+        await soon(1_000)
+        world.ask = async () => ({ told: { folder: 'garden', path: WORDS.path } })
+        processes = [SHELL, runs(1, 'pi')]
+        listed = [pi(1, { lastActivityAt: Date.now() })]
+        list.changed()
+        release()
+        await scan(list)
+        expect(shown()).toMatchObject({ path: WORDS.path })
+        expect(Date.parse(of(1)!.from!)).toBeGreaterThan(typed)
+      })
+
       it('they came again meanwhile: theirs from then on', async () => {
         await stopped()
         const back = Date.now() - 1_000
@@ -600,6 +678,20 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(told()).toMatchObject({ path: '/homes/rollout.jsonl' })
       expect(Date.parse(told()!.from!)).toBeLessThanOrEqual(typed)
       expect(Date.parse(told()!.from!)).toBeGreaterThanOrEqual(typed - 2 * LATE)
+    })
+
+    it('which one shows it is told long after: what was typed until then is nobody\'s', async () => {
+      world.served.set(id, [])
+      const list = await begun()
+      await soon(10 * MINUTE)
+      const typed = Date.now()
+      await soon(MINUTE)
+      listed = [codex({ lastActivityAt: Date.now() })]
+      world.served.set(id, [1])
+      list.changed()
+      await soon()
+      expect(told()).toMatchObject({ path: '/homes/rollout.jsonl' })
+      expect(Date.parse(told()!.from!)).toBeGreaterThan(typed)
     })
 
     it('one of several, before nobody, is gone: what is typed is theirs from then on alone', async () => {

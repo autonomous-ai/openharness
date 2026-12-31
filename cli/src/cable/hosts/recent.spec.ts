@@ -254,7 +254,7 @@ describe('when a list is asked for', () => {
 })
 
 describe('what fails', () => {
-  it('a store that is broken has no rows, one line says so, and the others stay', async () => {
+  it('a store that breaks has its rows of before, one line says so, and the others stay', async () => {
     talk('talk-1')
     mkdirSync(dirname(paths.kiloDb))
     fixtureStore(paths.kiloDb, OPENCODE, `INSERT INTO session VALUES ('ses_1', '/work/garden', NULL, NULL, '', ${Date.now()})`, `INSERT INTO message VALUES ('m1', 'ses_1', ${Date.now()})`).close()
@@ -264,7 +264,7 @@ describe('what fails', () => {
     closeSqliteHandles()
     writeFileSync(paths.kiloDb, 'no store at all '.repeat(400))
     await change(dirname(paths.kiloDb), 'kilo.db')
-    expect(said(recent)).toEqual(['talk-1'])
+    expect(said(recent).sort()).toEqual(['ses_1', 'talk-1'])
     for (let n = 0; n < 5; n++) { await soon(MINUTE); await change(dirname(paths.kiloDb), 'kilo.db') }
     expect(logged).toEqual([expect.stringMatching(/^\[device\] recent · kilo not read · \w+$/)])
   })
