@@ -13,7 +13,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: De
 let model: (() => Promise<unknown>) | undefined, reply: string
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; weighs = () => false; model = undefined; reply = 'I see.'
+  clock = Date.now(); voices = 0; odds = 4; weighs = () => false; model = undefined; reply = 'I see.'; isMessage = false
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
@@ -44,14 +44,20 @@ const ask = async (spoken: string, yes: string, no: string): Promise<Decision> =
 const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
 /** What the model calls, one after the other, and what each was answered. */
 let told: boolean[] = []
+/** They are calls of one message, as Claude Code runs them: one after the other. */
+let isMessage = false
 const calls = (...all: Array<{ decide: string; option?: string } | { tell: string; to?: string }>): void => {
   told = []
   model = async () => {
+    const its = isMessage ? { all: all.map((one) => ({ name: 'tell' in one ? 'tell' : 'decide', input: {} })), whole: Promise.resolve(), begun: 0, over: 0, onOver: undefined as (() => void) | undefined } : undefined
+    if (its) talk.turn()!.calls = its
     for (const one of all) {
+      if (its && its.begun++) { its.over++; its.onOver?.() }
       const turn = talk.turn()
       if (!turn) return
       told.push(('tell' in one ? await delivery.tell(turn, { agents: [one.to ?? 'Docs'], message: one.tell, words: turn.heard }) : await delivery.decide(turn, { decision: one.decide, words: turn.heard, clear: true, ...(one.option && { option: one.option }) })).ok)
     }
+    if (its) { its.over++; its.onOver?.() }
   }
 }
 
@@ -86,6 +92,61 @@ describe('and what stays as it was', () => {
     calls({ tell: 'Delete the old drafts.' }, { tell: 'Sort the list by town.', to: 'Shop' })
     expect(await say('Tell Docs to delete the old drafts, and tell Shop to sort the list by town.')).toMatch(/delete the old drafts/i)
     expect(sent()).toEqual(['Shop: Sort the list by town.'])
+  })
+  it.each([
+    ['Tell Shop to sort the list by town and tell Docs to delete the old drafts.', 'Delete the old drafts.', 'Sort the list by town.'],
+    ['Tell Docs to delete the old drafts. Then ask Shop to sort the list by town, please.', 'Take the old drafts out.', 'Sort the list by town.'],
+    ['Bảo Docs xoá các bản nháp cũ, rồi nhờ Shop xếp danh sách theo thành phố.', 'Xoá các bản nháp cũ.', 'Xếp danh sách theo thành phố.'],
+  ])('whichever comes first, and what is grave is asked by its own words: %s', async (words, grave, plain) => {
+    calls({ tell: grave }, { tell: plain, to: 'Shop' })
+    expect(await say(words)).toMatch(/\?/)
+    expect(sent()).toEqual([`Shop: ${plain}`])
+  })
+  it('and they hear that it went, before they are asked about the other', async () => {
+    isMessage = true
+    for (const words of ['Tell Docs to delete the old drafts, and tell Shop to sort the list by town.', 'Tell Shop to sort the list by town, and tell Docs to delete the old drafts.']) {
+      const both = [{ tell: 'Delete the old drafts.' }, { tell: 'Sort the list by town.', to: 'Shop' }]
+      calls(...(words.startsWith('Tell Docs') ? both : both.toReversed()))
+      expect(await say(words)).toMatch(/Shop.*[.!] .*Docs.*delete the old drafts\?$/)
+      calls(); await say('No.')
+    }
+    expect(sent()).toEqual(['Shop: Sort the list by town.', 'Shop: Sort the list by town.'])
+  })
+  it('of two that need their yes one is asked about, and they hear that the other did not go', async () => {
+    isMessage = true
+    calls({ tell: 'Delete the old drafts.' }, { tell: 'Delete the old photos.', to: 'Shop' })
+    expect(await say('Tell Docs to delete the old drafts, and tell Shop to delete the old photos.')).toMatch(/Nothing went to Shop yet.*Docs.*drafts\?$/)
+    calls(); await say('Yes.')
+    expect(sent()).toEqual(['Docs: Delete the old drafts.'])
+  })
+  it.each([
+    ['Tell Docs to delete the old drafts, and tell Shop to do the same.', 'Do the same.'],
+    ['Tell Docs to delete the old drafts, and tell Shop too.', 'Take the old drafts out.'],
+    ['Tell Docs and tell Shop to delete the old drafts.', 'Take the old drafts out.'],
+    ['Tell Docs to delete the old drafts. No wait, tell Shop instead.', 'Take the old drafts out.'],
+    ['Tell Docs to delete the old drafts, and tell Shop the old photos.', 'Take the old photos out.'],
+    ['Bảo Docs xoá các bản nháp cũ rồi bảo Shop làm y như vậy.', 'Làm y như vậy.'],
+    ['Bảo Docs xoá các bản nháp cũ, rồi bảo cả Shop nữa.', 'Bỏ các bản nháp cũ.'],
+  ])('one that only points back to what is grave waits for their yes as well: %s', async (words, tell) => {
+    isMessage = true
+    calls({ tell: 'Delete the old drafts.' }, { tell, to: 'Shop' })
+    expect(await say(words)).toMatch(/\?$/)
+    expect(sent()).toEqual([])
+  })
+  it.each(['Delete the old photos.', 'Sort the list by town.'])('of two for the same agent they hear that the other did not go: %s', async (tell) => {
+    isMessage = true
+    calls({ tell: 'Delete the old drafts.' }, { tell })
+    expect(await say(`Tell Docs to delete the old drafts, and tell Docs to ${tell.toLowerCase()}`)).toMatch(/^The other thing for Docs did not go yet.*Docs.*drafts\?$/)
+  })
+  it('what they are asked about already is no other thing, however often it is ordered', async () => {
+    isMessage = true
+    calls({ tell: 'Delete the old drafts.' }, { tell: 'Delete the old drafts' }, { tell: 'Please delete the old drafts now.' })
+    expect(await say('Tell Docs to delete the old drafts, and once more, delete the old drafts.')).toBe('Should I ask Docs to delete the old drafts?')
+  })
+  it('one that is for both is asked about for both', async () => {
+    calls({ tell: 'Take the old drafts out.', to: 'Shop' })
+    await say('Tell Docs and Shop to delete the old drafts.')
+    expect(sent()).toEqual([])
   })
   it('their yes to what was asked sends it, a turn later', async () => {
     calls({ tell: 'Delete the old drafts.' })

@@ -149,7 +149,10 @@ export function openEarly(talk: Talking): Early {
       hasCome = true
       void talk.devices.ready(id)
     }
-    const odds = talk.oddsOf(turn)
+    // Its voice takes a third of a second, and more now and then: made once the microphone was shut, they waited for that too.
+    const odds = talk.oddsOf(turn), likely = talk.likely(turn)
+    turn.likely = likely?.text
+    if (likely) talk.voice.make(likely.text)
     if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
     if (isPlain) return void talk.devices.ready(id, true)
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
@@ -185,6 +188,7 @@ export function openEarly(talk: Talking): Early {
     const { turn, tongue } = talk.guess
     talk.guess = undefined
     turn.early?.drop()
+    if (turn.likely !== undefined) talk.voice.make()
     turn.abort.abort()
     if (talk.current === turn) talk.current = undefined
     talk.tongue = tongue

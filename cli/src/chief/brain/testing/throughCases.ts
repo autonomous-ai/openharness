@@ -2,10 +2,12 @@
  * What a person says to Chief on the light, and whether they are through with it: made up, in English and in Vietnamese. For the real model alone
  * (throughScore.ts): how often it tells who has stopped in the middle (prompts/through.md) as a person would, and how long the microphone waits then.
  */
-export interface ThroughCase { said: string; /** `telling`: whole, and only told. It is held for five seconds, and through then. */ kind: 'whole' | 'telling' | 'middle'; /** What Chief had said last. */ before?: string }
+export interface ThroughCase { said: string; /** `telling`: whole, and only told. It is held for five seconds, and through then. */ kind: 'whole' | 'telling' | 'middle'; /** What Chief had said last. */ before?: string; /** What still waits for their answer behind that. */ open?: { question: string; options: string[] } }
 const all = (kind: ThroughCase['kind'], before: string | undefined, ...said: string[]): ThroughCase[] => said.map((one) => ({ said: one, kind, ...(before !== undefined && { before }) }))
 
 const SENT = 'Sent to Cleaner!', NEWS = 'The painter is done with the second room, and the bakery opened its new page.'
+const BENCH = { question: 'Shady under the tree, or sunny at the gate?', options: ['Shady under the tree', 'Sunny at the gate'] }, POT = { question: 'Which pot do we take for the soup?', options: ['The big pot', 'The small pot'] }
+const GHE = { question: 'Ghế để dưới gốc cây hay ngoài cổng?', options: ['Dưới gốc cây', 'Ngoài cổng'] }
 export const THROUGH_CASES: ThroughCase[] = [
   ...all('whole', undefined, "What's going on?", 'Is the build done?', 'Which one needs me first?', 'what is new with the shop', 'Tell docs to use the short title.', 'Ask the planner how long the fence takes.', "Can you, um, can you tell the painter to stop?",
     'How many pages are there?', 'Did the garden team push the new map?', 'Give me the update.', 'Tell the painter to stop and wait for me.', "What's the ferry one doing right now?", 'Any news from the bakery?', 'Send it to the planner', 'I want the docs agent to write a page about the new map.',
@@ -44,6 +46,11 @@ export const THROUGH_CASES: ThroughCase[] = [
   ...all('whole', 'Cedar would remove the side menu. Remove it?', 'yeah take it out but keep the search feeled', 'only on the fone leave the rest'),
   ...all('middle', 'Tre muốn xóa các ảnh trùng. Xóa nhé?', 'xóa hết trừ', 'xóa đi nhưng', 'Để anh nghĩ đã.'),
   ...all('middle', 'Cedar would remove the side menu. Remove it?', 'yeah take it out but keep the', 'only on the', 'Give me a moment.'),
+  // Chief said what it would do, and why: the choice is theirs still.
+  ...[["I'd go with the shady spot under the tree.", BENCH], ["I'd go with the shady spot under the tree. It stays cool there all afternoon.", BENCH], ['It stays cool there all afternoon.', BENCH], ['Three weeks are left until the fair.', POT], ['Em nghĩ để dưới gốc cây. Chỗ đó mát cả chiều.', GHE]].flatMap(([before, open]) => [
+    ...all('whole', before as string, ...(open === GHE ? ['Cái kia.', 'cái còn lại', 'Cái đầu.', 'Ngoài cổng.', 'Cái thứ hai đi.'] : ['The other one.', 'the other one', 'The first one.', 'The second.', ...(open === BENCH ? ['The gate.', 'the sunny one', 'Rather the gate.'] : ['The small one.', 'small'])])),
+    ...all('middle', before as string, ...(open === GHE ? ['Cái kia thì', 'Ngoài cổng thì', 'Cái đầu nhưng mà'] : ['The other one is', 'The', 'The one with', 'Not the', 'The other one, but', 'Maybe the', 'And the other', 'Tell the other', 'Tell Lantern to', 'Let me think.', 'What about the'])),
+  ].map((one) => ({ ...one, open: open as typeof BENCH }))),
   // One word is a whole wish or question too, with or without its mark.
   ...all('whole', undefined, 'Louder.', 'louder', 'Quieter please', 'Slower.', 'Stop.', 'stop', 'Again.', 'again', 'Next.', 'next', 'Skip it.', 'Nothing.', 'Cancel.', 'Goodbye.', 'Hello?', 'Huh?', 'huh', 'What?', 'what', 'Hm?', 'Sorry?', 'Why?', 'Really?', 'To hơn.', 'nhỏ lại', 'Dừng.', 'Tiếp.', 'tiếp đi', 'Hả?', 'hả', 'Gì?', 'gì', 'Sao?', 'Lại đi.'),
   ...all('whole', 'The map is ready. Open it to everyone tonight?', 'Louder.', 'louder', 'Slower.', 'Again.', 'again', 'Huh?', 'huh', 'What?', 'what', 'Hm?', 'Which map?', 'Why?', 'why', 'Later.', 'later', 'Skip.', 'Whatever.', 'To hơn.', 'Hả?', 'hả', 'Gì?', 'Sao?', 'Để sau.'),

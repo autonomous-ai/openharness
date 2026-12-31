@@ -290,7 +290,9 @@ const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from re
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
-const isNobody = (words: string[]): boolean => words.every(isWhomever)
+/** What stands behind those: "Don't ask me again." asked for one called Magician, and an order could have gone there (2026-12-31). */
+const BEHIND_WHOM = new Set('again later first now too twice'.split(' '))
+const isNobody = (words: string[]): boolean => words.every((word, i) => isWhomever(word) || (i > 0 && BEHIND_WHOM.has(word)))
 /** It is called as a word is that they say all day, as "everybody" is, or as Chief. */
 function isAWord(name: string): boolean { return isEveryday(name) || isWhomever(name) || name === 'chief' }
 /** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds

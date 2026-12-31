@@ -273,6 +273,12 @@ describe('what went, as they ask for it', () => {
     await say(TITLE)
     expect(await say(words)).toBe(is)
   })
+  it.each([['What did you just ask Docs to do?', ['I asked Docs to pick a one-word title for the picnic.']], ['What did you just ask', []]])('its voice is made as they pause: "%s"', async (words, made) => {
+    await say(TITLE)
+    const from = devices.made.length, heard = devices.pieces.length
+    talk.line({ perhaps: { id: 'p', text: words } }); await pass(100)
+    expect([devices.made.slice(from), devices.pieces.slice(heard)]).toEqual([made, []])
+  })
   it('is each its own where two were told', async () => {
     mind = async () => { for (const [agent, message] of [['Docs', 'Print the map.'], ['Site', 'Write the intro.']] as const) await delivery.tell(talk.turn()!, { agents: [agent], message, words: message.slice(0, -1).toLowerCase() }); return '<say></say>' }
     await say('I want Docs to print the map, and Site to write the intro.')

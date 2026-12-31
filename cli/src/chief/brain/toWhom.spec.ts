@@ -36,6 +36,21 @@ describe('the question to the model', () => {
     await ask({ before: { text, ago: 4_000 } })
     expect(sent[0]!.body.messages[1]!.content).toContain('It asked them that, and waits for an answer.')
   })
+  // "The big pot it is, then.", to what they had spoken of four turns before, was taken for somebody else's (2026-12-31).
+  it('tells five turns of the talk before those words, and none that is older', async () => {
+    says = [{ token: 'chief', logprob: -0.1 }]
+    await ask({ past: Array.from({ length: 8 }, (_, i) => ({ heard: `asked ${i}`, said: `told ${i}` })), before: { text: 'told 7', ago: 4_000 } })
+    const its = sent[0]!.body.messages[1]!.content
+    expect(its).toContain('They: asked 2\nChief: told 2\n')
+    expect(its).not.toContain('asked 1')
+  })
+  it('tells that nobody else was heard, but not beside what others said', async () => {
+    says = [{ token: 'chief', logprob: -0.1 }]
+    await ask({ isAlone: true }); await ask({ isAlone: true, room: ['until six'] })
+    const [alone, among] = sent.map(({ body }) => body.messages[1]!.content)
+    expect(alone).toContain('Nobody else was heard since this talk with Chief began.')
+    expect(among).not.toContain('Nobody else was heard')
+  })
   it('tells what others said in the last minute, and only then that two talks go on', async () => {
     says = [{ token: 'room', logprob: -0.1 }]
     await ask({ before: { text: 'Site is live.', ago: 9_000 }, room: ['is the shop open', 'until six'] })

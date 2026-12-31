@@ -88,7 +88,9 @@ export function openStandsOn(talk: Talking): StandsOn {
       if (to) { to.ok = one.landed.ok; delete to.unknown; delete to.held; delete to.asks; delete to.unwanted; if (one.landed.unknown) to.unknown = true }
       talk.underWay.delete(one.landed.id)
     }
+    // What was finished while they were away is told once, heard or not.
     if (one.began) {
+      for (const id of one.told ?? []) talk.raise(id, at)
       talk.opened = one.began
       for (const id of talk.opened) talk.raise(id, at, true)
       talk.begun.at = Math.max(talk.begun.at, at)
