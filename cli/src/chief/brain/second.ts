@@ -201,29 +201,24 @@ function endOf(asked: string, words: string, who: string, tongue: Tongue): strin
   while (its.length > 1 && ends(its.join(' ')).length > ROOM) its.shift()
   return its.length ? ends(its.join(' ')) : undefined
 }
-const COUNT = '(?:\\d[\\d.,]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|lăm|mốt|trăm|nghìn|ngàn|triệu|tỷ|tỉ|rưỡi)'
-/** A sum of money as it is said, with what it is for each month, and whom it goes to where that stands right behind it: "80 and 200 dollars", "200 euro cho khách sạn Biển". */
-const A_SUM = new RegExp(`(?<![\\p{L}\\d])(?:[$€£] ?\\d[\\d.,]*\\d|[$€£] ?\\d|${COUNT}(?:(?:,? (?:and|và) |, |[ -])${COUNT})* ?(?:dollars?|euros?|pounds?|bucks|quid|usd|eur|vnd|cents|[$€£]|đồng|đô(?: la)?|nghìn|ngàn|triệu|tỷ|tỉ|k))(?![\\p{L}\\d])(?: (?:a|per|mỗi|một) (?:day|week|month|year|person|ngày|tuần|tháng|năm|người))?`, 'iu')
-const TO_WHOM = /^ (?:to|cho) (?!(?:be|get|have|xong|rồi)(?= |$))[^.,;:!?]+/u
-const PAYS = /^(?:pay|settle|buy|book|order|purchase|renew|transfer|đóng|trả|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
+/** That a sum of money is in it. None is ever picked out of it: "2,400 dollars left on the card" was read back as the price of the rent (2027-01-01). */
+const HAS_SUM = new RegExp(`[$€£₫] ?\\d|\\d ?(?:[$€£₫]|[đk](?!\\p{L}))|(?<!\\p{L})(?:usd|eur|vnd|gbp) ?\\d|\\d (?:a|per|mỗi|một) (?:day|week|month|year|ngày|tuần|tháng|năm)(?!\\p{L})|(?<!\\p{L})(?:\\d[\\d.,]*|\\p{L}+(?:teen|ty)|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|mốt|tư|lăm|trăm|nghìn|ngàn|triệu|rưỡi)[ -]?(?:dollars?|euros?|pounds?|francs?|bucks|quid|usd|eur|vnd|dong|cents|đồng|đô|nghìn|ngàn|triệu|tỷ|tỉ)(?!\\p{L})`, 'iu')
+const PAYS = /^(?:pay|settle|buy|book|order|purchase|renew|transfer|đóng|trả(?! lời)|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
 /** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
 export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
   const back = allSaid(who, whole, tongue), { d, option } = whole
-  if (!d || option === undefined || option !== (d.yes ?? option) || A_SUM.test(back)) return back
+  if (!d || option === undefined || option !== (d.yes ?? option) || HAS_SUM.test(back)) return back
   const said = inside(bareOption(d.options[option]!)), act = actOf(d), does = isYesOrNo(said) ? act ?? '' : said
   if (!does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return back
-  const isVi = tongue === 'vi', all = act !== undefined && A_SUM.test(act) ? act : undefined, plainBack = isVi ? `Bảo ${who} ${said}, đúng không?` : `Should I ask ${who} to ${said}?`
+  const isVi = tongue === 'vi', all = act !== undefined && HAS_SUM.test(act) ? act : undefined, plainBack = isVi ? `Bảo ${who} ${said}, đúng không?` : `Should I ask ${who} to ${said}?`
   if (all && back === plainBack) {
     const had = content(all)
     if (HAS_MORE.test(` ${plain(all)} `) || !content(said).every((word) => had.includes(word))) return `${all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${back.replace(/^\p{Lu}/u, (one) => one.toLowerCase())}`
     return isVi ? `Bảo ${who} ${all}, đúng không?` : `Should I ask ${who} to ${all}?`
   }
-  const told = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one) && A_SUM.test(one)).at(-1)?.trim()
-  if (!told) return back
-  // Its own name at the head says who pays, and not who gets it.
-  if (!plain(told).startsWith(`${plain(who)} `) && told.length + back.length < ROOM) return `${told} ${back}`
-  const its = A_SUM.exec(told)!, sum = `${its[0]}${TO_WHOM.exec(told.slice(its.index + its[0].length))?.[0] ?? ''}`
-  return isVi ? back.replace(/, đúng không\?$/u, `, ${sum}, đúng không?`) : back.replace(/\?$/u, `, ${sum}?`)
+  // What the agent told of the money stands before it, whole: it says to whom as well. Where that is too long, what is of the same thing.
+  const told = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one) && HAS_SUM.test(one)).map((one) => one.trim()), its = content(said)
+  return [told, told.filter((one) => content(one).some((word) => its.includes(word)))].filter((some) => some.length).map((some) => `${some.join(' ')} ${back}`).find(isHeardWhole) ?? back
 }
 /** All that would be done, and by whom, as one question. Where that names nothing grave, only what the agent told before it says what their answer does, and that stands before it:
  *  "Should I ask Docs to start?" had written to 240 people (2026-12-31). */
