@@ -3,13 +3,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { LIVE_ART_BYTES = 3804932, LIVE_ART_PACKED = 573212, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
+enum { LIVE_ART_BYTES = 3804932, LIVE_ART_PACKED = 500727, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
 enum { LIVE_TILE_W = 232, LIVE_TILE_H = 210 };
 typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key and the plate around it: its whole place
 typedef struct {
-    uint16_t plate[720 * 720];      // with nine ivory keys, at rest
-    live_tile_t half, down, ring;   // ivory. ring: down, and light around its foot
+    uint16_t plate[720 * 720];      // with nine crystal keys, at rest
+    live_tile_t half, down, ring;   // crystal. ring: down, and blue light around its foot
     live_tile_t lit_half, lit_down; // green, its lamp full
     live_tile_t out, lit;           // green, at rest: its lamp low, and full
     // The figures, 0xAABBGGRR: their light, and how much of the cap they hide. Where there is no light it is their shadow.

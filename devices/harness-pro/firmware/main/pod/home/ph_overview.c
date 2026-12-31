@@ -1,5 +1,5 @@
-// Live, a keypad: nine ivory keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. With green light round
-// it, blinking, it has something new; the one on which somebody talks has the light alone, or while they do, its agent's pet, which sends their words as they hang up. Dim are all of them while the Pro has no computer.
+// Live, a keypad: nine crystal keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Green
+// and blinking, it has something new; the one on which somebody talks has the light alone, or while they do, its agent's pet, which sends their words as they hang up. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
@@ -68,14 +68,14 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, bool strokes, uint3
 
 // ---- its name ------------------------------------------------------------------------------------------------
 
-enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x2F2F2F };   // INK, GLASS: a name on the round dial's black key, and that under it
+enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x151618 };   // INK, GLASS: a name on the round dial's black key, and that under it
 // ROW, ROW_2: what the first and the second row of a key take. FIRST, SECOND: their baselines, from the middle of its face.
 #ifdef POD_KEY_ROUND   // a disc is narrower the lower it is
 enum { LETTER = 20, ROW = 122, ROW_2 = 88, FIRST = 27, SECOND = 48 };
 static const ht_pro_font_t *const LETTERS = &ph_sb_20;
 #else   // clear of the gleam on both sides of its face: 176, and the empty point that the letters have on each side
 enum { LETTER = 24, ROW = 178, ROW_2 = ROW, FIRST = 49, FIRST_OF_2 = 33, SECOND = 59 };   // one row stands in the middle of the two
-enum { DARK_INK = 0x1D1B17, IVORY = 0xD2CDC2 };   // of a name, and the cap under it
+enum { NAME_INK = 0xFFFFFF, CRYSTAL = 0x303640, GREEN = 0x307855 };   // of a name, and the cap under it
 static const ht_pro_font_t *const LETTERS = &ph_sb_24;
 #endif
 
@@ -163,7 +163,7 @@ static void pet(ht_scene_t *s, const ph_pet_at_t *p, bool listens, uint32_t now,
     const int first = s->count;
     if (p->a) {
         const int side = !strcmp(p->a->engine, "claude") ? 168 : 124, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the cap takes: Claude's is wide
-        pod_pet_draw_flat(s, x, y, side, p->a->engine, listens ? POD_SCENE_LISTEN : POD_SCENE_SEND, now, listens ? 0 : since, IVORY, 8);   // the cap is nearly of one colour: a frame is made smaller once
+        pod_pet_draw_flat(s, x, y, side, p->a->engine, listens ? POD_SCENE_LISTEN : POD_SCENE_SEND, now, listens ? 0 : since, CRYSTAL, 8);   // the cap is nearly of one colour: a frame is made smaller once
     }
     while (s->count < first + RUNS && s->count < HT_RUNS) pod_key_nothing(s);
 }
@@ -230,7 +230,7 @@ void ph_live_key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a,
 #else
     enum { MIDDLE = -10 };
     const int first = row[1][0] ? FIRST_OF_2 : FIRST;
-    const unsigned ink = ph_mix(DARK_INK, IVORY, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
+    const unsigned ink = ph_mix(NAME_INK, green > 127 ? GREEN : CRYSTAL, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
 #endif
     for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : first), LETTERS, LETTER, ink, seen > 0 ? row[i] : "");
     if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy + MIDDLE};

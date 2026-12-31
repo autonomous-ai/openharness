@@ -69,6 +69,7 @@ static void a_key_keeps_to_its_place(void)
     }
 }
 
+static double linear(int c) { return c <= 10 ? c / 255. / 12.92 : pow((c / 255. + .055) / 1.055, 2.4); }
 static double light_at(const uint16_t *px, int from, int to, int (*colour)(uint16_t))
 {
     double sum = 0;
@@ -78,7 +79,7 @@ static double light_at(const uint16_t *px, int from, int to, int (*colour)(uint1
 static double light_in(const uint16_t *px, int (*colour)(uint16_t)) { return light_at(px, CY + 20, CY + 60, colour); }       // on the cap, below its middle
 static double light_under(const uint16_t *px, int (*colour)(uint16_t)) { return light_at(px, Y + 180, Y + 204, colour); }   // at its foot, where the lamp shines
 
-// Its lamp gets brighter step by step, green all the time and never out; and the green comes round the ivory key's foot as much as it is asked to; its face stays ivory.
+// Its lamp gets brighter step by step, green all the time and never out; and the green comes over the whole key, its face too, as much as it is asked to.
 static void a_lamp_and_its_steps(void)
 {
     double was = 0;
@@ -87,18 +88,37 @@ static void a_lamp_and_its_steps(void)
         (void)pod_key(&S, X, Y, POD_KEY_UP, 255, lamp, false);
         paint(one);
         const double is = light_under(one, in_green);
-        CHECK(is > was + (lamp ? 1 : 40) && is < was + (lamp ? 16 : 200) && is > 1.2 * light_under(one, in_red) && is > 1.2 * light_under(one, in_blue));   // the ivory is seen through it
+        CHECK(is > was + (lamp ? 1 : 40) && is < was + (lamp ? 16 : 200) && is > 2 * light_under(one, in_red) && is > 1.3 * light_under(one, in_blue));
         was = is;
     }
     CHECK(was > 130);
-    double before = light_under(plate, in_green);
+    double before = light_under(plate, in_green), face = light_in(plate, in_green);
     for (int green = 0; green <= 255; green += 51) {
         begin();
         (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1, false);
         paint(one);
         CHECK(green ? light_under(one, in_green) > before + 5 : light_under(one, in_green) == before);
-        CHECK(fabs(light_in(one, in_red) - light_in(plate, in_red)) < 4 && fabs(light_in(one, in_green) - light_in(plate, in_green)) < 4);
+        CHECK(green ? light_in(one, in_green) > face + 5 : light_in(one, in_green) == face);
         before = light_under(one, in_green);
+        face = light_in(one, in_green);
+    }
+}
+
+// A white name is read on both colours, however bright the lamp is and however far down the key: 4.5 to 1 at least, wherever its letters may stand. The grain is no light: 4 x 4 points are one.
+static void a_name_is_read(void)
+{
+    for (int depth = POD_KEY_UP; depth <= POD_KEY_RING; depth++) for (int green = 0; green <= 255; green += 255) for (int lamp = 0; lamp < POD_KEY_LAMPS; lamp++) {
+        begin();
+        const int down = pod_key(&S, X, Y, depth, green, lamp, false);
+        paint(one);
+        for (int y = CY + down + 14; y < CY + down + 66; y += 4) for (int x = CX - 88; x < CX + 88; x += 4) {
+            double light = 0;
+            for (int i = 0; i < 16; i++) {
+                const uint16_t px = one[(y + i / 4) * G + x + i % 4];
+                light += (.2126 * linear(in_red(px)) + .7152 * linear(in_green(px)) + .0722 * linear(in_blue(px))) / 16;
+            }
+            CHECK(1.05 / (light + .05) >= 4.5);
+        }
     }
 }
 
@@ -132,7 +152,7 @@ static void a_figure_on_its_cap(void)
         }
         CHECK(foot >= CY + 1 && foot <= CY + 18 && top >= CY - 78 && top <= CY - 45 && left >= CX - 88 && right <= CX + 88);
         if (e < 3 && !works) CHECK(foot >= CY + 9 && foot <= CY + 12 && abs(left + right - 2 * CX) <= 8);
-        if (e >= 4 && !works) CHECK(top == CY - 62 && foot == CY + 17 && left == CX - 39 && right == CX + 38);   // one square for all of them, and its shadow
+        if (e >= 4 && !works) CHECK(top == CY - 62 && foot == CY + 16 && left == CX - 38 && right == CX + 37);   // one square for all of them, and its shadow
     }
 }
 
@@ -210,8 +230,8 @@ static void a_part_of_a_figure(void)
     }
 }
 
-// The ring covers its cap by as much of it as there is, and where its picture has none the cap is as it was. Any part of it is drawn as the whole is.
-static void a_ring_on_its_cap(void)
+// The ring is light: it adds, by as much of it as there is, and where its picture has none the cap is as it was. Any part of it is drawn as the whole is.
+static void a_ring_is_added(void)
 {
     enum { SIDE = 80 };
     static uint16_t light[SIDE * SIDE], part[G * 40];
@@ -228,7 +248,8 @@ static void a_ring_on_its_cap(void)
         for (int i = 0; i < G * G; i++) {
             const int x = i % G - (CX - SIDE / 4), y = i / G - (CY - SIDE / 4);
             if (x < 5 || y < 5 || x >= SIDE / 2 || y >= SIDE / 2 || !much) { CHECK(one[i] == plate[i]); continue; }
-            sum += far(one[i], plate[i]);
+            CHECK(one[i] >> 11 >= plate[i] >> 11 && (one[i] >> 5 & 63) >= (plate[i] >> 5 & 63) && (one[i] & 31) >= (plate[i] & 31));
+            sum += in_blue(one[i]);
         }
         CHECK(!much || sum > was);
         was = sum;
@@ -263,12 +284,13 @@ int main(void)
     the_plate_is_laid_by_rows();
     a_key_keeps_to_its_place();
     a_lamp_and_its_steps();
+    a_name_is_read();
     a_figure_on_its_cap();
     every_engine_has_its_own();
     a_figure_before_the_lamp();
     a_figure_as_the_green_goes();
     a_part_of_a_figure();
-    a_ring_on_its_cap();
+    a_ring_is_added();
     any_part_is_as_the_whole();
     printf("test_pod_key: %d checks passed\n", checks);
     return 0;
