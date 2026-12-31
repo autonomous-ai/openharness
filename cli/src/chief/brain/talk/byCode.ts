@@ -27,6 +27,7 @@ import { asksIfAny, asksThem, isYesAnew, sendsOff, thinksAloud, afterYes, EN_JUS
 import { asksElsewhere, sharesByChance } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
+import { saysInstead } from '../instead.js'
 import { isNotAdded, lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -105,7 +106,7 @@ const OWN_SENTENCE = /^(?:coming|next|right now|right away|now|at once|for sure|
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhắc|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** How a question begins that the recognizer gave no mark. "When Shop is done" and "should be fine" ask nothing. */
-const BEGINS_ASKING = /^(?:(?:how|what|who|why|which ones?)(?: \S+){0,2} )?(?:(?:how|what|who|why|when|where) )?(?:is|are|was|were|does|did|has|will|would|can|could|should|many|much|long|old) (?!(?:be|do|work|have|not|fine|good|great|ok|okay)(?= |$))/u
+const BEGINS_ASKING = /^(?:(?:how|what|who|why|which ones?)(?: \S+){0,2} )?(?:(?:how|what|who|why|when|where) )?(?:(?:is|are|was|were|does|did|has|had)(?:n t)?|haven t|have(?= (?:we|you|they|i) )|do(?=n t (?:we|you|they|i) )n t|will|would|can|could|should|many|much|long|old) (?!(?:be|do|work|have|not|fine|good|great|ok|okay)(?= |$))/u
 /** A yes, and nothing of what or whom it is for. */
 const BARE_YES = /^(?:(?:oh|ah|well|ok|okay|yes|yeah|yep|yup|sure|right|fine|good|great|exactly|do it|go ahead|please do|có|ừ|vâng|dạ|được|rồi|đồng ý)(?: |$))+$/u
 /** Asked, and no question: they mean yes, or want it done. */
@@ -968,8 +969,11 @@ export function openByCode(talk: Talking): ByCode {
     if (typeof is === 'number' || is === 'own') {
       // Somebody else may have it: an idea is nobody's yet.
       const to = isIdea(d) && is !== (d.no ?? 1) ? givesTo(heard, talk.reader.agents())?.agent ?? turn.put?.to : undefined
+      // "No, tomorrow." had gone as "No, leave it": the reader took it for the no, which leaves out what they want.
+      const isElse = !isIdea(d) && d.no !== undefined && is === d.no && d.yes !== undefined && to === undefined && saysInstead(heard, `${d.question} ${d.spoken} ${d.options.join(' ')}`, d.options[d.yes]!)
       // "Yes, but put the tax on its own line.": the option goes with that behind it.
-      const but = typeof is === 'number' && !isIdea(d) && limitsIt(heard) && !isUnsure(heard) ? limitOf(heard) : undefined, isOwn = is === 'own' || (but !== undefined && !hasAll(d.options[is as number]!, but))
+      const but = !isElse && typeof is === 'number' && !isIdea(d) && limitsIt(heard) && !isUnsure(heard) ? limitOf(heard) : undefined, isOwn = is === 'own' || (but !== undefined && !hasAll(d.options[is as number]!, but)) || isElse
+      if (isElse) turn.read = { ...turn.read, of: turn.heard, is: 'own' }
       if (isOwn && but !== undefined) { turn.whole ??= heard; turn.heard = withLimit(d.options[is as number]!, but); turn.read = { ...turn.read, of: turn.heard, is: 'own' } }
       const given = to !== undefined ? await talk.delivery.entrust(turn, d.id, to) : isOwn ? await talk.delivery.handOver(turn, d.id) : await talk.delivery.choose(turn, is)
       if (turn.asking) { await turn.asking; return true }

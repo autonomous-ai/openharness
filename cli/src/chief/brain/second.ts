@@ -4,6 +4,7 @@
 import type { Decision } from '../types.js'
 import { figures } from './when.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
+import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
@@ -230,6 +231,8 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
     return endOf(d!.question, words, who, tongue) ?? all
   }
   if (d && option === undefined && !lastingOf(heard) && limitOf(heard) === undefined && afterYes(heard) === heard) return answers(inside(heard))
+  // "Nói Shop: không, 60, đúng không?" is a question nobody can say yes to: what they want instead is said without that no.
+  if (d?.yes !== undefined && option === undefined && saysInstead(heard, `${d.question} ${d.spoken} ${d.options.join(' ')}`, d.options[d.yes]!)) return answers(inside(heard.replace(/^\s*(?:no|nope|nah|không)(?:\s*[,.–-]\s*|\s+)(?:(?:uh|um|er|wait|sorry|ờ|ừm)[,\s]+)*(?:I said |tôi nói )?(?=\S)/iu, '')))
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
