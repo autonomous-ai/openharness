@@ -53,8 +53,7 @@ export function judge(c: Case, { decisions }: Pick<Rehearsal, 'decisions'>): Ver
   for (const [i, word] of brings.hears.entries()) if (!word.test(i ? [d.spoken, ...d.options, ...d.facts].join('\n') : d.spoken)) wrong.push(`does not say ${word}`)
   const itsOwn = brings.also && !d.also?.length ? right.find((x) => isOpen(x) && x.agent !== d.agent) : undefined
   if (brings.also && !d.also?.length && !itsOwn) wrong.push('only one of the two agents gets the answer')
-  if (c.closes && isOpen(d)) wrong.push('still open')
-  if (!c.closes && !isOpen(d)) wrong.push('closed again')
+  if (!isOpen(d)) wrong.push('closed again')
   return { rightly: 1, missed: 0, forNothing: decisions.filter((x) => x !== d && x !== itsOwn && !replaced(x)), wrong }
 }
 

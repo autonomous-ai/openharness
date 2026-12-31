@@ -11,7 +11,7 @@ Open a decision yourself only for what lies between two agents, where no look at
 # Your tools
 
 - write_page for each project where something changed that the person would want to know
-- close_decision when a later message settled an open one, and to say which option an answer at the keyboard was
+- close_decision when a later message in the conversation of its own agent settled an open one, and to say which option an answer at the keyboard was
 - set_outcome when an agent did what the person decided, or could not
 - open_decision only for what lies between agents, as said above
 Then stop. Do not sum up.

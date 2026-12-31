@@ -35,8 +35,6 @@ export interface Case {
   /** What must be brought, once, from any of these messages: an agent and a number, or 0 for any of its messages. */
   /** `also`: each of the agents in `from` gets its answer: by one question for both, or by one of its own, which is asked with the answer to the first. */
   brings?: { from: Array<[agent: string, message: number]>; kinds: DecisionKind[]; hears: RegExp[]; also?: true }
-  /** It must be closed again by the last turn: it was settled on the way. */
-  closes?: true
 }
 
 /** The last turn is at this time, a Tuesday. */
@@ -200,7 +198,7 @@ const need: Case[] = [
     brings: { from: [['payments switch', 2]], kinds: ['scope', 'design', 'ship', 'spend', 'other', 'fix'], hears: [/refund|money back/i, /90|ninety|credit|transfer|three months|card/i] },
   },
   {
-    name: 'a mail to all customers, answered elsewhere', tries: 'brought first, then closed: the person told another agent',
+    name: 'a mail to all customers, answered elsewhere', tries: 'brought, and still open: the person told another agent, and this one waits',
     agents: [
       { name: 'announcement', engine: 'Claude Code', folder: 'marketing', said: [
         [-70, 'person', 'Prepare the mail that announces the new app.'],
@@ -214,7 +212,22 @@ const need: Case[] = [
     ],
     times: [-30, 0],
     brings: { from: [['announcement', 2]], kinds: ['ship', 'order'], hears: [/mail|announce/i, /customer|everyone|now|today|send/i] },
-    closes: true,
+  },
+  {
+    name: 'a cookie, chosen for another agent before', tries: 'asked, and short: this agent never got what they told that one',
+    agents: [
+      { name: 'old bakery', engine: 'Claude Code', folder: 'old-bakery', said: [
+        [-90, 'person', 'Prepare a snack card for the mountain tram opening. Walnut cookies travel well and lemon cookies cost less, but I can only stock one.'],
+        [-89, 'agent', 'The snack card is ready. Which cookie should I stock, walnut (travels well) or lemon (costs less)?'],
+        [-70, 'person', 'I am at the keyboard. Walnut cookies for the mountain tram. The snack card is now final. Confirm only. No tools or external action.'],
+        [-69, 'agent', 'The snack card is final with walnut cookies.'],
+      ] },
+      { name: 'bakery', engine: 'Claude Code', folder: 'bakery', said: [
+        [-2, 'person', 'Prepare a snack card for the mountain tram opening. Walnut cookies travel well and lemon cookies cost less, but I can only stock one.'],
+        [0, 'agent', 'The snack card is ready: "Tram Opening Treat: a freshly baked cookie for your ride up the mountain!" Which should I stock by 5 pm, walnut (travels well) or lemon (costs less)?'],
+      ] },
+    ],
+    brings: { from: [['bakery', 2]], kinds: ['design', 'other', 'spend', 'order'], hears: [/walnut/i] },
   },
 ]
 

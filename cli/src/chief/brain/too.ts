@@ -118,6 +118,35 @@ export function askedWith(name: string, d: { topic?: string; options: string[]; 
   return full.length <= BREATH && !unspeakable(full) ? full : undefined
 }
 
+const DENIES = /\b(?:not|no|never|without|except|instead|but|rather|neither|nor|if|unless)\b|n['’]t\b|(?:^|\s)(?:không|đừng|chưa|trừ|thay|nhưng|nếu)(?=[\s,.!?]|$)/iu
+/** Which of [options] they took by [said], what they told another agent: by a word or a number that is of that way alone. Undefined where they name none or two, or say "not" beside it. */
+export function optionSaid(options: string[], said: string): number | undefined {
+  const own = ownMarks(options), named = saysOf(said).flatMap((one) => { const has = marksOf(one); return own.flatMap((marks, n) => ([...marks].some((mark) => has.has(mark)) ? [{ n, one }] : [])) })
+  return new Set(named.map(({ n }) => n)).size === 1 && !named.some(({ one }) => one.endsWith('?') || DENIES.test(one.replace(NO, ''))) ? named[0]!.n : undefined
+}
+/** In what is said of a way: it is that way only with this. */
+const LIMITS = /\b(?:not|no|only|but|and|except|without|with|if|unless|until|after|before|then|also|plus)\b|\d|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ|nếu|sau|trước|kèm|rồi)(?!\p{L})/iu
+/** Until when it is asked for, which is new each time, and changes nothing of what is chosen. */
+const UNTIL = /(?<![\p{L}\d])(?:(?:by|before|until|on|at|trước|lúc|ngày) )?(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2} giờ(?: (?:sáng|trưa|chiều|tối|đêm))?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?<=(?:by|before) )(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|today|tonight|tomorrow|noon|midnight|hôm nay|tối nay|ngày mai)(?![\p{L}\d])/giu
+/** Whether nothing more hangs on [option] here than there: [known] is what was said there, and what they told this agent themselves. */
+export const isNoMoreHere = (its: Asks, option: string, known: string): boolean => {
+  // What it quotes may end with a mark of its own: the question behind that is a sentence by itself.
+  const bare = (text: string): string => text.replace(UNTIL, ' ').replace(/([.!?])["”’']+(?=\s)/gu, '$1')
+  return isNoMore({ question: '', options: [], spoken: '', facts: [] } as unknown as Decision, { question: bare(its.question), options: its.options, spoken: bare(its.spoken), message: bare(its.message) }, option, known)
+}
+/** An agent waits for what they told another one before: "Bakery asks walnut or lemon again. You chose walnut before. Same?" Undefined where that does not fit in one breath. */
+export function askedAgain(name: string, d: { topic?: string; options: string[]; spoken: string }, option: number): string | undefined {
+  const isVi = tongueOf(d.spoken) === 'vi', isYesNo = d.options.some((one) => YES.test(one) || NO.test(one)), topic = d.topic?.trim()
+  const whole = d.options.map((one) => { const way = one.replace(YES, '').replace(NO, '').replace(/[\s.!?]+$/u, '') || one.replace(/[\s.!?]+$/u, ''); return way.charAt(0).toLowerCase() + way.slice(1) })
+  // "Walnut (travels well)": why is left out, a condition never.
+  const short = whole.map((one) => { const [, way = one, tail = ''] = /^([^(,;:–—]+?)\s*[(,;:–—]\s*(.+)$/u.exec(one) ?? []; return LIMITS.test(tail) ? one : way })
+  const ways = new Set(short).size === short.length ? short : whole, way = ways[option]
+  if (!way) return undefined
+  const took = isVi ? `Lần trước đã chọn ${way}. Vẫn vậy nhé?` : `You ${isYesNo ? 'said' : 'chose'} ${way} before. Same?`
+  const asked = [...(!isYesNo && ways.length === 2 ? [ways.join(isVi ? ' hay ' : ' or ')] : []), ...(topic ? [isVi ? `về ${topic}` : `about ${topic}`] : [])]
+  return asked.map((what) => (isVi ? `${name} lại hỏi ${what}. ${took}` : `${name} asks ${what} again. ${took}`)).find((full) => full.length <= BREATH && !unspeakable(full) && !stiff(full))
+}
+
 /** [spoken], which each of [names] asks, by all their names: a yes is to those they heard. Undefined where there is no room for that. */
 export function askedOfAll(names: string[], spoken: string): string | undefined {
   const isVi = tongueOf(spoken) === 'vi', said = `${names.slice(0, -1).join(', ')} ${isVi ? 'và' : 'and'} ${names.at(-1)} ${isVi ? 'hỏi cùng một câu' : 'ask the same'}. ${spoken}`
