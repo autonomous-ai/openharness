@@ -119,6 +119,9 @@ uint32_t chief_face_wake_ms(uint32_t now_ms)
     return making && wake > 100 ? 100 : wake;
 }
 
+const char *chief_face_screen(void) { return pod_ui_screen_name(&s_face->ui); }
+bool chief_face_making(void) { return atomic_load(&s_making); }
+
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX])
 {
     ph_light_paint();
