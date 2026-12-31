@@ -214,6 +214,10 @@ the sentence it says so: “Done, I've passed that on.” What an agent did itse
   with a yes to what was read back, is asked ("Your word to Docs did not arrive. Send it again?"). Refused twice, they are told that and asked nothing: "Try again."
   sends it, and an "okay" does not. **Where nobody knows whether it arrived, that is said, and nothing goes a second time**: "I can't tell whether
   Docs got your message." (`talk/lost.ts`)
+- **The network is away:** where our server cannot be reached at all (no name, no way there, nobody who listens), they hear so: "I'm offline just now.",
+  and of an order "Nothing was sent.", and are not asked to say it again. Any call of a judge or of the talk tells it, and the next that is answered,
+  be it with an error, ends it. A slow model is told as before; one of their own that fails is still named as theirs, and
+  where it answered and did nothing they are asked again as before (`isCutOff` in `reason.ts`).
 - **Said while the sending is still going on**, a no and "Did you send it?" wait for its end, ten seconds at most, and then they hear that
   it is on its way. What is cut off there is remembered whole, once that end is known.
 - **"Did you send it?"** and **"What did you tell Shop?"** are answered from the same state, the second with the words that went (`went`

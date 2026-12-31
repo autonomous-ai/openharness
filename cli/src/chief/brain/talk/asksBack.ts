@@ -71,7 +71,8 @@ export interface AsksBack {
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
   /** Nothing of what they said went: whose words that is said of. Right behind a sending, a remark that orders nothing is only noted. */
-  notSent(turn: Answering): string
+  /** [isCutOff]: the model was not reached at all. Where it answered, and did nothing, they may well say it again. */
+  notSent(turn: Answering, isCutOff?: boolean): string
 }
 
 export function openAsksBack(talk: Talking): AsksBack {
@@ -334,9 +335,11 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
-  const notSent = (turn: Answering): string => {
+  const notSent = (turn: Answering, isCutOff = false): string => {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
+    // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
+    if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
     return hasGone && !isOne ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
   }
   const inOwnWords = async (turn: Answering): Promise<void> => {

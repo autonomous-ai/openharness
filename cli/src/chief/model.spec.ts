@@ -15,6 +15,7 @@ import { errorKind } from '../lib/log.js'
 import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
+import { isCutOff, sawLine } from './brain/reason.js'
 import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
 import { VOICES } from './voices.js'
@@ -48,7 +49,7 @@ const refused = (status: number, code: string): Reply => (res) => json(res, stat
 
 const KEY_FILE = join(accountHome(), '.config', 'harness', 'pro-relay.key')
 const keyFile = (text: string, mode = 0o600) => { mkdirSync(dirname(KEY_FILE), { recursive: true }); writeFileSync(KEY_FILE, text, { mode }); chmodSync(KEY_FILE, mode) }
-const signIn = (accessToken = 'access-1') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', updatedAt: 0 })
+const signIn = (accessToken = 'access-1', expiresAt = Date.now() + 3_600_000) => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt, autonomousEnv: 'prod', computerId: 'c', updatedAt: 0 })
 const SIGN_IN = 'sign in to Harness on this computer (harness login)'
 
 let backend: Fake, relay: Fake, lines: string[], tokens: number
@@ -344,6 +345,16 @@ describe('the key held in memory', () => {
     expect(await key()).toBe('hnc_1')
     at(30)
     await expect(key()).rejects.toMatchObject({ constructor: NoKey, message: 'the server answered HTTP_500' })
+    // With no way to the server the code of that goes with it, also where the sign-in is over as well: a talk says that it is offline (brain/reason.ts).
+    const noWay = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ENOTFOUND' }) }))
+    for (const isOver of [false, true]) {
+      if (isOver) signIn('access-1', Date.now() - 1)
+      await key().catch(sawLine)
+      expect(isCutOff(), String(isOver)).toBe(true)
+      sawLine()
+    }
+    noWay.mockRestore()
+    signIn()
     backend.reply = withChief
     expect(await key()).toBe('hnc_2')
     // One that was refused is not used to its end.

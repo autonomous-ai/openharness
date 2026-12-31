@@ -28,7 +28,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { ownPick } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
-import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
+import { holdLooks, isCutOff, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
 import { bareOption } from './speech.js'
@@ -195,6 +195,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
+    isCutOff,
     whom: (asked, signal) => toWhom(asked, model, signal),
     through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
     aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),

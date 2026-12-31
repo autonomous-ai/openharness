@@ -246,6 +246,8 @@ export interface TalkOptions {
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
   checkOut?: () => Promise<boolean>
+  /** Our server could not be reached a moment ago (reason.ts). A slow one is there. */
+  isCutOff?: () => boolean
   /** What their words say to a decision, by a second reader (reads.ts). Left out, what code or the model reads goes alone. */
   reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
